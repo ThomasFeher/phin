@@ -6,6 +6,7 @@
 //! produces.
 
 pub mod analyse_categories;
+pub mod analyse_cashflow;
 pub mod csv;
 pub mod fs_atomic;
 pub mod id;
