@@ -15,13 +15,17 @@
 //! blocked on its next write, and was reported as `timed out`) is FIXED here:
 //! stderr is pumped CONTINUOUSLY from [`start`] on (bounded buffer,
 //! [`STDERR_CAP_BYTES`]), and the request pipe is written by a DEDICATED
-//! writer thread ([`ProcessHandle::send`]), so neither pipe can fill up while
-//! the other one is busy — the analysis request of plan item 5.5 is a single
-//! JSON line LARGER than the pipe buffer, and a plugin answering a large
-//! table plus diagnostics on stderr must stay a normal run. The remaining
-//! known defect is *every read gets its own timeout* (issue #4 — a plugin
-//! that dribbles out one line per window never trips the overall deadline
-//! the `timeout_secs` window promises); the second T8 commit fixes it.
+//! writer thread ([`ProcessHandle::send`]) — the analysis request of plan
+//! item 5.5 is a single JSON line LARGER than the pipe buffer, and a plugin
+//! answering a large table plus diagnostics on stderr must stay a normal run.
+//! Issue #4 (`every read gets its own timeout`: a plugin that dribbled out
+//! one line per window never tripped the overall deadline) is FIXED here too:
+//! [`start`] records a single DEADLINE from the configured `timeout_secs`, and
+//! every [`ProcessHandle::read_line`] gets only the window LEFT on it
+//! ([`ProcessHandle::remaining`]).
+//!
+//! The whole plugin conversation is bounded by one window, and neither pipe
+//! can fill up while the other is busy.
 
 use std::io::BufRead;
 use std::io::Read;
@@ -42,6 +46,7 @@ use std::sync::mpsc::Sender;
 use std::sync::mpsc::SyncSender;
 use std::thread::JoinHandle;
 use std::time::Duration;
+use std::time::Instant;
 
 /// How long [`ProcessHandle::finish`] is willing to wait for the helper
 /// threads of a child that is already dead — the stdout reader thread and
@@ -50,9 +55,9 @@ use std::time::Duration;
 /// neither the reader nor the pump ever sees EOF; the grace window is what
 /// keeps the reaping, and with it the whole run, bounded. It is a courtesy
 /// window for a well-behaved plugin (EOF on a closed pipe is immediate), not
-/// a timeout for the plugin itself, which is the timeout window the host
-/// hands to [`ProcessHandle::read_line`] (for plugin importers the configured
-/// `timeout_secs` of `plugin-protocol.md`, default 60 s).
+/// a timeout for the plugin itself, which is the ONE window [`start`] puts on
+/// the child (for plugin importers the configured `timeout_secs` of
+/// `plugin-protocol.md`, default 60 s).
 pub const REAPER_GRACE_SECS: u64 = 2;
 
 /// How much of the plugin's stderr the pump keeps, at most: the buffer always
@@ -63,6 +68,13 @@ pub const REAPER_GRACE_SECS: u64 = 2;
 /// blocks the child, so memory stays bounded while the plugin rambles. A
 /// well-behaved plugin's diagnostics fit in 8 KiB with room to spare.
 pub const STDERR_CAP_BYTES: usize = 8 * 1024;
+
+/// The largest overall window [`start`] can put on a child without the
+/// `Instant` arithmetic overflowing (and panicking): 3.6e9 s is ~114 years,
+/// comfortably inside what a monotonic clock represents, and FAR past any
+/// plugin timeout any host configures. A `timeout_secs` beyond it is clamped
+/// to it, never turned into an arithmetic panic.
+const MAX_WINDOW_SECS: u64 = 3_600_000_000;
 
 /// A live plugin child process: started by [`start`] and spoken to with
 /// [`ProcessHandle::send`] and [`ProcessHandle::read_line`]; one host owns
@@ -108,12 +120,16 @@ pub struct ProcessHandle {
     /// always name the plugin.
     name: String,
     /// The configured overall timeout window in seconds ([`start`]'s
-    /// `timeout_secs`); carried so the next task's overall-deadline fix
-    /// (issue #4) finds it where the child does. Unused until then.
+    /// `timeout_secs`); carried because the host's failure text names THAT
+    /// number — the configured window — and never a measured remainder.
     timeout_secs: u64,
+    /// The ONE deadline of this child, recorded by [`start`] from the
+    /// configured `timeout_secs`: every [`ProcessHandle::read_line`] gets the
+    /// window left on it, so the whole conversation is bounded by that one
+    /// window instead of one window per read (issue #4).
+    deadline: Instant,
     /// The plugin's stdout as complete lines over a channel, pushed by the
-    /// detached reader thread ([`spawn_line_reader`]); every read of it is
-    /// bounded by the window handed to [`ProcessHandle::read_line`].
+    /// detached reader thread ([`spawn_line_reader`]).
     lines: Receiver<Result<String, std::io::Error>>,
     /// The reader thread, `take`n by `finish` to join AFTER the child died
     /// (the closing write side ends its read then) — and ONLY when the
@@ -189,10 +205,13 @@ pub struct Summary {
 /// from filling up while the others are busy (issue #3).
 ///
 /// `name` is the configured identity the host uses to refer to this plugin
-/// (kept on the handle for the host's reuse) and `timeout_secs` the overall
-/// window the host runs this child under (kept for the next task's
-/// overall-deadline fix, issue #4). Neither is enforced here: every read is
-/// bounded by the window the host hands to [`ProcessHandle::read_line`].
+/// (kept on the handle for the host's reuse) and `timeout_secs` the ONE
+/// overall window this child gets: [`start`] records it as the deadline
+/// ([`ProcessHandle::read_line`] and [`ProcessHandle::remaining`] read the
+/// window left on it), so the whole conversation — probe, extract, every
+/// answer in between — is bounded by it rather than every read on its own
+/// (issue #4). The number a host formats into its own failure text stays the
+/// CONFIGURED one, never the remainder.
 ///
 /// A spawn failure is the typed [`StartError`]; NOTHING is ever started
 /// twice, and no half-wired child is ever handed back.
@@ -222,6 +241,13 @@ pub fn start(argv: &[String], name: &str, timeout_secs: u64) -> Result::<Process
         None => { return Err(StartError::Spawn("the plugin child has no stderr pipe".to_string())); }
         Some(stderr) => { stderr }
     };
+    // The ONE window of the whole conversation, measured from the spawn. A
+    // `timeout_secs` past `MAX_WINDOW_SECS` (an absurd window — the configured
+    // default is 60 s) is CLAMPED, so the `Instant` arithmetic below cannot
+    // overflow and panic: 3.6e9 s stays far inside what a monotonic clock in
+    // nanoseconds represents (~9.2e9 s).
+    let window = Duration::from_secs(std::cmp::min(timeout_secs, MAX_WINDOW_SECS));
+    let deadline = Instant::now() + window;
     let (lines, reader, reader_done) = spawn_line_reader(stdout);
     let (stderr_buffer, stderr_pump, stderr_done) = spawn_stderr_pump(stderr);
     // The request pipe is written by a DEDICATED thread off a one-deep hand-
@@ -237,6 +263,7 @@ pub fn start(argv: &[String], name: &str, timeout_secs: u64) -> Result::<Process
         reported: String::new(),
         name: name.to_string(),
         timeout_secs,
+        deadline,
         lines,
         reader: Some(reader),
         reader_done,
@@ -264,15 +291,45 @@ impl ProcessHandle {
     /// pumped continuously, the child can never block on its output pipes,
     /// so the writer's write eventually completes or the child itself ends —
     /// and `send` reports [`RunError::Io`] when the writer thread died or the
-    /// pipe is otherwise gone.
+    /// pipe is otherwise gone. The hand-off itself is bounded by the window
+    /// LEFT on the deadline: `try_send` is retried only until the deadline,
+    /// so even a plugin that neither reads stdin nor exits cannot pin the
+    /// caller past the conversation's total budget — the hand-off runs out
+    /// of window and `send` reports `Io` instead. (`SyncSender::send_timeout`
+    /// is not available on this toolchain, hence the bounded `try_send`
+    /// retry loop against the existing deadline.)
     pub fn send(&mut self, line: &str) -> Result::<(), RunError> {
         let handed = match self.stdin_tx.as_ref() {
             None => { return Err(RunError::Closed); }
-            Some(sender) => { sender.send(line.to_string()) }
+            Some(sender) => {
+                loop {
+                    match sender.try_send(line.to_string()) {
+                        Ok(()) => { break Ok(()); }
+                        Err(std::sync::mpsc::TrySendError::Full(_refused)) => {
+                            // One-deep queue is busy: wait only inside the
+                            // conversation's own window, never past it.
+                            if Instant::now() >= self.deadline {
+                                break Err(());
+                            }
+                            std::thread::sleep(Duration::from_millis(2));
+                        }
+                        Err(std::sync::mpsc::TrySendError::Disconnected(_refused)) => {
+                            break Err(());
+                        }
+                    }
+                }
+            }
         };
         match handed {
-            Ok(_) => { return Ok(()); }
-            Err(_refused) => {
+            Ok(()) => { return Ok(()); }
+            Err(()) => {
+                if Instant::now() >= self.deadline {
+                    // The queue stayed full for the whole remaining window:
+                    // the writer is still busy and the child is done for, so
+                    // this conversation ends here. The sender stays put — the
+                    // writer thread is alive.
+                    return Err(RunError::Io("the plugin's request window expired before the request was taken".to_string()));
+                }
                 // The writer thread is gone: an earlier write to this child
                 // failed (the child died), so the request pipe has no reader
                 // side to hand over to any more.
@@ -303,10 +360,21 @@ impl ProcessHandle {
     }
 
     /// The overall window in seconds the host started this child under
-    /// ([`start`]'s `timeout_secs`); carried, not yet enforced — the next
-    /// task's overall-deadline fix (issue #4) enforces it.
+    /// ([`start`]'s `timeout_secs`). It is ENFORCED, as one deadline for the
+    /// whole conversation; a host formats exactly this configured number into
+    /// its timeout failure text, which is why the remainder ([`Self::remaining`]
+    /// — what is left of it) never becomes the text.
     pub fn timeout_secs(&self) -> u64 {
         return self.timeout_secs;
+    }
+
+    /// How much of the [`start`] deadline is LEFT, in duration: zero once the
+    /// deadline passed. That is the whole window a
+    /// [`ProcessHandle::read_line`] may wait on — a zero remainder means the
+    /// conversation is over and the read answers [`LineRead::TimedOut`] at
+    /// once, without ever waiting on a zero-length window.
+    pub fn remaining(&self) -> Duration {
+        return self.deadline.saturating_duration_since(Instant::now());
     }
 
     /// What the stderr pump has collected of the child's stderr SO FAR,
@@ -322,16 +390,22 @@ impl ProcessHandle {
         };
     }
 
-    /// Read exactly ONE plugin line, bounded by `timeout_secs` seconds: the
-    /// reader thread decouples the blocking pipe read from this call and
-    /// `Receiver::recv_timeout` is the only wait here (the review focus "no
-    /// infinite waits anywhere").
+    /// Read exactly ONE plugin line, bounded by the window LEFT on the
+    /// [`start`] deadline: the reader thread decouples the blocking pipe read
+    /// from this call and `Receiver::recv_timeout` is the only wait here (the
+    /// review focus "no infinite waits anywhere"). The window is NOT per call
+    /// (issue #4): a plugin that answers one line per just-under-the-window
+    /// is cut off by the overall deadline like any other.
     ///
-    /// KNOWN DEFECT (issue #4, fixed by the second T8 commit): the window
-    /// starts per call, so a plugin that answers — slowly — forever is never
-    /// cut off by the overall deadline.
-    pub fn read_line(&mut self, timeout_secs: u64) -> LineRead {
-        match self.lines.recv_timeout(Duration::from_secs(timeout_secs)) {
+    /// A deadline already passed means the read never waits at all: it answers
+    /// [`LineRead::TimedOut`] straight away rather than blocking on a
+    /// zero-length window.
+    pub fn read_line(&mut self) -> LineRead {
+        let window = self.remaining();
+        if window.is_zero() {
+            return LineRead::TimedOut;
+        }
+        match self.lines.recv_timeout(window) {
             Ok(Ok(line)) => { return LineRead::Text(line); }
             Ok(Err(reason)) => { return LineRead::Io(reason.to_string()); }
             Err(RecvTimeoutError::Timeout) => { return LineRead::TimedOut; }
@@ -658,7 +732,7 @@ mod tests {
             Err(reason) => { assert!(false, "python3 -c pass must start, got {reason:?}"); return; }
             Ok(handle) => { handle }
         };
-        let first = handle.read_line(10);
+        let first = handle.read_line();
         assert!(first == LineRead::Closed, "a child that exits without printing is Closed, got {first:?}");
         let summary = handle.finish();
         assert!(summary.stderr_text == "", "the silent child wrote nothing on stderr: [{text}]", text = summary.stderr_text);
@@ -671,5 +745,104 @@ mod tests {
         let again = handle.finish();
         assert!(again.status.is_none(), "a second finish must report no exit status");
         assert!(again.stderr_text == "", "the drained stderr was already taken");
+    }
+
+    #[test]
+    fn an_expired_window_never_waits() {
+        // Issue #4's boundary: with the window already spent there is no
+        // per-read window to start — the read answers `TimedOut` at once and
+        // `remaining` says zero, so no read can lengthen a dead conversation.
+        let mut handle = match start(&["python3".to_string(), "-c".to_string(), "import time; time.sleep(30)".to_string()], "zero-window", 0) {
+            Err(reason) => { assert!(false, "python3 must start, got {reason:?}"); return; }
+            Ok(handle) => { handle }
+        };
+        assert!(handle.remaining().is_zero(), "a spent window shows no remainder");
+        let started = Instant::now();
+        let first = handle.read_line();
+        let elapsed = started.elapsed();
+        assert!(first == LineRead::TimedOut, "an expired window means TimedOut, got {first:?}");
+        assert!(elapsed.as_millis() < 1000, "the read did not wait on a zero-length window, it took {milli} ms", milli = elapsed.as_millis().to_string());
+        // The child still dies: `finish` is the one exit path of every child.
+        let summary = handle.finish();
+        assert!(summary.status.is_some(), "the slept-at child is reaped");
+    }
+
+    #[test]
+    fn stdin_write_of_a_large_request_does_not_deadlock() {
+        // Issue #3 acceptance at the pipe level (pinned by the T8 brief): a
+        // request line LARGER than the OS pipe buffer, sent to a plugin that
+        // never reads its stdin, may not hang the run. The fake plugin reads
+        // nothing and dies 2 s later; the core's `send` merely hands the line
+        // to the writer thread, and the write failing THERE is what `send`
+        // reports — while the core stays free to pump the other pipes.
+        let argv = fake_plugin_argv("never-reads-stdin", &Vec::new());
+        let mut handle = match start(&argv, "never-reads-stdin-plugin", 30) {
+            Err(reason) => { assert!(false, "the fake plugin must start, got {reason:?}"); return; }
+            Ok(handle) => { handle }
+        };
+        let big = "x".repeat(1024 * 1024);
+        match handle.send(&big) {
+            // Handed over (or already lost to a fast-exiting child): either
+            // way the call returns, never blocked on the child's reading.
+            Ok(_) => { }
+            Err(RunError::Io(_)) => { }
+            Err(RunError::Closed) => { assert!(false, "a live handle's request pipe is not Closed yet"); }
+        }
+        // The child never consumes the request, so the blocked write fails
+        // when the child dies and the writer thread ends with it. The core
+        // must NOT be stuck: hand off further requests until one is refused,
+        // bounded both in attempts and in wall time (the ONE-deep hand-off
+        // fills up, then the next hand-off waits for the writer thread's
+        // death and reports it).
+        let started = Instant::now();
+        let mut refused: Option<RunError> = None;
+        let mut attempts = 0usize;
+        while attempts < 64 && refused.is_none() {
+            attempts += 1;
+            match handle.send("small") {
+                Ok(_) => { }
+                Err(reason) => { refused = Some(reason); }
+            }
+            assert!(started.elapsed().as_secs() < 20, "the hand-off never hung the core, it took {seconds} s", seconds = started.elapsed().as_secs_f64().to_string());
+        }
+        match refused {
+            None => { assert!(false, "{attempts} hand-offs to a child that never reads its stdin stayed accepted, so the loss of that writer is never reported"); }
+            Some(RunError::Io(reason)) => { assert!(reason.len() > 0, "the loss is named: [{reason}]"); }
+            Some(RunError::Closed) => { assert!(false, "the host has not ended the run, so Closed is the wrong report"); }
+        }
+        // And the child is reaped, however far its unread request got.
+        let summary = handle.finish();
+        match summary.status {
+            None => { assert!(false, "the fake plugin exits on its own, so the OS has a status"); }
+            Some(status) => { assert!(status.success(), "the fake plugin exits 0 after 2 s, got {status}"); }
+        }
+    }
+
+    /// The directory of the test fixtures (`core/tests/fixtures`), found the
+    /// same way the importer host's fake-plugin tests find theirs.
+    fn fake_plugin_dir() -> std::path::PathBuf {
+        let start = std::env::current_dir().unwrap_or(std::path::PathBuf::new());
+        let mut dir = start;
+        loop {
+            let candidate = dir.join("tests").join("fixtures");
+            if candidate.is_dir() { return candidate; }
+            match dir.parent() {
+                None => { panic!("plugin_proc tests cannot find tests/fixtures relative to the test's working directory"); }
+                Some(parent) => { dir = parent.to_path_buf(); }
+            }
+        }
+    }
+
+    /// The argv of the fake plugin fixture in one behavior mode: `python3
+    /// core/tests/fixtures/fake_importer.py <mode> [extra…]`.
+    fn fake_plugin_argv(mode: &str, extra: &Vec::<String>) -> Vec::<String> {
+        let mut argv: Vec::<String> = Vec::new();
+        argv.push("python3".to_string());
+        argv.push(fake_plugin_dir().join("fake_importer.py").to_string_lossy().to_string());
+        argv.push(mode.to_string());
+        for one in extra {
+            argv.push(one.to_string());
+        }
+        return argv;
     }
 }

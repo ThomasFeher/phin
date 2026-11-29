@@ -305,15 +305,19 @@ pub fn builtin_importers() -> Vec<Box<dyn Importer>> {
 /// [`crate::technical::plugin_proc`] — the ONE plugin-process implementation
 /// shared with the analysis host of plan item 5.5 (planning decision 31);
 /// all three of its pipes are now pumped CONCURRENTLY (issue #3, fixed by
-/// the first T8 task commit), and the remaining defect — the per-read
-/// timeout window (issue #4) — is fixed by the second one.
+/// the first T8 task commit), and the timeout is ONE total budget, recorded
+/// as the child's deadline the moment [`Importer::probe`] spawns it (issue
+/// #4, fixed by the second one).
 /// A `probe:false` answer means the plugin never receives an `extract` request.
 ///
-/// Every read from the child is a `recv_timeout` over the reader thread's
-/// channel, bounded by [`ExecImporter::timeout_secs`] (planning decision 11,
-/// default [`DEFAULT_PLUGIN_TIMEOUT_SECS`]); on expiry the child is killed,
-/// reaped, and the run reports a `timed out` failure. There is no infinite
-/// wait anywhere.
+/// The whole conversation with one child is bounded by
+/// [`ExecImporter::timeout_secs`] (planning decision 11, default
+/// [`DEFAULT_PLUGIN_TIMEOUT_SECS`]): [`plugin_proc::start`] turns it into the
+/// child's deadline and every read of the child's channel is bounded by what
+/// is LEFT on it, so a plugin that answers one line per just-under-window
+/// is cut off at the overall deadline. On expiry the child is killed, reaped,
+/// and the run reports a `timed out` failure naming the CONFIGURED window.
+/// There is no infinite wait anywhere.
 ///
 /// Decision 16 (`plugin-protocol.md:39-41`): the CORE computes ids — a
 /// transaction line carrying an `id` is accepted and its `id` DISCARDED.
@@ -338,9 +342,10 @@ pub struct ExecImporter {
     /// `plugins` entry, e.g. `"./importers/bank-x"`); the `name` a probe
     /// ANSWER carries is only logged, never the identity (task T5 pins it).
     pub name: String,
-    /// The bounded-read window, in seconds, for EVERY read of the child's
-    /// output; the configured value, [`DEFAULT_PLUGIN_TIMEOUT_SECS`] for
-    /// plugins discovered from the configuration (planning decision 11).
+    /// The ONE overall window, in seconds, of a plugin conversation (the
+    /// whole child run, not one read of it); the configured value,
+    /// [`DEFAULT_PLUGIN_TIMEOUT_SECS`] for plugins discovered from the
+    /// configuration (planning decision 11).
     pub timeout_secs: u64,
     /// The child of the CURRENT file-run, empty between runs (planning
     /// decision 15). The `RefCell` only because the [`Importer`] contract
@@ -386,7 +391,7 @@ impl Importer for ExecImporter {
             }
             Ok(_) => { }
         }
-        match process.read_line(self.timeout_secs) {
+        match process.read_line() {
             LineRead::Text(text) => {
                 match decode_probe_answer(&text) {
                     ProbeAnswer::Supported { kind } => {
@@ -448,10 +453,13 @@ impl Importer for ExecImporter {
         }
         let mut transactions: Vec<Transaction> = Vec::new();
         loop {
-            let line = match process.read_line(self.timeout_secs) {
+            let line = match process.read_line() {
                 LineRead::Text(line) => { line }
                 LineRead::TimedOut => {
                     // Planning decision 11: kill, reap, and name the window.
+                    // The number named is the CONFIGURED window, never the
+                    // remainder of it, which is what the pinned fake-plugin
+                    // test asserts (`fake_plugin_timeout_killed`).
                     // `plugin-protocol.md:24-25`: "kills a plugin after a
                     // configurable timeout ... reports it as `plugin-failed`".
                     let _ = process.finish();
@@ -1491,6 +1499,35 @@ fn dropped_stderr_is_named() {
         }
         other => { assert!(false, "a plugin that floods stderr and exits 1 must fail, got {other:?}"); }
     }
+}
+
+#[test]
+fn total_budget_ends_a_slow_chatter() {
+    // Issue #4 acceptance: the window is ONE TOTAL budget over the whole
+    // conversation, not a window restarted per read. The fake plugin answers
+    // the probe, then dribbles one VALID `transactions` line every 0.9 s and
+    // only sends the `end` terminator after 10 s. With a 2 s total budget the
+    // run must end at that budget with the pinned timeout text — naming the
+    // CONFIGURED window, not the leftover of it.
+    let importer = ExecImporter::new(fake_plugin_argv("slow-lines", &Vec::new()), "slow-chatter-plugin".to_string(), 2);
+    let path = std::path::Path::new("statement.pdf");
+    let probe = importer.probe(path);
+    assert!(probe == ProbeKind::Dialect("slow".to_string()), "the slow plugin supports the file: {probe:?}");
+
+    let started = std::time::Instant::now();
+    let got = importer.extract_transactions(path);
+    let elapsed = started.elapsed();
+
+    match got {
+        Err(ImportError::Failed(text)) => {
+            assert!(text.contains("timed out after 2 s"), "the timeout text names the 2 s CONFIGURED window: {text}");
+            assert!(text.contains("slow-chatter-plugin"), "the failure names the plugin: {text}");
+        }
+        other => { assert!(false, "a plugin that dribbles lines forever must be cut off by the total budget, got {other:?}"); }
+    }
+    // Generous margin only (the Phase-3d lesson): the budget, not the fixture's
+    // 10 s, bounded the run. Nothing tighter than that.
+    assert!(elapsed.as_secs() < 6, "the total budget ended the run, extract took {seconds} s", seconds = elapsed.as_secs_f64().to_string());
 }
 
 #[test]

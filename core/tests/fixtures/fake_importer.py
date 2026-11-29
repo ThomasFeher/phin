@@ -50,6 +50,17 @@ argv[1] so this ONE fixture serves every ExecImporter test:
         WITHOUT answering the extract request; the core's bounded stderr
         buffer must name the loss ("bytes of stderr dropped") on the typed
         failure (issue #3).
+  slow-lines
+        answers a supported probe, then — on the extract request — emits one
+        valid `transactions` line every 0.9 s and the `end` terminator only
+        after 10 s; the core's ONE total timeout budget (issue #4) must end
+        the run at the configured window instead of starting a fresh window
+        per read, so a plugin that dribbles lines forever is cut off.
+  never-reads-stdin
+        reads NOTHING from stdin (no probe request, no extract request) and
+        exits 0 after 2 s; the core's request pipe is stuffed with a request
+        line LARGER than the OS pipe buffer, which must neither hang the core
+        nor leave an unreaped child (issue #3's writer-thread acceptance).
 
 The plugin name it reports in probe responses is `fake-importer`; the host's
 configured importer name is the configured path string, not this value.
@@ -215,12 +226,43 @@ def main():
                 # 400 KB past the core's bounded buffer, then a failing exit:
                 # the core must NAME the lost bytes on the typed failure.
                 chunk = "e" * 1023 + "\n"  # 1024 bytes
-                for _ in range(400):
+                for _ in range(40):
                     sys.stderr.write(chunk * 10)
                 sys.stderr.flush()
                 return 1
             send({"v": 1, "event": "error", "plugin": "fake-importer",
                   "code": "bad-sequence", "text": "expected probe"})
+        return 0
+
+    if mode == "slow-lines":
+        for line in sys.stdin:
+            request = json.loads(line)
+            if request.get("cmd") == "probe":
+                send({"v": 1, "event": "probe", "supported": True,
+                      "kind": "slow", "name": "fake-importer"})
+            elif request.get("cmd") == "extract":
+                # One valid line per 0.9 s — just under a 2 s window — and the
+                # terminator only after 10 s: a per-read window would never
+                # end this run, the whole conversation needs ONE budget.
+                stop = time.monotonic() + 10.0
+                while time.monotonic() < stop:
+                    send({"v": 1, "event": "transactions",
+                          "date": "2024-01-03", "amount": -3999,
+                          "currency": "EUR", "description": "SLOW LINE",
+                          "counterparty": "SLOW PLUG", "source": "statement.pdf"})
+                    time.sleep(0.9)
+                send({"v": 1, "event": "end"})
+            else:
+                send({"v": 1, "event": "error", "plugin": "fake-importer",
+                      "code": "bad-sequence", "text": "expected probe"})
+        return 0
+
+    if mode == "never-reads-stdin":
+        # The writer-thread scenario: a request line bigger than the OS pipe
+        # buffer arrives and NOTHING here consumes it. Sleep, then leave — the
+        # core's write fails with the child's death instead of blocking a
+        # thread of the run forever.
+        time.sleep(2)
         return 0
 
     if mode == "probe-false":
