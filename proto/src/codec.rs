@@ -639,12 +639,47 @@ fn every_command_of_the_command_table_round_trips() {
     assert_frame_round_trips(Message::Inbound(Command::Import("/data/statements/2024/bank_a.pdf".to_string())), "import");
     assert_frame_round_trips(Message::Inbound(Command::Report("html".to_string(), Some(2024))), "report with year");
     assert_frame_round_trips(Message::Inbound(Command::Report("ods".to_string(), None)), "report without year");
+    assert_frame_round_trips(Message::Inbound(Command::Analyze("biggest-spendings".to_string(), Some(2024))), "analyze with year");
+    assert_frame_round_trips(Message::Inbound(Command::Analyze("cashflow".to_string(), None)), "analyze without year");
     assert_frame_round_trips(Message::Inbound(Command::SetCategory("3f9a1c7e".to_string(), "food:supermarket".to_string(), "user".to_string())), "set-category");
     assert_frame_round_trips(Message::Inbound(Command::ConfirmAnnotation("ann00000001".to_string(), crate::command::ConfirmTarget::Id("3f9a1c7e".to_string()))), "confirm-annotation accepted");
     assert_frame_round_trips(Message::Inbound(Command::ConfirmAnnotation("ann00000002".to_string(), crate::command::ConfirmTarget::Reject)), "confirm-annotation rejected");
     assert_frame_round_trips(Message::Inbound(Command::ListPending), "list-pending");
     assert_frame_round_trips(Message::Inbound(Command::Cancel), "cancel");
     assert_frame_round_trips(Message::Inbound(Command::Shutdown), "shutdown");
+}
+
+#[test]
+fn analyze_round_trips_through_the_typed_view() {
+    // Plan item 5.8a (decision D-A): the new `analyze` verb is one more row of
+    // the command table, so its line reads INTO the typed view of
+    // `proto/src/command.rs` and writes back out under the parameter names of
+    // ITS row and no other — the position-keyed relation of that view may not
+    // land `analyze` on the row of `report` or of `set-category`.
+    //
+    // The line of the doc example, read through the codec.
+    let with_year = crate::codec::decode_line("{\"v\":1,\"cmd\":\"analyze\",\"name\":\"cashflow\",\"year\":2024}");
+    assert!(with_year.unwrap() == Message::Inbound(Command::Analyze("cashflow".to_string(), Some(2024))));
+    // The frame written back carries exactly the fields of the row it stands
+    // for: `cmd`, the required `name`, the optional `year` it carried.
+    let command = Command::Analyze("cashflow".to_string(), Some(2024));
+    let fields = crate::command::command_fields(&command);
+    let message = Message::Inbound(command);
+    let written = crate::codec::encode_frame(&message).unwrap();
+    let mut names: Vec::<String> = fields.keys().map(|held| -> String { return held.to_string(); }).collect();
+    names.sort();
+    assert!(names == ["name".to_string(), "year".to_string()].to_vec());
+    assert!(written.contains("\"name\":\"cashflow\""));
+    assert!(written.contains("\"year\":2024"));
+    assert!(crate::codec::decode_line(&written).unwrap() == message);
+    // The form WITHOUT the optional year: read as `None`, and the frame written
+    // for it holds no `year` key at all (no `"year":null`) — see
+    // [`crate::commands::optional_number`], the absent marker of the table.
+    let without_year = crate::codec::decode_line("{\"v\":1,\"cmd\":\"analyze\",\"name\":\"cashflow\"}");
+    assert!(without_year.unwrap() == Message::Inbound(Command::Analyze("cashflow".to_string(), None)));
+    let written_omit = crate::codec::encode_frame(&Message::Inbound(Command::Analyze("cashflow".to_string(), None))).unwrap();
+    assert!(!written_omit.contains("year"));
+    assert!(crate::codec::decode_line(&written_omit).unwrap() == Message::Inbound(Command::Analyze("cashflow".to_string(), None)));
 }
 
 #[test]

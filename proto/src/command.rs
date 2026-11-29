@@ -3,7 +3,7 @@
 //! The vocabulary is exactly the command table of
 //! `doc/architecture/core-protocol.md` ("Commands", "All known commands"): verb
 //! first, the JSON field `cmd` names the command, and the parameter names the
-//! table fixes are the JSON fields of the line. All eight documented commands
+//! table fixes are the JSON fields of the line. All nine documented commands
 //! are modelled; nothing that the doc does not name exists here.
 //!
 //! [`Command`] is the TYPED VIEW of one row of that table, which plan item 3.2
@@ -19,7 +19,14 @@
 //! names of the vocabulary, and no field presence or type check, appear in this
 //! module: a typed command relates to its row by POSITION in the table (see
 //! [`command_parameters`]), and
-//! [`crate::commands::row_name`] reads the name back from the row.
+//! [`crate::commands::row_name`] reads the name back from the row. That
+//! position is the position of the row in the order the doc lists its
+//! commands, so a row inserted into the doc's table shifts the positions of
+//! the rows behind it: `analyze` stands at position 3 because the doc lists it
+//! directly after `report`, and `set-category` through `shutdown` are at 4
+//! through 8 — in [`command_parameters`] and in [`read_typed_command`] alike,
+//! which the test
+//! `every_typed_command_writes_the_parameters_of_the_row_it_names` checks.
 //!
 //! A command name that the table does not contain is the typed error
 //! [`crate::codec::CodecError.UnknownCommand`], never a panic, and the daemon
@@ -56,6 +63,10 @@ pub enum Command {
     /// `report` — `format` (`markdown`, `html`, `pdf`, `ods`) and the optional
     /// `year` the report covers.
     Report(String, Option::<i64>),
+    /// `analyze` — `name` of the analysis to run and the optional `year` it
+    /// covers; the result payload of the command carries the tables the analysis
+    /// produced (`doc/architecture/core-protocol.md`, "Commands").
+    Analyze(String, Option::<i64>),
     /// `set-category` — `id` of the transaction, the `category` it belongs to
     /// and the `reason` the user gives.
     SetCategory(String, String, String),
@@ -111,8 +122,8 @@ pub fn command_name(command: &Command) -> String {
 /// [`command_parameters`]).
 ///
 /// Optional parameters are written only when they carry a value, so a `report`
-/// without `year` simply has no `year` field, and the reject form of
-/// `confirm-annotation` is the boolean `true` (see [`ConfirmTarget`]).
+/// or an `analyze` without `year` simply has no `year` field, and the reject
+/// form of `confirm-annotation` is the boolean `true` (see [`ConfirmTarget`]).
 pub fn command_fields(command: &Command) -> Map::<String, Value> {
     let mut fields = Map::<String, Value>::new();
     let parameters = command_parameters(command);
@@ -139,16 +150,17 @@ fn command_parameters(command: &Command) -> (usize, Vec::<Value>) {
         Command::Version(nonce) => { return (0, [Value::String(nonce.to_string())].to_vec()); }
         Command::Import(path) => { return (1, [Value::String(path.to_string())].to_vec()); }
         Command::Report(format, year) => { return (2, [Value::String(format.to_string()), optional_number(*year)].to_vec()); }
-        Command::SetCategory(id, category, reason) => { return (3, [Value::String(id.to_string()), Value::String(category.to_string()), Value::String(reason.to_string())].to_vec()); }
+        Command::Analyze(name, year) => { return (3, [Value::String(name.to_string()), optional_number(*year)].to_vec()); }
+        Command::SetCategory(id, category, reason) => { return (4, [Value::String(id.to_string()), Value::String(category.to_string()), Value::String(reason.to_string())].to_vec()); }
         Command::ConfirmAnnotation(annotation, target) => {
             match target {
-                ConfirmTarget::Id(id) => { return (4, [Value::String(annotation.to_string()), Value::String(id.to_string()), Value::Null].to_vec()); }
-                ConfirmTarget::Reject => { return (4, [Value::String(annotation.to_string()), Value::Null, Value::Bool(true)].to_vec()); }
+                ConfirmTarget::Id(id) => { return (5, [Value::String(annotation.to_string()), Value::String(id.to_string()), Value::Null].to_vec()); }
+                ConfirmTarget::Reject => { return (5, [Value::String(annotation.to_string()), Value::Null, Value::Bool(true)].to_vec()); }
             }
         }
-        Command::ListPending => { return (5, Vec::<Value>::new()); }
-        Command::Cancel => { return (6, Vec::<Value>::new()); }
-        Command::Shutdown => { return (7, Vec::<Value>::new()); }
+        Command::ListPending => { return (6, Vec::<Value>::new()); }
+        Command::Cancel => { return (7, Vec::<Value>::new()); }
+        Command::Shutdown => { return (8, Vec::<Value>::new()); }
     }
 }
 
@@ -191,11 +203,12 @@ fn read_typed_command(rows: &Vec::<CommandSpec>, name: String, taken: &Vec::<Val
                 0 => { return Ok(Command::Version(text_value(&rows, name, taken, 0)?)); }
                 1 => { return Ok(Command::Import(text_value(&rows, name, taken, 0)?)); }
                 2 => { return Ok(Command::Report(text_value(&rows, name.clone(), taken, 0)?, optional_int_value(&rows, name, taken, 1)?)); }
-                3 => { return Ok(Command::SetCategory(text_value(&rows, name.clone(), taken, 0)?, text_value(&rows, name.clone(), taken, 1)?, text_value(&rows, name, taken, 2)?)); }
-                4 => { return confirm_annotation(&rows, name, taken); }
-                5 => { return Ok(Command::ListPending); }
-                6 => { return Ok(Command::Cancel); }
-                7 => { return Ok(Command::Shutdown); }
+                3 => { return Ok(Command::Analyze(text_value(&rows, name.clone(), taken, 0)?, optional_int_value(&rows, name, taken, 1)?)); }
+                4 => { return Ok(Command::SetCategory(text_value(&rows, name.clone(), taken, 0)?, text_value(&rows, name.clone(), taken, 1)?, text_value(&rows, name, taken, 2)?)); }
+                5 => { return confirm_annotation(&rows, name, taken); }
+                6 => { return Ok(Command::ListPending); }
+                7 => { return Ok(Command::Cancel); }
+                8 => { return Ok(Command::Shutdown); }
                 _ => { return Err(CodecError::UnknownCommand(name.to_string())); }
             }
         }

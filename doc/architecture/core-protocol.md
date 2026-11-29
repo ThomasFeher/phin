@@ -98,6 +98,7 @@ Commands are verb first. All known commands:
 | `version` | `nonce` | Handshake only; proves the listener is our daemon. |
 | `import` | `path` | Import one file **or a directory of files** (bank statement PDF, mbox) via the importers. |
 | `report` | `format`, optional `year` | Render an analysis document (`markdown`, `html`, `pdf`, `ods`). |
+| `analyze` | `name`, optional `year` | Run one analysis by name and return its table(s). |
 | `set-category` | `id`, `category`, `reason` | Override the classification of one transaction and learn a rule. |
 | `confirm-annotation` | `annotation`, `id` \| `reject` | Accept or reject an automatic annotation link. |
 | `list-pending` | – | List low-confidence (pending) annotation links. |
@@ -168,6 +169,22 @@ Result of a report:
 <!-- test-example id=core-event-result-report -->
 ```json
 {"v":1,"event":"result","cmd":"report","format":"html","year":2024,"path":"report/2024.html"}
+```
+
+`analyze` runs one analysis plugin by name and returns its tables: `tables` is
+the list of tables the analysis produced, each with `name`, `columns`, the
+`column_types` of those columns, and `rows` (the cells in the order of
+`columns`). An unknown analysis name is answered with an `error` event whose
+`code` is `unknown-command` and whose `text` names the name and the known
+analyses.
+
+<!-- test-example id=core-command-analyze -->
+```json
+{"v":1,"cmd":"analyze","name":"biggest-spendings","year":2024}
+```
+<!-- test-example id=core-event-result-analyze -->
+```json
+{"v":1,"event":"result","cmd":"analyze","name":"biggest-spendings","year":2024,"tables":[{"name":"biggest spendings 2024","columns":["date","description","amount"],"column_types":["date","text","money"],"rows":[["2024-01-24","MEGA MART 04",-123456]]}]}
 ```
 
 Error:

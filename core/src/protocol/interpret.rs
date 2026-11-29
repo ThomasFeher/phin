@@ -628,7 +628,7 @@ fn refusal_text(why: writer::WriteError) -> String {
 /// its terminal `error` event with a message naming the plan item that wires it,
 /// so the interface is told what is missing instead of being hung or ignored, and a
 /// later phase plugs its own [`Work`] implementation in at that one call site
-/// (`import` 4.8, `report` 5.8, `set-category` 6.2, `confirm-annotation` and
+/// (`import` 4.8, `report` 5.8, `analyze` 5.8, `set-category` 6.2, `confirm-annotation` and
 /// `list-pending` 6.3) with no change in this module — the `version` handshake of
 /// plan item 3.5 is NOT one of them: [`serve`] answers it before the seam is asked,
 /// and the seam never sees a `version` command in this build.
@@ -640,6 +640,7 @@ fn refusal_text(why: writer::WriteError) -> String {
 /// |---|---|---|
 /// | `import` | `plugin-failed` | the importers of plan 4.4/4.8 are the plugins the doc means by that code ("an importer or analysis plugin failed or died"): in this build there is no importer to run, so the command fails as the importer failing fails |
 /// | `report` | `plugin-failed` | the analysis of the report is the analysis plugin of plan 5.5 and the renderers of 5.6/5.7 are what plan 5.8 wires; the first stage of that chain is a plugin, and it cannot run |
+/// | `analyze` | `plugin-failed` | the analysis named by the command is the analysis plugin of plan 5.5 that plan 5.8 wires into the interpreter; as above, the first stage of that chain is a plugin, and it cannot run |
 /// | `set-category` | `io` | the override and the learned rule the command writes are data files of plan 6.2's store wiring, and `io` is the doc's code for "a file could not be read or written" |
 /// | `confirm-annotation` | `io` | the confirmed annotation link is a data file of plan 6.3's store wiring, for the same reason |
 /// | `list-pending` | `io` | the pending links plan 6.3 lists are read from that same store |
@@ -671,6 +672,13 @@ impl Work for WiredNowhere {
             // and the refusal is about the analysis of `format`, not the year.
             Command::Report(format, _) => {
                 return Answered::AnswerWith(ErrorReason::PluginFailed, format!("no analysis or renderer is wired for {format} yet: plan items 5.1-5.8 connect them to the interpreter"));
+            }
+            // The `name` of the analysis IS echoed back: the refusal is about
+            // that analysis, and naming it is what tells the interface which
+            // analysis to wire. The optional `year` deliberately is not (see
+            // the `report` arm above for the same reason).
+            Command::Analyze(name, _) => {
+                return Answered::AnswerWith(ErrorReason::PluginFailed, format!("no analysis is wired for {name} yet: plan items 5.1-5.8 connect them to the interpreter"));
             }
             Command::SetCategory(id, category, reason) => {
                 return Answered::AnswerWith(ErrorReason::Io, format!("the override of {id} to {category} (the reason the user gave: {reason}) is written to data files plan item 6.2 wires into the interpreter, and this build can neither read nor write them"));
@@ -1100,36 +1108,64 @@ fn every_command_of_the_table_is_refused_with_a_documented_code_naming_its_phase
     // can slip in — and the message names the plan item that wires the verb,
     // which is the seam's own table (see [`WiredNowhere`]). The two
     // alternatives of `confirm-annotation` are both sent, since the row of the
-    // command table writes them as `id` | `reject`. The `version` command of
+    // command table writes them as `id` | `reject`, and the `analyze` command
+    // of plan item 5.8a is sent too, since the seam refuses it like the
+    // `report` whose row it stands beside. The `version` command of
     // plan 3.2's table is NOT in this session: the handshake of plan item 3.5
     // answers it HERE ([`answer_version`]), so the seam is never asked about it
     // and this test has no refusal to check for it (see the table in
     // [`WiredNowhere`]).
     let mut out = collecting();
-    let mut input = scripted(["{\"v\":1,\"cmd\":\"import\",\"path\":\"/data/statements/2024/bank_a.pdf\"}\n".to_string(), "{\"v\":1,\"cmd\":\"report\",\"format\":\"html\",\"year\":2024}\n".to_string(), "{\"v\":1,\"cmd\":\"report\",\"format\":\"ods\"}\n".to_string(), "{\"v\":1,\"cmd\":\"set-category\",\"id\":\"3f9a1c7e\",\"category\":\"food:supermarket\",\"reason\":\"user\"}\n".to_string(), "{\"v\":1,\"cmd\":\"confirm-annotation\",\"annotation\":\"ann00000001\",\"id\":\"3f9a1c7e\"}\n".to_string(), "{\"v\":1,\"cmd\":\"confirm-annotation\",\"annotation\":\"ann00000002\",\"reject\":true}\n".to_string(), "{\"v\":1,\"cmd\":\"list-pending\"}\n".to_string()].to_vec());
+    let mut input = scripted(["{\"v\":1,\"cmd\":\"import\",\"path\":\"/data/statements/2024/bank_a.pdf\"}\n".to_string(), "{\"v\":1,\"cmd\":\"report\",\"format\":\"html\",\"year\":2024}\n".to_string(), "{\"v\":1,\"cmd\":\"report\",\"format\":\"ods\"}\n".to_string(), "{\"v\":1,\"cmd\":\"analyze\",\"name\":\"biggest-spendings\",\"year\":2024}\n".to_string(), "{\"v\":1,\"cmd\":\"set-category\",\"id\":\"3f9a1c7e\",\"category\":\"food:supermarket\",\"reason\":\"user\"}\n".to_string(), "{\"v\":1,\"cmd\":\"confirm-annotation\",\"annotation\":\"ann00000001\",\"id\":\"3f9a1c7e\"}\n".to_string(), "{\"v\":1,\"cmd\":\"confirm-annotation\",\"annotation\":\"ann00000002\",\"reject\":true}\n".to_string(), "{\"v\":1,\"cmd\":\"list-pending\"}\n".to_string()].to_vec());
     let mut worker = wired_nowhere();
     let stopped = run(&mut input, &mut out, &mut worker);
     assert!(stopped == Stop::EndOfInput);
     let events = events_of(&out.frames);
-    assert!(kinds_of(&events) == ["error".to_string(), "error".to_string(), "error".to_string(), "error".to_string(), "error".to_string(), "error".to_string(), "error".to_string()].to_vec());
-    assert!(terminals_of(&events) == 7);
-    assert!(codes_of(&events) == ["plugin-failed".to_string(), "plugin-failed".to_string(), "plugin-failed".to_string(), "io".to_string(), "io".to_string(), "io".to_string(), "io".to_string()].to_vec());
-    assert!(blamed_of(&events) == ["import".to_string(), "report".to_string(), "report".to_string(), "set-category".to_string(), "confirm-annotation".to_string(), "confirm-annotation".to_string(), "list-pending".to_string()].to_vec());
+    assert!(kinds_of(&events) == ["error".to_string(), "error".to_string(), "error".to_string(), "error".to_string(), "error".to_string(), "error".to_string(), "error".to_string(), "error".to_string()].to_vec());
+    assert!(terminals_of(&events) == 8);
+    assert!(codes_of(&events) == ["plugin-failed".to_string(), "plugin-failed".to_string(), "plugin-failed".to_string(), "plugin-failed".to_string(), "io".to_string(), "io".to_string(), "io".to_string(), "io".to_string()].to_vec());
+    assert!(blamed_of(&events) == ["import".to_string(), "report".to_string(), "report".to_string(), "analyze".to_string(), "set-category".to_string(), "confirm-annotation".to_string(), "confirm-annotation".to_string(), "list-pending".to_string()].to_vec());
     let texts = texts_of(&events);
     // Every answer says WHICH plan item wires the verb, so the interface is told
     // what is missing rather than being left without an answer.
     for index in 0..texts.len() {
         let text = texts[index].to_string();
         if index == 0 { assert!(text.contains("4.8")); }
-        if index == 1 || index == 2 { assert!(text.contains("5.1-5.8")); }
-        if index == 3 { assert!(text.contains("6.2")); }
-        if index == 4 || index == 5 || index == 6 { assert!(text.contains("6.3")); }
+        if index == 1 || index == 2 || index == 3 { assert!(text.contains("5.1-5.8")); }
+        if index == 4 { assert!(text.contains("6.2")); }
+        if index == 5 || index == 6 || index == 7 { assert!(text.contains("6.3")); }
     }
     // The `format` the interface asked to report in IS echoed back, and the
     // optional `year` deliberately is not (see [`WiredNowhere`]).
     assert!(texts[1].contains("html"));
     assert!(texts[2].contains("ods"));
     assert!(texts[1].contains("2024") == false);
+}
+
+#[test]
+fn analyze_is_refused_until_its_phase_is_wired() {
+    // Plan item 5.8a: the `analyze` verb of the new doc row and command-table
+    // row is refused by this build's [`Work`] — with the documented code of the
+    // seam's own table (`plugin-failed`, the code of an analysis plugin that
+    // cannot run: decision D-H invents no new code) — and with the pinned text
+    // naming the analysis and the plan items that wire it. The `name` of the
+    // analysis IS echoed back so the interface learns which analysis is
+    // missing; the optional `year` is not (see [`WiredNowhere`]).
+    let mut out = collecting();
+    let mut input = scripted(["{\"v\":1,\"cmd\":\"analyze\",\"name\":\"biggest-spendings\",\"year\":2024}\n".to_string(), "{\"v\":1,\"cmd\":\"analyze\",\"name\":\"cashflow\"}\n".to_string()].to_vec());
+    let mut worker = wired_nowhere();
+    let stopped = run(&mut input, &mut out, &mut worker);
+    assert!(stopped == Stop::EndOfInput);
+    let events = events_of(&out.frames);
+    assert!(kinds_of(&events) == ["error".to_string(), "error".to_string()].to_vec());
+    assert!(terminals_of(&events) == 2);
+    assert!(codes_of(&events) == ["plugin-failed".to_string(), "plugin-failed".to_string()].to_vec());
+    assert!(blamed_of(&events) == ["analyze".to_string(), "analyze".to_string()].to_vec());
+    let texts = texts_of(&events);
+    assert!(texts[0] == "no analysis is wired for biggest-spendings yet: plan items 5.1-5.8 connect them to the interpreter".to_string());
+    assert!(texts[1] == "no analysis is wired for cashflow yet: plan items 5.1-5.8 connect them to the interpreter".to_string());
+    // The optional `year` of the line is not echoed into the refusal.
+    assert!(texts[0].contains("2024") == false);
 }
 
 /// The sink of a test that FAILS on the `fails_at`-th line written to it, which
