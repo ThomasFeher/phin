@@ -10,25 +10,18 @@
 //! stderr-drain order of [`ProcessHandle::finish`], every wait bound, and
 //! [`REAPER_GRACE_SECS`] are exactly what the importer host ran before.
 //!
-//! Two defects are KNOWN to live in this pump, and the NEXT task (T8) fixes
-//! both, each commit naming its issue: *stderr is drained only after the
-//! child is reaped* (issue #3 — a plugin that dies while its error pipe is
-//! mid-write can lose exactly the explanation the failure wants to carry)
-//! and *every read gets its own timeout* (issue #4 — a plugin that dribbles
-//! out one line per window never trips the overall deadline the
-//! `timeout_secs` window promises). Until then the behaviour stays what
-//! Phase 4 shipped, tests pinned unchanged.
-//!
-//! Everything a host needs from a child process lives here:
-//! [`start`] spawns it with the three plugin pipes wired
-//! (`plugin-protocol.md`: "The core writes requests to the plugin's stdin,
-//! reads responses from its stdout, one JSON object per line. ... a plugin
-//! process writes diagnostics to its stderr"), [`ProcessHandle::send`]
-//! writes one request line, [`ProcessHandle::read_line`] reads one answer
-//! line under a deadline, and [`ProcessHandle::finish`] ends the run: kill,
-//! reap, bounded join, stderr drain. Nothing else about a child is
-//! visible — the framing, the JSON, and the mapping of a failure onto a
-//! host's own error type stay in the host.
+//! Issue #3 (`stderr drained only after the child is reaped`: a plugin that
+//! wrote more than the OS pipe buffer of stderr mid-run filled the pipe,
+//! blocked on its next write, and was reported as `timed out`) is FIXED here:
+//! stderr is pumped CONTINUOUSLY from [`start`] on (bounded buffer,
+//! [`STDERR_CAP_BYTES`]), and the request pipe is written by a DEDICATED
+//! writer thread ([`ProcessHandle::send`]), so neither pipe can fill up while
+//! the other one is busy — the analysis request of plan item 5.5 is a single
+//! JSON line LARGER than the pipe buffer, and a plugin answering a large
+//! table plus diagnostics on stderr must stay a normal run. The remaining
+//! known defect is *every read gets its own timeout* (issue #4 — a plugin
+//! that dribbles out one line per window never trips the overall deadline
+//! the `timeout_secs` window promises); the second T8 commit fixes it.
 
 use std::io::BufRead;
 use std::io::Read;
@@ -39,24 +32,37 @@ use std::process::ChildStdin;
 use std::process::ChildStdout;
 use std::process::ExitStatus;
 use std::process::Stdio;
+use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::mpsc::channel;
+use std::sync::mpsc::sync_channel;
 use std::sync::mpsc::Receiver;
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::mpsc::Sender;
+use std::sync::mpsc::SyncSender;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-/// How long [`ProcessHandle::finish`] is willing to wait for the two helper
-/// threads of a child that is already dead — the stdout reader thread and the
-/// stderr drain — before giving up on them (detaching both). A plugin that
-/// hands its stdout/stderr to a GRANDCHILD keeps those pipes open, so neither
-/// the reader nor the drain ever sees EOF; the grace window is what keeps the
-/// reaping, and with it the whole run, bounded. It is a courtesy window for a
-/// well-behaved plugin (EOF on a closed pipe is immediate), not a timeout for
-/// the plugin itself, which is the timeout window the host hands to
-/// [`ProcessHandle::read_line`] (for plugin importers the configured
+/// How long [`ProcessHandle::finish`] is willing to wait for the helper
+/// threads of a child that is already dead — the stdout reader thread and
+/// the stderr pump — before giving up on them (detaching them). A plugin
+/// that hands its stdout/stderr to a GRANDCHILD keeps those pipes open, so
+/// neither the reader nor the pump ever sees EOF; the grace window is what
+/// keeps the reaping, and with it the whole run, bounded. It is a courtesy
+/// window for a well-behaved plugin (EOF on a closed pipe is immediate), not
+/// a timeout for the plugin itself, which is the timeout window the host
+/// hands to [`ProcessHandle::read_line`] (for plugin importers the configured
 /// `timeout_secs` of `plugin-protocol.md`, default 60 s).
 pub const REAPER_GRACE_SECS: u64 = 2;
+
+/// How much of the plugin's stderr the pump keeps, at most: the buffer always
+/// holds the NEWEST [`STDERR_CAP_BYTES`] bytes, dropping from the FRONT when
+/// the plugin says more, and [`StderrBuffer::text`] then names the loss
+/// (`"\u{2026} {} bytes of stderr dropped", n`). The cap exists because the
+/// child may say more over its lifetime than the run may hold: the pump never
+/// blocks the child, so memory stays bounded while the plugin rambles. A
+/// well-behaved plugin's diagnostics fit in 8 KiB with room to spare.
+pub const STDERR_CAP_BYTES: usize = 8 * 1024;
 
 /// A live plugin child process: started by [`start`] and spoken to with
 /// [`ProcessHandle::send`] and [`ProcessHandle::read_line`]; one host owns
@@ -65,14 +71,14 @@ pub const REAPER_GRACE_SECS: u64 = 2;
 /// [`ProcessHandle::finish`], or through the handle's [`Drop`] as the
 /// backstop for a run that was abandoned without one.
 ///
-/// The fields are private on purpose: the OS child, the pipes, and the
-/// reader thread are the bounded plumbing this module owns; a host cannot
-/// reach past them into the child. The `reported` text is the host's book
-/// keeping the handle has to carry across the request/response pairs (for
-/// the importer it is the `kind` the plugin reported in its `probe` answer,
-/// which the `extract` request must reuse; `plugin-protocol.md` fixes that
-/// "`kind` on the extract request is taken from the `kind` the plugin
-/// reported in its `probe` response").
+/// The fields are private on purpose: the OS child, the pumps, and the
+/// threads are the bounded plumbing this module owns; a host cannot reach
+/// past them into the child. The `reported` text is the host's book keeping
+/// the handle has to carry across the request/response pairs (for the
+/// importer it is the `kind` the plugin reported in its `probe` answer, which
+/// the `extract` request must reuse; `plugin-protocol.md` fixes that "`kind`
+/// on the extract request is taken from the `kind` the plugin reported in its
+/// `probe` response").
 pub struct ProcessHandle {
     /// The OS child; [`ProcessHandle::finish`] kills it (a no-op when it
     /// already exited) and waits it, so no plugin outlives the run and no
@@ -80,10 +86,31 @@ pub struct ProcessHandle {
     /// no-op — the importer never calls it twice, and the handle's [`Drop`]
     /// still reaps a child `finish` never took.
     child: Option<Child>,
-    /// The core→plugin request pipe, open from the start until the child is
-    /// gone (`plugin-protocol.md`: "The core writes requests to the plugin's
-    /// stdin").
-    stdin: ChildStdin,
+    /// The hand-OFF to the request writer thread ([`write_plugin_stdin`]),
+    /// which owns the core→plugin stdin pipe from the start until the child
+    /// is gone (`plugin-protocol.md`: "The core writes requests to the
+    /// plugin's stdin"). `send` hands one line over; `None` once `finish`
+    /// ended the run (a later `send` is [`RunError::Closed`]).
+    stdin_tx: Option<SyncSender<String>>,
+    /// The plugin's stderr as the bounded buffer of the pump thread
+    /// ([`spawn_stderr_pump`]), read from the moment [`start`] spawned the
+    /// child until the child — or, after a grandchild kept the pipe open,
+    /// [`REAPER_GRACE_SECS`] — is done with it. [`ProcessHandle::stderr_text`]
+    /// reads it live; `finish` reads it the last time.
+    stderr_buffer: Arc<Mutex<StderrBuffer>>,
+    /// The host bookkeeping that outlives a single request: for the
+    /// importer the `kind` to send on the NEXT request (see
+    /// [`ProcessHandle::set_reported`] and [`ProcessHandle::take_reported`]);
+    /// empty until the host says otherwise.
+    reported: String,
+    /// The configured name the host started this child under
+    /// ([`start`]'s `name`); carried for the host's own failures, which
+    /// always name the plugin.
+    name: String,
+    /// The configured overall timeout window in seconds ([`start`]'s
+    /// `timeout_secs`); carried so the next task's overall-deadline fix
+    /// (issue #4) finds it where the child does. Unused until then.
+    timeout_secs: u64,
     /// The plugin's stdout as complete lines over a channel, pushed by the
     /// detached reader thread ([`spawn_line_reader`]); every read of it is
     /// bounded by the window handed to [`ProcessHandle::read_line`].
@@ -99,26 +126,11 @@ pub struct ProcessHandle {
     /// side open through a grandchild: the reader is then detached, never
     /// joined.
     reader_done: Receiver<()>,
-    /// The plugin's stderr, drained AFTER the child is reaped so the plugin's
-    /// own explanation can ride the typed failure — drained only once the
-    /// write side is certainly closed, never while the child runs, and even
-    /// then on a throw-away thread bounded by [`REAPER_GRACE_SECS`]
-    /// ([`drain_stderr_bounded`]). KNOWN DEFECT (issue #3, fixed in the next
-    /// task): the drain only ever starts after the reaping.
-    stderr: Option<ChildStderr>,
-    /// The host bookkeeping that outlives a single request: for the
-    /// importer the `kind` to send on the NEXT request (see
-    /// [`ProcessHandle::set_reported`] and [`ProcessHandle::take_reported`]);
-    /// empty until the host says otherwise.
-    reported: String,
-    /// The configured name the host started this child under
-    /// ([`start`]'s `name`); carried for the host's own failures, which
-    /// always name the plugin.
-    name: String,
-    /// The configured overall timeout window in seconds ([`start`]'s
-    /// `timeout_secs`); carried so the next task's overall-deadline fix
-    /// (issue #4) finds it where the child does. Unused until then.
-    timeout_secs: u64,
+    /// The stderr pump thread, `take`n by `finish` to join — on the SAME
+    /// bounded signal pattern as the stdout reader above — and the pump's
+    /// completion channel.
+    stderr_pump: Option<JoinHandle<()>>,
+    stderr_done: Receiver<()>,
 }
 
 /// Why [`start`] could not produce a child at all.
@@ -156,10 +168,12 @@ pub enum LineRead {
 }
 
 /// What ending a child collected: the exit status when the OS had one, and
-/// the plugin's own stderr text (empty when it said nothing). The host turns
-/// this into its own typed failure — the mapping NEVER lives here.
+/// the plugin's own stderr text (empty when it said nothing, capped and
+/// named-by-a-marker when it said more than [`STDERR_CAP_BYTES`]). The host
+/// turns this into its own typed failure — the mapping NEVER lives here.
 pub struct Summary {
-    /// The plugin's stderr, trimmed, drained after the reaping.
+    /// The plugin's stderr, trimmed, taken from the pump that ran from the
+    /// child's first second on.
     pub stderr_text: String,
     /// The child's exit status, when the OS had one.
     pub status: Option<ExitStatus>,
@@ -169,7 +183,10 @@ pub struct Summary {
 /// stderr piped by the core (`plugin-protocol.md`: "The core writes requests
 /// to the plugin's stdin, reads responses from its stdout" — and "a plugin
 /// process writes diagnostics to its stderr"), so the plugin's own
-/// explanation can name the typed failure later.
+/// explanation can name the typed failure later. ALL THREE pipes are pumped
+/// from this moment: stdout on the line-reader thread, stderr on the bounded
+/// pump, stdin through the writer thread — which is what keeps any one pipe
+/// from filling up while the others are busy (issue #3).
 ///
 /// `name` is the configured identity the host uses to refer to this plugin
 /// (kept on the handle for the host's reuse) and `timeout_secs` the overall
@@ -201,41 +218,67 @@ pub fn start(argv: &[String], name: &str, timeout_secs: u64) -> Result::<Process
         None => { return Err(StartError::Spawn("the plugin child has no stdout pipe".to_string())); }
         Some(stdout) => { stdout }
     };
-    let stderr = child.stderr.take();
+    let stderr = match child.stderr.take() {
+        None => { return Err(StartError::Spawn("the plugin child has no stderr pipe".to_string())); }
+        Some(stderr) => { stderr }
+    };
     let (lines, reader, reader_done) = spawn_line_reader(stdout);
+    let (stderr_buffer, stderr_pump, stderr_done) = spawn_stderr_pump(stderr);
+    // The request pipe is written by a DEDICATED thread off a one-deep hand-
+    // off ([`ProcessHandle::send`] hands the line over): a direct blocking
+    // write of a larger request could wait on a child that is itself waiting
+    // on the core (issue #3), see [`write_plugin_stdin`].
+    let (stdin_tx, stdin_requests) = sync_channel::<String>(1);
+    std::thread::spawn(move || { write_plugin_stdin(stdin, stdin_requests); });
     return Ok(ProcessHandle {
         child: Some(child),
-        stdin,
-        lines,
-        reader: Some(reader),
-        reader_done,
-        stderr,
+        stdin_tx: Some(stdin_tx),
+        stderr_buffer,
         reported: String::new(),
         name: name.to_string(),
         timeout_secs,
+        lines,
+        reader: Some(reader),
+        reader_done,
+        stderr_pump: Some(stderr_pump),
+        stderr_done,
     });
 }
 
 impl ProcessHandle {
-    /// Write one request line to the plugin's stdin and flush it so the line
-    /// lands NOW (JSON-Lines: one object per line). The caller owns the
-    /// framing; this writes the line through exactly as given.
+    /// Hand one request line to the plugin's request writer thread, which
+    /// writes it to the child's stdin and flushes it (JSON-Lines: one object
+    /// per line). The caller owns the framing; the line is written through
+    /// exactly as given.
+    ///
+    /// This CANNOT deadlock the run (issue #3), and the mechanism is pinned
+    /// deliberately: `stdin` is written from a dedicated writer thread
+    /// ([`write_plugin_stdin`]) fed by a one-deep `sync_channel`, and `send`
+    /// simply hands the line over. WHY that is needed: the analysis request
+    /// of plan item 5.5 is a single JSON line LARGER than the OS pipe buffer,
+    /// and a plugin busy writing its large table answer never reads that
+    /// line to completion — a direct blocking `write_all` here would wait on
+    /// the child while the core, still holding the request, would not yet be
+    /// reading the child's stdout/stderr: the deadlock in both directions.
+    /// With stdout ([`spawn_line_reader`]) and stderr ([`spawn_stderr_pump`])
+    /// pumped continuously, the child can never block on its output pipes,
+    /// so the writer's write eventually completes or the child itself ends —
+    /// and `send` reports [`RunError::Io`] when the writer thread died or the
+    /// pipe is otherwise gone.
     pub fn send(&mut self, line: &str) -> Result::<(), RunError> {
-        // Edition 2024: the pipe is written THROUGH a borrow (`Write for
-        // &mut ChildStdin`), not by value.
-        let sink: &mut ChildStdin = &mut self.stdin;
-        let wrote = match sink.write_all(line.as_bytes()) {
-            Err(reason) => { Err(reason) }
-            Ok(_) => {
-                match sink.write_all(b"\n") {
-                    Err(reason) => { Err(reason) }
-                    Ok(_) => { sink.flush() }
-                }
-            }
+        let handed = match self.stdin_tx.as_ref() {
+            None => { return Err(RunError::Closed); }
+            Some(sender) => { sender.send(line.to_string()) }
         };
-        match wrote {
-            Err(reason) => { return Err(RunError::Io(reason.to_string())); }
+        match handed {
             Ok(_) => { return Ok(()); }
+            Err(_refused) => {
+                // The writer thread is gone: an earlier write to this child
+                // failed (the child died), so the request pipe has no reader
+                // side to hand over to any more.
+                self.stdin_tx = None;
+                return Err(RunError::Io("the plugin's request pipe is gone (its writer ended)".to_string()));
+            }
         }
     }
 
@@ -266,14 +309,27 @@ impl ProcessHandle {
         return self.timeout_secs;
     }
 
+    /// What the stderr pump has collected of the child's stderr SO FAR,
+    /// trimmed of nothing: available BEFORE [`ProcessHandle::finish`] so a
+    /// host can log (or fail on) a LIVE plugin, not just a reaped one. When
+    /// the plugin said more than [`STDERR_CAP_BYTES`] the marker line
+    /// (`"\u{2026} {n} bytes of stderr dropped"`) names what the bounded
+    /// buffer gave up.
+    pub fn stderr_text(&self) -> String {
+        return match self.stderr_buffer.lock() {
+            Ok(held) => { held.text() }
+            Err(poisoned) => { poisoned.into_inner().text() }
+        };
+    }
+
     /// Read exactly ONE plugin line, bounded by `timeout_secs` seconds: the
     /// reader thread decouples the blocking pipe read from this call and
     /// `Receiver::recv_timeout` is the only wait here (the review focus "no
     /// infinite waits anywhere").
     ///
-    /// KNOWN DEFECT (issue #4, fixed in the next task): the window starts
-    /// per call, so a plugin that answers — slowly — forever is never cut
-    /// off by the overall deadline.
+    /// KNOWN DEFECT (issue #4, fixed by the second T8 commit): the window
+    /// starts per call, so a plugin that answers — slowly — forever is never
+    /// cut off by the overall deadline.
     pub fn read_line(&mut self, timeout_secs: u64) -> LineRead {
         match self.lines.recv_timeout(Duration::from_secs(timeout_secs)) {
             Ok(Ok(line)) => { return LineRead::Text(line); }
@@ -284,28 +340,37 @@ impl ProcessHandle {
     }
 
     /// End the run: kill the child (a no-op when it exited on its own), reap
-    /// it, join the reader thread — bounded by [`REAPER_GRACE_SECS`] — and
-    /// drain stderr on a bounded drain thread: the ONE exit path of every
-    /// child, and the only place stderr is read, which is why it cannot
-    /// deadlock on a running child.
+    /// it, join the reader thread and take the stderr buffer — the joins
+    /// BOUNDED by [`REAPER_GRACE_SECS`] — and stop feeding the request
+    /// writer. The ONE exit path of every child.
+    ///
+    /// The stderr text comes from the PUMP that has been draining the child
+    /// since [`start`], NOT from a post-reaping `read_to_string` any more
+    /// (issue #3): a plugin that died with its error pipe mid-write still
+    /// rode the explanation to the typed failure, and no unbounded read
+    /// follows the reaping.
     ///
     /// EVERY wait here is bounded, deliberately: a plugin that hands its
     /// stdout (or stderr) to a grandchild keeps the pipe's write side open
-    /// even after its own death, so the reader thread would never see EOF
-    /// and an unbounded `JoinHandle::join` would hang the run — and through
-    /// it the whole work behind it — forever. The reader therefore announces
-    /// its own completion ([`spawn_line_reader`]) and `finish` waits for
-    /// that signal at most [`REAPER_GRACE_SECS`]: on an answer the join is
+    /// even after its own death, so the reader (or pump) thread would never
+    /// see EOF and an unbounded `JoinHandle::join` would hang the run — and
+    /// through it the whole work behind it — forever. Every helper thread
+    /// therefore announces its own completion, and `finish` waits for those
+    /// signals at most [`REAPER_GRACE_SECS`]: on an answer the join is
     /// immediate, on a missing one the thread is DETACHED (the `JoinHandle`
     /// simply dropped) and the still-locked pipe is left to the process'
-    /// lifetime. Same for stderr ([`drain_stderr_bounded`]). A lost tail of
-    /// the plugin's own output is a worse outcome than a stalled run, and
-    /// the typed failure already names the plugin and its exit status.
+    /// lifetime. A lost tail of the plugin's own output is a worse outcome
+    /// than a stalled run, and the typed failure already names the plugin and
+    /// its exit status.
     ///
     /// `&mut self` keeps the handle usable afterwards; a SECOND `finish` is
     /// a harmless no-op (the child was already taken), but a host ends each
     /// run exactly once — the importer host never calls this twice.
     pub fn finish(&mut self) -> Summary {
+        // Stop feeding the child: dropping the hand-off sender ends the
+        // writer thread once its queue drains, which closes the child's
+        // stdin; a pending write fails with the child's death below.
+        self.stdin_tx = None;
         let mut child = match self.child.take() {
             // The run was already ended (or never started): nothing left to
             // collect, an empty Summary. This is the idempotence backstop,
@@ -338,9 +403,28 @@ impl ProcessHandle {
                 }
             }
         }
-        let stderr_text = match self.stderr.take() {
-            None => { String::new() }
-            Some(pipe) => { drain_stderr_bounded(pipe) }
+        // Same bounded pattern for the stderr pump: after the reaping its
+        // read returns (the dead child's write side closed), and the only
+        // case that never ends is a grandchild holding stderr open — then
+        // the pump is detached with the buffer already in hand.
+        let pump_finished = match self.stderr_done.recv_timeout(Duration::from_secs(REAPER_GRACE_SECS)) {
+            Err(RecvTimeoutError::Timeout) => { false }
+            Ok(_) | Err(RecvTimeoutError::Disconnected) => { true }
+        };
+        if pump_finished {
+            match self.stderr_pump.take() {
+                None => { }
+                Some(pump) => {
+                    match pump.join() {
+                        Ok(_) => { }
+                        Err(_) => { }
+                    }
+                }
+            }
+        }
+        let stderr_text = match self.stderr_buffer.lock() {
+            Ok(held) => { held.text() }
+            Err(poisoned) => { poisoned.into_inner().text() }
         };
         return Summary { stderr_text: stderr_text.trim().to_string(), status };
     }
@@ -351,7 +435,9 @@ impl Drop for ProcessHandle {
         // The backstop for any path that ABANDONS a run without an explicit
         // `finish`: the child still dies — kill, then wait so the process is
         // reaped, never a zombie and never a plugin outliving its host. A
-        // child `finish` already took stays taken.
+        // child `finish` already took stays taken. The request writer thread
+        // ends with the dropped sender (its stdin write fails once the child
+        // dies), the stdout reader and stderr pump with the child's pipes.
         match self.child.as_mut() {
             None => { }
             Some(child) => {
@@ -418,36 +504,123 @@ fn read_plugin_lines(stdout: ChildStdout, sender: Sender<Result<String, std::io:
     }
 }
 
-/// Collect the plugin's stderr, bounded like everything else around a child:
-/// the blocking `read_to_string` runs on a THROW-AWAY thread whose result
-/// this waits for at most [`REAPER_GRACE_SECS`]. A plugin that handed its
-/// stderr to a grandchild keeps that pipe open past its own exit, and
-/// reading it here directly would be an unbounded wait of the run. On expiry
-/// the drain is detached and the plugin simply says nothing on the typed
-/// failure — which still names the plugin and its exit status.
-fn drain_stderr_bounded(stderr: ChildStderr) -> String {
-    let (sender, receiver) = channel::<String>();
-    let drainer = std::thread::spawn(move || {
-        let mut held = stderr;
-        let mut text = String::new();
-        match held.read_to_string(&mut text) {
-            Ok(_) => { }
-            Err(_) => { }
+/// What the plugin's stderr costs the run: it cannot be allowed to block the
+/// child (issue #3), so the pump keeps the newest [`STDERR_CAP_BYTES`] bytes
+/// and NAMES the loss when the plugin said more. `text` renders that marker
+/// line ahead of whatever tail survived, so a host's typed failure says
+/// exactly what the plugin said and what this buffer gave up.
+struct StderrBuffer {
+    /// The newest bytes read off the child's stderr, at most
+    /// [`STDERR_CAP_BYTES`] of them.
+    kept: Vec<u8>,
+    /// How many bytes were dropped from the FRONT in total (0 while nothing
+    /// overflowed).
+    dropped: usize,
+}
+
+impl StderrBuffer {
+    /// Append read bytes, dropping from the front as needed to stay within
+    /// [`STDERR_CAP_BYTES`]. Never blocks, never fails.
+    fn append(&mut self, bytes: &[u8]) {
+        self.kept.extend_from_slice(bytes);
+        let total = self.kept.len();
+        if total > STDERR_CAP_BYTES {
+            let excess = total - STDERR_CAP_BYTES;
+            self.kept.drain(..excess);
+            self.dropped += excess;
         }
-        let _result = sender.send(text);
+    }
+
+    /// The buffered stderr text, with the drop marker (`"\u{2026} {n} bytes
+    /// of stderr dropped"`) in front when bytes were dropped. A cut inside a
+    /// multi-byte character at the front is rendered with the replacement
+    /// character, never a panic.
+    fn text(&self) -> String {
+        let kept = String::from_utf8_lossy(&self.kept).into_owned();
+        if self.dropped == 0 {
+            return kept;
+        }
+        return format!("\u{2026} {} bytes of stderr dropped\n{}", self.dropped, kept);
+    }
+}
+
+/// Pump one plugin stderr pipe into the bounded buffer until it ends: the
+/// body of the [`spawn_stderr_pump`] thread. Reading in chunks and never
+/// blocking the core, it keeps the child from ever blocking on its stderr —
+/// that block is exactly issue #3 — and it never reads the pipe after the
+/// run either, which the old post-reaping drain (deleted with this pump,
+/// issue #3) did.
+fn pump_stderr(mut stderr: ChildStderr, buffer: Arc<Mutex<StderrBuffer>>) {
+    let mut chunk = [0u8; 4096];
+    loop {
+        let read = match stderr.read(&mut chunk) {
+            Ok(0) => { return; }
+            Ok(read) => { read }
+            Err(_reason) => { return; }
+        };
+        let mut held = match buffer.lock() {
+            Ok(held) => { held }
+            Err(poisoned) => { poisoned.into_inner() }
+        };
+        held.append(&chunk[..read]);
+    }
+}
+
+/// The stderr pump of the child: one thread draining the pipe into the
+/// bounded buffer from [`start`] on, plus the pump's COMPLETION channel —
+/// the same bounded-join pattern [`spawn_line_reader`], so a grandchild
+/// that keeps stderr open can never make `finish` wait on an unbounded
+/// join.
+fn spawn_stderr_pump(stderr: ChildStderr) -> (Arc<Mutex<StderrBuffer>>, JoinHandle<()>, Receiver<()>) {
+    let buffer = Arc::new(Mutex::new(StderrBuffer { kept: Vec::new(), dropped: 0 }));
+    let (done_sender, done) = channel::<()>();
+    let shared = buffer.clone();
+    let pump = std::thread::spawn(move || {
+        pump_stderr(stderr, shared);
+        // Every exit path of the pump signals completion, exactly like the
+        // stdout reader's.
+        let _signal = done_sender.send(());
     });
-    match receiver.recv_timeout(Duration::from_secs(REAPER_GRACE_SECS)) {
-        Ok(text) => {
-            // The drain is over, so collecting its thread costs nothing.
-            match drainer.join() {
-                Ok(_) => { }
-                Err(_) => { }
+    return (buffer, pump, done);
+}
+
+/// Own the child's stdin pipe and write every handed-off request line
+/// through, in order, until the run ends: the body of the dedicated writer
+/// thread [`start`] spawns off the one-deep `sync_channel` [`ProcessHandle::send`]
+/// hands over.
+///
+/// This thread is what makes `send` unable to deadlock the run (issue #3):
+/// the core may hand over a request LARGER than the OS pipe buffer (the
+/// analysis request of plan item 5.5 is exactly that, a single JSON line),
+/// and the child may be busy writing its answer instead of reading. Because
+/// stdout and stderr are pumped continuously, the child can never block on
+/// its output pipes, so this write always EVENTUALLY completes (the child
+/// reads the rest) or the child itself ends (the write fails, below). When a
+/// write fails the thread ENDS — dropping the pipe, which closes the child's
+/// stdin — and the next `send` reports the loss; when the hand-off channel
+/// disconnects (`finish`, or the handle's `Drop`) the thread ends likewise.
+fn write_plugin_stdin(mut stdin: ChildStdin, requests: Receiver<String>) {
+    loop {
+        let line = match requests.recv() {
+            Err(_disconnected) => { return; }
+            Ok(line) => { line }
+        };
+        // Edition 2024: the pipe is written THROUGH a borrow (`Write for
+        // &mut ChildStdin`), not by value.
+        let sink: &mut ChildStdin = &mut stdin;
+        let wrote = match sink.write_all(line.as_bytes()) {
+            Err(reason) => { Err(reason) }
+            Ok(_) => {
+                match sink.write_all(b"\n") {
+                    Err(reason) => { Err(reason) }
+                    Ok(_) => { sink.flush() }
+                }
             }
-            return text;
+        };
+        match wrote {
+            Ok(_) => { }
+            Err(_reason) => { return; }
         }
-        // Timeout: drop the `JoinHandle`, which detaches the still-blocked
-        // drain. Disconnected: the drain thread went away without answering.
-        Err(_) => { return String::new(); }
     }
 }
 

@@ -304,7 +304,9 @@ pub fn builtin_importers() -> Vec<Box<dyn Importer>> {
 /// explicit path reaped. The bounded pump itself lives in
 /// [`crate::technical::plugin_proc`] — the ONE plugin-process implementation
 /// shared with the analysis host of plan item 5.5 (planning decision 31);
-/// its two known defects (issues #3 and #4) are fixed in the NEXT task.
+/// all three of its pipes are now pumped CONCURRENTLY (issue #3, fixed by
+/// the first T8 task commit), and the remaining defect — the per-read
+/// timeout window (issue #4) — is fixed by the second one.
 /// A `probe:false` answer means the plugin never receives an `extract` request.
 ///
 /// Every read from the child is a `recv_timeout` over the reader thread's
@@ -1436,6 +1438,59 @@ fn reaping_a_child_whose_stdout_a_grandchild_holds_stays_bounded() {
         other => { assert!(false, "a child a grandchild outlives must fail, not hand back {other:?}"); }
     }
     assert!(elapsed.as_secs() < 5, "the reap of the stuck reader took {seconds} s, so the wait stayed bounded", seconds = elapsed.as_secs_f64().to_string());
+}
+
+#[test]
+fn chatty_stderr_does_not_time_out() {
+    // Issue #3 acceptance, part one: a plugin that writes ~200 KB of stderr
+    // (more than an OS pipe buffer) WHILE ANSWering the extract request must be
+    // believed, not misreported. Before the fix the child blocked on its full
+    // stderr pipe mid-write, nothing more arrived on stdout, and the host
+    // called the run a `timed out`. Now the host pumps stderr from the spawn
+    // on, the child never blocks, and the transactions land.
+    let importer = ExecImporter::new(fake_plugin_argv("chatty-stderr", &Vec::new()), "chatty-stderr-plugin".to_string(), 30);
+    let path = std::path::Path::new("statement.pdf");
+    let probe = importer.probe(path);
+    assert!(probe == ProbeKind::Dialect("chatty".to_string()), "the chatty plugin supports the file: {probe:?}");
+
+    let started = std::time::Instant::now();
+    let got = importer.extract_transactions(path);
+    let elapsed = started.elapsed();
+
+    match got {
+        Ok(got) => {
+            assert!(got.transactions.len() == 1, "the answer lands across 200 KB of stderr: {:?}", got.transactions);
+            assert!(got.transactions[0].amount == -3999, "the row decodes intact: {:?}", got.transactions[0]);
+        }
+        Err(reason) => { assert!(false, "a chatty plugin must not be reported failed, least of all as a timeout: {reason:?}"); }
+    }
+    // The wall clock pins it: Ok already excludes the timeout route, but a run
+    // that had to WAIT out the window would be reported here instead. The
+    // margin is deliberately generous (the Phase-3d lesson: never tighter
+    // than the honest bound plus slack).
+    assert!(elapsed.as_secs() < 20, "the answer arrived long before the 30 s window, extract took {seconds} s", seconds = elapsed.as_secs_f64().to_string());
+}
+
+#[test]
+fn dropped_stderr_is_named() {
+    // Issue #3 acceptance, part two: the bounded pump gives a plugin roomless
+    // to ramble, but it does NOT pretend nothing was lost — the stderr buffer
+    // keeps only the newest `STDERR_CAP_BYTES` and names the loss
+    // ("bytes of stderr dropped"), and that marker rides the typed failure
+    // together with the CONFIGURED plugin name. The fake floods 400 KB of
+    // stderr after its supported probe and exits 1.
+    let importer = ExecImporter::new(fake_plugin_argv("huge-stderr", &Vec::new()), "huge-stderr-plugin".to_string(), 30);
+    let path = std::path::Path::new("statement.pdf");
+    let probe = importer.probe(path);
+    assert!(probe == ProbeKind::Dialect("huge".to_string()), "the plugin supports before its stderr flood: {probe:?}");
+
+    match importer.extract_transactions(path) {
+        Err(ImportError::Failed(text)) => {
+            assert!(text.contains("bytes of stderr dropped"), "the bounded buffer says which bytes it lost: {text}");
+            assert!(text.contains("huge-stderr-plugin"), "the failure names the plugin: {text}");
+        }
+        other => { assert!(false, "a plugin that floods stderr and exits 1 must fail, got {other:?}"); }
+    }
 }
 
 #[test]

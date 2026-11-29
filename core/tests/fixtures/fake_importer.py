@@ -39,6 +39,17 @@ argv[1] so this ONE fixture serves every ExecImporter test:
         away. The core's stdout reader thread therefore never sees EOF, ever,
         and reaping the child must not wait for it — that is the scenario the
         bounded `PluginChild::reap` join exists for.
+  chatty-stderr
+        answers a supported probe, then — on the extract request — writes
+        ~200 KB (more than an OS pipe buffer) to stderr BEFORE answering with
+        one `transactions` line and the `end` terminator. The core must pump
+        stderr concurrently (issue #3) so this plugin is NOT reported as a
+        timed out child.
+  huge-stderr
+        answers a supported probe, then writes 400 KB to stderr and exits 1
+        WITHOUT answering the extract request; the core's bounded stderr
+        buffer must name the loss ("bytes of stderr dropped") on the typed
+        failure (issue #3).
 
 The plugin name it reports in probe responses is `fake-importer`; the host's
 configured importer name is the configured path string, not this value.
@@ -170,6 +181,46 @@ def main():
                     stderr=subprocess.DEVNULL)
                 # Exit at once; the core's next thing is the extract request.
                 return 0
+        return 0
+
+    if mode == "chatty-stderr":
+        for line in sys.stdin:
+            request = json.loads(line)
+            if request.get("cmd") == "probe":
+                send({"v": 1, "event": "probe", "supported": True,
+                      "kind": "chatty", "name": "fake-importer"})
+            elif request.get("cmd") == "extract":
+                # ~200 KB of stderr, more than the OS pipe buffer: if the
+                # core does not pump stderr while the plugin writes, the
+                # child blocks HERE and the answer never arrives (issue #3).
+                noise = "chatter " + ("x" * 60) + "\n"
+                for _ in range(3000):
+                    sys.stderr.write(noise)
+                sys.stderr.flush()
+                send({"v": 1, "event": "transactions",
+                      "date": "2024-01-03", "amount": -3999, "currency": "EUR",
+                      "description": "SURVIVED THE CHAT", "source": "statement.pdf"})
+                send({"v": 1, "event": "end"})
+            else:
+                send({"v": 1, "event": "error", "plugin": "fake-importer",
+                      "code": "bad-sequence", "text": "expected probe"})
+        return 0
+
+    if mode == "huge-stderr":
+        for line in sys.stdin:
+            request = json.loads(line)
+            if request.get("cmd") == "probe":
+                send({"v": 1, "event": "probe", "supported": True,
+                      "kind": "huge", "name": "fake-importer"})
+                # 400 KB past the core's bounded buffer, then a failing exit:
+                # the core must NAME the lost bytes on the typed failure.
+                chunk = "e" * 1023 + "\n"  # 1024 bytes
+                for _ in range(400):
+                    sys.stderr.write(chunk * 10)
+                sys.stderr.flush()
+                return 1
+            send({"v": 1, "event": "error", "plugin": "fake-importer",
+                  "code": "bad-sequence", "text": "expected probe"})
         return 0
 
     if mode == "probe-false":
