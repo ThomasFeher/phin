@@ -840,6 +840,7 @@ fn config_issue_text(issue: &transport_cfg::ConfigIssue) -> String {
         transport_cfg::ConfigIssue::PortOutOfRange(value) => { return format!("the configured port {value} cannot be bound"); }
         transport_cfg::ConfigIssue::PluginsNotStrings(text) => { return format!("the configured plugin list is malformed: {text}"); }
         transport_cfg::ConfigIssue::PluginNotFound(text) => { return format!("the configured plugin [{text}] cannot be found in the data directory"); }
+        transport_cfg::ConfigIssue::PluginNotExecutable(text) => { return format!("the configured plugin [{text}] is not executable"); }
     }
 }
 

@@ -257,7 +257,18 @@ pub enum ConfigIssue {
     /// handed — without this complaint a typo in `plugins` would be invisible
     /// forever. Distinct from [`ConfigIssue::WrongType`]: the SHAPE is fine
     /// here, the TARGET is missing.
-    PluginNotFound(String)
+    PluginNotFound(String),
+    /// A `plugins` ENTRY names a program that IS THERE but CANNOT BE STARTED:
+    //  the file exists, but its mode carries NO executable bit (upstream issue
+    //  #2, fixed by plan item T9; `plugin-protocol.md`: "a plugin must be
+    //  executable"). The string is the CONFIGURED path, verbatim, exactly as
+    //  [`ConfigIssue::PluginNotFound`] carries it. Reported at DISCOVERY for
+    //  the SAME reason — an unspawnable plugin would decline every file it is
+    //  handed, so a `plugins` entry without the executable bit would be
+    //  INVISIBLE forever. The bit check is UNIX-ONLY (planning decision 29):
+    //  on a NON-UNIX target the discovery check stays existence-only and this
+    //  variant is NEVER produced — documented, not silently skipped.
+    PluginNotExecutable(String)
 }
 
 /// The idle timeout the CONFIGURATION fixes, in SECONDS (user decision 40:
@@ -600,6 +611,69 @@ pub fn plugins_from_config(data_dir: &std::path::Path) -> (Vec::<String>, Vec::<
             }
         }
     }
+}
+
+/// The executable path a `plugins` entry names: a RELATIVE entry resolves
+/// against the DATA DIRECTORY (`data-files.md`, the anchor of every data-set
+/// file), an absolute one is kept as given. This is `argv[0]` of the plugin
+/// child and the path [`plugin_program_issue`] checks. The fix of upstream
+/// issue #2 MOVED it here from `importer_host` (behaviour IDENTICAL) so that
+/// ONE path rule serves BOTH plugin kinds — the `plugins` key of Phase 4 and
+/// the `analysis_plugins` key Phase 5 introduces.
+pub fn plugin_program_path(configured: &str, data_dir: &std::path::Path) -> String {
+    return if std::path::Path::new(configured).is_absolute() {
+        configured.to_string()
+    } else {
+        data_dir.join(configured).to_string_lossy().to_string()
+    };
+}
+
+/// Why one configured plugin program CANNOT BE STARTED — `None` means "fine
+/// to start, spawn it". ONE check shared by BOTH plugin kinds (upstream
+/// issue #2, planning decision 29), so `plugins` and `analysis_plugins`
+/// cannot disagree:
+///
+/// * The resolved path ([`plugin_program_path`]) cannot be METADATA'd at all
+///   → [`ConfigIssue::PluginNotFound`]: the behaviour of plan item 4.4b,
+///   UNCHANGED.
+/// * The path EXISTS but is NOT A FILE — a DIRECTORY named in `plugins` —
+///   → ALSO [`ConfigIssue::PluginNotFound`]: pinned here, a directory is not
+///   an executable program; the metadata SUCCEEDS and the bit test below
+///   would PASS on one, hence the explicit `is_file` condition.
+/// * On UNIX (`#[cfg(unix)]`, planning decision 29): the file is there but
+///   its mode carries no bit of `0o111` — readable, never runnable — →
+///   [`ConfigIssue::PluginNotExecutable`], naming the CONFIGURED path. That
+///   is upstream issue #2: `exec_importers` checked EXISTENCE ONLY, so such
+///   an entry stayed invisible because the probe contract cannot fail.
+/// * On a NON-UNIX target the check stays EXISTENCE-ONLY — there is no
+///   executable bit to read, so this is DOCUMENTED behaviour of the
+///   `#[cfg(not(unix))]` path, not a silent skip.
+pub fn plugin_program_issue(configured: &str, data_dir: &std::path::Path) -> Option::<ConfigIssue> {
+    let program = plugin_program_path(configured, data_dir);
+    let seen = match std::fs::metadata(&program) {
+        Err(_reason) => { return Some(ConfigIssue::PluginNotFound(configured.to_string())); }
+        Ok(seen) => { seen }
+    };
+    if !seen.is_file() {
+        // Pinned: the DIRECTORY (and every other non-file) reads as the
+        // MISSING-program complaint — a directory is not an executable
+        // program, and it must NOT pass for one merely because directories
+        // carry executable bits.
+        return Some(ConfigIssue::PluginNotFound(configured.to_string()));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if seen.permissions().mode() & 0o111 == 0 {
+            return Some(ConfigIssue::PluginNotExecutable(configured.to_string()));
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        // The documented non-unix path (planning decision 29): existence was
+        // checked ABOVE and that is ALL a non-unix target can say about it.
+    }
+    return None;
 }
 
 // ---------------------------------------------------------------------------
@@ -1345,6 +1419,49 @@ fn plugins_from_config_non_string_entry_is_typed_issue() {
     match &held.1[0] {
         ConfigIssue::PluginsNotStrings(text) => { assert!(text.len() > 0, "the complaint carries text: {text}"); }
         _ => { assert!(false, "the complaint must be PluginsNotStrings, got {:?}", held.1); }
+    }
+    cleanup_scratch(&dir);
+}
+
+#[test]
+fn plugin_program_issue_reports_a_directory_as_missing() {
+    // The PINNED edge case of the issue-#2 check ([`plugin_program_issue`]):
+    // a DIRECTORY named in `plugins` METADATA's fine and a mode test would
+    // answer "executable" for one — the extra `is_file` condition pins the
+    // complaint anyway: a directory is NOT an executable program, so it is
+    // the `PluginNotFound` complaint naming the configured path, NOT
+    // `PluginNotExecutable` and NEVER `None`.
+    let dir = scratch_dir("plugin_program_issue_reports_a_directory_as_missing".to_string());
+    match std::fs::create_dir(&dir.join("subdir")) {
+        Err(_) => { assert!(false); }
+        Ok(_) => { }
+    }
+    match plugin_program_issue("./subdir", &dir) {
+        Some(ConfigIssue::PluginNotFound(configured)) => { assert!(configured == "./subdir", "the complaint names the CONFIGURED path, got {configured}"); }
+        other => { assert!(false, "a directory is not an executable program, so it reads as missing, got {other:?}"); }
+    }
+    cleanup_scratch(&dir);
+}
+
+#[test]
+fn plugin_program_path_rule_is_shared() {
+    // The ONE path rule BOTH plugin kinds share — moved here from
+    // `importer_host` by the fix of issue #2 with behaviour IDENTICAL: a
+    // RELATIVE entry resolves against the DATA DIRECTORY
+    // (`data-files.md:155-161`), an ABSOLUTE one is kept as given. And
+    // [`plugin_program_issue`] checks EXACTLY this path — it never re-joins
+    // an absolute entry under the data directory.
+    let dir = scratch_dir("plugin_program_path_rule_is_shared".to_string());
+    assert!(plugin_program_path("./x", &dir) == dir.join("./x").to_string_lossy().to_string(), "a RELATIVE entry resolves against the data directory");
+    match plugin_program_issue("./x", &dir) {
+        Some(ConfigIssue::PluginNotFound(configured)) => { assert!(configured == "./x", "the missing relative entry complains with the configured text, got {configured}"); }
+        other => { assert!(false, "a nowhere entry is PluginNotFound, got {other:?}"); }
+    }
+    let absolute = "/opt/phin/plugin-x".to_string();
+    assert!(plugin_program_path(&absolute, &dir) == absolute.clone(), "an ABSOLUTE entry is kept as given");
+    match plugin_program_issue(&absolute, &dir) {
+        Some(ConfigIssue::PluginNotFound(configured)) => { assert!(configured == absolute, "the check looked at the ABSOLUTE path as given, never a re-join under the data directory"); }
+        other => { assert!(false, "a nowhere absolute entry is PluginNotFound, got {other:?}"); }
     }
     cleanup_scratch(&dir);
 }

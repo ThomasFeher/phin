@@ -52,6 +52,8 @@ use crate::technical::plugin_proc::LineRead;
 use crate::technical::plugin_proc::ProcessHandle;
 use crate::technical::plugin_proc::RunError;
 use crate::technical::plugin_proc::Summary;
+use crate::technical::transport_cfg::plugin_program_issue;
+use crate::technical::transport_cfg::plugin_program_path;
 use crate::technical::transport_cfg::plugins_from_config;
 use crate::technical::transport_cfg::ConfigIssue;
 
@@ -707,12 +709,18 @@ fn plugin_child_failure(name: &str, what: &str, died: Summary) -> ImportError {
 ///   file is simply the plugin-less run of `plugin-protocol.md:11`.
 /// * A configured entry whose executable does NOT exist is the typed
 ///   [`ConfigIssue::PluginNotFound`] naming the configured path, and no
-///   importer is built for it. `plugin-protocol.md:13` requires a plugin to be
-///   executable; reporting it at discovery is the only way it becomes visible
-///   at all, since the [`Importer`] probe contract forbids a failing probe — an
-///   unspawnable plugin would otherwise silently decline every file forever.
-///   Entries that DO exist stay importers even when they cannot be started, so
-///   one broken path never costs the run the other plugins.
+///   importer is built for it (a DIRECTORY entry too — the shared
+///   [`plugin_program_issue`] check of [`transport_cfg`] pins that reading).
+///   An entry that EXISTS but carries NO executable bit is the typed
+///   [`ConfigIssue::PluginNotExecutable`] (upstream issue #2, planning
+///   decision 29 — on unix the mode's `0o111` bits are tested; other targets
+///   stay existence-only, documented there). `plugin-protocol.md:13` requires
+///   a plugin to be executable; reporting it at discovery is the only way it
+///   becomes visible at all, since the [`Importer`] probe contract forbids a
+///   failing probe — an unspawnable plugin would otherwise silently decline
+///   every file forever.
+///   Entries that PASS that check stay importers even when they cannot be
+///   started, so one broken path never costs the run the other plugins.
 /// * The timeout is [`DEFAULT_PLUGIN_TIMEOUT_SECS`] (planning decision 11).
 pub fn exec_importers(data_dir: &Path) -> (Vec::<Box<dyn Importer>>, Vec::<ConfigIssue>) {
     let (paths, issues) = plugins_from_config(data_dir);
@@ -722,16 +730,17 @@ pub fn exec_importers(data_dir: &Path) -> (Vec::<Box<dyn Importer>>, Vec::<Confi
     let mut importers: Vec::<Box<dyn Importer>> = Vec::new();
     let mut complaints: Vec::<ConfigIssue> = Vec::new();
     for configured in paths {
-        // Existence of the resolved executable is checked HERE, at discovery
-        // time: a typo in `plugins` must show up as a typed complaint, not as a
-        // plugin that quietly supports nothing.
-        let program = plugin_program_path(&configured, data_dir);
-        match std::fs::metadata(&program) {
-            Err(_reason) => {
-                complaints.push(ConfigIssue::PluginNotFound(configured.clone()));
-            }
-            Ok(_seen) => {
+        // The resolved executable is CHECKED HERE, at discovery time, through
+        // the ONE shared check of [`transport_cfg`]: a typo in `plugins` must
+        // show up as the typed `PluginNotFound`, and an entry that exists but
+        // is not executable as the typed `PluginNotExecutable` (upstream
+        // issue #2) — never as a plugin that quietly supports nothing.
+        match plugin_program_issue(&configured, data_dir) {
+            None => {
                 importers.push(Box::new(exec_importer_for(&configured, data_dir)));
+            }
+            Some(issue) => {
+                complaints.push(issue);
             }
         }
     }
@@ -755,18 +764,6 @@ fn exec_importer_for(configured: &str, data_dir: &Path) -> ExecImporter {
         configured.to_string(),
         DEFAULT_PLUGIN_TIMEOUT_SECS,
     );
-}
-
-/// The executable path a `plugins` entry names: a RELATIVE entry resolves
-/// against the DATA DIRECTORY (`data-files.md`, the anchor of every data-set
-/// file), an absolute one is kept as given. This is `argv[0]` of the plugin
-/// child and the path [`exec_importers`] checks for existence.
-fn plugin_program_path(configured: &str, data_dir: &Path) -> String {
-    return if Path::new(configured).is_absolute() {
-        configured.to_string()
-    } else {
-        data_dir.join(configured).to_string_lossy().to_string()
-    };
 }
 
 /// What one file produced across the whole host run.
@@ -1641,6 +1638,22 @@ fn scratch_plugin_file(dir: &Path, relative: &str) -> std::path::PathBuf {
     return path;
 }
 
+/// Give one scratch plugin file the EXECUTABLE bit (`0o755`, planning
+/// decision 29). [`scratch_plugin_file`] deliberately leaves the bit CLEAR,
+/// so the tests that need an entry `exec_importers` actually BUILDS set the
+/// bit themselves — and only the UNIX build has a bit to set: on other
+/// targets the discovery check is existence-only, so a plain file passes
+/// there regardless (planning decision 29 again, the documented path).
+#[cfg(test)]
+#[cfg(unix)]
+fn scratch_executable(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    match std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)) {
+        Err(reason) => { panic!("cannot set the executable bit on the scratch plugin [{}]: {reason}", path.display()); }
+        Ok(_) => { }
+    }
+}
+
 #[test]
 fn exec_importers_resolves_relative_paths_against_the_data_dir() {
     // Plan item 4.4b, user decision G3 and task T5: the NAME is the configured
@@ -1652,8 +1665,12 @@ fn exec_importers_resolves_relative_paths_against_the_data_dir() {
     let relative = "./importers/bank-x";
     // An absolute entry inside the SAME scratch tree: kept verbatim.
     let absolute_entry = dir.join("importers/bank-y").to_string_lossy().to_string();
-    scratch_plugin_file(&dir, relative);
-    scratch_plugin_file(&dir, "importers/bank-y");
+    let relative_path = scratch_plugin_file(&dir, relative);
+    let absolute_path = scratch_plugin_file(&dir, "importers/bank-y");
+    // Both entries must PASS the issue-#2 discovery check (executable bit,
+    // planning decision 29) to become importers at all.
+    #[cfg(unix)] scratch_executable(&relative_path);
+    #[cfg(unix)] scratch_executable(&absolute_path);
     write_plugins_key(&dir, &format!("plugins = [\"{relative}\", \"{absolute_entry}\"]\n"));
 
     let (importers, issues) = exec_importers(&dir);
@@ -1672,13 +1689,13 @@ fn exec_importers_resolves_relative_paths_against_the_data_dir() {
     assert!(wired_absolute.argv.len() == 1, "a `plugins` entry is one executable, no arguments: {:?}", wired_absolute.argv);
     assert!(Path::new(&wired_absolute.argv[0]) == Path::new(&absolute_entry), "an ABSOLUTE entry is kept as given, got [{}]", wired_absolute.argv[0]);
 
-    // Existing-but-unrunnable executables (`scratch_plugin_file` sets NO
-    // executable bit) still answer `Unsupported`: the `Importer` contract
-    // forbids a failing probe, so a spawn failure DECLINES — it never reaches
-    // the run as a failure and never panics.
+    // Executable, but answering NOTHING: this fixture exits 0 without a
+    // probe answer, so it still supports nothing — the `Importer` contract
+    // forbids a failing probe, so a plugin that declines by silence DECLINES
+    // — it never reaches the run as a failure and never panics.
     let host = Host { importers };
     let outcome = import_file(&host, std::path::Path::new("nothing-is-not-spawned.stub"));
-    assert!(outcome.accepted_by.is_empty(), "an unrunnable plugin supports nothing: {:?}", outcome.accepted_by);
+    assert!(outcome.accepted_by.is_empty(), "a plugin that answers nothing supports nothing: {:?}", outcome.accepted_by);
     assert!(outcome.failed.is_empty(), "a declining plugin is not a failing one: {:?}", outcome.failed);
     remove_scratch("exec_importers");
 }
@@ -1691,7 +1708,10 @@ fn exec_importers_reports_a_configured_plugin_that_does_not_exist() {
     // the CONFIGURED path, while the entries that DO exist keep their importer:
     // one broken path may not cost the run the other plugins.
     let dir = scratch_data_dir("exec_importers_missing_plugin");
-    scratch_plugin_file(&dir, "./present");
+    let present_path = scratch_plugin_file(&dir, "./present");
+    // The healthy entry must PASS the issue-#2 discovery check (executable
+    // bit) to be the importer this test keeps.
+    #[cfg(unix)] scratch_executable(&present_path);
     write_plugins_key(&dir, "plugins = [\"./present\", \"./absent\", \"/opt/phin/importers/nowhere\"]\n");
     let (importers, issues) = exec_importers(&dir);
 
@@ -1707,11 +1727,65 @@ fn exec_importers_reports_a_configured_plugin_that_does_not_exist() {
     assert!(named == ["./absent".to_string(), "/opt/phin/importers/nowhere".to_string()], "the complaint names the CONFIGURED path verbatim and is of the documented variant: {named:?}");
 
     // The `Importer` probe contract stays intact: what IS handed out only ever
-    // declines (this scratch plugin is not executable), it never fails a run.
+    // declines (this scratch plugin exits 0 without an answer), it never
+    // fails a run.
     let host = Host { importers };
     let outcome = import_file(&host, std::path::Path::new("nothing-is-not-spawned.stub"));
-    assert!(outcome.accepted_by.is_empty() && outcome.failed.is_empty(), "a probe cannot fail, and an unrunnable plugin declines quietly: {outcome:?}");
+    assert!(outcome.accepted_by.is_empty() && outcome.failed.is_empty(), "a probe cannot fail, and a plugin answering nothing declines quietly: {outcome:?}");
     remove_scratch("exec_importers_missing_plugin");
+}
+
+#[cfg(unix)]
+#[test]
+fn configured_plugin_without_exec_bit_is_named() {
+    // UPSTREAM ISSUE #2, the whole point of the fix: `exec_importers` used to
+    // check EXISTENCE ONLY, so a `plugins` entry whose executable bit is
+    // clear stayed INVISIBLE — the `Importer` probe contract forbids a
+    // failing probe, so it would decline every file forever. The entry is
+    // now reported TYPED, naming the CONFIGURED path verbatim, and NO
+    // importer is built for it.
+    let dir = scratch_data_dir("configured_plugin_without_exec_bit_is_named");
+    let path = scratch_plugin_file(&dir, "./imp");
+    // The pinned 0o644: readable, NOT executable.
+    use std::os::unix::fs::PermissionsExt;
+    match std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)) {
+        Err(reason) => { panic!("cannot pin the scratch plugin at 0o644 [{}]: {reason}", path.display()); }
+        Ok(_) => { }
+    }
+    write_plugins_key(&dir, "plugins = [\"./imp\"]\n");
+    let (importers, issues) = exec_importers(&dir);
+    assert!(importers.is_empty(), "a non-executable entry hands out NO importer: {:?}", importers.len());
+    assert!(issues == [ConfigIssue::PluginNotExecutable("./imp".to_string())], "the complaint is the typed PluginNotExecutable naming the CONFIGURED path: {issues:?}");
+    remove_scratch("configured_plugin_without_exec_bit_is_named");
+}
+
+#[test]
+fn missing_configured_plugin_still_plugin_not_found() {
+    // The PINNED rule the issue-#2 fix must NOT change: a configured entry
+    // that is NOT THERE keeps the `PluginNotFound` complaint it always had
+    // (the fuller mix is `exec_importers_reports_a_configured_plugin_that_
+    // does_not_exist`, which stayed green).
+    let dir = scratch_data_dir("missing_configured_plugin_still_plugin_not_found");
+    write_plugins_key(&dir, "plugins = [\"./absent\"]\n");
+    let (importers, issues) = exec_importers(&dir);
+    assert!(importers.is_empty(), "a nowhere entry hands out no importer: {:?}", importers.len());
+    assert!(issues == [ConfigIssue::PluginNotFound("./absent".to_string())], "the missing entry keeps its documented variant: {issues:?}");
+    remove_scratch("missing_configured_plugin_still_plugin_not_found");
+}
+
+#[cfg(unix)]
+#[test]
+fn executable_plugin_passes_the_check() {
+    // The OTHER half of planning decision 29: a file with mode 0o755 PASSES
+    // the check — no complaint, and the importer IS built.
+    let dir = scratch_data_dir("executable_plugin_passes_the_check");
+    let path = scratch_plugin_file(&dir, "./imp");
+    scratch_executable(&path);
+    write_plugins_key(&dir, "plugins = [\"./imp\"]\n");
+    let (importers, issues) = exec_importers(&dir);
+    assert!(issues.is_empty(), "a 0o755 entry is clean: {issues:?}");
+    assert!(importers.len() == 1, "one configured plugin: {:?}", importers.len());
+    remove_scratch("executable_plugin_passes_the_check");
 }
 
 #[test]
@@ -1765,7 +1839,9 @@ fn exec_importers_hands_out_the_default_timeout() {
     // THE WIRING of the plugin, not merely next to the constant. The bound's
     // EFFECT is `fake_plugin_timeout_killed`, which carries 1 s.
     let dir = scratch_data_dir("exec_importers_timeout");
-    scratch_plugin_file(&dir, "./imp");
+    let imp_path = scratch_plugin_file(&dir, "./imp");
+    // The entry must PASS the issue-#2 discovery check to be handed out.
+    #[cfg(unix)] scratch_executable(&imp_path);
     write_plugins_key(&dir, "plugins = [\"./imp\"]\n");
     let (importers, issues) = exec_importers(&dir);
     assert!(issues.is_empty(), "clean key: {issues:?}");
