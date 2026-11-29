@@ -9,8 +9,8 @@ VCS: git | branch: main | base: 69b57518608cf27b9e42b83848247d3e885be35f | plan 
 | T1 | DONE | 1 | 7cd0699 |
 | T2 | DONE | 1 | 2b388d3 |
 | T3 | DONE | 1 | d486d91 |
-| T4 | DONE | 1 | |
-| T5 | TODO | 0 | |
+| T4 | DONE | 1 | c353d60 |
+| T5 | DOING | 0 | |
 | T6 | TODO | 0 | |
 | T7 | TODO | 0 | |
 | T8 | TODO | 0 | |
@@ -20,7 +20,7 @@ VCS: git | branch: main | base: 69b57518608cf27b9e42b83848247d3e885be35f | plan 
 | T12 | TODO | 0 | |
 | T13 | TODO | 0 | |
 
-## Findings log (implementation)
+- [orchestrator] Resumed run: tree clean, T4 committed as `c353d60` but its sha was not written into the Item state table before the previous session ended — filled in here; the write is carried by T5's commit. Plan dir is tracked (`git ls-files` lists both files). Source: `git status --short`, `git log`, `git ls-files` at resume.
 - [reviewer] T4 APPROVE, cycle 1, no BLOCKER/MAJOR/MINOR. Re-runs: `cargo test -p core analyse_stats` 10 passed / 0 failed (twice); `cargo test --workspace` proto 33, core lib 325 (315 + 10 new), core bin 4, import_lifecycle 4, transport_lifecycle 4, cli/tui/gui 1 each, 0 failed, no scratch-dir leak; `RUSTFLAGS=-Dwarnings` build in a FRESH `CARGO_TARGET_DIR` → 0 warnings; no issue #11 flake in this run. Source: reviewer output.
 - [reviewer] Independent arithmetic confirms every T4 pinned value: monthly rows `2024-01 6/42000/-148282/-29656` (-29656.4 trunc), `2024-02 4/85000/-14946/-4982`, `2024-03 4/0/-11379/-2844` (-2844.75), `2024-04 8/18948/-10297/-2574` (-2574.25); denominators are the expense counts 5/3/4/4, not the transaction counts; 16 negative / 6 positive / 0 zero rows; top-3 and top-10 sequences exactly as pinned; the two `-1500` rows at indices 13/14 with `80c63211a8` before `80c63211a8#2`. Source: reviewer python3 run.
 - [reviewer] Adversarial order probes through the public API (temporary out-tree probe crate, deleted after): shuffled same-amount/same-date and same-amount/same-description inputs order deterministically; `i64::MIN` orders FIRST despite the latest date and a late id; `.abs()` never appears in code — `checked_abs` is the mechanism; `top = usize::MAX` keeps all, `top = 0` yields header only; a zero-amount transaction is counted monthly but never in biggest-spendings; two `i64::MIN` expenses produce the decision 34 marker row and `money_sum(...) == Err(NotMoney(3, Text))` — the downstream signal reproduced end-to-end. Source: reviewer probe output.
@@ -56,7 +56,7 @@ VCS: git | branch: main | base: 69b57518608cf27b9e42b83848247d3e885be35f | plan 
 | 33 | T2 test 2's pinned `unknown_category_paths` list is the 6 sorted rule categories, not the plan's 7 including `finance:expense` (amendment A2). | Fixture fact, verified three ways (direct read of `testdata/rules/sample.rules`, parsed rule list, reviewer re-classification): no rule writes plain `finance:expense`. Same class as decision 32 — objective, not a judgement the user owes. | agent | JUSTIFIED |
 | 34 | The plan's overflow marker row (three `Cell::Text("overflow")` in Money columns) is appended to `Table.rows` directly, bypassing `add_row`, and makes `money_sum` refuse that column with `NotMoney`. | The pinned convention admits no other mechanism under T1's API (`KindMismatch` would reject it) and `money_sum` → `NotMoney` is the designed downstream warning signal; T1's docs anticipated marker rows. Reviewer: no user decision needed. Overflow end-to-end test is pinned into T12. | agent | JUSTIFIED |
 
-## Plan amendments
+- [orchestrator] 32, 33, 34 (above) are binding for T5 too; no new decisions needed for T5 beyond the plan's own D-F / decision 11 / decision 23.
 
 ### A1 — replaces T1 (single pinned value; all other T1 fields unchanged)
 - reason: [developer finding, confirmed by the reviewer] the plan's T1 test 1 pins a sum that is
