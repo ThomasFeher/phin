@@ -146,7 +146,8 @@ Order in the file is the display order and is preserved.
 ### Configuration (TOML)
 
 Keys: which interface, which mail folders to scan, which plugins, which
-converters, `core.address`, `core.port`, `core.idle_timeout` (idle timeout
+analysis plugins (`analysis_plugins`), which converters, `core.address`,
+`core.port`, `core.idle_timeout` (idle timeout
 of the core daemon, in whole seconds; absent means 900, the 15 minutes
 without commands of `core-protocol.md`), data directory (default: current
 directory). Draft, not yet accepted: the file name and location
@@ -159,6 +160,15 @@ an array of executable path strings (e.g.
 absolute paths are kept as given. A `plugins` key that is not an array of
 strings, and an entry whose executable does not exist, are configuration
 problems the core reports; neither reads as "no plugins configured".
+
+Fixed here (plan item 5.5): "which analysis plugins" is the literal key
+`analysis_plugins`, an array of executable path strings (e.g.
+`analysis_plugins = ["./analyses/biggest"]`), one entry per analysis plugin of
+`plugin-protocol.md`. Relative paths resolve against the data directory,
+absolute paths are kept as given — the same rule as `plugins` — and a key that
+is not an array of strings, an entry whose executable does not exist, and an
+entry that is not executable are configuration problems the core reports; none
+reads as "no analysis plugins configured".
 
 ## Fixture note
 

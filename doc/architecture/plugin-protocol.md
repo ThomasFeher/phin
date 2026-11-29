@@ -8,7 +8,9 @@ Restates the accepted decision "Plugin interface as external process" in
 
 ## Process lifecycle
 
-- Plugins are discovered from the configuration (list of executables).
+- Plugins are discovered from the configuration (list of executables):
+  importer plugins from the `plugins` key, analysis plugins from the
+  `analysis_plugins` key (see `data-files.md`).
 - A plugin must be executable; it is started as a separate process by the
   core, one process per plugin per run. Draft, not yet accepted: "one process
   per plugin per run" is fixed here; architecture.md only says plugin
@@ -123,13 +125,21 @@ ODS go through the external converters):
 
 <!-- test-example id=plugin-analyse-response -->
 ```json
-{"v":1,"event":"table","name":"biggest spendings 2024","columns":["date","description","amount"],"rows":[["2024-01-03","REWE MARKT 12",-3999]]}
+{"v":1,"event":"table","name":"biggest spendings 2024","columns":["date","description","amount"],"column_types":["date","text","money"],"rows":[["2024-01-03","REWE MARKT 12",-3999]]}
 {"v":1,"event":"end"}
 ```
 
-Draft, not yet accepted: `year` on the analyse request and the table shape
-(`columns` of strings, `rows` of arrays, amounts as minor units) are fixed
-here; architecture.md does not name these fields.
+Draft, not yet accepted: `year` on the analyse request is fixed here;
+architecture.md does not name that field.
+Fixed here (plan item 5.5): the table shape — `columns` of strings, `rows` of
+arrays, amounts as integer minor units — and the optional `column_types` list,
+which names the type of every column because the core renders and sums them
+differently. `column_types` has one entry per column, in column order, and each
+entry is one of `money`, `count`, `date`, `text`; a `money` or `count` cell is a
+JSON number in minor units (integer, never a decimal), a `date` or `text` cell a
+JSON string. When `column_types` is absent the core infers the type from the
+column name: `amount`, `income`, `expense`, `net` or `balance` → `money`;
+`count` or `transactions` → `count`; `date` → `date`; anything else → `text`.
 
 ## Versioning
 

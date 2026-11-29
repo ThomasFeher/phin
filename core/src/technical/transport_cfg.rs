@@ -131,6 +131,13 @@ pub const IDLE_TABLE_KEY: &str = "idle_timeout";
 /// `crate::technical::importer_host::exec_importers`.
 pub const PLUGINS_KEY: &str = "plugins";
 
+/// The `analysis_plugins` key of the configuration (plan item 5.5, user
+/// decision D-C: `data-files.md` NAMES this key — an array of executable path
+/// strings, relative ones resolving against the data directory, the SAME rule
+/// as [`PLUGINS_KEY`]). It is read by [`analysis_plugins_from_config`] and
+/// consumed by `crate::technical::analysis_host::analysis_plugins_from_config`.
+pub const ANALYSIS_PLUGINS_KEY: &str = "analysis_plugins";
+
 /// The length of the nonce of a daemon instance, in lowercase hex characters.
 /// The SHAPE rule itself lives in `proto::handshake::is_wellformed_nonce` (it
 /// is pinned there to the doc's example); this constant is the SAME LENGTH
@@ -249,6 +256,9 @@ pub enum ConfigIssue {
     //  not read as absent — but it NAMES the `plugins` key's own contract
     //  ("an array of executable path strings"). Added by plan item 4.4b,
     //  which is why the enum carries it rather than reusing `WrongType`.
+    //  From plan item 5.5 (decision D-C) the SAME variant carries the
+    //  `analysis_plugins` key's malformed list too; the text names which key
+    //  it is about.
     PluginsNotStrings(String),
     /// A `plugins` ENTRY names an executable that is NOT THERE (plan item
     /// 4.4b, `plugin-protocol.md`: "a plugin must be executable"). The string
@@ -596,6 +606,80 @@ pub fn plugins_from_config(data_dir: &std::path::Path) -> (Vec::<String>, Vec::<
                                                 match entries[index].as_str() {
                                                     None => {
                                                         return (Vec::<String>::new(), [ConfigIssue::PluginsNotStrings(format!("{PLUGINS_KEY} entry {index} is not a string"))].to_vec());
+                                                    }
+                                                    Some(one) => { plugins.push(one.to_string()); }
+                                                }
+                                            }
+                                            return (plugins, Vec::<ConfigIssue>::new());
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Read the `analysis_plugins` key out of `<data dir>/phin.toml` (plan item
+/// 5.5, user decision D-C).
+///
+/// MIRRORED from [`plugins_from_config`] in shape: the SAME typed route (no
+/// file and no key means "no analysis plugins configured" with NO complaint,
+/// an unreadable file is [`ConfigIssue::NotReadable`], unparseable text is
+/// [`ConfigIssue::NotTOML`], and the SHAPE rule of
+/// [`ConfigIssue::PluginsNotStrings`] names WHICH key is at fault), because
+/// `data-files.md` fixes ONE rule for BOTH plugin keys: an array of executable
+/// path STRINGS, relative paths resolving against the data directory,
+/// absolute paths kept as given. The paths come back EXACTLY as configured;
+/// resolving them is the CONSUMER's job
+/// (`crate::technical::analysis_host::analysis_plugins_from_config`, through
+/// the shared [`plugin_program_path`] and [`plugin_program_issue`] checks of
+/// planning decision 29).
+pub fn analysis_plugins_from_config(data_dir: &std::path::Path) -> (Vec::<String>, Vec::<ConfigIssue>) {
+    let path = data_dir.join(CONFIG_FILE_NAME.to_string());
+    match std::fs::read_to_string(path) {
+        Err(reason) => {
+            // ONLY "there is NO such file" means "no analysis plugins are
+            // configured" — exactly like the absent `plugins` key.
+            if reason.kind() == std::io::ErrorKind::NotFound {
+                return (Vec::<String>::new(), Vec::<ConfigIssue>::new());
+            }
+            let message = format!("{reason}");
+            return (Vec::<String>::new(), [ConfigIssue::NotReadable(message)].to_vec());
+        }
+        Ok(text) => {
+            match basic_toml::from_str::<Value>(&text) {
+                Err(reason) => {
+                    let mut where_text = String::new();
+                    match reason.line_col() {
+                        None => { }
+                        Some((line, column)) => { where_text = format!(" at line {line} column {column}"); }
+                    }
+                    let message = format!("{reason}");
+                    return (Vec::<String>::new(), [ConfigIssue::NotTOML(format!("{message}{where_text}"))].to_vec());
+                }
+                Ok(held) => {
+                    match held.as_object() {
+                        None => {
+                            return (Vec::<String>::new(), [ConfigIssue::WrongType(CONFIG_FILE_NAME.to_string())].to_vec());
+                        }
+                        Some(root) => {
+                            match root.get(ANALYSIS_PLUGINS_KEY) {
+                                None => { return (Vec::<String>::new(), Vec::<ConfigIssue>::new()); }
+                                Some(held_list) => {
+                                    match held_list.as_array() {
+                                        None => {
+                                            return (Vec::<String>::new(), [ConfigIssue::PluginsNotStrings(format!("{ANALYSIS_PLUGINS_KEY} is not an array of executable path strings"))].to_vec());
+                                        }
+                                        Some(entries) => {
+                                            let mut plugins = Vec::<String>::new();
+                                            for index in 0..entries.len() {
+                                                match entries[index].as_str() {
+                                                    None => {
+                                                        return (Vec::<String>::new(), [ConfigIssue::PluginsNotStrings(format!("{ANALYSIS_PLUGINS_KEY} entry {index} is not a string"))].to_vec());
                                                     }
                                                     Some(one) => { plugins.push(one.to_string()); }
                                                 }

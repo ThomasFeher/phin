@@ -8,6 +8,7 @@
 pub mod analyse_categories;
 pub mod analyse_cashflow;
 pub mod analyse_stats;
+pub mod analysis_host;
 pub mod csv;
 pub mod export;
 pub mod fs_atomic;
