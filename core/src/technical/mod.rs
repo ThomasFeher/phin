@@ -19,6 +19,7 @@ pub mod mbox;
 pub mod parse_bank_a;
 pub mod parse_bank_b;
 pub mod pdf_text;
+pub mod plugin_proc;
 pub mod render;
 pub mod state;
 pub mod store_transactions;

@@ -33,22 +33,7 @@
 //! see [`BuiltInMbox]).
 
 use std::cell::RefCell;
-use std::io::BufRead;
-use std::io::Read;
-use std::io::Write;
 use std::path::Path;
-use std::process::Child;
-use std::process::ChildStderr;
-use std::process::ChildStdin;
-use std::process::ChildStdout;
-use std::process::ExitStatus;
-use std::process::Stdio;
-use std::sync::mpsc::channel;
-use std::sync::mpsc::Receiver;
-use std::sync::mpsc::RecvTimeoutError;
-use std::sync::mpsc::Sender;
-use std::thread::JoinHandle;
-use std::time::Duration;
 
 use serde_json::Map;
 use serde_json::Value;
@@ -62,6 +47,11 @@ use crate::technical::parse_bank_a::ParseReport;
 use crate::technical::parse_bank_b::parse_bank_b;
 use crate::technical::pdf_text::extract_text;
 use crate::technical::pdf_text::PdfTextError;
+use crate::technical::plugin_proc;
+use crate::technical::plugin_proc::LineRead;
+use crate::technical::plugin_proc::ProcessHandle;
+use crate::technical::plugin_proc::RunError;
+use crate::technical::plugin_proc::Summary;
 use crate::technical::transport_cfg::plugins_from_config;
 use crate::technical::transport_cfg::ConfigIssue;
 
@@ -83,17 +73,6 @@ pub const DIALECT_MBOX: &str = "mbox";
 /// decision 11; [`exec_importers`] hands it to every plugin discovered from
 /// `phin.toml`, while a test [`ExecImporter`] carries 1 second instead.
 pub const DEFAULT_PLUGIN_TIMEOUT_SECS: u64 = 60;
-
-/// How long [`PluginChild::reap`] is willing to wait for the two helper threads
-/// of a child that is already dead — the stdout reader thread and the stderr
-/// drain — before giving up on them (detaching both). A plugin that hands its
-/// stdout/stderr to a GRANDCHILD keeps those pipes open, so neither the reader
-/// nor the drain ever sees EOF; the grace window is what keeps the reaping,
-/// and with it the whole import, bounded. It is a courtesy window for a
-/// well-behaved plugin (EOF on a closed pipe is immediate), not a timeout for
-/// the plugin itself, which is [`DEFAULT_PLUGIN_TIMEOUT_SECS`] (and the
-/// `ExecImporter`'s own `timeout_secs`).
-const REAPER_GRACE_SECS: u64 = 2;
 
 /// Name of the built-in bank A importer, i.e. the string an `error` event of
 /// plan item 4.8 uses to name a failing importer.
@@ -317,11 +296,15 @@ pub fn builtin_importers() -> Vec<Box<dyn Importer>> {
 /// [`exec_importers`]).
 ///
 /// ONE child process per file-run (planning decision 15): [`Importer::probe`]
-/// spawns it, writes the `probe` request, and keeps its stdin open; the
-/// supporter's [`Importer::extract_transactions`] writes the `extract`
-/// request to the SAME child and reads its lines until the `{"event":"end"}`
-/// terminator; every exit path kills and reaps it, and the child's own
-/// `Drop` (`PluginChild`) is the backstop for a child no explicit path reaped.
+/// spawns it through [`plugin_proc::start`], writes the `probe` request, and
+/// keeps its stdin open; the supporter's [`Importer::extract_transactions`]
+/// writes the `extract` request to the SAME child and reads its lines until
+/// the `{"event":"end"}` terminator; every exit path kills and reaps it, and
+/// the child's own `Drop` (`ProcessHandle`) is the backstop for a child no
+/// explicit path reaped. The bounded pump itself lives in
+/// [`crate::technical::plugin_proc`] — the ONE plugin-process implementation
+/// shared with the analysis host of plan item 5.5 (planning decision 31);
+/// its two known defects (issues #3 and #4) are fixed in the NEXT task.
 /// A `probe:false` answer means the plugin never receives an `extract` request.
 ///
 /// Every read from the child is a `recv_timeout` over the reader thread's
@@ -360,7 +343,7 @@ pub struct ExecImporter {
     /// The child of the CURRENT file-run, empty between runs (planning
     /// decision 15). The `RefCell` only because the [`Importer`] contract
     /// takes `&self` — single-threaded like the rest of the host.
-    child: RefCell<Option<PluginChild>>,
+    child: RefCell<Option<ProcessHandle>>,
 }
 
 impl ExecImporter {
@@ -368,37 +351,6 @@ impl ExecImporter {
     /// child cell starts empty and lives only during a file-run.
     pub fn new(argv: Vec<String>, name: String, timeout_secs: u64) -> ExecImporter {
         return ExecImporter { argv, name, timeout_secs, child: RefCell::new(None) };
-    }
-
-    /// Start the plugin process: `argv` as configured with stdin, stdout and
-    /// stderr piped by the core (`plugin-protocol.md:17` — the core writes
-    /// requests to stdin and reads responses from stdout; stderr is captured
-    /// so the plugin's own explanation can name the typed failure).
-    fn spawn_child(&self) -> Result<PluginChild, String> {
-        let program = match self.argv.first() {
-            None => { return Err("ExecImporter was configured with an empty argv".to_string()); }
-            Some(program) => { program }
-        };
-        let mut command = std::process::Command::new(program);
-        for argument in self.argv.iter().skip(1) {
-            command.arg(argument);
-        }
-        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        let mut child = match command.spawn() {
-            Err(reason) => { return Err(reason.to_string()); }
-            Ok(child) => { child }
-        };
-        let stdin = match child.stdin.take() {
-            None => { return Err("the plugin child has no stdin pipe".to_string()); }
-            Some(stdin) => { stdin }
-        };
-        let stdout = match child.stdout.take() {
-            None => { return Err("the plugin child has no stdout pipe".to_string()); }
-            Some(stdout) => { stdout }
-        };
-        let stderr = child.stderr.take();
-        let (lines, reader, reader_done) = spawn_line_reader(stdout);
-        return Ok(PluginChild { child, stdin, lines, reader: Some(reader), reader_done, stderr, reported_kind: String::new() });
     }
 }
 
@@ -414,9 +366,9 @@ impl Importer for ExecImporter {
         // holds two children and no file is spawned twice.
         match self.child.borrow_mut().take() {
             None => { }
-            Some(stale) => { let _ = stale.reap(); }
+            Some(mut stale) => { let _ = stale.finish(); }
         }
-        let mut process = match self.spawn_child() {
+        let mut process = match plugin_proc::start(&self.argv, &self.name, self.timeout_secs) {
             // The `Importer` contract forbids a failing probe: a plugin that
             // cannot even be started DECLINES, its spawn failure surfacing
             // nowhere (the trait's own rule; the run keeps its other
@@ -425,15 +377,15 @@ impl Importer for ExecImporter {
             Ok(process) => { process }
         };
         let request = plugin_request_line("probe", path, KIND_BANK_STATEMENT);
-        match process.write_request(&request) {
+        match process.send(&request) {
             Err(_) => {
-                let _ = process.reap();
+                let _ = process.finish();
                 return ProbeKind::Unsupported;
             }
             Ok(_) => { }
         }
         match process.read_line(self.timeout_secs) {
-            LineRead::Line(text) => {
+            LineRead::Text(text) => {
                 match decode_probe_answer(&text) {
                     ProbeAnswer::Supported { kind } => {
                         // The probe response's optional `kind` names the
@@ -443,7 +395,7 @@ impl Importer for ExecImporter {
                         // empty, or the `extract` request would go out with
                         // `"kind":""` while the host logged a different one.
                         let dialect = if kind.len() > 0 { kind } else { self.name.clone() };
-                        process.reported_kind = dialect.clone();
+                        process.set_reported(&dialect);
                         *self.child.borrow_mut() = Some(process);
                         return ProbeKind::Dialect(dialect);
                     }
@@ -453,15 +405,15 @@ impl Importer for ExecImporter {
                     // `extract` request (the host only extracts from
                     // supporters, and this instance reaped its child here).
                     ProbeAnswer::NotSupported | ProbeAnswer::Declined | ProbeAnswer::Invalid => {
-                        let _ = process.reap();
+                        let _ = process.finish();
                         return ProbeKind::Unsupported;
                     }
                 }
             }
             // A timed-out, closed, or unreadable probe answer declines — the
             // probe cannot fail — and the child dies on the spot, bounded.
-            LineRead::Timeout | LineRead::Closed | LineRead::IoFailure(_) => {
-                let _ = process.reap();
+            LineRead::TimedOut | LineRead::Closed | LineRead::Io(_) => {
+                let _ = process.finish();
                 return ProbeKind::Unsupported;
             }
         }
@@ -479,39 +431,44 @@ impl Importer for ExecImporter {
         };
         // `plugin-protocol.md`: the `kind` of the extract request is the one
         // the plugin reported in its probe answer.
-        let request = plugin_request_line("extract", path, &process.reported_kind);
-        match process.write_request(&request) {
-            Err(reason) => {
-                let died = process.reap();
+        let kind = process.take_reported();
+        let request = plugin_request_line("extract", path, &kind);
+        match process.send(&request) {
+            Err(RunError::Io(reason)) => {
+                let died = process.finish();
                 return Err(plugin_child_failure(&self.name, &format!("its input was closed before the extract request ({reason})"), died));
+            }
+            Err(RunError::Closed) => {
+                let died = process.finish();
+                return Err(plugin_child_failure(&self.name, "its input was closed before the extract request", died));
             }
             Ok(_) => { }
         }
         let mut transactions: Vec<Transaction> = Vec::new();
         loop {
             let line = match process.read_line(self.timeout_secs) {
-                LineRead::Line(line) => { line }
-                LineRead::Timeout => {
+                LineRead::Text(line) => { line }
+                LineRead::TimedOut => {
                     // Planning decision 11: kill, reap, and name the window.
                     // `plugin-protocol.md:24-25`: "kills a plugin after a
                     // configurable timeout ... reports it as `plugin-failed`".
-                    let _ = process.reap();
+                    let _ = process.finish();
                     return Err(ImportError::Failed(format!("plugin {} timed out after {} s", self.name, self.timeout_secs.to_string())));
                 }
                 // `plugin-protocol.md:20-23`: a plugin that crashes or leaves
                 // its stdout early is reported NAMING the plugin.
                 LineRead::Closed => {
-                    let died = process.reap();
+                    let died = process.finish();
                     return Err(plugin_child_failure(&self.name, "closed its output before the end terminator", died));
                 }
-                LineRead::IoFailure(reason) => {
-                    let died = process.reap();
+                LineRead::Io(reason) => {
+                    let died = process.finish();
                     return Err(plugin_child_failure(&self.name, &format!("its output could not be read ({reason})"), died));
                 }
             };
             let held = match parse_plugin_line(&line) {
                 None => {
-                    let _ = process.reap();
+                    let _ = process.finish();
                     return Err(ImportError::Failed(format!("invalid line from {}", self.name)));
                 }
                 Some(held) => { held }
@@ -522,13 +479,13 @@ impl Importer for ExecImporter {
                     // Planning decision 17: an annotation object on the
                     // plugin wire has no Phase-4 story (R002 keeps mail
                     // annotation to the built-ins); the refusal is typed.
-                    let _ = process.reap();
+                    let _ = process.finish();
                     return Err(ImportError::Failed(ANNOTATION_REFUSAL.to_string()));
                 }
                 Some("transactions") => {
                     let built = match transaction_of_plugin_line(&held) {
                         None => {
-                            let _ = process.reap();
+                            let _ = process.finish();
                             return Err(ImportError::Failed(format!("invalid line from {}", self.name)));
                         }
                         Some(built) => { built }
@@ -543,267 +500,22 @@ impl Importer for ExecImporter {
                         None => { format!("error line: [{line}]") }
                         Some(text) => { text.to_string() }
                     };
-                    let _ = process.reap();
+                    let _ = process.finish();
                     return Err(ImportError::Failed(format!("plugin {} reported: {reported}", self.name)));
                 }
                 _ => {
-                    let _ = process.reap();
+                    let _ = process.finish();
                     return Err(ImportError::Failed(format!("invalid line from {}", self.name)));
                 }
             }
         }
         // The file-run ends at its terminator: decision 15 gives the NEXT
         // file a fresh child, so this one is killed and reaped HERE.
-        let _ = process.reap();
+        let _ = process.finish();
         return Ok(Extracted { transactions, warnings: Vec::new() });
     }
 }
 
-/// The live child process of one [`ExecImporter`] file-run (planning decision
-/// 15): spawned by [`Importer::probe`], spoken to again by
-/// [`Importer::extract_transactions`], killed and reaped at the end of that
-/// run — by the happy path, by every failure path, and by [`Drop`].
-struct PluginChild {
-    /// The OS child; [`PluginChild::reap`] kills it (a no-op when it already
-    /// exited) and waits it, so no zombie and no plugin outlives the run.
-    child: Child,
-    /// The core→plugin request pipe, open from the probe until the child is
-    /// gone (`plugin-protocol.md:17`).
-    stdin: ChildStdin,
-    /// The plugin's stdout as complete lines over a channel, pushed by the
-    /// detached reader thread ([`spawn_line_reader`]); every read of it is
-    /// bounded by the `timeout_secs` window.
-    lines: Receiver<Result<String, std::io::Error>>,
-    /// The reader thread, `take`n by `reap` to join AFTER the child died (the
-    /// closing write side ends its read then) — and ONLY when the completion
-    /// channel below answers, because that join is otherwise unbounded.
-    reader: Option<JoinHandle<()>>,
-    /// The reader thread's completion signal: it sends one value on EVERY exit
-    /// path ([`spawn_line_reader`]), and `reap` waits for it no longer than
-    /// [`REAPER_GRACE_SECS`]. No answer means the plugin kept the write side
-    /// open through a grandchild: the reader is then detached, never joined.
-    reader_done: Receiver<()>,
-    /// The `kind` the CORE will send on the extract request: the `kind` this
-    /// plugin reported in its `probe` answer, or — when it named none — the
-    /// resolved dialect, never an empty string (`plugin-protocol.md`: "`kind`
-    /// on the extract request is fixed here, taken from the `kind` the plugin
-    /// reported in its `probe` response"; the host's own fallback is part of
-    /// that decision, so the child must see it too).
-    reported_kind: String,
-    /// The plugin's stderr, drained AFTER the child is reaped so the plugin's
-    /// own explanation can ride the typed failure — drained only once the
-    /// write side is certainly closed, never while the child runs, and even
-    /// then on a throw-away thread bounded by [`REAPER_GRACE_SECS`]
-    /// ([`drain_stderr_bounded`]).
-    stderr: Option<ChildStderr>,
-}
-
-impl PluginChild {
-    /// Write one request line to the plugin's stdin and flush it so the line
-    /// lands NOW (JSON-Lines: one object per line).
-    fn write_request(&mut self, text: &str) -> Result<(), String> {
-        // Edition 2024: the pipes are written THROUGH a borrow (`Write for
-        // &mut ChildStdin`), not by value.
-        let sink: &mut ChildStdin = &mut self.stdin;
-        let wrote = match sink.write_all(text.as_bytes()) {
-            Err(reason) => { Err(reason) }
-            Ok(_) => {
-                match sink.write_all(b"\n") {
-                    Err(reason) => { Err(reason) }
-                    Ok(_) => { sink.flush() }
-                }
-            }
-        };
-        match wrote {
-            Err(reason) => { return Err(reason.to_string()); }
-            Ok(_) => { return Ok(()); }
-        }
-    }
-
-    /// Read exactly ONE plugin line, bounded by `timeout_secs` seconds: the
-    /// reader thread decouples the blocking pipe read from this call and
-    /// `Receiver::recv_timeout` is the only wait here (the review focus "no
-    /// infinite waits anywhere").
-    fn read_line(&self, timeout_secs: u64) -> LineRead {
-        match self.lines.recv_timeout(Duration::from_secs(timeout_secs)) {
-            Ok(Ok(line)) => { return LineRead::Line(line); }
-            Ok(Err(reason)) => { return LineRead::IoFailure(reason.to_string()); }
-            Err(RecvTimeoutError::Timeout) => { return LineRead::Timeout; }
-            Err(RecvTimeoutError::Disconnected) => { return LineRead::Closed; }
-        }
-    }
-
-    /// Kill the child (a no-op when it exited on its own), reap it, join the
-    /// reader thread — bounded by [`REAPER_GRACE_SECS`] — and drain stderr on
-    /// a bounded drain thread: the ONE exit path of every child, and the only
-    /// place stderr is read, which is why it cannot deadlock on a running
-    /// child.
-    ///
-    /// EVERY wait here is bounded, deliberately: a plugin that hands its
-    /// stdout (or stderr) to a grandchild keeps the pipe's write side open
-    /// even after its own death, so the reader thread would never see EOF and
-    /// an unbounded `JoinHandle::join` would hang the import — and through it
-    /// the whole run — forever. The reader therefore announces its own
-    /// completion ([`spawn_line_reader`]) and `reap` waits for that signal at
-    /// most [`REAPER_GRACE_SECS`]: on an answer the join is immediate, on a
-    /// missing one the thread is DETACHED (the `JoinHandle` simply dropped)
-    /// and the still-locked pipe is left to the process' lifetime. Same for
-    /// stderr ([`drain_stderr_bounded`]). A lost tail of the plugin's own
-    /// output is a worse outcome than a stalled import, and the typed failure
-    /// already names the plugin and its exit status.
-    fn reap(mut self) -> ReapedChild {
-        let _ = self.child.kill();
-        let status = match self.child.wait() {
-            Err(_) => { None }
-            Ok(status) => { Some(status) }
-        };
-        let reader_finished = match self.reader_done.recv_timeout(Duration::from_secs(REAPER_GRACE_SECS)) {
-            // No completion signal: the reader is still blocked in a read the
-            // grandchild's open pipe never ends. Detach it.
-            Err(RecvTimeoutError::Timeout) => { false }
-            // `Ok(())` = the reader ended; a DISCONNECTED channel means its
-            // sender went out of scope with the thread (a panicking reader),
-            // so joining it cannot block either.
-            Ok(_) | Err(RecvTimeoutError::Disconnected) => { true }
-        };
-        if reader_finished {
-            match self.reader.take() {
-                None => { }
-                Some(reader) => {
-                    match reader.join() {
-                        Ok(_) => { }
-                        Err(_) => { }
-                    }
-                }
-            }
-        }
-        let stderr_text = match self.stderr.take() {
-            None => { String::new() }
-            Some(pipe) => { drain_stderr_bounded(pipe) }
-        };
-        return ReapedChild { stderr_text: stderr_text.trim().to_string(), status };
-    }
-}
-
-impl Drop for PluginChild {
-    fn drop(&mut self) {
-        // Decision 15's backstop: any path that ABANDONS the file-run without
-        // an explicit `reap` still ends the child — kill, then wait so the
-        // process is reaped, never a zombie and never a plugin outliving the
-        // `ExecImporter`.
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-/// Where one bounded [`PluginChild::read_line`] came out.
-enum LineRead {
-    /// One complete line (the trailing newline stripped).
-    Line(String),
-    /// The `timeout_secs` window expired before a line landed.
-    Timeout,
-    /// The plugin closed its stdout (or exited): the channel's sender is
-    /// gone — for a plugin, "closed its output" (`plugin-protocol.md:20-23`).
-    Closed,
-    /// The pipe itself failed; the text is the OS's own message.
-    IoFailure(String),
-}
-
-/// What reaping a child collected: the exit status when the OS had one, and
-/// the plugin's own stderr text (empty when it said nothing).
-struct ReapedChild {
-    stderr_text: String,
-    status: Option<ExitStatus>,
-}
-
-/// Turn the blocking stdout pipe into a channel of complete lines: the
-/// bounded-read mechanism of the review focus — the core NEVER blocks on the
-/// pipe, it asks this channel with a deadline. The thread ends with the
-/// child: the closed write side makes the read return 0 and the thread
-/// finish, which turns the core's next read into [`LineRead::Closed`].
-///
-/// The third value it hands back is the reader's COMPLETION channel: the
-/// thread sends one value on every exit path, which is what lets
-/// [`PluginChild::reap`] bound even the join of a child whose stdout a
-/// grandchild keeps open (otherwise the join below would be the last
-/// unbounded wait of the run).
-fn spawn_line_reader(stdout: ChildStdout) -> (Receiver<Result<String, std::io::Error>>, JoinHandle<()>, Receiver<()>) {
-    let (sender, receiver) = channel::<Result<String, std::io::Error>>();
-    let (done_sender, done) = channel::<()>();
-    let reader = std::thread::spawn(move || {
-        read_plugin_lines(stdout, sender);
-        // Reaching this line means the read ended for any reason (EOF, a pipe
-        // error, or the core stopping listening), so `reap` may join without
-        // waiting further.
-        let _signal = done_sender.send(());
-    });
-    return (receiver, reader, done);
-}
-
-/// Pump one plugin stdout pipe into the line channel until it ends: the body
-/// of the [`spawn_line_reader`] thread, split out so that the thread's every
-/// exit path — including a returning pump — passes the completion signal.
-fn read_plugin_lines(stdout: ChildStdout, sender: Sender<Result<String, std::io::Error>>) {
-    // Edition 2024: `Read for &mut ChildStdout` — the BufReader reads the
-    // stdout handle through a mutable borrow, the handle itself owned
-    // inside this thread.
-    let mut handle = stdout;
-    let mut pipe = std::io::BufReader::new(&mut handle);
-    let mut line = String::new();
-    loop {
-        line.clear();
-        match pipe.read_line(&mut line) {
-            Ok(0) => { return; }
-            Ok(_) => {
-                let cut = match line.strip_suffix('\n') {
-                    None => { line.as_str() }
-                    Some(cut) => { cut }
-                };
-                if sender.send(Ok(cut.to_string())).is_err() {
-                    // The core stopped listening; end the run's plugin.
-                    return;
-                }
-            }
-            Err(reason) => {
-                let _ = sender.send(Err(reason));
-                return;
-            }
-        }
-    }
-}
-
-/// Collect the plugin's stderr, bounded like everything else around a child:
-/// the blocking `read_to_string` runs on a THROW-AWAY thread whose result this
-/// waits for at most [`REAPER_GRACE_SECS`]. A plugin that handed its stderr to
-/// a grandchild keeps that pipe open past its own exit, and reading it here
-/// directly would be an unbounded wait of the import. On expiry the drain is
-/// detached and the plugin simply says nothing on the typed failure — which
-/// still names the plugin and its exit status.
-fn drain_stderr_bounded(stderr: ChildStderr) -> String {
-    let (sender, receiver) = channel::<String>();
-    let drainer = std::thread::spawn(move || {
-        let mut held = stderr;
-        let mut text = String::new();
-        match held.read_to_string(&mut text) {
-            Ok(_) => { }
-            Err(_) => { }
-        }
-        let _result = sender.send(text);
-    });
-    match receiver.recv_timeout(Duration::from_secs(REAPER_GRACE_SECS)) {
-        Ok(text) => {
-            // The drain is over, so collecting its thread costs nothing.
-            match drainer.join() {
-                Ok(_) => { }
-                Err(_) => { }
-            }
-            return text;
-        }
-        // Timeout: drop the `JoinHandle`, which detaches the still-blocked
-        // drain. Disconnected: the drain thread went away without answering.
-        Err(_) => { return String::new(); }
-    }
-}
 
 /// The one request object of the framing as one JSON line,
 /// `{"v":1,"cmd":"probe"|"extract","file":...,"kind":...}`
@@ -951,7 +663,7 @@ fn transaction_of_plugin_line(held: &Value) -> Option::<Transaction> {
 /// configured plugin (`plugin-protocol.md:20-23`, an `error` event "naming
 /// the plugin"), states what the core observed, and carries the exit status
 /// and the plugin's own stderr when the reaping collected them.
-fn plugin_child_failure(name: &str, what: &str, died: ReapedChild) -> ImportError {
+fn plugin_child_failure(name: &str, what: &str, died: Summary) -> ImportError {
     let mut text = format!("plugin {name} {what}");
     if died.stderr_text.len() > 0 {
         text.push_str("; the plugin wrote on stderr: ");
