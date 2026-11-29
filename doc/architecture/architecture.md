@@ -388,7 +388,7 @@ The id of a transaction is a short content hash over its normalized fields plus 
 
 **Status:** accepted.
 
-Markdown and HTML are generated natively; PDF and LibreOffice/ODS are produced by calling `pandoc` / LibreOffice. Keeps the core free of a PDF/ODS writer, at the cost of an external dependency.
+Markdown and HTML are generated natively; PDF and LibreOffice/ODS are produced by calling `pandoc` / LibreOffice. PDF comes from `pandoc` when it is installed and otherwise from LibreOffice reading the rendered HTML, ODS comes from LibreOffice only (reading the HTML through its `HTML (StarCalc)` import filter), and a converter that is not installed means a missing export format, reported as a warning rather than an error. Keeps the core free of a PDF/ODS writer, at the cost of an external dependency.
 
 ## GUI toolkit: egui
 

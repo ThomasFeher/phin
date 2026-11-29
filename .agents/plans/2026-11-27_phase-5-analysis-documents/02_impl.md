@@ -10,8 +10,8 @@ VCS: git | branch: main | base: 69b57518608cf27b9e42b83848247d3e885be35f | plan 
 | T2 | DONE | 1 | 2b388d3 |
 | T3 | DONE | 1 | d486d91 |
 | T4 | DONE | 1 | c353d60 |
-| T5 | DOING | 0 | |
-| T6 | TODO | 0 | |
+| T5 | DONE | 1 | 4e31bfc |
+| T6 | DOING | 0 | |
 | T7 | TODO | 0 | |
 | T8 | TODO | 0 | |
 | T9 | TODO | 0 | |
@@ -19,6 +19,8 @@ VCS: git | branch: main | base: 69b57518608cf27b9e42b83848247d3e885be35f | plan 
 | T11 | TODO | 0 | |
 | T12 | TODO | 0 | |
 | T13 | TODO | 0 | |
+
+## Findings log (implementation)
 
 - [orchestrator] Resumed run: tree clean, T4 committed as `c353d60` but its sha was not written into the Item state table before the previous session ended — filled in here; the write is carried by T5's commit. Plan dir is tracked (`git ls-files` lists both files). Source: `git status --short`, `git log`, `git ls-files` at resume.
 - [reviewer] T4 APPROVE, cycle 1, no BLOCKER/MAJOR/MINOR. Re-runs: `cargo test -p core analyse_stats` 10 passed / 0 failed (twice); `cargo test --workspace` proto 33, core lib 325 (315 + 10 new), core bin 4, import_lifecycle 4, transport_lifecycle 4, cli/tui/gui 1 each, 0 failed, no scratch-dir leak; `RUSTFLAGS=-Dwarnings` build in a FRESH `CARGO_TARGET_DIR` → 0 warnings; no issue #11 flake in this run. Source: reviewer output.
@@ -49,6 +51,10 @@ VCS: git | branch: main | base: 69b57518608cf27b9e42b83848247d3e885be35f | plan 
 - [reviewer] NIT for a later task: `Table`/`Cell` have no `Clone` (plan-pinned derives) — T2-T5/T10 must pass tables by value or the plan revisits the derives. Source: core/src/domain/result.rs:66,97.
 - [developer] `money_sum` of a hand-built inconsistent table is handled with the pinned variants (`NotMoney(column, kind_of_cell)` / `NoSuchColumn(column)`), no fourth variant, no cell skipped, no `unreachable!()`. Source: core/src/domain/result.rs `money_sum`.
 - [orchestrator] The T1 developer brief was NOT delivered verbatim (the dispatch carried a literal `%(brief)s` placeholder); the developer worked from the plan file's own Context + T1 section, which is the same content. Every later dispatch carries its brief inline or by exact plan line ranges. Source: this session's dispatch text.
+- [reviewer] T5 APPROVE, cycle 1, no BLOCKER/MAJOR. Re-runs: `cargo test -p core render` 13 passed / 0 failed (11 render tests = 10 pinned + 1 extra; 2 unrelated learn/money tests match the filter); `cargo test --workspace` run twice serially fully green — proto 33, core lib 336 (325 + 11 new), core bin 4, import_lifecycle 4, transport_lifecycle 4, cli/tui/gui 1 each (issue-#11 flake did not recur); fresh `CARGO_TARGET_DIR` + `RUSTFLAGS=-Dwarnings` build exit 0, zero warnings, no `unused dependency`. Supply chain re-derived independently: probe lock holds bitflags 2.13.2 + memchr 2.8.3 + unicase 2.10.0 + pulldown-cmark 0.13.6 + quick-xml 0.42.0; workspace lock 31→35; `cargo tree -e normal,dev` shows the two crates dev-only. Source: reviewer output.
+- [reviewer] T5 adversarial probes (out-of-tree, deleted after): inputs `a\b`, `a\|b`, `\\|`, `|`, `||`, `\`, `x</t>|y` all round-trip through pulldown-cmark to exactly ONE cell with literal text — no phantom column; escape order (CRLF-pair → lone CR/LF → `\` → `|`) correct per pinned test 10 (`"a\r\nb"` → `"a b"`). Source: reviewer probe output.
+- [reviewer] T5 NITs carried (none blocking): (a) PLAN GAP — `escape_markdown` neutralizes only `\r`, `\n`, `\\`, `|`; markdown inline syntax (backtick, `*`, `_`, `[]()`) is not escaped, so such a cell round-trips with altered text (probe: backtick-code stays one cell but reparses as inline-code); T2–T4 descriptions can carry those chars — carried to T13; the implementation is brief-compliant, the brief underspecifies. (b) `html_document` escapes h1/h2 table-name text — necessary for the no-leak-markup edge case; the brief pinned escaping explicitly only for `<title>`. (c) dev handoff test-count arithmetic off by one (13 = 11 render + 2 filter matches, not 12) — note only. (d) The extra 11th test `degenerate_columns_and_unrendered_html_pipes_survive` is plan-justified (brief's own degenerate edge case + the never-escape-pipe-in-HTML rule), accepted, no API change. Source: reviewer output.
+- [developer] quick-xml 0.42 emits separate `GeneralRef` events for entities (test decoder concatenates Text+GeneralRef); pulldown-cmark 0.13 header cells are direct children of `TableHead`; the pinned `<meta charset="utf-8">` head line forces the test reader to set `check_end_names = false` and skip `meta` in the stack check — test-side only, document shape exactly as pinned; `Options::ENABLE_TABLES` required at runtime, pulldown-cmark default-features=false still gives it. Source: developer handoff, reviewer confirmed legitimate.
 
 ## Decision log (implementation)
 | # | decision | rationale | decider (agent|user) | status (JUSTIFIED | NEEDS_USER resolved) |
@@ -56,7 +62,9 @@ VCS: git | branch: main | base: 69b57518608cf27b9e42b83848247d3e885be35f | plan 
 | 33 | T2 test 2's pinned `unknown_category_paths` list is the 6 sorted rule categories, not the plan's 7 including `finance:expense` (amendment A2). | Fixture fact, verified three ways (direct read of `testdata/rules/sample.rules`, parsed rule list, reviewer re-classification): no rule writes plain `finance:expense`. Same class as decision 32 — objective, not a judgement the user owes. | agent | JUSTIFIED |
 | 34 | The plan's overflow marker row (three `Cell::Text("overflow")` in Money columns) is appended to `Table.rows` directly, bypassing `add_row`, and makes `money_sum` refuse that column with `NotMoney`. | The pinned convention admits no other mechanism under T1's API (`KindMismatch` would reject it) and `money_sum` → `NotMoney` is the designed downstream warning signal; T1's docs anticipated marker rows. Reviewer: no user decision needed. Overflow end-to-end test is pinned into T12. | agent | JUSTIFIED |
 
-- [orchestrator] 32, 33, 34 (above) are binding for T5 too; no new decisions needed for T5 beyond the plan's own D-F / decision 11 / decision 23.
+## Plan amendments
+
+- [orchestrator] Decisions 32, 33, 34 (Decision log above) are binding for T5 too; no new decisions were needed for T5 beyond the plan's own D-F / decision 11 / decision 23.
 
 ### A1 — replaces T1 (single pinned value; all other T1 fields unchanged)
 - reason: [developer finding, confirmed by the reviewer] the plan's T1 test 1 pins a sum that is

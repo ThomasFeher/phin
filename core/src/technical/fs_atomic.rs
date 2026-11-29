@@ -96,9 +96,15 @@ fn previous_content(path: &std::path::Path) -> Result::<Vec::<u8>, WriteError> {
 
 /// Step 1: write `content` to the temporary sibling, returning its path.
 pub fn write_temp(path: &std::path::Path, content: &str) -> Result::<std::path::PathBuf, WriteError> {
+    return write_temp_bytes(path, content.as_bytes());
+}
+
+/// Step 1 for binary content: write `content` to the temporary sibling,
+/// returning its path. The byte-level sibling of [`write_temp`], shared by
+/// [`write_atomic`] (which goes through it) and [`write_atomic_bytes`].
+fn write_temp_bytes(path: &std::path::Path, content: &[u8]) -> Result::<std::path::PathBuf, WriteError> {
     let temp = temp_path(path);
-    let bytes = content.as_bytes();
-    match std::fs::write(&temp, &bytes) {
+    match std::fs::write(&temp, content) {
         Err(reason) => {
             let kind = reason.kind();
             let message = format!("{reason}");
@@ -150,6 +156,40 @@ pub fn write_atomic(path: &std::path::Path, content: &str) -> Result::<BackupOut
         Err(reason) => { return Err(reason); }
         Ok(previous_bytes) => {
             match write_temp(path, content) {
+                Err(reason) => { return Err(reason); }
+                Ok(temp) => {
+                    match back_up(path, &previous_bytes) {
+                        Err(reason) => { return Err(reason); }
+                        Ok(outcome) => {
+                            match commit(&temp, path) {
+                                Err(reason) => { return Err(reason); }
+                                Ok(_) => { return Ok(outcome); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The same contract as [`write_atomic`] — temporary file in the same directory,
+/// previous version kept as `<path>.bak`, target directory created when missing
+/// — for BINARY content: `content` is written and backed up verbatim, never
+/// decoded, never valid UTF-8. Plan item 5.7 needs it because a PDF or an ODS
+/// document is a byte string, and it is the ONLY reason this writer exists: the
+/// export module hands back bytes and its caller performs the write here, so
+/// `fs_atomic` stays the single owner of atomicity (planning decision 18).
+pub fn write_atomic_bytes(path: &std::path::Path, content: &[u8]) -> Result::<BackupOutcome, WriteError> {
+    match ensure_directory(path) {
+        Err(reason) => { return Err(reason); }
+        Ok(_) => { }
+    }
+    let previous = previous_content(path);
+    match previous {
+        Err(reason) => { return Err(reason); }
+        Ok(previous_bytes) => {
+            match write_temp_bytes(path, content) {
                 Err(reason) => { return Err(reason); }
                 Ok(temp) => {
                     match back_up(path, &previous_bytes) {
