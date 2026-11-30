@@ -1,0 +1,1497 @@
+//! The `analyze` and `report` commands wired into the interpreter — plan item
+//! 5.8b, requirement 005 (`doc/architecture/architecture.md:15`: "Analyses are
+//! rendered as Markdown or HTML; PDF and LibreOffice/ODS output is delegated to
+//! external converters.").
+//!
+//! [`interpret::WiredNowhere`] refused `report` and `analyze` with the
+//! `plugin-failed` code naming plan items 5.1-5.8; this module is what they
+//! deferred. [`AnalysisWork`] is the [`interpret::Work`] the production daemon
+//! and pipe sessions are handed (see `core/src/main.rs`): it owns the two
+//! analysis verbs, drives each through plan 3.3's [`writer`] primitives exactly
+//! the way [`import_work::ImportWork`] drives `import` (the wired-phase
+//! precedent `interpret.rs` pins), and delegates EVERY other verb to the
+//! untouched [`ImportWork`] (decision 21), so the chain is
+//! `AnalysisWork → ImportWork → interpret::WiredNowhere` and the refusal table
+//! of that fallback stays the contract it is. The [`interpret::Work`] seam is
+//! NOT widened (phase-4 amendment A6 still holds).
+//!
+//! The command contract is `doc/architecture/core-protocol.md` ("Commands",
+//! "Events", "Cancellation") plus the examples this task's payload keys agree
+//! with (`core-event-result-report`, `core-command-analyze`,
+//! `core-event-result-analyze`):
+//!
+//! * `analyze` answers ONE `result` whose payload keys are `name`, `year`
+//!   (ONLY when a year was given, decision 17) and `tables`, every table the
+//!   analysis host's [`analysis_host::json_of_table`] encodes; the built-in
+//!   table of the name asked comes first, and the tables the configured
+//!   analysis plugins return follow it, in plugin order and never deduplicated
+//!   (decision 30).
+//! * `report` answers ONE `result` whose payload keys are `format`, `year`
+//!   (again only when given) and `path`, and writes the rendered document to
+//!   `report/<year>.<ext>` — `report/all.<ext>` when no year was given
+//!   (decision D-B). The path is RELATIVE to the data directory and the ONE
+//!   progress event after the write carries it.
+//! * an unknown analysis name and an unknown report format are answered by the
+//!   documented `unknown-command` code naming what is known (decision D-H: no
+//!   new error code appears, and the five of the doc stay the five).
+//! * a converter that is not installed is a `log` warning PLUS the documented
+//!   `converter-missing` code, and NO file is written (decision D-E's "missing
+//!   converters mean missing export formats", `architecture.md:300`); a
+//!   converter that ran and failed is `plugin-failed`, because an external
+//!   process that failed is the same class of failure an importer failing is
+//!   (decision 26).
+//!
+//! What reaches the data directory, and when:
+//!
+//! * the document is built, converted and only THEN written — a PDF or ODS
+//!   conversion that fails leaves no file anywhere, and the export workspace
+//!   `report/.phin-export-<process-id>/` (decision 19) is removed again by this
+//!   module on every path, so nothing of a conversion outlives the command;
+//! * the write itself is `fs_atomic`'s — text through [`fs_atomic::write_atomic`],
+//!   bytes through [`fs_atomic::write_atomic_bytes`] (decision 18 keeps
+//!   atomicity in one owner) — so a failing write keeps the previous document
+//!   and leaves a `<path>.bak` of it;
+//! * a cancellation seen BEFORE the write answers the one `cancelled` event and
+//!   writes NOTHING (`core-protocol.md` "Cancellation"); the private
+//!   [`AnalysisWork::run_report`] takes the stream, so a test can hand it a
+//!   stream [`writer::request_cancel`] already set, exactly like the
+//!   `import_work.rs` pre-cancelled-stream test pins for the import loop.
+//!
+//! The overflow convention of plan items 5.2-5.4 (decision 34) survives the
+//! wire untouched: an analysis whose money fold exceeded `i64` carries the
+//! pinned `overflow` marker cells as TEXT in that row, this module forwards the
+//! row exactly as [`analysis_host::json_of_table`] encodes it, and the warning
+//! signal a caller would log is [`result::money_sum`] refusing that column with
+//! `SumError::NotMoney` — no number is ever dropped, wrapped or guessed at.
+
+use std::path::Path;
+use std::path::PathBuf;
+
+use proto::command::Command;
+use proto::command::command_name;
+use proto::event::ErrorReason;
+use serde_json::Map;
+use serde_json::Value;
+
+use crate::domain::category;
+use crate::domain::result;
+use crate::technical::analyse_categories;
+use crate::technical::analyse_cashflow;
+use crate::technical::analyse_stats;
+use crate::technical::analysis_host;
+use crate::technical::export;
+use crate::technical::fs_atomic;
+use crate::technical::render;
+use crate::technical::transport_cfg;
+use crate::technical::view;
+use super::import_work::ImportWork;
+use super::interpret;
+use super::writer;
+use super::writer::EventSink;
+
+/// The `level` of every `log` event this module writes: a tree complaint, a
+/// plugin-config complaint, a plugin failure and a missing converter are all
+/// too important for `info` and too soft for a hard failure.
+const LEVEL_WARN: &str = "warning";
+
+/// The subdirectory of the data directory holding the rendered documents
+/// (decision D-B, and the `report/` entry `doc/architecture/data-files.md` and
+/// `architecture.md` document as GENERATED output).
+const REPORT_DIR: &str = "report";
+
+/// The report format the core renders natively as Markdown.
+pub const FORMAT_MARKDOWN: &str = "markdown";
+
+/// The report format the core renders natively as HTML.
+pub const FORMAT_HTML: &str = "html";
+
+/// The report format delegated to `pandoc`, falling back to LibreOffice
+/// (decision D-E).
+pub const FORMAT_PDF: &str = "pdf";
+
+/// The report format delegated to LibreOffice alone (decision D-E).
+pub const FORMAT_ODS: &str = "ods";
+
+/// The four file extensions of the four formats above. They are NOT the format
+/// names: `markdown` writes a `.md` file.
+const EXTENSION_MARKDOWN: &str = "md";
+const EXTENSION_HTML: &str = "html";
+const EXTENSION_PDF: &str = "pdf";
+const EXTENSION_ODS: &str = "ods";
+
+/// The four built-in analyses, in the order a report renders them
+/// (decision 16: `architecture.md:220` names exactly these four), and the
+/// canonical slugs `analyze` names them with (decision D-C).
+pub const BUILTIN_ANALYSES: [&str; 4] = [
+    analyse_categories::NAME,
+    analyse_cashflow::NAME,
+    analyse_stats::NAME_MONTHLY,
+    analyse_stats::NAME_BIGGEST,
+];
+
+/// The document path of a report, RELATIVE to the data directory, as
+/// `(relative path, extension)` (decision D-B): `report/<year>.<ext>`, or
+/// `report/all.<ext>` when no year was given (decision 17 — `all` cannot
+/// collide with a four-digit year name). An unknown format is the typed
+/// `None` the caller answers with the `unknown-command` code; NOTHING about
+/// the `report/` directory is decided beyond that point, so a refused format
+/// creates no directory at all.
+pub fn report_path(format: &str, year: Option::<i64>) -> Option::<(String, String)> {
+    let extension = match format {
+        FORMAT_MARKDOWN => { EXTENSION_MARKDOWN }
+        FORMAT_HTML => { EXTENSION_HTML }
+        FORMAT_PDF => { EXTENSION_PDF }
+        FORMAT_ODS => { EXTENSION_ODS }
+        _ => { return None; }
+    };
+    let stem = match year {
+        None => { "all".to_string() }
+        Some(value) => { value.to_string() }
+    };
+    return Some((format!("{REPORT_DIR}/{stem}.{extension}"), extension.to_string()));
+}
+
+/// The title of the report document: the document's level-1 heading, the year
+/// it covers or `all years` when it covers the whole store (decision 17's
+/// `all` form again, spelled out where a human reads it).
+pub fn report_title(year: Option::<i64>) -> String {
+    let label = match year {
+        None => { "all years".to_string() }
+        Some(value) => { value.to_string() }
+    };
+    return format!("Phin report {label}");
+}
+
+/// The work behind the `analyze` and `report` verbs, plus the whole rest of
+/// the command table (`import` through [`ImportWork`], everything else through
+/// [`interpret::WiredNowhere`]).
+pub struct AnalysisWork {
+    /// The data directory of this daemon instance: the store the analyses read
+    /// (`transactions.csv`, `annotations.csv`, `overrides.csv`, `rules/`,
+    /// `categories.csv`) and the directory the generated documents of `report/`
+    /// are written to.
+    data_dir: PathBuf,
+    /// Every verb but `analyze` and `report` (decision 21: the wrapper keeps
+    /// the existing chain intact and changes one line at each injection site).
+    fallback: ImportWork,
+    /// The test seam for [`export`]'s two converter program names, as
+    /// `(office program, pandoc program)`. [`None`] in production, where
+    /// [`export::convert`] decides for itself; the missing-converter case has to
+    /// be testable without removing programs from `PATH` (planning decision 20,
+    /// the `pdf_text::extract_text_with` precedent), and this build has no
+    /// `PATH` search of its own.
+    program_overrides: Option::<(String, String)>,
+}
+
+impl AnalysisWork {
+    /// The analysis work reading from (and writing documents to) the data
+    /// directory `data_dir`; every other verb goes to the untouched
+    /// `ImportWork` built from the same directory.
+    pub fn new(data_dir: PathBuf) -> AnalysisWork {
+        let fallback = ImportWork::new(data_dir.to_path_buf());
+        return AnalysisWork { data_dir: data_dir, fallback: fallback, program_overrides: None };
+    }
+}
+
+/// The whole answer of `interpret::Work` for this type: the two analysis verbs
+/// are driven through their own command stream, and EVERY other verb falls
+/// through to [`ImportWork`] verbatim — which in turn falls through to
+/// [`interpret::WiredNowhere`] — so the codes, the `cmd` fields and the
+/// plan-item-naming texts of those refusals are exactly what the pinned tests
+/// of those two types already assert.
+impl interpret::Work for AnalysisWork {
+    fn do_command(&mut self, command: Command, sink: &mut dyn EventSink) -> interpret::Answered {
+        // The name comes from the command-table row BEFORE the match consumes
+        // the command, so the `cmd` field of every event of this verb names the
+        // verb without a wire name being spelled here (the rule `interpret::serve`
+        // states for the seam).
+        let verb = command_name(&command);
+        match command {
+            Command::Analyze(name, year) => { return self.run_analyze(&verb, &name, year, sink); }
+            Command::Report(format, year) => { return self.report_verb(&verb, &format, year, sink); }
+            other => { return self.fallback.do_command(other, sink); }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// What one run of the analyses produced (built-ins first, plugins appended)
+// ---------------------------------------------------------------------------
+
+/// The tables of one `analyze` run, plus everything the command has to say
+/// about them before its terminal event.
+struct AnalysisRun {
+    /// The tables, built-in first and then the plugin tables in plugin order
+    /// (decision 30: appended, never merged, never deduplicated).
+    tables: Vec::<result::Table>,
+    /// The warnings the command logs through its own stream: a plugin-config
+    /// complaint, a `categories.csv` complaint, the rule categories the tree
+    /// does not name, and every analysis plugin failure.
+    warnings: Vec::<String>,
+    /// Whether the name asked for names one of the built-in analyses: the
+    /// `unknown analysis` refusal is pinned to the case where NOTHING produced
+    /// a table, so a plugin-only analysis still answers (decision D-H, and the
+    /// no-probe rule of decision 22).
+    built_in: bool,
+}
+
+/// The rendered report: the tables in document order, BOTH document forms
+/// built exactly ONCE (brief step 2c — a PDF conversion reads the very HTML the
+/// `html` format writes), and the warnings of the run. The level-1 heading the
+/// two forms carry is [`report_title`] of the year (or its `all years` form).
+struct ReportDocument {
+    /// The tables in the order they are rendered (decision 16).
+    tables: Vec::<result::Table>,
+    /// The Markdown document form of `title` plus `tables`.
+    markdown: String,
+    /// The complete HTML document form of the same.
+    html: String,
+    /// The warnings of the run, in the order they are logged.
+    warnings: Vec::<String>,
+}
+
+/// The table of one built-in analysis, [`None`] for a name the built-ins do not
+/// name (which is what makes a plugin-only analysis work: the caller then asks
+/// the plugins and answers whatever they return).
+fn built_in_table(name: &str, entries: &Vec::<view::Entry>, tree: &category::Tree, year: Option::<i64>) -> Option::<result::Table> {
+    if name == analyse_categories::NAME {
+        return Some(analyse_categories::income_expense_by_category(entries, tree, year));
+    }
+    if name == analyse_cashflow::NAME {
+        return Some(analyse_cashflow::cash_flow(entries, year));
+    }
+    if name == analyse_stats::NAME_MONTHLY {
+        return Some(analyse_stats::monthly_stats(entries, year));
+    }
+    if name == analyse_stats::NAME_BIGGEST {
+        return Some(analyse_stats::biggest_spendings(entries, year, analyse_stats::TOP_DEFAULT));
+    }
+    return None;
+}
+
+/// The complaints of the store the analyses read, in the order they are logged:
+/// every plugin-config complaint of `phin.toml`, every `categories.csv`
+/// complaint, then the single warning naming the rule categories the tree does
+/// not know (plan 5.8: a rules file naming a category the user never defined, or
+/// a missing `categories.csv`, is a warning and the analyses still run — every
+/// unclassifiable row collapses into the `unknown` row (decision 12)).
+fn store_warnings(issues: &Vec::<transport_cfg::ConfigIssue>, tree_complaints: &Vec::<String>, unknown_paths: &Vec::<String>) -> Vec::<String> {
+    let mut warnings = Vec::<String>::new();
+    for issue in issues.iter() {
+        warnings.push(config_issue_text(issue));
+    }
+    for complaint in tree_complaints.iter() {
+        warnings.push(complaint.to_string());
+    }
+    if unknown_paths.len() > 0 {
+        warnings.push(format!("rules name categories the tree does not: {unknown_paths:?}"));
+    }
+    return warnings;
+}
+
+// ---------------------------------------------------------------------------
+// The `analyze` verb
+// ---------------------------------------------------------------------------
+
+impl AnalysisWork {
+    /// Everything one `analyze name` run produced: the built-in table of that
+    /// name when it has one, and the tables of EVERY configured analysis plugin
+    /// asked for the same name (decision 22: there is no probe step, so every
+    /// name goes to every plugin and a plugin answering `end` with no table
+    /// simply declines).
+    fn analyse_by_name(&self, name: &str, year: Option::<i64>) -> AnalysisRun {
+        let view = view::read_view(&self.data_dir);
+        let (tree, tree_complaints) = analyse_categories::category_tree_at(&self.data_dir);
+        let (plugins, issues) = analysis_host::analysis_plugins_from_config(&self.data_dir);
+        let mut warnings = store_warnings(&issues, &tree_complaints, &analyse_categories::unknown_category_paths(&view.entries, &tree));
+        let built_in = built_in_table(name, &view.entries, &tree, year);
+        // Whether the name asked for is one of the built-ins: recorded BEFORE
+        // the table itself moves into the table list.
+        let built_in_matched = match &built_in {
+            None => { false }
+            Some(_) => { true }
+        };
+        let requested = vec![name.to_string()];
+        let (plugin_tables, plugin_warnings) = analysis_host::run_plugin_analyses(&plugins, &requested, &view.entries, &tree, year);
+        for warning in plugin_warnings.iter() {
+            warnings.push(warning.to_string());
+        }
+        let mut tables = Vec::<result::Table>::new();
+        match built_in {
+            None => { }
+            Some(table) => { tables.push(table); }
+        }
+        tables.extend(plugin_tables);
+        return AnalysisRun { tables: tables, warnings: warnings, built_in: built_in_matched };
+    }
+
+    /// Drive the WHOLE `analyze` command through its own command stream: one
+    /// `progress` per table (no `file`, the tables are not files) and ONE
+    /// `result` whose payload is the doc's `core-event-result-analyze` shape —
+    /// `name`, `year` only when a year was given (decision 17), `tables`.
+    fn run_analyze(&self, verb: &str, name: &str, year: Option::<i64>, sink: &mut dyn EventSink) -> interpret::Answered {
+        let run = self.analyse_by_name(name, year);
+        // The refusal of a name NOTHING produced a table for comes BEFORE the
+        // stream exists, because it is the interpreter's `AnswerWith` route that
+        // writes the ONE `error` event (decision D-H, and the doc's own rule:
+        // "an unknown analysis name is answered with an error event whose code is
+        // unknown-command and whose text names the name and the known analyses").
+        //
+        // The warnings such a run collected (a malformed `analysis_plugins` key,
+        // an unreadable `categories.csv`) are dropped with the run, and that is
+        // the honest shape of the case: there is no stream to log them through
+        // once the command is refused, the `text` of the refusal is pinned by
+        // `core-protocol.md`, and no stream may be opened whose terminal event
+        // then never lands.
+        if !run.built_in && run.tables.len() == 0 {
+            let known = BUILTIN_ANALYSES.join(", ");
+            return interpret::Answered::AnswerWith(ErrorReason::UnknownCommand, format!("unknown analysis: {name} (built-ins: {known})"));
+        }
+        let mut stream = writer::start(verb.to_string(), run.tables.len() as i64);
+        for warning in run.warnings.iter() {
+            log_line(&mut stream, sink, LEVEL_WARN.to_string(), warning.to_string());
+        }
+        for _table in run.tables.iter() {
+            match writer::progress(&mut stream, sink, None) {
+                Err(reason) => {
+                    // The stream itself refused the event (already ended, or a
+                    // `done` number past `total` — neither reachable here by
+                    // construction, answered typed rather than assumed).
+                    match writer::fail(&mut stream, sink, ErrorReason::Io, write_refusal_text(reason)) {
+                        Err(_) => { }
+                        Ok(_) => { }
+                    }
+                    return interpret::Answered::EndedWith;
+                }
+                Ok(_) => { }
+            }
+        }
+        let mut payload = Map::<String, Value>::new();
+        payload.insert("name".to_string(), Value::String(name.to_string()));
+        match year {
+            None => { }
+            Some(value) => { payload.insert("year".to_string(), number_of(value)); }
+        }
+        payload.insert("tables".to_string(), tables_of(&run.tables));
+        match writer::succeed(&mut stream, sink, &payload) {
+            Err(_) => { }
+            Ok(_) => { }
+        }
+        return interpret::Answered::EndedWith;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The `report` verb
+// ---------------------------------------------------------------------------
+
+impl AnalysisWork {
+    /// The `report` command, part one: the FORMAT decision first (an unknown
+    /// format is answered on the interpreter's `AnswerWith` route, and NOTHING
+    /// of the `report/` directory is created for it), then the whole document
+    /// built once, then the stream of the command.
+    fn report_verb(&self, verb: &str, format: &str, year: Option::<i64>, sink: &mut dyn EventSink) -> interpret::Answered {
+        // (the extension of the pair is the extension the doc's example path
+        // ends in; the caller reads it back out of the relative path, and the
+        // pinned `report_path` test of plan item 5.8b checks the pair.)
+        let (relative, _) = match report_path(format, year) {
+            None => {
+                return interpret::Answered::AnswerWith(ErrorReason::UnknownCommand, format!("unknown report format: {format} (markdown, html, pdf, ods)"));
+            }
+            Some(held) => held,
+        };
+        let document = self.build_report(year);
+        // The total of the command: one item per rendered table PLUS the one
+        // write the report ends with (which is why exactly one further progress
+        // event names the file).
+        let total = 1 + (document.tables.len() as i64);
+        let mut stream = writer::start(verb.to_string(), total);
+        return self.run_report(&mut stream, sink, &document, format, year, &relative);
+    }
+
+    /// The report document of one year: the four built-in analyses in
+    /// [`BUILTIN_ANALYSES`] order, then the tables of the configured analysis
+    /// plugins (asked for those same four names, in config order and never
+    /// deduplicated — decisions 16 and 30), rendered as BOTH document forms
+    /// once. The tables of an empty year are four header-only tables: a report
+    /// of a year that holds nothing is a valid document, not an error.
+    fn build_report(&self, year: Option::<i64>) -> ReportDocument {
+        let view = view::read_view(&self.data_dir);
+        let (tree, tree_complaints) = analyse_categories::category_tree_at(&self.data_dir);
+        let (plugins, issues) = analysis_host::analysis_plugins_from_config(&self.data_dir);
+        let mut tables = Vec::<result::Table>::new();
+        for name in BUILTIN_ANALYSES.iter() {
+            match built_in_table(name, &view.entries, &tree, year) {
+                None => { }
+                Some(table) => { tables.push(table); }
+            }
+        }
+        let names: Vec::<String> = BUILTIN_ANALYSES.iter().map(|held| held.to_string()).collect();
+        let (plugin_tables, plugin_warnings) = analysis_host::run_plugin_analyses(&plugins, &names, &view.entries, &tree, year);
+        tables.extend(plugin_tables);
+        let mut warnings = store_warnings(&issues, &tree_complaints, &analyse_categories::unknown_category_paths(&view.entries, &tree));
+        for warning in plugin_warnings.iter() {
+            warnings.push(warning.to_string());
+        }
+        let title = report_title(year);
+        let mut references = Vec::<&result::Table>::new();
+        for table in tables.iter() {
+            references.push(table);
+        }
+        let markdown = render::markdown_document(&title, &references);
+        let html = render::html_document(&title, &references);
+        return ReportDocument { tables: tables, markdown: markdown, html: html, warnings: warnings };
+    }
+
+    /// Drive the WHOLE rest of the `report` command through `stream`: log every
+    /// warning, answer the one `cancelled` event if a cancel was already asked
+    /// for (BEFORE a byte of the document reaches the data directory), report
+    /// one `progress` per rendered table, convert when the format needs a
+    /// converter, write the document ONCE atomically, report the write with the
+    /// `file` field, and end with the doc's `core-event-result-report` payload
+    /// (`format`, `year` only when given, `path`).
+    ///
+    /// It takes the stream so that the cancel branch is reachable by a test at
+    /// all — the daemon reads one line, runs the whole command, then reads the
+    /// next (phase-4 amendment A6), so the only way to see a cancel mid-command
+    /// is the stream a test pre-cancels with [`writer::request_cancel`].
+    fn run_report(&self, stream: &mut writer::CommandStream, sink: &mut dyn EventSink, document: &ReportDocument, format: &str, year: Option::<i64>, relative: &str) -> interpret::Answered {
+        for warning in document.warnings.iter() {
+            log_line(stream, sink, LEVEL_WARN.to_string(), warning.to_string());
+        }
+        if writer::cancel_requested(stream) {
+            // "Cancellation": the one `cancelled` event, the partial result
+            // discarded. NOTHING was written, because nothing is written before
+            // this point (the document text is only in memory so far).
+            match writer::cancel(stream, sink) {
+                Err(_) => { }
+                Ok(_) => { }
+            }
+            return interpret::Answered::EndedWith;
+        }
+        for _table in document.tables.iter() {
+            match writer::progress(stream, sink, None) {
+                Err(reason) => {
+                    match writer::fail(stream, sink, ErrorReason::Io, write_refusal_text(reason)) {
+                        Err(_) => { }
+                        Ok(_) => { }
+                    }
+                    return interpret::Answered::EndedWith;
+                }
+                Ok(_) => { }
+            }
+        }
+        let target = self.data_dir.join(relative);
+        // The bytes of the document. The two text formats are the DOCUMENT forms
+        // of plan item 5.6 (a report is a document, not a bare table fragment —
+        // and the PDF conversion reads the very HTML the `html` format writes);
+        // the two binary formats need the export delegation of plan item 5.7.
+        let delegated = export_target(format);
+        let rendered = match delegated {
+            None => {
+                match format {
+                    FORMAT_MARKDOWN => { Rendered::Text(document.markdown.to_string()) }
+                    FORMAT_HTML => { Rendered::Text(document.html.to_string()) }
+                    other => {
+                        // Unreachable through [`report_verb`]: [`report_path`]
+                        // refused every format that is not one of the four, and
+                        // [`export_target`] answers the two delegated ones.
+                        // Answered typed, never a panic.
+                        return interpret::Answered::AnswerWith(ErrorReason::UnknownCommand, format!("unknown report format: {other} (markdown, html, pdf, ods)"));
+                    }
+                }
+            }
+            Some(exported) => {
+                match self.convert_export(exported, document, &target) {
+                    Ok(bytes) => { Rendered::Bytes(bytes) }
+                    Err(outcome) => {
+                        match outcome {
+                            ConvertFailure::Missing(hint) => {
+                                // "Missing converters mean missing export
+                                // formats" (architecture.md:300): the warning
+                                // goes out first, then the documented code, and
+                                // NO FILE is written.
+                                log_line(stream, sink, LEVEL_WARN.to_string(), hint.to_string());
+                                return interpret::Answered::AnswerWith(ErrorReason::ConverterMissing, format!("no {format} output: {hint}"));
+                            }
+                            ConvertFailure::RanAndFailed(complaint) => {
+                                // Decision 26: a converter IS an external
+                                // process, the same class as a plugin, and the
+                                // five documented codes name no other code for
+                                // it than `plugin-failed`.
+                                return interpret::Answered::AnswerWith(ErrorReason::PluginFailed, complaint);
+                            }
+                            ConvertFailure::Io(reason) => {
+                                return interpret::Answered::AnswerWith(ErrorReason::Io, reason);
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        // The write, and only now: nothing at all reached the data directory
+        // before this point (decision 18: the text formats through
+        // `write_atomic`, the byte formats through `write_atomic_bytes`).
+        let written = match &rendered {
+            Rendered::Text(text) => { write_document_text(&target, text) }
+            Rendered::Bytes(bytes) => { write_document_bytes(&target, bytes) }
+        };
+        match written {
+            Err(complaint) => { return interpret::Answered::AnswerWith(ErrorReason::Io, complaint); }
+            Ok(_) => { }
+        }
+        match writer::progress(stream, sink, Some(relative.to_string())) {
+            Err(reason) => {
+                match writer::fail(stream, sink, ErrorReason::Io, write_refusal_text(reason)) {
+                    Err(_) => { }
+                    Ok(_) => { }
+                }
+                return interpret::Answered::EndedWith;
+            }
+            Ok(_) => { }
+        }
+        let mut payload = Map::<String, Value>::new();
+        payload.insert("format".to_string(), Value::String(format.to_string()));
+        match year {
+            None => { }
+            Some(value) => { payload.insert("year".to_string(), number_of(value)); }
+        }
+        payload.insert("path".to_string(), Value::String(relative.to_string()));
+        match writer::succeed(stream, sink, &payload) {
+            Err(_) => { }
+            Ok(_) => { }
+        }
+        return interpret::Answered::EndedWith;
+    }
+
+    /// Run the delegated conversion of plan item 5.7 for one binary format,
+    /// inside the per-run export workspace of decision 19 (the
+    /// `report/.phin-export-<process-id>` directory next to the target), and
+    /// REMOVE that workspace again on every path, so a report leaves no
+    /// workspace of its own behind — `export` cleans the intermediates and the
+    /// produced file, this module cleans the directory that held them.
+    fn convert_export(&self, target: export::Target, document: &ReportDocument, path: &Path) -> Result::<Vec::<u8>, ConvertFailure> {
+        let workspace = export_workspace(path);
+        match std::fs::create_dir_all(&workspace) {
+            Err(reason) => {
+                    let shown = workspace.to_string_lossy().to_string();
+                    return Err(ConvertFailure::Io(format!("cannot create the export workspace {shown}: {reason}")));
+            }
+            Ok(_) => { }
+        }
+        let converted = match &self.program_overrides {
+            None => { export::convert(target, &document.markdown, &document.html, &workspace) }
+            Some((office, pandoc)) => { export::convert_with(office, pandoc, target, &document.markdown, &document.html, &workspace) }
+        };
+        // The workspace directory itself belongs to this command (decision 19),
+        // and `export` deliberately leaves it to its caller: gone again here,
+        // best effort, whichever way the conversion went.
+        match std::fs::remove_dir_all(&workspace) {
+            Err(_) => { }
+            Ok(_) => { }
+        }
+        let outcome = match converted {
+            Ok(held) => { return Ok(held); }
+            Err(reason) => { reason }
+        };
+        return match outcome {
+            export::ConvertError::ConverterMissing(hint) => { Err(ConvertFailure::Missing(hint)) }
+            export::ConvertError::Failed(complaint) => { Err(ConvertFailure::RanAndFailed(complaint)) }
+            export::ConvertError::Io(reason) => { Err(ConvertFailure::Io(reason)) }
+        };
+    }
+}
+
+/// How a report format reaches the data directory: one of the two text
+/// documents the core renders itself, or the bytes a converter produced.
+/// The pair with [`export_target`] is what decides which of the two an
+/// extension is written with ([`fs_atomic::write_atomic`] for the first,
+/// [`fs_atomic::write_atomic_bytes`] for the second, decision 18).
+enum Rendered {
+    /// The Markdown or HTML document text of plan item 5.6.
+    Text(String),
+    /// The PDF or ODS bytes of plan item 5.7's delegation.
+    Bytes(Vec::<u8>),
+}
+
+/// Why the delegated conversion of a report produced no bytes, as the caller
+/// sees it: the three variants of [`export::ConvertError`] mapped onto the
+/// documented code each of them deserves (decision 26 for a converter that ran
+/// and failed, the warning-plus-`converter-missing` of D-E for a converter that
+/// is not installed).
+enum ConvertFailure {
+    /// Neither converter this target can use is installed; the string is the
+    /// human [`export::converter_hint`] text.
+    Missing(String),
+    /// A converter ran and failed; the string is the converter's own message.
+    RanAndFailed(String),
+    /// The plumbing around the conversion failed; the string is its text.
+    Io(String),
+}
+
+/// The export [`export::Target`] a report format is delegated to, [`None`] for
+/// the two formats the core renders itself. The pair with [`report_path`] and
+/// [`report_title`] is the whole format vocabulary of this verb.
+fn export_target(format: &str) -> Option::<export::Target> {
+    if format == FORMAT_PDF {
+        return Some(export::Target::Pdf);
+    }
+    if format == FORMAT_ODS {
+        return Some(export::Target::Ods);
+    }
+    return None;
+}
+
+/// The per-run export workspace of decision 19: `.phin-export-<process id>`
+/// below the ABSOLUTE directory the document itself is written into (LibreOffice
+/// is handed plain path arguments, so the workspace has to be reachable as an
+/// absolute path; `export::convert_with` canonicalizes it anyway).
+fn export_workspace(target: &Path) -> PathBuf {
+    let parent = match target.parent() {
+        None => { PathBuf::from(".") }
+        Some(held) => { held.to_path_buf() }
+    };
+    let absolute = match std::path::absolute(&parent) {
+        Err(_) => { parent }
+        Ok(held) => { held }
+    };
+    return absolute.join(format!(".phin-export-{}", std::process::id()));
+}
+
+/// Write the document text once, atomically, keeping the previous version as
+/// `<path>.bak` (decision D-B's "rewritten in place"). A failure is the text
+/// the `io` code names.
+fn write_document_text(path: &Path, text: &str) -> Result::<(), String> {
+    match fs_atomic::write_atomic(path, text) {
+        Err(reason) => { return Err(write_failure_text(&reason)); }
+        Ok(_) => { return Ok(()); }
+    }
+}
+
+/// Write the document BYTES once, atomically (decision 18: the one atomicity
+/// owner, also for the PDF and ODS documents).
+fn write_document_bytes(path: &Path, bytes: &[u8]) -> Result::<(), String> {
+    match fs_atomic::write_atomic_bytes(path, bytes) {
+        Err(reason) => { return Err(write_failure_text(&reason)); }
+        Ok(_) => { return Ok(()); }
+    }
+}
+
+/// The text of one [`fs_atomic::WriteError`] — typed data and no `Display`, so
+/// rendering it is the caller's job (the same treatment `import_work.rs` gives
+/// the type).
+fn write_failure_text(reason: &fs_atomic::WriteError) -> String {
+    match reason {
+        fs_atomic::WriteError::DirectoryRejected(dir, kind, message) => { return format!("the directory [{}] was refused ({kind}): {message}", dir.to_string_lossy()); }
+        fs_atomic::WriteError::PreviousUnreadable(target, kind, message) => { return format!("the previous version of [{}] could not be read ({kind}): {message}", target.to_string_lossy()); }
+        fs_atomic::WriteError::TempWriteFailed(target, kind, message) => { return format!("the temporary file [{}] could not be written ({kind}): {message}", target.to_string_lossy()); }
+        fs_atomic::WriteError::BackupWriteFailed(target, kind, message) => { return format!("the backup [{}] could not be written ({kind}): {message}", target.to_string_lossy()); }
+        fs_atomic::WriteError::RenameFailed(target, kind, message) => { return format!("[{}] could not be renamed into place ({kind}): {message}", target.to_string_lossy()); }
+    }
+}
+
+/// The message of a refusal of plan 3.3's writer (naming note: this is
+/// [`writer::WriteError`], NOT the identically named type of `fs_atomic`; this
+/// module touches both).
+fn write_refusal_text(reason: writer::WriteError) -> String {
+    match reason {
+        writer::WriteError::CancelRequested => { return "the command stream was already asked to cancel".to_string(); }
+        writer::WriteError::AlreadyFinished(ended) => { return format!("the command stream already ended with {ended:?}"); }
+        writer::WriteError::Codec(codex) => { return proto::codec::error_text(&codex); }
+        writer::WriteError::TotalPassed(promised) => { return format!("the stream promised {promised} items"); }
+    }
+}
+
+/// The text one [`transport_cfg::ConfigIssue`] of the analysis-plugin discovery
+/// shows the interface (the rendering `import_work.rs` uses for the `plugins`
+/// key, kept word-for-word identical here for the `analysis_plugins` key of
+/// `data-files.md`: the two plugin keys of one file must not disagree about
+/// what a complaint about them looks like).
+fn config_issue_text(issue: &transport_cfg::ConfigIssue) -> String {
+    match issue {
+        transport_cfg::ConfigIssue::NotReadable(text) => { return format!("the configuration file could not be read: {text}"); }
+        transport_cfg::ConfigIssue::NotTOML(text) => { return format!("the configuration file is not TOML: {text}"); }
+        transport_cfg::ConfigIssue::WrongType(text) => { return format!("a configuration key holds the wrong type: {text}"); }
+        transport_cfg::ConfigIssue::PortOutOfRange(value) => { return format!("the configured port {value} cannot be bound"); }
+        transport_cfg::ConfigIssue::PluginsNotStrings(text) => { return format!("the configured plugin list is malformed: {text}"); }
+        transport_cfg::ConfigIssue::PluginNotFound(text) => { return format!("the configured plugin [{text}] cannot be found in the data directory"); }
+        transport_cfg::ConfigIssue::PluginNotExecutable(text) => { return format!("the configured plugin [{text}] is not executable"); }
+    }
+}
+
+/// One `log` event of the running command; a refusal of the stream (already
+/// ended or cancelled) is immaterial to the interface, which is why it is not
+/// swallowed as a store bug but left as the writer's own typed answer.
+fn log_line(stream: &mut writer::CommandStream, sink: &mut dyn EventSink, level: String, text: String) {
+    match writer::log(stream, sink, level, text) {
+        Err(_) => { }
+        Ok(_) => { }
+    }
+}
+
+/// The `tables` payload key: every table encoded the way the plugin protocol's
+/// `table` event spells it, i.e. exactly the object the doc's
+/// `core-event-result-analyze` example shows (`name`, `columns`,
+/// `column_types`, `rows`) — the ONE codec of analysis tables the host and the
+/// plugin protocol share.
+fn tables_of(tables: &Vec::<result::Table>) -> Value {
+    let mut held = Vec::<Value>::new();
+    for table in tables.iter() {
+        held.push(analysis_host::json_of_table(table));
+    }
+    return Value::Array(held);
+}
+
+/// The `result` payload number: `serde_json`'s i64 without a cast.
+fn number_of(value: i64) -> Value {
+    return Value::Number(serde_json::Number::from(value));
+}
+
+// ============================================================================
+// Tests
+// ============================================================================
+
+/// The trait the tests call [`AnalysisWork::do_command`] through.
+#[cfg(test)]
+use super::interpret::Work;
+
+/// The SCRATCH PARENT of this module, MODULE-PRIVATE like every other store and
+/// transport module's, so no test's cleanup can delete another module's scratch
+/// tree.
+#[cfg(test)]
+const SCRATCH_PARENT: &str = "test-scratch-analysis-work";
+
+/// A scratch directory below this module's own parent, removed first if a failed
+/// run left it behind and created anew.
+#[cfg(test)]
+fn scratch(name: String) -> std::path::PathBuf {
+    let dir = std::path::PathBuf::from(SCRATCH_PARENT).join(name).to_path_buf();
+    match std::fs::remove_dir_all(&dir) {
+        Err(_) => { }
+        Ok(_) => { }
+    }
+    match std::fs::create_dir_all(&dir) {
+        Err(_) => { }
+        Ok(_) => { }
+    }
+    return dir;
+}
+
+/// Remove a scratch directory and, best effort, the empty parent.
+#[cfg(test)]
+fn scratch_release(dir: &std::path::PathBuf) {
+    match std::fs::remove_dir_all(dir) {
+        Err(_) => { }
+        Ok(_) => { }
+    }
+    match std::fs::remove_dir(std::path::PathBuf::from(SCRATCH_PARENT)) {
+        Err(_) => { }
+        Ok(_) => { }
+    }
+}
+
+/// Write `text` to `<store>/<rel>`, creating the directory of `rel` (the
+/// `rules/` subdirectory, and `report/` nothing ever writes by hand) first.
+#[cfg(test)]
+fn write_file(store: &std::path::PathBuf, rel: &str, text: &str) {
+    let path = store.join(rel);
+    match path.parent() {
+        None => { }
+        Some(parent) => {
+            match std::fs::create_dir_all(parent) {
+                Err(reason) => { panic!("cannot create an analysis-work fixture directory: {reason}"); }
+                Ok(_) => { }
+            }
+        }
+    }
+    match std::fs::write(&path, text) {
+        Err(reason) => { panic!("cannot write an analysis-work fixture: {reason}"); }
+        Ok(_) => { }
+    }
+}
+
+/// The whole text of `path`, empty when it is not there (an unreadable path is
+/// reported by the tests that care about it through `read_file` instead).
+#[cfg(test)]
+fn is_readable(path: &std::path::PathBuf) -> bool {
+    match std::fs::metadata(path) {
+        Err(_) => { return false; }
+        Ok(_) => { return true; }
+    }
+}
+
+/// The verbatim text of `testdata/transactions.csv` — the T2/T3/T4 fixture
+/// store, copied verbatim the way those modules copy it (their `#[cfg(test)]`
+/// consts are private to their modules).
+#[cfg(test)]
+const FIXTURE_TRANSACTIONS_TEXT: &str = r#"# Phin transactions -- append-only facts, never edited in place.
+# columns: id;date;amount;currency;description;counterparty;source
+# amount is an integer in minor units (cents); negative = expense.
+# dates are normalised to YYYY-MM-DD; id = short content hash.
+39945b2fed;2024-01-03;-3999;EUR;REWE MARKT 12;REWE MARKET;bank_a.pdf
+f596357483;2024-01-09;-5990;EUR;DINNER ZUR LEITZ;ZUR LEITZ;bank_a.pdf
+dc0db110c4;2024-01-15;42000;EUR;PAYMENT TO TOBIAS;TAXI BERLIN;bank_a.pdf
+3d7478d7cc;2024-01-21;-1847;EUR;BOOKS ONLINE;THONIX;bank_a.pdf
+2b5a9d2799;2024-01-24;-123456;EUR;MEGA MART 04;MEGA MART;bank_a.pdf
+7a8051207a;2024-01-28;-12990;EUR;LIDL 0815;LIDL;bank_a.pdf
+a86d11da9a;2024-02-03;-8990;EUR;ALDI 4711;ALDI;bank_b1.pdf
+140ef279a4;2024-02-11;-2500;EUR;"TAXI AIRPORT; NIGHT";TAXI BERLIN;bank_b1.pdf
+e86f3fc214;2024-02-17;85000;EUR;CLIENT PAYMENT;ALICE;bank_b1.pdf
+fbd45cccf1;2024-02-24;-3456;EUR;REWE MARKT 12;REWE MARKET;bank_b1.pdf
+58ed99aa4c;2024-03-02;-1590;EUR;CAFETARIA;CAFETARIA;bank_b2.pdf
+80c63211a8;2024-03-05;-1500;EUR;REWE MARKT 12;REWE MARKET;bank_b2.pdf
+80c63211a8#2;2024-03-05;-1500;EUR;REWE MARKT 12;REWE MARKET;bank_b2.pdf
+5b35bef1fd;2024-03-19;-6789;EUR;AMAZON MARKETPLACE;AMZN;bank_b2.pdf
+79caf386d4;2024-04-02;2599;EUR;LEGO STORE DE;LEGO STORE;mail_paypal.mbox
+4fd4783f1e;2024-04-05;-1999;EUR;NETFLIX.COM;NETFLIX;mail_paypal.mbox
+30fc834ea9;2024-04-09;899;EUR;BAKERY BERLIN;BAKERY BERLIN;mail_paypal.mbox
+bad5886754;2024-04-12;-4500;EUR;STEAM PURCHASE;VALVE;mail_paypal.mbox
+0cfe0127e0;2024-04-15;12000;EUR;CLIENT PAYMENT;ALICE;mail_paypal.mbox
+3d3a5287f1;2024-04-18;-799;EUR;BOOKS ONLINE;THONIX;mail_paypal.mbox
+06113c369c;2024-04-21;3450;EUR;"SUPERMARKET; DELICATES";DELICATES;mail_paypal.mbox
+f9aeec83dc;2024-04-26;-2999;EUR;"TAXI AIRPORT; NIGHT";TAXI BERLIN;mail_paypal.mbox
+"#;
+
+/// The verbatim text of `testdata/rules/sample.rules` (as `rules/10-built-in.rules`):
+/// every category it names is a node of the fixture tree, so the fixture store
+/// runs analysis and report tests WITHOUT a "rules name categories the tree does
+/// not" warning.
+#[cfg(test)]
+const FIXTURE_RULES_TEXT: &str = r#"# Phin sample rules -- one rule per line: pattern -> category
+# '#' starts a comment, empty lines are ignored, file order = precedence.
+# The exact pattern syntax is finalised in plan item 1.5; this sample
+# shows literal, word-list and regex patterns.
+
+REWE MARKT -> food:supermarket
+ALDI -> food:supermarket
+LIDL -> food:supermarket
+ZUR LEITZ -> food:restaurant
+CAFETARIA -> food:restaurant
+TAXI -> finance:expense:transport
+BOOKS ONLINE -> leisure:books
+AMAZON MARKETPLACE -> leisure:games
+regex:^PAYMENT TO -> finance:income
+CLIENT PAYMENT -> finance:income
+"#;
+
+/// The verbatim text of `testdata/categories.csv`, the tree the fixture store's
+/// rules name.
+#[cfg(test)]
+const FIXTURE_CATEGORIES_TEXT: &str = r#"# Phin categories -- tree of parent:child names, order is preserved.
+# columns: parent;name
+;food
+;finance
+;leisure
+food;supermarket
+food;restaurant
+finance;income
+finance;expense
+expense;transport
+expense;utilities
+leisure;books
+leisure;games
+"#;
+
+/// The T2/T3/T4 fixture store as a scratch data directory.
+#[cfg(test)]
+fn fixture_store(name: String) -> std::path::PathBuf {
+    let store = scratch(name);
+    write_file(&store, "transactions.csv", FIXTURE_TRANSACTIONS_TEXT);
+    write_file(&store, "rules/10-built-in.rules", FIXTURE_RULES_TEXT);
+    write_file(&store, "categories.csv", FIXTURE_CATEGORIES_TEXT);
+    return store;
+}
+
+/// The frames one session wrote, collected instead of written to a stream —
+/// read back with [`proto::codec::decode_line`] so no test compares bytes.
+#[cfg(test)]
+struct Frames {
+    pub frames: Vec::<String>
+}
+
+#[cfg(test)]
+fn collecting() -> Frames {
+    return Frames { frames: Vec::<String>::new() };
+}
+
+#[cfg(test)]
+impl EventSink for Frames {
+    fn write_line(&mut self, line: String) {
+        self.frames.push(line.to_string());
+    }
+}
+
+/// The typed events of the collected frames, every frame required to read back
+/// as exactly one event of the protocol.
+#[cfg(test)]
+fn events_of(frames: &Vec::<String>) -> Vec::<proto::event::Event> {
+    let mut events = Vec::<proto::event::Event>::new();
+    for index in 0..frames.len() {
+        match proto::codec::decode_line(&frames[index]) {
+            Ok(proto::codec::Message::Outbound(event)) => { events.push(event); }
+            _ => { panic!("the frame [{frame}] of the analysis work does not read back as one event of the protocol", frame = frames[index].to_string()); }
+        }
+    }
+    assert!(events.len() == frames.len());
+    return events;
+}
+
+#[cfg(test)]
+fn kinds_of(events: &Vec::<proto::event::Event>) -> Vec::<String> {
+    let mut names = Vec::<String>::new();
+    for index in 0..events.len() {
+        names.push(proto::event::event_kind(&events[index]).to_string());
+    }
+    return names;
+}
+
+/// The `code` of every `error` event, as the text the interface reads.
+#[cfg(test)]
+fn codes_of(events: &Vec::<proto::event::Event>) -> Vec::<String> {
+    let mut codes = Vec::<String>::new();
+    for event in events.iter() {
+        match event {
+            proto::event::Event::Error(_, reason, _) => { codes.push(proto::event::reason_name(reason)); }
+            _ => { }
+        }
+    }
+    return codes;
+}
+
+/// The `text` of every `error` and every `log` event, in order.
+#[cfg(test)]
+fn texts_of(events: &Vec::<proto::event::Event>) -> Vec::<String> {
+    let mut texts = Vec::<String>::new();
+    for event in events.iter() {
+        match event {
+            proto::event::Event::Error(_, _, text) => { texts.push(text.to_string()); }
+            proto::event::Event::Log(_, text) => { texts.push(text.to_string()); }
+            _ => { }
+        }
+    }
+    return texts;
+}
+
+/// The payload of the one `result` event of a session.
+#[cfg(test)]
+fn payload_of(events: &Vec::<proto::event::Event>) -> serde_json::Map<String, Value> {
+    for event in events.iter() {
+        match event {
+            proto::event::Event::Result(_, payload) => { return payload.to_owned(); }
+            _ => { }
+        }
+    }
+    panic!("the session wrote no result event");
+}
+
+/// The `done`/`total`/`file` triple of every `progress` event, as texts.
+#[cfg(test)]
+fn progress_of(events: &Vec::<proto::event::Event>) -> Vec::<(i64, i64, String)> {
+    let mut found = Vec::<(i64, i64, String)>::new();
+    for event in events.iter() {
+        match event {
+            proto::event::Event::Progress(_, done, total, file) => {
+                let shown = match file {
+                    None => { String::new() }
+                    Some(held) => { held.to_string() }
+                };
+                found.push((*done, *total, shown));
+            }
+            _ => { }
+        }
+    }
+    return found;
+}
+
+/// The `tables` array of an analyze payload.
+#[cfg(test)]
+fn tables_of_payload(payload: &serde_json::Map<String, Value>) -> Vec::<Value> {
+    match payload.get("tables") {
+        Some(Value::Array(held)) => { return held.to_vec(); }
+        _ => { panic!("the analyze payload carries no tables array"); }
+    }
+}
+
+/// The string list of a table object (`columns`, `column_types`).
+#[cfg(test)]
+fn string_list(held: &Value) -> Vec::<String> {
+    match held {
+            Value::Array(cells) => {
+            let mut names = Vec::<String>::new();
+            for cell in cells.iter() {
+                match cell.as_str() {
+                    None => { panic!("a wire table list carries a cell that is not a string"); }
+                    Some(one) => { names.push(one.to_string()); }
+                }
+            }
+            return names;
+        }
+        _ => { panic!("the wire table carries no array of strings"); }
+    }
+}
+
+/// The `name` of a wire table.
+#[cfg(test)]
+fn table_name(held: &Value) -> String {
+    match held.get("name").and_then(Value::as_str) {
+        None => { panic!("the wire table carries no name string"); }
+        Some(one) => { return one.to_string(); }
+    }
+}
+
+/// The wire rows of a wire table, each row rendered as one text so a test can
+/// name a pinned row.
+#[cfg(test)]
+fn rows_of(held: &Value) -> Vec::<String> {
+    let rows = match held.get("rows") {
+        Some(Value::Array(rows)) => { rows.to_vec() }
+        _ => { panic!("the wire table carries no rows array"); }
+    };
+    let mut shown = Vec::<String>::new();
+    for row in rows.iter() {
+        match row {
+            Value::Array(cells) => {
+            let mut parts = Vec::<String>::new();
+            for cell in cells.iter() {
+                parts.push(cell.to_string());
+            }
+            shown.push(format!("[{}]", parts.join(",")));
+            }
+            _ => { panic!("a wire row is not an array"); }
+        }
+    }
+    return shown;
+}
+
+/// The text a file holds, or a failing test's panic naming the path.
+#[cfg(test)]
+fn read_file(store: &std::path::PathBuf, rel: &str) -> String {
+    let path = store.join(rel);
+    match std::fs::read_to_string(&path) {
+        Err(reason) => { panic!("[{}] was not readable: {reason}", path.to_string_lossy()); }
+        Ok(held) => { return held; }
+    }
+}
+
+/// Locate `testdata/` relative to the test's working directory (the pattern of
+/// `id.rs:238`: the package root `core/` is the working directory, so the
+/// fixture directory sits one level up).
+#[cfg(test)]
+fn find_testdata_dir() -> std::path::PathBuf {
+    let start = std::env::current_dir().unwrap_or(std::path::PathBuf::new());
+    let mut dir = start;
+    loop {
+        let candidate = dir.join("testdata");
+        if candidate.is_dir() {
+            return candidate;
+        }
+        match dir.parent() {
+            None => { panic!("analysis-work tests cannot find testdata relative to the test's working directory"); }
+            Some(parent) => { dir = parent.to_path_buf(); }
+        }
+    }
+}
+
+#[test]
+fn analyze_biggest_spendings_returns_the_pinned_table() {
+    // The doc's own `core-command-analyze` line, through the seam: exactly one
+    // `progress` (1 of 1) and ONE `result` whose payload names the analysis,
+    // echoes the year, and carries the single biggest-spendings table of the
+    // fixture store — the pinned columns, the pinned column types, and the
+    // largest fixture expense as its first row (D-I: hand-computed from
+    // `testdata/`, never read back from the code under test).
+    let store = fixture_store("analyze_biggest_spendings".to_string());
+    let mut work = AnalysisWork::new(store.to_path_buf());
+    let mut out = collecting();
+    let answered = work.do_command(Command::Analyze("biggest-spendings".to_string(), Some(2024)), &mut out);
+    assert!(answered == interpret::Answered::EndedWith);
+    let events = events_of(&out.frames);
+    assert!(kinds_of(&events) == ["progress".to_string(), "result".to_string()].to_vec());
+    assert!(progress_of(&events) == vec![(1, 1, String::new())]);
+    let payload = payload_of(&events);
+    assert!(payload.get("name").and_then(Value::as_str) == Some("biggest-spendings"));
+    assert!(payload.get("year").and_then(Value::as_i64) == Some(2024));
+    let tables = tables_of_payload(&payload);
+    assert!(tables.len() == 1);
+    assert!(string_list(&tables[0]["columns"]) == vec!["date".to_string(), "description".to_string(), "amount".to_string()]);
+    assert!(string_list(&tables[0]["column_types"]) == vec!["date".to_string(), "text".to_string(), "money".to_string()]);
+    assert!(rows_of(&tables[0])[0] == "[\"2024-01-24\",\"MEGA MART 04\",-123456]".to_string());
+    scratch_release(&store);
+}
+
+#[test]
+fn analyze_unknown_name_is_an_error_naming_the_builtins() {
+    // Decision D-H, pinned through a WHOLE session: the unknown name answers
+    // exactly one `error` event of the documented `unknown-command` code, whose
+    // text names the name AND the four built-ins, and the loop carries on (the
+    // `version` line after it is answered by the `hello` of the handshake, and
+    // the `shutdown` ends the session clean).
+    let store = fixture_store("analyze_unknown_name".to_string());
+    let mut out = collecting();
+    let mut input = interpret::scripted(vec![
+        "{\"v\":1,\"cmd\":\"analyze\",\"name\":\"no-such\",\"year\":2024}\n".to_string(),
+        "{\"v\":1,\"cmd\":\"version\",\"nonce\":\"0123456789ab\"}\n".to_string(),
+        "{\"v\":1,\"cmd\":\"shutdown\"}\n".to_string(),
+    ].to_vec());
+    let mut work = AnalysisWork::new(store.to_path_buf());
+    let stopped = interpret::run(&mut input, &mut out, &mut work);
+    assert!(stopped == interpret::Stop::ShutdownRequested);
+    let events = events_of(&out.frames);
+    assert!(kinds_of(&events) == ["error".to_string(), "hello".to_string()].to_vec());
+    assert!(codes_of(&events) == ["unknown-command".to_string()].to_vec());
+    assert!(texts_of(&events)[0] == "unknown analysis: no-such (built-ins: categories, cashflow, monthly-stats, biggest-spendings)".to_string());
+    match &events[0] {
+        proto::event::Event::Error(Some(name), _, _) => { assert!(name == "analyze"); }
+        _ => { assert!(false, "the error event of the unknown analysis names no command"); }
+    }
+    scratch_release(&store);
+}
+
+#[test]
+fn analyze_cashflow_and_the_other_builtins_answer_tables() {
+    // Every built-in slug answers exactly ONE table with the display name
+    // decision 16 pins — `"<base name>< year>"` — and each run writes one
+    // `progress` and one `result`.
+    let store = fixture_store("analyze_the_builtins".to_string());
+    let mut work = AnalysisWork::new(store.to_path_buf());
+    let asked: Vec::<(&str, &str)> = vec![
+        ("categories", "income and expenses by category 2024"),
+        ("cashflow", "cash flow 2024"),
+        ("monthly-stats", "monthly statistics 2024"),
+        ("biggest-spendings", "biggest spendings 2024"),
+    ];
+    for (slug, name) in asked.iter() {
+        let mut out = collecting();
+        let answered = work.do_command(Command::Analyze(slug.to_string(), Some(2024)), &mut out);
+        assert!(answered == interpret::Answered::EndedWith);
+        let events = events_of(&out.frames);
+        assert!(kinds_of(&events) == ["progress".to_string(), "result".to_string()].to_vec());
+        let payload = payload_of(&events);
+        assert!(payload.get("name").and_then(Value::as_str) == Some(*slug));
+        let tables = tables_of_payload(&payload);
+        assert!(tables.len() == 1, "{slug}: {} tables", tables.len());
+        assert!(table_name(&tables[0]) == name.to_string());
+    }
+    scratch_release(&store);
+}
+
+#[test]
+fn report_markdown_writes_the_expected_file_and_payload() {
+    // D-B in both halves: the payload names `report/2024.md` and the file that
+    // lands THERE is the rendered DOCUMENT — the title heading plus the four
+    // built-in tables in decision 16's order, each under a level-2 heading of
+    // its own display name. Exactly one progress event carries the file.
+    let store = fixture_store("report_markdown_writes_the_file".to_string());
+    let mut work = AnalysisWork::new(store.to_path_buf());
+    let mut out = collecting();
+    let answered = work.do_command(Command::Report("markdown".to_string(), Some(2024)), &mut out);
+    assert!(answered == interpret::Answered::EndedWith);
+    let events = events_of(&out.frames);
+    let payload = payload_of(&events);
+    assert!(payload.get("format").and_then(Value::as_str) == Some("markdown"));
+    assert!(payload.get("year").and_then(Value::as_i64) == Some(2024));
+    assert!(payload.get("path").and_then(Value::as_str) == Some("report/2024.md"));
+    let written = read_file(&store, "report/2024.md");
+    assert!(written.starts_with("# Phin report 2024\n"));
+    for heading in [
+        "## income and expenses by category 2024",
+        "## cash flow 2024",
+        "## monthly statistics 2024",
+        "## biggest spendings 2024",
+    ].iter() {
+        assert!(written.contains(heading), "the document holds no heading [{heading}]: {written}");
+    }
+    let progress = progress_of(&events);
+    assert!(progress.len() == 5, "one progress per table plus the write: {progress:?}");
+    assert!(progress[0] == (1, 5, String::new()));
+    assert!(progress[4] == (5, 5, "report/2024.md".to_string()));
+    scratch_release(&store);
+}
+
+#[test]
+fn report_without_a_year_is_the_all_document() {
+    // Decision 17, the no-year half: the payload carries NO `year` key at all,
+    // the path is `report/all.html`, and the bytes are a complete HTML document
+    // (plan 5.7 leans on the doctype for LibreOffice).
+    let store = fixture_store("report_without_a_year".to_string());
+    let mut work = AnalysisWork::new(store.to_path_buf());
+    let mut out = collecting();
+    let answered = work.do_command(Command::Report("html".to_string(), None), &mut out);
+    assert!(answered == interpret::Answered::EndedWith);
+    let events = events_of(&out.frames);
+    let payload = payload_of(&events);
+    assert!(payload.get("year").is_none());
+    assert!(payload.get("path").and_then(Value::as_str) == Some("report/all.html"));
+    assert!(read_file(&store, "report/all.html").starts_with("<!DOCTYPE html>"));
+    scratch_release(&store);
+}
+
+#[test]
+fn report_twice_overwrites_and_keeps_the_previous_version() {
+    // D-B's "rewritten in place (atomic temporary file + rename, previous
+    // version kept as `<path>.bak`)": the second run replaces the document and
+    // keeps the first one as its backup.
+    let store = fixture_store("report_twice_overwrites".to_string());
+    let mut work = AnalysisWork::new(store.to_path_buf());
+    for _run in 0..2 {
+        let mut out = collecting();
+        let answered = work.do_command(Command::Report("markdown".to_string(), Some(2024)), &mut out);
+        assert!(answered == interpret::Answered::EndedWith);
+        let events = events_of(&out.frames);
+        assert!(kinds_of(&events).last() == Some(&"result".to_string()));
+    }
+    let backup = store.join("report").join("2024.md.bak");
+    match std::fs::metadata(&backup) {
+        Err(reason) => { panic!("[{}] is missing: {reason}", backup.to_string_lossy()); }
+        Ok(held) => { assert!(held.len() > 0, "the backup of the previous document is empty"); }
+    }
+    assert!(read_file(&store, "report/2024.md").contains("# Phin report 2024"));
+    scratch_release(&store);
+}
+
+#[test]
+fn report_unknown_format_is_an_error_and_writes_nothing() {
+    // Decision D-H's other half, and D-B's path rule pinned as a DECISION and
+    // not as a cleanup: `report_path` answers `None` for a format none of the
+    // four names, that answer goes out on the interpreter's `AnswerWith` route
+    // (which is why the session below, and not the bare seam call, is what pins
+    // the `error` event), and NOTHING of the `report/` directory is created.
+    let store = fixture_store("report_unknown_format".to_string());
+    assert!(report_path("xyz", Some(2024)).is_none());
+    let mut out = collecting();
+    let mut input = interpret::scripted(vec![
+            "{\"v\":1,\"cmd\":\"report\",\"format\":\"xyz\",\"year\":2024}\n".to_string(),
+            "{\"v\":1,\"cmd\":\"shutdown\"}\n".to_string(),
+        ].to_vec());
+    let mut work = AnalysisWork::new(store.to_path_buf());
+    let stopped = interpret::run(&mut input, &mut out, &mut work);
+    assert!(stopped == interpret::Stop::ShutdownRequested);
+    let events = events_of(&out.frames);
+    assert!(kinds_of(&events) == ["error".to_string()].to_vec());
+    assert!(codes_of(&events) == ["unknown-command".to_string()].to_vec());
+    assert!(texts_of(&events)[0] == "unknown report format: xyz (markdown, html, pdf, ods)".to_string());
+    assert!(!is_readable(&store.join("report")));
+    scratch_release(&store);
+}
+
+#[test]
+fn report_pdf_uses_the_converter_or_reports_converter_missing() {
+    // The machine this phase runs on: `pandoc` is NOT installed and LibreOffice
+    // is, so the second half of this test is the NORMAL path of D-E (LibreOffice
+    // from the rendered HTML). The first half pins the same command on a machine
+    // with NEITHER converter, through the documented `program_overrides` seam:
+    // the warning names both programs, the code is `converter-missing`, and no
+    // file and no export workspace is left behind.
+    let store = fixture_store("report_pdf_missing_converter".to_string());
+    let bogus_office = "phin-test-bogus-office-program".to_string();
+    let bogus_pandoc = "phin-test-bogus-pandoc-program".to_string();
+    let mut work = AnalysisWork::new(store.to_path_buf());
+    work.program_overrides = Some((bogus_office.to_string(), bogus_pandoc.to_string()));
+    let mut out = collecting();
+    let mut input = interpret::scripted(vec![
+            "{\"v\":1,\"cmd\":\"report\",\"format\":\"pdf\",\"year\":2024}\n".to_string(),
+            "{\"v\":1,\"cmd\":\"shutdown\"}\n".to_string(),
+        ].to_vec());
+    let stopped = interpret::run(&mut input, &mut out, &mut work);
+    assert!(stopped == interpret::Stop::ShutdownRequested);
+    let events = events_of(&out.frames);
+    assert!(codes_of(&events) == ["converter-missing".to_string()].to_vec());
+    // Four `progress` (one per rendered table of the report) plus the ONE log
+    // warning and the ONE terminal `error`: the stream of a report whose
+    // converter is missing never reaches its write, so it reports fewer items
+    // than it promised, which the doc allows.
+    let names = kinds_of(&events);
+    let mut expected = Vec::<String>::new();
+    for _ in 0..4 {
+        expected.push("progress".to_string());
+    }
+    expected.push("log".to_string());
+    expected.push("error".to_string());
+    assert!(names == expected, "the events of the missing-converter pdf leg are {names:?}");
+    let warning = texts_of(&events)[0].to_string();
+    assert!(warning.contains("pandoc") && warning.contains("libreoffice"), "the warning names neither converter: {warning}");
+    let report_dir = store.join("report");
+    // Neither the workspace of decision 19 nor any part of a conversion is left
+    // behind: the refused pdf wrote NOTHING.
+    match std::fs::read_dir(&report_dir) {
+        Err(_) => { }
+        Ok(entries) => {
+            for held in entries {
+                let shown = match held {
+                    Err(_) => { "<unreadable entry>".to_string() }
+                    Ok(one) => { one.file_name().to_string_lossy().to_string() }
+                };
+                panic!("the refused pdf left [{shown}] in report/ behind");
+            }
+        }
+    }
+    assert!(!is_readable(&report_dir.join("2024.pdf")));
+    scratch_release(&store);
+
+    // And the exercised fallback of D-E on THIS machine: LibreOffice reads the
+    // rendered HTML, and the bytes that land in the data directory really are a
+    // PDF. The LibreOffice start-up this leg pays for is seconds, and no
+    // assertion of this test depends on how long any part of it takes.
+    let store = fixture_store("report_pdf_through_libreoffice".to_string());
+    let mut work = AnalysisWork::new(store.to_path_buf());
+    let mut out = collecting();
+    let answered = work.do_command(Command::Report("pdf".to_string(), Some(2024)), &mut out);
+    if answered != interpret::Answered::EndedWith {
+        let events = events_of(&out.frames);
+        scratch_release(&store);
+        panic!("the pdf report of this machine did not end with its result: {:?} {:?}", kinds_of(&events), texts_of(&events));
+    }
+    let events = events_of(&out.frames);
+    assert!(kinds_of(&events).last() == Some(&"result".to_string()));
+    let payload = payload_of(&events);
+    assert!(payload.get("path").and_then(Value::as_str) == Some("report/2024.pdf"));
+    let bytes = match std::fs::read(store.join("report").join("2024.pdf")) {
+        Err(reason) => { panic!("the pdf report wrote no file: {reason}"); }
+        Ok(held) => { held }
+    };
+    assert!(bytes.starts_with(b"%PDF-"), "the file behind report/2024.pdf is no PDF: {} bytes", bytes.len());
+    // The export workspace of decision 19 went with the command: `report/` holds
+    // the document and nothing else.
+    let mut names = Vec::<String>::new();
+    match std::fs::read_dir(&store.join("report")) {
+        Err(_) => { }
+        Ok(entries) => {
+            for held in entries {
+                match held {
+                    Err(_) => { }
+                    Ok(one) => { names.push(one.file_name().to_string_lossy().to_string()); }
+                }
+            }
+        }
+    }
+    assert!(names == vec!["2024.pdf".to_string()], "report/ holds more than the document: {names:?}");
+    scratch_release(&store);
+}
+
+#[test]
+fn report_cancelled_before_the_write_leaves_no_file() {
+    // "Cancellation" at the only place a whole-command daemon makes it visible
+    // (amendment A6): the pre-cancelled stream answers the ONE `cancelled` event,
+    // writes NO result, and the document never reaches the data directory —
+    // nothing half-written, nothing written at all.
+    let store = fixture_store("report_cancelled_before_write".to_string());
+    let work = AnalysisWork::new(store.to_path_buf());
+    let document = work.build_report(Some(2024));
+    let mut out = collecting();
+    let mut stream = writer::start("report".to_string(), 1 + (document.tables.len() as i64));
+    writer::request_cancel(&mut stream);
+    let answered = work.run_report(&mut stream, &mut out, &document, "markdown", Some(2024), "report/2024.md");
+    assert!(answered == interpret::Answered::EndedWith);
+    let events = events_of(&out.frames);
+    assert!(kinds_of(&events) == ["cancelled".to_string()].to_vec());
+    match &events[0] {
+        proto::event::Event::Cancelled(Some(name)) => { assert!(name == "report"); }
+        _ => { assert!(false, "the cancelled event names no command"); }
+    }
+    match std::fs::metadata(&store.join("report").join("2024.md")) {
+        Ok(_) => { panic!("the cancelled report wrote a file"); }
+        Err(_) => { }
+    }
+    scratch_release(&store);
+}
+
+#[test]
+fn every_other_verb_still_comes_from_import_work() {
+    // Decision 21's chain, through the wrapper: `import` is answered by the
+    // UNTOUCHED `ImportWork` (its payload keys are `added`/`annotations`/`linked`
+    // — a refusal by `WiredNowhere` would be an `error` naming plan item 4.8),
+    // and `core/tests/import_lifecycle.rs` stays green with the daemon now
+    // running `AnalysisWork`.
+    let store = scratch("every_other_verb_from_import_work".to_string());
+    let fixtures = find_testdata_dir();
+    let mailbox = fixtures.join("mail_paypal.mbox");
+    if !mailbox.is_file() {
+        panic!("the fixture mailbox [{}] is not a file", mailbox.to_string_lossy());
+    }
+    let mut work = AnalysisWork::new(store.to_path_buf());
+    let mut out = collecting();
+    let answered = work.do_command(Command::Import(mailbox.to_string_lossy().to_string()), &mut out);
+    assert!(answered == interpret::Answered::EndedWith);
+    let events = events_of(&out.frames);
+    assert!(codes_of(&events).len() == 0);
+    assert!(kinds_of(&events).last() == Some(&"result".to_string()));
+    let payload = payload_of(&events);
+    for key in ["added".to_string(), "annotations".to_string(), "linked".to_string()].iter() {
+        assert!(payload.get(key).is_some(), "the import result of the chain carries no {key} key");
+    }
+    assert!(payload.get("annotations").and_then(Value::as_i64).unwrap_or(0) > 0);
+    scratch_release(&store);
+}
+
+#[test]
+fn the_documented_report_example_payload_shape_holds() {
+    // The doc example `core-event-result-report`
+    // (`{"v":1,"event":"result","cmd":"report","format":"html","year":2024,
+    // "path":"report/2024.html"}`) is the whole payload: `format`, `year`,
+    // `path` — and the `path` VALUE of that example is the value
+    // [`report_path`] computes (the doc string tested here, not a proto helper
+    // that is `#[cfg(test)]`-private to `proto`, decision 36).
+    let store = fixture_store("the_documented_report_payload".to_string());
+    let mut work = AnalysisWork::new(store.to_path_buf());
+    let mut out = collecting();
+    let answered = work.do_command(Command::Report("html".to_string(), Some(2024)), &mut out);
+    assert!(answered == interpret::Answered::EndedWith);
+    let payload = payload_of(&events_of(&out.frames));
+    let mut keys = Vec::<String>::new();
+    for (key, _value) in payload.iter() {
+        keys.push(key.to_string());
+    }
+    assert!(keys == vec!["format".to_string(), "path".to_string(), "year".to_string()]);
+    assert!(payload.get("path").and_then(Value::as_str) == Some("report/2024.html"));
+    assert!(report_path("html", Some(2024)) == Some(("report/2024.html".to_string(), "html".to_string())));
+    scratch_release(&store);
+}
+
+#[test]
+fn the_overflow_marker_row_survives_the_wire_and_refuses_the_sum() {
+    // Decision 34's end-to-end contract, the signal plan 5.8 hands the user: an
+    // analysis whose money fold exceeded `i64` replaced that row's money cells
+    // with the pinned `overflow` marker (the row enters through the table's
+    // public `rows` field, past `add_row`), the wire payload carries those
+    // marker cells as TEXT — no number is dropped or wrapped — and
+    // [`result::money_sum`] refuses the marked column with `NotMoney`, which is
+    // the warning a caller logs. The store here is a scratch store holding two
+    // income rows that only overflow together: i64::MAX and 1.
+    let store = scratch("the_overflow_marker_row".to_string());
+    write_file(&store, "transactions.csv", "# columns: id;date;amount;currency;description;counterparty;source\naaaa1111aaaa;2024-01-05;9223372036854775807;EUR;MEGA MART 04;MEGA MART;fixture\naaaa2222aaaa;2024-01-06;1;EUR;MEGA MART 04;MEGA MART;fixture\n");
+    write_file(&store, "rules/10-built-in.rules", "MEGA MART -> food:supermarket\n");
+    write_file(&store, "categories.csv", FIXTURE_CATEGORIES_TEXT);
+    // 1. Through the protocol: the marker row reaches the interface as text.
+    let mut work = AnalysisWork::new(store.to_path_buf());
+    let mut out = collecting();
+    let answered = work.do_command(Command::Analyze("categories".to_string(), Some(2024)), &mut out);
+    assert!(answered == interpret::Answered::EndedWith);
+    let events = events_of(&out.frames);
+    let payload = payload_of(&events);
+    let tables = tables_of_payload(&payload);
+    assert!(tables.len() == 1);
+    assert!(string_list(&tables[0]["columns"]) == vec!["category".to_string(), "income".to_string(), "expense".to_string(), "net".to_string()]);
+    assert!(string_list(&tables[0]["column_types"]) == vec!["text".to_string(), "money".to_string(), "money".to_string(), "money".to_string()]);
+    // Both rows of that category subtree — the `food` roll-up AND the
+    // `food:supermarket` row itself — carry the marker, because the roll-up
+    // inherits the overflow of its child (no number is dropped or wrapped).
+    let mut expected_rows = Vec::<String>::new();
+    expected_rows.push("[\"food\",\"overflow\",\"overflow\",\"overflow\"]".to_string());
+    expected_rows.push("[\"food:supermarket\",\"overflow\",\"overflow\",\"overflow\"]".to_string());
+    assert!(rows_of(&tables[0]) == expected_rows);
+    // 2. The same table as the analysis produced it: its money column refuses to
+    // be summed, typed, at the pinned column index. The marker cells are text,
+    // so `NotMoney(column, Kind::Text)` is the loss signal — never a wrapped,
+    // truncated or silently skipped number.
+    let view = view::read_view(&store);
+    let (tree, complaints) = analyse_categories::category_tree_at(&store);
+    assert!(complaints.is_empty());
+    let table = analyse_categories::income_expense_by_category(&view.entries, &tree, Some(2024));
+    let income_column = match result::column_of(&table, "income") {
+        None => { panic!("the categories table holds no income column: {:?}", result::header(&table)); }
+        Some(held) => { held }
+    };
+    assert!(income_column == 1);
+    assert!(result::money_sum(&table, income_column) == Err(result::SumError::NotMoney(1, result::Kind::Text)));
+    scratch_release(&store);
+}

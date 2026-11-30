@@ -678,8 +678,10 @@ fn two_live_interfaces_on_one_spawned_daemon_interleave_whole_command_by_whole_c
     // the SPAWNED CHILD RUNS INSIDE ITSELF. This test drives those
     // THREE FUNCTIONS THROUGH ONE SPAWNED CHILD with TWO REAL SOCKET
     // CONNECTIONS AND THE CHILD'S OWN PRODUCTION WORK (`interpret`'s
-    // wired table: EVERY command answers EXACTLY ONE `error` line naming
-    // ITS `cmd`), and asserts THE SAME OBSERVABLE SHAPE at BOTH
+    // wired table: every command of the STILL-UNWIRED half of the table
+    // answers EXACTLY ONE `error` line naming its `cmd`, while the
+    // `report` of plan item 5.8b answers a MULTI-LINE block), and asserts
+    // THE SAME OBSERVABLE SHAPE at BOTH
     // granularities — one block per command, contiguous, in send order,
     // NEVER A LINE INSIDE THE WRONG COMMAND'S BLOCK — PLUS THE
     // CONNECTION-LEVEL serialization ONLY A LIVE CHILD EXPOSES: READER
@@ -873,7 +875,8 @@ fn two_live_interfaces_on_one_spawned_daemon_interleave_whole_command_by_whole_c
             // by the time the session starts — so A's stream is EXACTLY
             // its TWO command blocks, `import` THEN `list-pending`, one
             // CONTIGUOUS block each in send order, and NONE of READER
-            // B's lines (its stream is ONE `error:report`) sits INSIDE
+            // B's lines (its stream is the multi-line `report` block
+            // pinned below) sits INSIDE
             // one of A's blocks: the exact shape
             // `whole_command_interleaving_never_line_interleaving` pins
             // for MULTI-LINE blocks, at the CHILD's one-line granularity.
@@ -885,14 +888,18 @@ fn two_live_interfaces_on_one_spawned_daemon_interleave_whole_command_by_whole_c
             // READER B'S STREAM, SAME SHAPE RULE: ITS HANDSHAKE ANSWER
             // was CONSUMED BY ITS OWN `open_session`, so what the
             // thread recorded is ITS ONE command block and NOTHING of
-            // A's stream inside it:
+            // A's stream inside it: the `report` command of plan item
+            // 5.8b is WIRED and answers a MULTI-LINE block (one `log`
+            // warning, five `progress` lines, one `result`), which makes
+            // this the PROCESS-level twin of the in-process multi-line
+            // block test it mirrors:
             match std::fs::read_to_string(&lines_path) {
                 Err(_) => {
                     cleanup(&dir);
                     assert!(false);
                 }
                 Ok(seen) => {
-                    if shape_of_lines(seen) != "error:report".to_string() {
+                    if shape_of_lines(seen) != "log|progress|progress|progress|progress|progress|result".to_string() {
                         cleanup(&dir);
                         assert!(false);
                     }

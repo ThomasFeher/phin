@@ -293,7 +293,7 @@ UI -> CORE : {"cmd":"report","format":"html","year":2024}
 
 ### Data directory
 
-:   `transactions.csv`, `annotations.csv`, `overrides.csv`, `categories.csv`, `rules/*.txt`, `state/` (import markers). All human editable, all plain text.
+:   `transactions.csv`, `annotations.csv`, `overrides.csv`, `categories.csv`, `rules/*.txt`, `state/` (import markers), `report/` (generated documents: the rendered analysis documents, which are core-written output and are never read back). The store files are all human editable, all plain text; `report/` is regenerated, see `data-files.md` ("Generated documents").
 
 ### External converters
 

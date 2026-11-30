@@ -9,7 +9,8 @@
 //! after every line, which is what lets the interface watch `progress` and `log`
 //! WHILE a command runs. Which verbs do any work at all is the injected
 //! [`interpret::Work`] seam: from plan item 4.8 that work is
-//! [`core::protocol::import_work::ImportWork`], which wires `import` and
+//! [`core::protocol::analysis_work::AnalysisWork`], which wires `analyze` and
+//! `report`, hands `import` to [`core::protocol::import_work::ImportWork`], and
 //! delegates EVERY other verb of the table to
 //! [`interpret::WiredNowhere`] unchanged, so those commands still answer the
 //! `error` event of the documented code naming the plan item that wires them.
@@ -35,7 +36,7 @@
 //! exit 1. The exit code is the ONLY place a broken stream is reported, because
 //! the stream it is failing to write is the only channel it could be told in.
 
-use core::protocol::import_work::ImportWork;
+use core::protocol::analysis_work::AnalysisWork;
 use core::protocol::interpret;
 use core::protocol::writer::EventSink;
 use core::technical::transport;
@@ -269,16 +270,18 @@ fn daemon_status(args: Vec::<String>) -> i32 {
                     return 1;
                 }
                 transport::DaemonStart::Ready(handle) => {
-                    // Plan item 4.8: `import` IS wired here, and every other verb of
-                    // the table keeps being refused by the untouched
-                    // `interpret::wired_nowhere()` fallback `ImportWork` delegates to
-                    // (decision 26). The data directory is the one this daemon was
-                    // STARTED with (`--data-dir=` or the current directory, the
-                    // precedence `transport::daemon_settings` already applied), which
-                    // is where `transactions.csv`, `annotations.csv` and
-                    // `state/markers.csv` of `data-files.md` are read and written.
-                    let mut import_work = ImportWork::new(settings.data_dir.clone());
-                    let exit = transport::serve_daemon(&handle.listener, &settings.data_dir, settings.idle_seconds, &mut import_work, handle.session);
+                    // Plan items 4.8 and 5.8b: `import`, `analyze` and `report`
+                    // ARE wired here, and every other verb of the table keeps
+                    // being refused by the untouched `interpret::wired_nowhere()`
+                    // fallback `ImportWork` delegates to (decision 26). The data
+                    // directory is the one this daemon was STARTED with
+                    // (`--data-dir=` or the current directory, the precedence
+                    // `transport::daemon_settings` already applied), which is
+                    // where `transactions.csv`, `annotations.csv` and
+                    // `state/markers.csv` of `data-files.md` are read and
+                    // written and where the generated `report/` documents land.
+                    let mut analysis_work = AnalysisWork::new(settings.data_dir.clone());
+                    let exit = transport::serve_daemon(&handle.listener, &settings.data_dir, settings.idle_seconds, &mut analysis_work, handle.session);
                     match exit {
                         // The two DOCUMENTED clean exits; a lock left BEHIND
                         // (`Removal::Failed`) breaks `data-files.md:143`
@@ -310,7 +313,7 @@ fn daemon_status(args: Vec::<String>) -> i32 {
 }
 
 /// The data directory of the pipe session of [`main`], as DATA for
-/// [`ImportWork::new`]: the `--data-dir=` flag when the caller handed one (the
+/// [`AnalysisWork::new`]: the `--data-dir=` flag when the caller handed one (the
 /// very same flag `transport::daemon_settings` parses for the `--serve`
 /// branch, `transport::DATA_DIR_FLAG`), otherwise the CURRENT DIRECTORY of
 /// `data-files.md:152` ("data directory (default: current directory)"). A
@@ -349,12 +352,13 @@ fn main() {
     }
     let mut input = StdinText { ended: false };
     let mut sink: LatchLines<std::io::Stdout> = LatchLines { out: std::io::stdout(), broken: false };
-    // Plan item 4.8 injects the import work HERE too, and this time the
-    // `--serve` branch above is not the only production call site: this pipe
-    // session of plan item 3.4 is the other one. Every verb but `import` is
-    // still refused by the untouched `interpret::wired_nowhere()` fallback.
-    let mut import_work = ImportWork::new(pipe_data_dir(&args));
-    let how = interpret::run(&mut input, &mut sink, &mut import_work);
+    // Plan items 4.8 and 5.8b inject the analysis work HERE too, and this time
+    // the `--serve` branch above is not the only production call site: this pipe
+    // session of plan item 3.4 is the other one. Every verb but `import`,
+    // `analyze` and `report` is still refused by the untouched
+    // `interpret::wired_nowhere()` fallback.
+    let mut analysis_work = AnalysisWork::new(pipe_data_dir(&args));
+    let how = interpret::run(&mut input, &mut sink, &mut analysis_work);
     std::process::exit(exit_code(how, sink.broken));
 }
 
