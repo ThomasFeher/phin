@@ -4,7 +4,7 @@
 //! external converters.").
 //!
 //! [`interpret::WiredNowhere`] refused `report` and `analyze` with the
-//! `plugin-failed` code naming plan items 5.1-5.8; this module is what they
+//! `plugin-failed` code naming plan item 5.8; this module is what they
 //! deferred. [`AnalysisWork`] is the [`interpret::Work`] the production daemon
 //! and pipe sessions are handed (see `core/src/main.rs`): it owns the two
 //! analysis verbs, drives each through plan 3.3's [`writer`] primitives exactly

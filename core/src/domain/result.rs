@@ -19,7 +19,12 @@
 //!
 //! Rows enter a [`Table`] only through [`add_row`], which checks the cell types
 //! against the column types first. A rejected row never leaves a half-added row
-//! behind, so a table that exists is type-consistent by construction.
+//! behind, so a table that exists is type-consistent by construction. THE ONE
+//! EXCEPTION is the overflow marker row an analysis appends straight to the
+//! public `rows` field (planning decision 34): its `Text` `"overflow"` markers
+//! in `Money` columns CANNOT pass the kind check by design, and the column
+//! then refuses [`money_sum`] with `NotMoney` — the designed signal the caller
+//! of such an analysis notices, not a broken table.
 
 /// What kind of value a [`Column`] holds; the shared vocabulary of the analysis
 /// table, the plugin protocol's `column_types` list and the renderer.

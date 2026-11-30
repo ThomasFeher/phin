@@ -187,10 +187,12 @@ pub fn biggest_spendings(entries: &[view::Entry], year: Option::<i64>, top: usiz
         // Three cells, one per column, of the three pinned kinds: the check
         // inside `add_row` cannot fail here, and there is nothing else an
         // analysis that returns a table could do with the typed rejection.
-        match add_row(&mut table, row) {
-            Ok(()) => { }
-            Err(_) => { }
-        }
+        // The call runs in EVERY build (it is the row's ONE entry), only the
+        // assertion is debug: a debug build PANICS on the impossible row that
+        // would name a bug at THIS call site, a release build adds the row and
+        // discards the outcome — exactly what the swallowed `match` did.
+        let outcome = add_row(&mut table, row);
+        debug_assert_eq!(outcome, Ok(()));
     }
     return table;
 }
@@ -331,10 +333,12 @@ fn push_month_row(table: &mut Table, key: &str, totals: &Totals) {
         // Five cells, one per column, of the five pinned kinds: the check
         // inside `add_row` cannot fail here, and there is nothing else an
         // analysis that returns a table could do with the typed rejection.
-        match add_row(table, row) {
-            Ok(()) => { }
-            Err(_) => { }
-        }
+        // The call runs in EVERY build (it is the row's ONE entry), only the
+        // assertion is debug: a debug build PANICS on the impossible row that
+        // would name a bug at THIS call site, a release build adds the row and
+        // discards the outcome — exactly what the swallowed `match` did.
+        let outcome = add_row(table, row);
+        debug_assert_eq!(outcome, Ok(()));
         return;
     }
     // The money columns are income (2), expense (3), average (4); the first
@@ -652,6 +656,21 @@ fn fixture_monthly_stats_are_hand_computed() {
     assert!(monthly_rows_of(&table)[1].4 == -4982);
     assert!(monthly_rows_of(&table)[2].4 == -2844);
     assert!(monthly_rows_of(&table)[3].4 == -2574);
+    // THE YEAR FILTER OVER THE FIXTURE, the pair of assertions the review of
+    // plan 5.4 found missing (T13 sweep, test-only addition: every fixture row
+    // is 2024, so a `Some(2023)` run must leave the header standing ALONE).
+    // [`belongs_to_year`] says NO to the other year, and the stats for that
+    // year hold no row.
+    assert!(!belongs_to_year("2024-01-03", Some(2023)), "a fixture date of 2024 does not belong to 2023");
+    let other_year = monthly_stats(&view.entries, Some(2023));
+    assert!(result::is_empty(&other_year), "the all-2024 fixture leaves the 2023 table with no row at all");
+    assert_eq!(result::header(&other_year), vec![
+        "month".to_string(),
+        "transactions".to_string(),
+        "income".to_string(),
+        "expense".to_string(),
+        "average expense (truncated)".to_string(),
+    ]);
     remove_scratch(store);
 }
 

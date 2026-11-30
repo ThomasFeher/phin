@@ -778,9 +778,11 @@ fn process_mbox_file(path: &Path, shown: &String, stream: &mut writer::CommandSt
     }
 }
 
-/// The `mtime` (whole seconds before the Unix epoch) and `size` of a file,
-/// the two numbers the marker contract of `data-files.md` compares; `None`
-/// when the stamp is unreadable or the second clock does not make sense.
+/// The `mtime` (whole seconds SINCE the Unix epoch) and `size` of a file,
+/// the two numbers the marker contract of `data-files.md` compares; a file
+/// dated BEFORE the epoch has no whole seconds since the epoch to report,
+/// and `None` when the stamp is unreadable or the second clock does not make
+/// sense.
 fn file_stamp(path: &Path) -> Option::<(i64, i64)> {
     let metadata = match std::fs::metadata(path) {
         Err(_) => { return None; }
@@ -1271,8 +1273,8 @@ fn mbox_of(shops: &Vec::<String>) -> String {
 /// Give `path` an `mtime` from BEFORE the Unix epoch, the stamp [`file_stamp`]
 /// refuses to turn into a whole number of seconds (a marker of 0/0 is the
 /// failure this module must not write, and no test may contrive it by hand).
-/// `false` when the filesystem refuses such an mtime, which the caller reports
-/// instead of pretending the case was pinned.
+/// `false` when the filesystem refuses such an mtime, which the caller meets
+/// with the mode-`0o000` fallback — never a silent return out of the test.
 #[cfg(test)]
 fn set_pre_epoch_mtime(path: &std::path::Path) -> bool {
     let file = match std::fs::OpenOptions::new().write(true).open(path) {
@@ -1311,6 +1313,12 @@ fn the_converter_missing_code_ends_only_a_run_that_appended_nothing() {
     assert!(!converter_missing_terminates_the_run(&counters), "no importer failed at all");
 }
 
+// `#[cfg(unix)]`, NOT a skip: the second branch below is the explicit mode-
+// `0o000` fallback of issue #12, and `PermissionsExt` is a unix-only item. On
+// any system this project builds and ships on (Linux, the unix family) the
+// test runs with BOTH branches asserting; it never prints its way past a
+// case it did not pin.
+#[cfg(unix)]
 #[test]
 fn a_mailbox_of_an_unreadable_stamp_annotates_and_writes_no_marker_row() {
     // The finding at the caller of [`file_stamp`']: an unreadable stamp used
@@ -1319,39 +1327,70 @@ fn a_mailbox_of_an_unreadable_stamp_annotates_and_writes_no_marker_row() {
     // the mailbox would be re-read on every run. The annotations still land
     // (the idempotence of the annotation append is the mbox path's safety
     // net), the `warn` event says why, and NO marker row does.
+    //
+    // ISSUE #12 PIN (hygiene of plan 5): an EARLIER form of this test printed
+    // a note and RETURNED on a filesystem that refuses a pre-epoch mtime, so
+    // the case could pass VACUOUSLY. That is gone. Both branches below
+    // ASSERT: the filesystem that accepts a pre-epoch mtime runs the exact
+    // finding (a readable mailbox whose stamp `file_stamp` refuses to count);
+    // the filesystem that refuses it pins the mode-`0o000` mailbox instead —
+    // note that stat on a mode-0 file SUCCEEDS, so on that branch the stamp
+    // reads and the mailbox's own text is what cannot be read, and the test
+    // asserts the SAME shape of the refusal: no annotation lands, no marker
+    // is written, and the `warn` events say why.
     let dir = scratch("a_mailbox_of_an_unreadable_stamp_annotates_and_writes_no_marker_row".to_string());
     let file = dir.join("mail_unstamped.mbox");
     match std::fs::write(&file, &mbox_of(&vec!["SHOP ONLY".to_string()])) {
         Err(_) => { }
         Ok(_) => { }
     }
-    if !set_pre_epoch_mtime(&file) {
-        println!("this filesystem refuses an mtime before the Unix epoch, so no unreadable stamp could be built here; the case is not pinned on this machine");
-        scratch_release(&dir);
-        return;
-    }
-    // The scenario the finding names: the stamp reads, the clock in it is not
-    // a number of seconds since the epoch.
-    assert!(file_stamp(&file) == None);
     let host = importer_host::Host { importers: importer_host::builtin_importers() };
     let mut store = StoreTexts::load(&dir);
     let mut counters = RunCounters::new();
     let mut out = collecting();
     let mut stream = writer::start("import".to_string(), 1);
+    if set_pre_epoch_mtime(&file) {
+        // The scenario the finding names: the stamp reads, the clock in it is not
+        // a number of seconds since the epoch.
+        assert!(file_stamp(&file) == None);
+        process_one_file(&host, &file, &file_name_of(&file), &mut stream, &mut out, &mut store, &mut counters);
+        scratch_release(&dir);
+        assert!(counters.annotations == 1, "the annotation of the message still lands");
+        let (rows, errors) = store_sidefiles::read_annotations(&store.annotations);
+        assert!(errors.len() == 0);
+        assert!(rows.len() == 1);
+        assert!(rows[0].text.contains("SHOP ONLY"));
+        // NOT A MARKER: no text at all, nothing marked dirty, so nothing flushed.
+        assert!(store.markers.len() == 0, "an unreadable stamp must not write a marker, let alone one stamped mtime 0 and size 0: {:?}", store.markers);
+        assert!(!store.markers_dirty);
+        let events = events_of(&out.frames);
+        let warnings = logs_of_level(&events, "warn");
+        assert!(holds_text(&warnings, "its file stamp could not be read"), "the run tells the interface why: {warnings:?}");
+        assert!(holds_text(&warnings, "no marker is written for it"), "and says what it does instead: {warnings:?}");
+        return;
+    }
+    // The fallback the old `println!` only promised: this filesystem refuses
+    // the pre-epoch mtime, so make the refusal REAL with mode `0o000` — the
+    // mailbox cannot be read, and the run must say so while writing NO
+    // marker (the stamp itself reads, since stat is allowed on a mode-0
+    // file; an unreadable mailbox that STILL wrote a marker is exactly the
+    // lie the finding is about).
+    use std::os::unix::fs::PermissionsExt;
+    match std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)) {
+        Err(why) => { panic!("THE FALLBACK PIN NEEDS A MODE-0 MAILBOX, THIS FILESYSTEM ALLEGED {why}"); }
+        Ok(()) => { }
+    }
+    assert!(file_stamp(&file) != None, "stat on a mode-0 file succeeds, so here it is the mailbox, not the stamp, that is unreadable");
     process_one_file(&host, &file, &file_name_of(&file), &mut stream, &mut out, &mut store, &mut counters);
+    // The mode-0 file goes with the scratch directory (`remove_dir_all` does
+    // not need the file's own bits), so no branch leaves it behind.
     scratch_release(&dir);
-    assert!(counters.annotations == 1, "the annotation of the message still lands");
-    let (rows, errors) = store_sidefiles::read_annotations(&store.annotations);
-    assert!(errors.len() == 0);
-    assert!(rows.len() == 1);
-    assert!(rows[0].text.contains("SHOP ONLY"));
-    // NOT A MARKER: no text at all, nothing marked dirty, so nothing flushed.
-    assert!(store.markers.len() == 0, "an unreadable stamp must not write a marker, let alone one stamped mtime 0 and size 0: {:?}", store.markers);
+    assert!(counters.annotations == 0, "nothing of an unreadable mailbox lands");
+    assert!(store.markers.len() == 0, "an unreadable mailbox writes no marker at all: {:?}", store.markers);
     assert!(!store.markers_dirty);
     let events = events_of(&out.frames);
     let warnings = logs_of_level(&events, "warn");
-    assert!(holds_text(&warnings, "its file stamp could not be read"), "the run tells the interface why: {warnings:?}");
-    assert!(holds_text(&warnings, "no marker is written for it"), "and says what it does instead: {warnings:?}");
+    assert!(holds_text(&warnings, "the mailbox could not be read"), "the run tells the interface why: {warnings:?}");
 }
 
 #[test]

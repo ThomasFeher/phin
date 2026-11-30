@@ -326,9 +326,10 @@ pub enum HandshakeCheck {
     /// [`PROTOCOL_VERSION`]) so the transport can name them. THIS is how "the
     /// handshake compares versions before any command is sent"
     /// (`core-protocol.md:86`) is observable: without it a genuine daemon of
-    /// another protocol version, which `core/src/protocol/interpret.rs:470-475`
-    /// answers with an `error` event, could only be reported as a foreign
-    /// listener, i.e. as an occupied address.
+    /// another protocol version, which the interpreter's handshake of plan
+    /// item 3.5 (`core/src/protocol/interpret`, the `version` answer it gives
+    /// before any command) answers with an `error` event, could only be
+    /// reported as a foreign listener, i.e. as an occupied address.
     VersionMismatch(i64, i64),
     /// The answer carried a different nonce: "the listener is not our daemon";
     /// both nonces are kept so the transport can name them in its error.
@@ -401,8 +402,9 @@ fn read_answer_line(line: &str) -> AnswerLine {
 /// with the version this build speaks ("Versioning").
 ///
 /// The version is compared FIRST and EXACTLY: `core-protocol.md:86` says the
-/// handshake compares versions before any command is sent, and
-/// `core/src/protocol/interpret.rs:470-475` already answers a `version` line
+/// handshake compares versions before any command is sent, and the
+/// interpreter's handshake of plan item 3.5
+/// (`core/src/protocol/interpret`) already answers a `version` line
 /// whose version is not this build's with an `error` event rather than a `hello`,
 /// so a peer of another protocol version reaches this build as a line carrying
 /// either a `v` [`read_version`] refuses or a `hello` claiming another `version`
@@ -612,8 +614,8 @@ fn a_lock_record_round_trips_and_comments_and_blank_lines_are_allowed() {
         None => { assert!(false); }
     }
     assert!(issues2.len() == 0);
-    // FINDING 3 of the review of plan item 3.6a cycle 3: `render_lock`
-    // (handshake.rs:217-230) writes BOTH fields VERBATIM and validates NOTHING,
+    // FINDING 3 of the review of plan item 3.6a cycle 3: `render_lock` writes
+    // BOTH fields VERBATIM and validates NOTHING,
     // so the round trip above holds ONLY for values this build actually puts in
     // `state/core.lock`. THE ONE ASSERTION below pins the OTHER half of that
     // claim: a record whose `address` contains a `\n` CANNOT survive a
@@ -769,8 +771,8 @@ fn whitespace_around_a_key_and_a_repeated_key_are_pinned_lock_edges() {
     // `m_dup_first_wins_nonce` (FIRST `nonce=` value winning) both SURVIVED all
     // 33 tests, while the two identical mutants on `address=` are CAUGHT by the
     // four lines above. The two assertions below MIRROR those for `address=`
-    // against the code site that already treats the two keys ALIKE
-    // (handshake.rs:172-182, production UNTOUCHED by this cycle): a repeated
+    // against `parse_lock`, the code site that already treats the two keys
+    // ALIKE (production UNTOUCHED by this cycle): a repeated
     // `nonce=` REPORTS `LockIssue.DuplicateKey("nonce")` AND the LAST value
     // wins, the same last-wins rule `state/markers.csv` reads a repeated path
     // with, and the complaint does NOT swallow the record the good lines wrote.
@@ -888,8 +890,8 @@ fn a_hello_answer_at_another_protocol_version_is_a_version_mismatch() {
     let line = rebuilt.to_string();
     let wanted_refused = HandshakeCheck::VersionMismatch(crate::commands::PROTOCOL_VERSION + 1, crate::commands::PROTOCOL_VERSION);
     assert!(check_handshake_answer(&sent, &line) == wanted_refused);
-    // THE ANSWER-LINE GATE ITSELF, NOT THE CODEC IN FRONT OF IT: `codec::read_version`
-    // (codec.rs:241-248) accepts ANY `v <= PROTOCOL_VERSION`, so an answer
+    // THE ANSWER-LINE GATE ITSELF, NOT THE CODEC IN FRONT OF IT:
+    // `codec::read_version` accepts ANY `v <= PROTOCOL_VERSION`, so an answer
     // line carrying a LOWER `v` than this build speaks is decoded successfully
     // and reaches the comparison `check_handshake_answer` performs on the
     // version of the line. The case above cannot see that comparison: a `v`

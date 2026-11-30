@@ -671,14 +671,14 @@ impl Work for WiredNowhere {
             // back: reading it means turning an absent parameter into a text,
             // and the refusal is about the analysis of `format`, not the year.
             Command::Report(format, _) => {
-                return Answered::AnswerWith(ErrorReason::PluginFailed, format!("no analysis or renderer is wired for {format} yet: plan items 5.1-5.8 connect them to the interpreter"));
+                return Answered::AnswerWith(ErrorReason::PluginFailed, format!("the analysis of {format} is wired by plan item 5.8 in a running core; this fallback build of the interpreter does not wire anything"));
             }
             // The `name` of the analysis IS echoed back: the refusal is about
             // that analysis, and naming it is what tells the interface which
             // analysis to wire. The optional `year` deliberately is not (see
             // the `report` arm above for the same reason).
             Command::Analyze(name, _) => {
-                return Answered::AnswerWith(ErrorReason::PluginFailed, format!("no analysis is wired for {name} yet: plan items 5.1-5.8 connect them to the interpreter"));
+                return Answered::AnswerWith(ErrorReason::PluginFailed, format!("the analysis of {name} is wired by plan item 5.8 in a running core; this fallback build of the interpreter does not wire anything"));
             }
             Command::SetCategory(id, category, reason) => {
                 return Answered::AnswerWith(ErrorReason::Io, format!("the override of {id} to {category} (the reason the user gave: {reason}) is written to data files plan item 6.2 wires into the interpreter, and this build can neither read nor write them"));
@@ -1131,7 +1131,7 @@ fn every_command_of_the_table_is_refused_with_a_documented_code_naming_its_phase
     for index in 0..texts.len() {
         let text = texts[index].to_string();
         if index == 0 { assert!(text.contains("4.8")); }
-        if index == 1 || index == 2 || index == 3 { assert!(text.contains("5.1-5.8")); }
+        if index == 1 || index == 2 || index == 3 { assert!(text.contains("5.8")); }
         if index == 4 { assert!(text.contains("6.2")); }
         if index == 5 || index == 6 || index == 7 { assert!(text.contains("6.3")); }
     }
@@ -1162,8 +1162,8 @@ fn analyze_is_refused_until_its_phase_is_wired() {
     assert!(codes_of(&events) == ["plugin-failed".to_string(), "plugin-failed".to_string()].to_vec());
     assert!(blamed_of(&events) == ["analyze".to_string(), "analyze".to_string()].to_vec());
     let texts = texts_of(&events);
-    assert!(texts[0] == "no analysis is wired for biggest-spendings yet: plan items 5.1-5.8 connect them to the interpreter".to_string());
-    assert!(texts[1] == "no analysis is wired for cashflow yet: plan items 5.1-5.8 connect them to the interpreter".to_string());
+    assert!(texts[0] == "the analysis of biggest-spendings is wired by plan item 5.8 in a running core; this fallback build of the interpreter does not wire anything".to_string());
+    assert!(texts[1] == "the analysis of cashflow is wired by plan item 5.8 in a running core; this fallback build of the interpreter does not wire anything".to_string());
     // The optional `year` of the line is not echoed into the refusal.
     assert!(texts[0].contains("2024") == false);
 }

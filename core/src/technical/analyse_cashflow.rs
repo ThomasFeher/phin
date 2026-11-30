@@ -207,10 +207,12 @@ fn push_row(table: &mut Table, key: &str, totals: &Totals, balance: &mut i64, ba
         // Five cells, one per column, of the five pinned kinds: the check
         // inside `add_row` cannot fail here, and there is nothing else an
         // analysis that returns a table could do with the typed rejection.
-        match add_row(table, row) {
-            Ok(()) => { }
-            Err(_) => { }
-        }
+        // The call runs in EVERY build (it is the row's ONE entry), only the
+        // assertion is debug: a debug build PANICS on the impossible row that
+        // would name a bug at THIS call site, a release build adds the row and
+        // discards the outcome — exactly what the swallowed `match` did.
+        let outcome = add_row(table, row);
+        debug_assert_eq!(outcome, Ok(()));
         return;
     }
     // The first money column whose fold broke starts the marker run; the

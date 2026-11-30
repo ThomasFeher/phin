@@ -249,7 +249,9 @@ pub fn json_of_table(table: &Table) -> Value {
 /// was mis-named). A plugin that LIES about its table is reported, never
 /// guessed around: a length mismatch, a non-integer under a `money`/`count`
 /// column, or a non-string under a `date`/`text` column is a typed error
-/// naming the column or the row.
+/// naming the column or the row. A STRING under a `date` column IS TRUSTED as
+/// it arrives: this host validates no canonical `YYYY-MM-DD` shape here (no
+/// validation in this phase), and the renderer renders such a cell as-is.
 pub fn table_of_json(held: &Value) -> Result::<Table, String> {
     let name = match held.get("name").and_then(Value::as_str) {
         None => { return Err("a table event must carry a string \"name\"".to_string()); }

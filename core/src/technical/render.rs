@@ -23,6 +23,14 @@
 //!   escaping the pipe first would escape the backslash the escaping adds and
 //!   double the escape. A cell holding `A|B` must not conjure a phantom
 //!   column (test `markdown_escapes_pipe_in_cell_and_header`).
+//!   THE LIMIT of that escaping: it neutralizes `|`, `\` and the newlines
+//!   ONLY. Every other markdown inline syntax — a backtick, `*`, `_`, a
+//!   `[](...)` link — passes through UNESCAPED, so cell text containing it
+//!   stays one cell (the pipe cannot split it) but MAY re-parse differently
+//!   when the document is read back: emphasis or code spans form inside the
+//!   cell. This is documented, not fixed: the Phase-5 brief pinned exactly
+//!   this escaping set, and analysis descriptions come from the store, where
+//!   no reader is expected to re-parse the report as markdown.
 //! - HTML text escapes `&`, `<` and `>` (never `|`, which is not special in
 //!   HTML), so markup in a cell stays data (test
 //!   `html_escapes_angle_and_ampersand`).
@@ -59,7 +67,11 @@ fn cell_text(cell: &Cell) -> String {
     };
 }
 
-/// Make a piece of text one safe Markdown table-cell segment.
+/// Make a piece of text one safe Markdown table-cell segment. The escaping is
+/// the WHOLE contract and it is limited: `|`, `\` and the newlines are
+/// neutralized, NOTHING else — other markdown inline syntax (backtick, `*`
+/// and `_` emphasis, `[](...)` links) passes through and may re-parse
+/// differently in the rendered cell (see the module doc).
 ///
 /// In order: `\r\n` (and any lone `\r` or `\n`) become a single space — a
 /// newline inside a cell must not split the row — then every literal `\` is

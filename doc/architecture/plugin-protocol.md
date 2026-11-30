@@ -140,6 +140,11 @@ JSON number in minor units (integer, never a decimal), a `date` or `text` cell a
 JSON string. When `column_types` is absent the core infers the type from the
 column name: `amount`, `income`, `expense`, `net` or `balance` → `money`;
 `count` or `transactions` → `count`; `date` → `date`; anything else → `text`.
+Fixed here (plan item 5.5, pinned by the Phase-5 host): the `categories` list
+arrives in the tree's depth-first pre-order — every parent before its children,
+the roots in `categories.csv` file order; `year` is `null` when the request
+asked for no year (a plugin analyses the whole dataset then); and a transaction
+the core could not classify carries `"category": "unknown"`.
 
 ## Versioning
 

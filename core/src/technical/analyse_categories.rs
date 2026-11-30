@@ -363,11 +363,13 @@ fn push_row(table: &mut Table, path: &str, totals: &Totals) {
     ];
     // Four cells, one per column, of the four pinned kinds: the check inside
     // `add_row` cannot fail here, and there is nothing else an analysis that
-    // returns a table could do with the typed rejection.
-    match add_row(table, row) {
-        Ok(()) => { }
-        Err(_) => { }
-    }
+    // returns a table could do with the typed rejection. The call runs in
+    // EVERY build (it is the row's ONE entry), only the assertion is debug: a
+    // debug build PANICS on the impossible row that would name a bug at THIS
+    // call site, a release build adds the row and discards the outcome —
+    // exactly what the swallowed `match` did.
+    let outcome = add_row(table, row);
+    debug_assert_eq!(outcome, Ok(()));
 }
 
 // ============================================================================

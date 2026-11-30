@@ -341,7 +341,7 @@ fn broken_variant_warns_and_keeps_rows() {
     assert!(report.transactions.len() == 5, "expected five rows, got {:?}", report.transactions);
     assert!(report.warnings.len() == 1, "expected exactly one warning, got {:?}", report.warnings);
     assert!(report.warnings[0].line == 4, "the corrupted row is the fourth line: {:?}", report.warnings[0]);
-    assert!(report.warnings[0].text.len() > 0, "the warning must name the offending row");
+    assert!(!report.warnings[0].text.is_empty(), "the warning must name the offending row");
     assert!(report.warnings[0].text.contains("FOO,BAR"), "the warning must carry the row: {:?}", report.warnings[0]);
 
     let amounts: Vec<i64> = report.transactions.iter().map(|row| row.amount).collect();
