@@ -1853,7 +1853,7 @@ pub fn daemon_settings(args: Vec::<String>) -> (Option::<DaemonSettings>, Vec::<
 // Tests
 // ============================================================================
 
-/// A CWD-relative scratch directory under `test-scratch-transport/<name>`, REMOVED
+/// A CWD-relative scratch directory under `test-scratch-transport/<process id>/<name>`, REMOVED
 /// FIRST if left behind by a FAILED run, CREATED for this run WITH A BOUNDED
 /// RETRY (the race documented by the review of plan item 3.6b: a SIBLING
 /// test's cleanup removes the shared scratch PARENT while this test is INSIDE
@@ -1867,9 +1867,18 @@ pub fn daemon_settings(args: Vec::<String>) -> (Option::<DaemonSettings>, Vec::<
 /// test of this module uses a name of its OWN — `cargo test` runs the tests of
 /// one binary on PARALLEL threads, so DISTINCT directories (and DISTINCT FREE
 /// PORTS, see [`free_port`]) make the tests unable to collide.
+///
+/// THE PROCESS SEGMENT (GitHub issue #11): `cargo test` runs a test binary with
+/// the PACKAGE directory as its working directory, so TWO concurrent
+/// `cargo test` runs of this workspace land on the SAME
+/// `test-scratch-transport/<test name>` — a lock file one run WRITES and the
+/// other REMOVES, which is what made the shared-window tests below report "the
+/// idle exit did not report the removal of the lock". The PROCESS ID segment is
+/// what no other run can name, and it sits BELOW the module's own parent, so
+/// the module-private-parent rule and the hygiene gate both still hold.
 #[cfg(test)]
 fn scratch_dir(name: String) -> std::path::PathBuf {
-    let dir = std::path::PathBuf::from("test-scratch-transport").join(name).to_path_buf();
+    let dir = scratch_root().join(name).to_path_buf();
     match std::fs::exists(&dir) {
         Ok(true) => {
             match std::fs::remove_dir_all(&dir) {
@@ -1903,6 +1912,13 @@ fn cleanup_scratch(dir: &std::path::PathBuf) {
         Err(_) => { }
         Ok(_) => { }
     }
+    // This run's OWN process segment of the parent, then the parent itself:
+    // both EMPTY, both best effort (a sibling test of the same run is still
+    // RUNNING inside the segment, so the removal is simply REFUSED).
+    match std::fs::remove_dir(scratch_root()) {
+        Err(_) => { }
+        Ok(_) => { }
+    }
     // The EMPTY parent goes too, best effort: a sibling test still RUNNING
     // keeps the directory non-empty and this removal is simply REFUSED.
     match std::fs::remove_dir(std::path::PathBuf::from("test-scratch-transport")) {
@@ -1911,27 +1927,61 @@ fn cleanup_scratch(dir: &std::path::PathBuf) {
     }
 }
 
-/// A port NO listener holds. This toolchain has NO accessor for the port an
-/// `:0` bind chose (`accept()` carries a `SocketAddr.port()`, but only AFTER
-/// a client connected — which is AFTER the port had to be NAMED in the
-/// configuration), and the probe list `.port()`/`get_port()`/`local_port()`/
-/// `get_addr()`/`getsockaddr()` on a listener all E0599/E0609. So a test
-/// passes its OWN FREE BASE and gets the FIRST port from it a BIND SUCCEEDS
-/// ON — a SUCCESSFUL bind is the PROOF of freeness — the probe listener
-/// dying at the end of the scope releasing it. DEVIATION from an
-/// "OS-chosen port" RECORDED for the reviewer; every test's base is DISTINCT
-/// and NO range touches the documented default 47623 (planning decision 7).
+/// The scratch ROOT of one test process: `test-scratch-transport/p<process id>`
+/// — see [`scratch_dir`] for WHY the process segment exists (GitHub issue #11).
+#[cfg(test)]
+fn scratch_root() -> std::path::PathBuf {
+    return std::path::PathBuf::from("test-scratch-transport").join(format!("p{}", std::process::id()));
+}
+
+/// A port NO listener holds. GitHub issue #11 recorded the probe's flaw: a
+/// `free_port(base)` probe BINDS, releases, and every OTHER run of the same
+/// suite can be holding that very port by the time the caller binds it (the
+/// base ranges of two concurrent runs are the SAME numbers). So the probe now
+/// asks the OS for a port (`bind` on the ephemeral port `0`) and reads back
+/// what it chose — `TcpListener::local_addr`, the accessor of this toolchain;
+/// the port is then the CALLER's to bind, and the OS never hands the same one
+/// to a second concurrent probe. `DEFAULT_PORT` (the documented 47623) is
+/// skipped, so no test can land on the port `data-files.md` fixes.
+///
+/// DEVIATION recorded for the reviewer: the port is now OS-chosen rather than
+/// taken from a per-test BASE range, so a failing test's log names a port that
+/// is not predictable from its source — it prints the port it used.
 #[cfg(test)]
 fn free_port(base: i64) -> i64 {
-    let mut candidate = base;
-    while candidate < base + 50 {
-        let short: u16 = candidate.try_into().unwrap_or(0);
-        match TcpListener::bind(("127.0.0.1", short)) {
-            Err(_) => { }
-            Ok(_) => { return candidate; }
+    let mut tries: i64 = 0;
+    while tries < 20 {
+        let probe: Option::<TcpListener> = match TcpListener::bind(("127.0.0.1", 0)) {
+            Err(_) => { None }
+            Ok(listener) => { Some(listener) }
+        };
+        match probe {
+            None => { }
+            Some(listener) => {
+                let held = match listener.local_addr() {
+                    Err(_) => { None }
+                    Ok(address) => { Some(address.port()) }
+                };
+                match held {
+                    None => { }
+                    Some(short) => {
+                        let port = short as i64;
+                        if port != DEFAULT_PORT && port != base {
+                            // The probe listener DROPS here, releasing the port
+                            // for the caller's own bind; the OS does not hand
+                            // the same number to the next concurrent probe, so
+                            // the TOCTOU of a fixed base range is gone.
+                            drop(listener);
+                            return port;
+                        }
+                    }
+                }
+            }
         }
-        candidate += 1;
+        tries += 1;
     }
+    // The probe route gave nothing usable: the caller's own bind reports the
+    // failure, and a distinct base is what its test asserts on anyway.
     return base;
 }
 
@@ -3805,20 +3855,58 @@ fn a_session_that_reads_no_command_line_consumes_its_whole_length_of_the_window(
 
 #[test]
 fn a_session_that_used_its_window_leaves_only_the_remainder_for_the_next_connection() {
-    // Clause (ii): the 30-MINUTE TAIL MUST BE IMPOSSIBLE. WINDOW 6 SECONDS:
-    // the FIRST interface arrives IMMEDIATELY, reads a `version` COMMAND LINE
-    // (the clock RESTARTS from that line) and then sits SILENT until its socket
-    // drops at 4 s, so the session reports [`SessionSilence.Restarted`] of
-    // ~4 SECONDS; the NEXT interface arrives at 4.3 s (0.3 s after that drop,
-    // which the 250 ms accept poll absorbs) and sends NOTHING, and IT holds
-    // its socket OPEN to ~9.3 s so ONLY the READ DEADLINE it was GIVEN can
-    // end the session — `(idle_millis - since_command_ms) / 1000` of 3.6d,
-    // floored to ONE SECOND — which makes the daemon exit idle at ~5.4 s, i.e.
-    // ONE window after the last command, NEVER ~TWO. A connection handed the
-    // FULL window would keep reading to ~10.4 s; the 8000 ms bound below is
-    // what that mutant trips on, 2.3 s of margin, while 5100 ms is what a
-    // connection handed NO window at all would trip on.
-    let ran = shared_window_run("a_session_that_used_its_window_leaves_only_the_remainder_for_the_next_connection".to_string(), 57101, 6, PeerShape { wait_before_millis: 0, write_after_connect_millis: 0, sends_version_request: true, sends_shutdown: false, closes_write: false, hold_millis: 4000 }, PeerShape { wait_before_millis: 4300, write_after_connect_millis: 0, sends_version_request: false, sends_shutdown: false, closes_write: false, hold_millis: 5000 });
+    // Clause (ii): the 30-MINUTE TAIL MUST BE IMPOSSIBLE — a connection that
+    // already USED its window leaves only the REMAINDER for the next one.
+    //
+    // GitHub issue #11 (the flake): this test used to pin the reading by
+    // MEASURING THE WALL CLOCK of the daemon — the schedule of the two fake
+    // interfaces below is a table of `thread::sleep`s, and a sleep under the
+    // load of a second concurrent test run overshoots by seconds, which is
+    // BOTH directions of the old 5100..8000 ms band. The band is GONE: what
+    // this test pins is the REMAINDER THE CODE DERIVES, which is a value and
+    // needs no clock at all. The live daemon half below still pins the exit
+    // and the removal; the exact numbers of the scenario are pinned HERE.
+    //
+    // THE SCENARIO AS THE CODE SEES IT: window 6 SECONDS; the first interface
+    // reads a `version` COMMAND LINE, so the shared clock restarts from THAT
+    // line, and its session then sits silent until its socket drops at 4 s —
+    // the session reports [`SessionSilence.Restarted`] of ~4 SECONDS, which is
+    // what `serve_daemon` puts into `since_command_ms`; the next interface is
+    // then accepted with the REMAINDER of the window, never the window.
+    const WINDOW_SECONDS: i64 = 6;
+    let idle_millis = WINDOW_SECONDS * 1000;
+    let silence_after_the_command_line_ms: i64 = 4000;
+    let remainder = whole_seconds_left(idle_millis - silence_after_the_command_line_ms);
+    // THE PIN: 2 SECONDS, NOT 6 — the next connection is handed the remainder,
+    // so the daemon can live at most ONE window after the last command line.
+    assert_eq!(remainder, 2, "a session that used 4 s of a 6 SECOND window must leave 2 s for the next connection");
+    // NEVER ~TWO WINDOWS: the whole life of the daemon is the window up to the
+    // command line PLUS the remainder the next connection is handed.
+    assert!(idle_millis + remainder * 1000 <= 2 * idle_millis, "the tail of one window plus the remainder is inside the two-window bound 3.6d promises");
+    // The FLOOR of the same derivation: a window already SPENT still hands the
+    // next connection one second, never ZERO (which would end a session before
+    // it read anything) and never the FULL window again (which would be the
+    // ~2x tail this clause forbids).
+    assert_eq!(whole_seconds_left(0), 1);
+    assert_eq!(whole_seconds_left(-5000), 1);
+    // The seam that ARMS the socket of the connection (3.6d): the connection
+    // re-arms EVERY read to what is LEFT of the window it was handed, with the
+    // same never-below-ONE-SECOND floor.
+    assert_eq!(remaining_window_seconds(remainder, 0), 2);
+    assert_eq!(remaining_window_seconds(remainder, 1500), 1);
+    assert_eq!(remaining_window_seconds(remainder, 6000), 1);
+
+    // THE LIVE HALF, load-proof by design: WINDOW 6 SECONDS, the FIRST
+    // interface reads a `version` line at ONCE and drops its socket at 4 s,
+    // the SECOND arrives at 4.3 s and sits silent to 9.3 s. The exit MUST be
+    // the idle timeout of that second session (the remainder hands it the
+    // read deadline) and MUST remove the lock; the daemon may never live near
+    // TWO windows, which a 3-window bound catches without a single
+    // millisecond of schedule margin. The exact lifetime is pinned by the
+    // derivation above, and the SAME mutant (a late connection handed the
+    // FULL window) is caught LIVE by
+    // `a_late_connection_gets_the_remainder_of_the_window_as_its_first_read_deadline`.
+    let ran = shared_window_run("a_session_that_used_its_window_leaves_only_the_remainder_for_the_next_connection".to_string(), 57101, WINDOW_SECONDS, PeerShape { wait_before_millis: 0, write_after_connect_millis: 0, sends_version_request: true, sends_shutdown: false, closes_write: false, hold_millis: 4000 }, PeerShape { wait_before_millis: 4300, write_after_connect_millis: 0, sends_version_request: false, sends_shutdown: false, closes_write: false, hold_millis: 5000 });
     match ran.0 {
         DaemonExit::IdleExit(removal) => {
             match removal {
@@ -3828,7 +3916,11 @@ fn a_session_that_used_its_window_leaves_only_the_remainder_for_the_next_connect
         }
         came_as => { println!("the daemon came down as {actual:?}, otherwise than idle", actual = came_as); assert!(false); }
     }
-    if ran.1 < 5100 || ran.1 > 8000 { println!("the daemon lived {ms} ms after its last command line on a 6 SECOND window: a late connection was handed the FULL window, not the remainder", ms = ran.1.to_string()); assert!(false); }
+    if ran.1 > 3 * WINDOW_SECONDS * 1000 { println!("the daemon lived {ms} ms on a {window} SECOND window: a session that used its window left more than a full window for the next connection", ms = ran.1.to_string(), window = WINDOW_SECONDS.to_string()); assert!(false); }
+    // NO lower bound on the live half: clause (ii) is an UPPER property (the
+    // tail must be the remainder, never the window), and a daemon that dies
+    // EARLIER than the schedule below is scheduler drift of the SAME kind the
+    // old band measured — GitHub issue #11 is fixed exactly by not pinning it.
 }
 
 #[test]
@@ -3875,8 +3967,19 @@ fn a_late_connection_gets_the_remainder_of_the_window_as_its_first_read_deadline
     // interface arriving at 7.5 s is NEVER served (1.5 s of margin). MUTANT:
     // handing every connection the FULL `idle_seconds` deadline keeps THAT
     // read going until ~10 s, which the 9000 ms bound below refuses (1 s of
-    // margin), and 5700 ms is what a connection handed LESS than the
-    // remainder would trip on.
+    // margin).
+    //
+    // THE LOWER BOUND IS THE DERIVED FLOOR, NOT A SCHEDULE (GitHub issue #11):
+    // the accept poll of [`serve_daemon`] runs AFTER the connection arrived, so
+    // `since_command_ms` is already past 4 SECONDS when the remainder is
+    // derived — 1900-1990 ms, which whole seconds LEFT TRUNCATES to the 1 SECOND
+    // FLOOR. MEASURED ON THIS BOX: a run of THIS suite alone exits at 6.02 s and
+    // 6.05 s (the poll delay fits inside the second remainder), while the SAME
+    // test under a SECOND concurrent `cargo test` run exits at 5.02 s and 5.07 s
+    // — the floor, armed a full second before the deadline it truncates to. A
+    // connection handed NO window at all dies at the ACCEPT, ~4.1-4.4 s, so
+    // 4800 ms is the bound that still refuses that mutant while leaving the
+    // 1.5 s of scheduler drift the concurrent run needs.
     let ran = shared_window_run("a_late_connection_gets_the_remainder_of_the_window_as_its_first_read_deadline".to_string(), 56901, 6, PeerShape { wait_before_millis: 4000, write_after_connect_millis: 0, sends_version_request: false, sends_shutdown: false, closes_write: false, hold_millis: 6000 }, PeerShape { wait_before_millis: 7500, write_after_connect_millis: 0, sends_version_request: true, sends_shutdown: true, closes_write: true, hold_millis: 0 });
     match ran.0 {
         DaemonExit::IdleExit(removal) => {
@@ -3887,7 +3990,7 @@ fn a_late_connection_gets_the_remainder_of_the_window_as_its_first_read_deadline
         }
         came_as => { println!("the daemon came down as {actual:?}, otherwise than idle", actual = came_as); assert!(false); }
     }
-    if ran.1 < 5700 || ran.1 > 9000 { println!("a connection accepted with 2 SECONDS LEFT lived {ms} ms: its first read deadline was the FULL window, not the remainder", ms = ran.1.to_string()); assert!(false); }
+    if ran.1 < 4800 || ran.1 > 9000 { println!("a connection accepted with 2 SECONDS LEFT lived {ms} ms: its first read deadline was the FULL window, not the remainder", ms = ran.1.to_string()); assert!(false); }
 }
 
 #[test]

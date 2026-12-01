@@ -215,11 +215,25 @@ pub fn write_atomic_bytes(path: &std::path::Path, content: &[u8]) -> Result::<Ba
 #[cfg(test)]
 const SCRATCH_PARENT: &str = "test-scratch-fs-atomic";
 
+/// The scratch ROOT of one test PROCESS: `test-scratch-fs-atomic/p<process id>`.
+/// The parent alone is NOT collision-proof: `cargo test` starts a test binary
+/// with the WORKING DIRECTORY OF ITS PACKAGE, so TWO concurrent `cargo test`
+/// runs of this workspace (`core/src/technical/transport.rs`, GitHub issue #11)
+/// read and write the SAME `test-scratch-fs-atomic/<test name>` — one run's
+/// `remove_scratch` deletes files the other is still comparing. The PROCESS ID
+/// segment is what no other run can name, and it sits BELOW the module's own
+/// parent, so the hygiene gate (`find . -maxdepth 1 -name 'test-scratch*'`) and
+/// the module-private-parent rule both still hold.
+#[cfg(test)]
+fn scratch_root() -> std::path::PathBuf {
+    return std::path::PathBuf::from(SCRATCH_PARENT).join(format!("p{}", std::process::id()));
+}
+
 /// The scratch directory of one test, below the test's working directory; the
 /// test removes it with [`remove_scratch`] before it finishes.
 #[cfg(test)]
 fn make_scratch(name: &str) -> std::path::PathBuf {
-    let scratch = std::path::PathBuf::from(SCRATCH_PARENT).join(name);
+    let scratch = scratch_root().join(name);
     match std::fs::create_dir_all(&scratch) {
         Err(reason) => { panic!("cannot create the scratch directory of a fs_atomic test: {reason}"); }
         Ok(_) => { }
@@ -262,13 +276,27 @@ fn remove_scratch(dir: std::path::PathBuf) {
             Ok(_) => { }
         }
     }
-    // This module's OWN scratch parent (`SCRATCH_PARENT`): gone once the last
-    // fs_atomic test finished, still in use while others run, so a failure is
-    // ignored; no OTHER module shares it, so this can never drop their trees.
+    // This module's OWN scratch parent: gone once the last fs_atomic test of
+    // THIS PROCESS finished (still in use while its siblings run, so the
+    // removal is simply refused then); no OTHER module shares it, so this can
+    // never drop their trees. The process segment goes first, then the parent.
+    match std::fs::remove_dir(scratch_root()) {
+        Err(_) => { }
+        Ok(_) => { }
+    }
     match std::fs::remove_dir(std::path::PathBuf::from(SCRATCH_PARENT)) {
         Err(_) => { }
         Ok(_) => { }
     }
+}
+
+/// The scratch directory of `name` BELOW this process's root, WITHOUT creating
+/// it — for a test that built it with `make_scratch` earlier and hands it back
+/// at the end. Same path [`make_scratch`] gives, so the removal of a test's own
+/// directory can never reach another test's.
+#[cfg(test)]
+fn scratch_below_root(name: &str) -> std::path::PathBuf {
+    return scratch_root().join(name);
 }
 
 #[cfg(test)]
@@ -279,6 +307,14 @@ fn scratch_parent_is_module_private() {
     let scratch = make_scratch("module-private-parent");
     assert!(scratch.starts_with(std::path::PathBuf::from(SCRATCH_PARENT)));
     assert!(SCRATCH_PARENT.starts_with("test-scratch-fs-atomic"));
+    // GitHub issue #11, the half a MODULE-private parent cannot fix: two runs of
+    // the SAME suite share even the module-private parent, so the per-process
+    // segment is what keeps them from colliding on one test's directory.
+    let root = scratch_root();
+    assert!(root.starts_with(std::path::PathBuf::from(SCRATCH_PARENT)));
+    assert!(scratch.starts_with(&root));
+    assert!(root.to_string_lossy().contains(std::process::id().to_string().as_str()),
+            "the scratch root of this process carries its process id: {root:?}");
     remove_scratch(scratch);
 }
 
@@ -334,7 +370,7 @@ fn crash_after_the_temp_write_but_before_the_rename_leaves_the_original_intact()
     assert!(scratch_bytes(&target) == original.as_bytes());
     // No backup was taken and no temporary content leaked into the target.
     assert!(!scratch_exists(&backup_path(&target)));
-    remove_scratch(std::path::PathBuf::from(SCRATCH_PARENT).join("crash-before-rename"));
+    remove_scratch(scratch_below_root("crash-before-rename"));
 }
 
 #[test]
@@ -357,7 +393,7 @@ fn the_bak_holds_the_exact_previous_content_after_a_successful_write() {
     assert!(second == BackupOutcome::PreviousKept);
     assert!(scratch_bytes(&target) == "newer text\n".as_bytes());
     assert!(scratch_bytes(&backup_path(&target)) == "new text\n".as_bytes());
-    remove_scratch(std::path::PathBuf::from(SCRATCH_PARENT).join("bak-content"));
+    remove_scratch(scratch_below_root("bak-content"));
 }
 
 #[test]
@@ -372,7 +408,7 @@ fn write_creates_a_missing_target_directory_and_keeps_nothing_to_back_up() {
     assert!(scratch_bytes(&target) == "bank_a.pdf;0\n".as_bytes());
     // A target that never existed has nothing to keep: no `.bak` is created.
     assert!(!scratch_exists(&backup_path(&target)));
-    remove_scratch(std::path::PathBuf::from(SCRATCH_PARENT).join("missing-dir"));
+    remove_scratch(scratch_below_root("missing-dir"));
 }
 
 #[test]
@@ -400,7 +436,7 @@ fn an_empty_target_loses_nothing_and_never_touches_an_existing_bak() {
     assert!(emptied == BackupOutcome::NothingToKeep);
     assert!(scratch_bytes(&backup) == "finance;Finances\n".as_bytes());
     assert!(scratch_bytes(&target) == "finance;Finances;renamed;again\n".as_bytes());
-    remove_scratch(std::path::PathBuf::from(SCRATCH_PARENT).join("empty-target"));
+    remove_scratch(scratch_below_root("empty-target"));
 }
 
 #[test]
@@ -440,7 +476,7 @@ fn a_failing_step_is_a_typed_error_and_the_old_file_survives() {
     }
     assert!(scratch_bytes(&scratch.join("blocked-by-file")) == "not a directory\n".as_bytes());
     assert!(!scratch_exists(&blocked));
-    remove_scratch(std::path::PathBuf::from(SCRATCH_PARENT).join("typed-errors"));
+    remove_scratch(scratch_below_root("typed-errors"));
 }
 
 #[test]
@@ -469,5 +505,5 @@ fn a_rename_that_cannot_happen_keeps_the_old_content_and_reports_it() {
     }
     assert!(scratch_bytes(&target) == "old content\n".as_bytes());
     assert!(scratch_bytes(&backup_path(&target)) == "old content\n".as_bytes());
-    remove_scratch(std::path::PathBuf::from(SCRATCH_PARENT).join("rename-fails"));
+    remove_scratch(scratch_below_root("rename-fails"));
 }
