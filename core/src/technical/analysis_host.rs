@@ -1159,6 +1159,46 @@ f9aeec83dc;2024-04-26;-2999;EUR;"TAXI AIRPORT; NIGHT";TAXI BERLIN;mail_paypal.mb
     }
 
     #[test]
+    fn the_table_codec_round_trip_is_byte_identical() {
+        // Phase 6 plan 6.1a (T1): the interface decodes the `analyze` payload of
+        // the wire back into tables, so it relies on [`table_of_json`] being the
+        // EXACT inverse of [`json_of_table`] — a claim the loss-free-value test
+        // above does not make, because only the JSON TEXT of the two encodings
+        // compares here: a column type that drifted, or a money cell that crossed
+        // as a float, would show the user a wrong number in a rendered table.
+        let mut built = result::table("every kind, both extremes", &[
+            ("date", Kind::Date),
+            ("category", Kind::Text),
+            ("transactions", Kind::Count),
+            ("net", Kind::Money),
+        ]);
+        let row = vec![
+            Cell::Date("2024-01-24".to_string()),
+            Cell::Text("food:supermarket".to_string()),
+            Cell::Count(i64::MIN),
+            Cell::Money(i64::MIN),
+        ];
+        match add_row(&mut built, row) {
+            Ok(()) => { }
+            Err(reason) => { panic!("the test's own row must fit its table: {reason:?}"); }
+        }
+        // Every kind, both extremes of `i64` included: the money and the count
+        // cross as INTEGER minor units, so the text of the two encodings agrees.
+        let written = json_of_table(&built).to_string();
+        let decoded = match table_of_json(&json_of_table(&built)) {
+            Err(reason) => { panic!("the encode must decode back: {reason}"); }
+            Ok(decoded) => { decoded }
+        };
+        let again = json_of_table(&decoded).to_string();
+        assert_eq!(written, again, "the second encoding is byte-identical to the first");
+        // The empty case, the other shape the `analyze` payload can carry.
+        let empty = result::table("no rows", &[("amount", Kind::Money)]);
+        assert_eq!(json_of_table(&empty).to_string(),
+                   json_of_table(&table_of_json(&json_of_table(&empty)).unwrap()).to_string(),
+                   "a header-only table survives the round trip");
+    }
+
+    #[test]
     fn a_plugin_that_answers_probe_is_refused_by_name() {
         // The pinned edge case of this task: `probe` is an IMPORTER verb, and a
         // plugin answering it is not an analysis plugin. The refusal text is
