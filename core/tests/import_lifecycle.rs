@@ -786,8 +786,7 @@ fn scenario_cancel_leaves_files_valid(dir: &PathBuf, daemon: &mut DaemonChild) -
     return None;
 }
 
-/// Scenario 4: the handshake gate, as the COMMITTED transport actually
-/// implements it.
+/// Scenario 4: the handshake gate, BOTH sides of it.
 ///
 /// `transport::open_session` is the interface's own entry point: it writes the
 /// `version` line FIRST, reads exactly ONE answer, and hands out a session pair
@@ -798,14 +797,14 @@ fn scenario_cancel_leaves_files_valid(dir: &PathBuf, daemon: &mut DaemonChild) -
 /// rule "the interface never sends commands to an unknown process" — and no
 /// session pair means no command line, therefore no `import` and no store file.
 ///
-/// The OTHER half of the fact pinned below is a FACT of the committed build,
-/// not a choice of this task: the daemon's OWN serve path
-/// (`transport::serve_one_connection` → `interpret::run_session`) performs no
-/// handshake check of its own, so a raw socket that writes an `import` line
-/// WITHOUT the `version` line IS served by this build. The gate is the
-/// interface's, not the daemon's. It is recorded here rather than papered over,
-/// and reported to the reviewer; a later daemon-side gate would change the
-/// second part of this test, which is exactly why it is pinned.
+/// The OTHER half of the fact is the daemon's side of the gate, the fix of
+/// GitHub issue #1 (user decision, option 1): `transport::serve_one_connection`
+/// reads the FIRST line of every connection it serves and refuses anything that
+/// is not a well-formed `version` handshake with ONE `error` event whose code is
+/// `handshake-required`, then closes the socket. Before that gate the daemon
+/// served what an interface would never have sent — the same `import` line on a
+/// raw socket appended 14 transactions — and this test is where that difference
+/// shows up: the name of the test finally matches what the daemon does.
 #[cfg(test)]
 fn scenario_un_handshaked_peer(dir: &PathBuf, daemon: &mut DaemonChild) -> Option::<String> {
     let fixtures = fixture_dir();
@@ -848,10 +847,10 @@ fn scenario_un_handshaked_peer(dir: &PathBuf, daemon: &mut DaemonChild) -> Optio
         Err(_) => { }
     }
 
-    // 2. The raw-socket half of that fact: THIS build's daemon serves what an
-    // interface would never have sent. Pinned as it IS, so that adding a
-    // daemon-side gate later shows up here instead of making this test's name
-    // quietly true all by itself.
+    // 2. The raw-socket half of that fact: THE DAEMON GATES IT NOW. The very
+    // SAME line written on a raw socket is refused — one `error` event whose
+    // code is `handshake-required`, then the socket closes — and the data
+    // directory never gains a store file.
     let raw = match connect_session(&host, port) {
         None => { return Some("the raw socket of the gate test could not be connected".to_string()); }
         Some(held) => { held }
@@ -860,25 +859,44 @@ fn scenario_un_handshaked_peer(dir: &PathBuf, daemon: &mut DaemonChild) -> Optio
     if !write_frame(&mut raw_session.writer, &import_dir_command(&fixtures)) {
         return Some("the un-handshaked import line could not be written".to_string());
     }
-    if !read_until_terminal(&mut raw_session) {
-        return Some(format!("the un-handshaked import never reached its terminal event: {:?}", kinds_of(&raw_session.events)));
+    // EXACTLY one line, and that line is the refusal: the import NEVER ran.
+    let answer = match read_line(&mut raw_session.reader) {
+        None => { return Some("an un-handshaked import was answered with nothing at all".to_string()); }
+        Some(held) => { held }
+    };
+    let refusal = match decode_line(&answer) {
+        Ok(Message::Outbound(event)) => {
+            match event {
+                Event::Error(_cmd, reason, _text) => { proto::event::reason_name(&reason) }
+                _ => { return Some(format!("an un-handshaked peer was answered an event that is not the refusal: {}", event_kind(&event))); }
+            }
+        }
+        Ok(Message::Inbound(_command)) => { return Some("an un-handshaked peer was answered an INBOUND line".to_string()); }
+        Err(_why) => { return Some("the answer to an un-handshaked peer is not a line this build can decode".to_string()); }
+    };
+    if refusal != "handshake-required".to_string() {
+        return Some(format!("the un-handshaked import was refused with [{refusal}], not [handshake-required]"));
     }
-    if terminal_cmd(&raw_session.events) != "import".to_string() {
-        return Some(format!("the un-handshaked import did not end with a result naming import: {:?}", kinds_of(&raw_session.events)));
+    // And the refusal is the END of the connection: nothing follows it.
+    match read_line(&mut raw_session.reader) {
+        None => { }
+        Some(held) => { return Some(format!("the refused peer was answered a SECOND line: [{held}]")); }
     }
-    if counter_of(&raw_session.events, "added") != 14 {
-        return Some(format!("the un-handshaked import added {}, not 14", counter_of(&raw_session.events, "added")));
-    }
+    // Nothing was appended, and the store was never even CREATED: the refused
+    // peer ran no verb, data-changing least of all.
     match std::fs::metadata(&dir.join("transactions.csv")) {
-        Ok(_) => { }
-        Err(_) => { return Some("the pinned fact is wrong: this build's daemon DID refuse an un-handshaked peer".to_string()); }
+        Ok(_) => { return Some("a refused un-handshaked peer nevertheless wrote transactions.csv".to_string()); }
+        Err(_) => { }
     }
-    // The raw peer's session ends the documented way, the `shutdown` of the
-    // command table: a peer THIS build chose to serve is served to the end of
-    // that session, and the lock goes with the exit. What the assertions above
-    // pin is that no HANDSHAKED interface ever sent this daemon a command line.
-    if !write_frame(&mut raw_session.writer, &shutdown_command()) {
-        return Some("the shutdown line of the raw session could not be written".to_string());
+    // And the daemon that refused a peer is still the daemon it was: it stayed
+    // alive for the next interface, which shuts it down politely with the
+    // documented `shutdown` of a HANDSHAKED session, taking the lock with it.
+    let mut session = match handshaked_session(&host, port, &nonce) {
+        None => { return Some("a handshaked session could not be established after the refusal".to_string()); }
+        Some(held) => { held }
+    };
+    if !write_frame(&mut session.writer, &shutdown_command()) {
+        return Some("the shutdown line of the handshaked session could not be written".to_string());
     }
     return None;
 }
@@ -957,13 +975,12 @@ fn cancel_leaves_files_valid() {
 
 #[test]
 fn un_handshaked_peer_cannot_import() {
-    // The gate the COMMITTED transport really implements: `open_session` hands
-    // out NO session pair to a listener that does not answer the handshake, so
-    // an un-handshaked peer is never even in a position to send an `import`
-    // line, and the data directory stays without a store file. And the fact
-    // that stays reported to the reviewer: the daemon's own serve path performs
-    // no handshake check of its own, so the SAME line written on a raw socket
-    // IS served by this build.
+    // The gate BOTH sides of the socket now run: `open_session` hands out NO
+    // session pair to a listener that does not answer the handshake, and the
+    // daemon refuses a connection whose FIRST line is not a well-formed
+    // `version` handshake (GitHub issue #1). The data directory therefore stays
+    // without a store file on BOTH routes — the interface that cannot shake
+    // hands, and the raw socket that would have driven `import` blindly.
     let dir = scratch("un_handshaked_peer_cannot_import".to_string());
     let port = free_port(41891);
     let mut daemon = start_daemon(&dir, "127.0.0.1".to_string(), port, 30);

@@ -1,7 +1,7 @@
 # Implementation state
 Plan: ./01_plan.md (read-only, never edit)
 Plan format: detailed-v1
-VCS: git | branch: main | base: 3a03a607dbccb1a665f3f8997e81fe6a2fa54ce3 | plan commit: PENDING (this state is carried by the plan-dir commit)
+VCS: git | branch: main | base: 3a03a607dbccb1a665f3f8997e81fe6a2fa54ce3 | plan commit: ba92c19 (this file's edits are carried by later task commits)
 
 ## Item state
 | id | status (TODO | DOING | REVIEW | DONE | BLOCKED(user-decision)) | cycles | commit (sha) |
@@ -12,12 +12,17 @@ VCS: git | branch: main | base: 3a03a607dbccb1a665f3f8997e81fe6a2fa54ce3 | plan 
 | T4 | TODO | 0 | |
 | T5 | TODO | 0 | |
 | T6 | TODO | 0 | |
-| T7 | TODO | 0 | |
+| T7 | DOING | 0 | |
 | T8 | TODO | 0 | |
 
 ## Findings log (implementation)
+- [orchestrator] VCS pre-flight: repo is git, branch `main`, base `3a03a60`; tree clean outside the plan dir (no NEEDS_USER for pre-existing dirt); plan path not git-ignored (`git check-ignore` exit 1) → plan dir committed first as `ba92c19`.
+- [orchestrator] Format gate passed: `Plan format: detailed-v1`, `## Task index` (8 ids T1..T8), `## Tasks` with exactly one `### Tn —` section per id (01_plan.md:68,109,146,190,237,275,313,348).
+- [orchestrator] Execution order: T7 → T8 → T1 → T2 → T3 → T4 → T5 → T6. T7 is dependency-free and the plan says to run it "BEFORE Phase 6 multiplies interface processes"; T8 is dependency-free and its note says "if T8 runs first, T4 tests inherit the escaping for free". All code tasks run sequentially (one writer at a time).
 
 ## Decision log (implementation)
 | # | decision | rationale | decider (agent|user) | status (JUSTIFIED | NEEDS_USER resolved) |
+|---|----------|-----------|---------|---------|
+| I1 | Run the tasks in the order T7, T8, T1, T2, T3, T4, T5, T6 (index order is T1..T8) | T7's own brief says to run it before Phase 6 multiplies interface processes; T8 before T4 so T4's tests inherit the `items` escaping; T7/T8 touch files T4 also edits (import_lifecycle.rs, core-protocol.md) so running them first avoids churn | agent | JUSTIFIED |
 
 ## Plan amendments

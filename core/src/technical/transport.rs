@@ -97,7 +97,13 @@
 //!   answers [`proto::handshake::HandshakeCheck.Echoed`]. Nothing else is ever
 //!   written to a peer that failed that check, which is what makes
 //!   "never sends commands to an unknown process" (`architecture.md:250`)
-//!   observable in the tests.
+//!   observable in the tests. THE SAME OBLIGATION RUNS THE OTHER WAY, on the
+//!   daemon's own side (GitHub issue #1, the user's option 1 of 2026-12-01):
+//!   [`serve_one_connection`] reads the FIRST line of every connection it serves
+//!   and refuses anything but a well-formed `version` request with the ONE
+//!   `error` event of [`HANDSHAKE_REQUIRED`] before a line of it can run — the
+//!   gate is inside the daemon, so no local process that reaches the socket can
+//!   drive a data-changing verb without ever handshaking.
 //! * **The pending line is bounded here.** `proto::codec::Framing.partial` is
 //!   unbounded by design (the codec stays pure), so a peer streaming without `\n`
 //!   would grow it forever: [`PENDING_MAX_BYTES`] is this transport's own
@@ -213,6 +219,20 @@ pub const IDLE_FLAG: &str = "--idle-timeout=";
 /// ([PENDING_MAX_BYTES] in the module doc): a resource limit of THIS transport,
 /// not a protocol rule.
 pub const PENDING_MAX_BYTES: usize = 65_536;
+
+/// The `code` of the ONE refusal the handshake gate of [`serve_one_connection`]
+/// writes (GitHub issue #1, the user's option 1 of 2026-12-01: the DAEMON
+/// enforces the handshake). `core-protocol.md` names the code in the list of
+/// its "Error" section; a code carried verbatim by
+/// [`proto::event::ErrorReason.Other`] — plan 3.3's escape hatch for codes an
+/// older interface must still read — rather than by an invented variant of that
+/// enum.
+pub const HANDSHAKE_REQUIRED: &str = "handshake-required";
+
+/// The `text` the gate of [`serve_one_connection`] shows along with
+/// [`HANDSHAKE_REQUIRED`]: what a refused peer is told, and what the Handshake
+/// section of `core-protocol.md` describes.
+pub const HANDSHAKE_REQUIRED_TEXT: &str = "the first frame of a connection must be a version handshake with a 16-hex-char nonce";
 // ---------------------------------------------------------------------------
 // One connection: the pair the interpreter of plan 3.4 is fed
 // ---------------------------------------------------------------------------
@@ -1286,7 +1306,15 @@ pub enum SessionEnd {
     /// The event sink latched: an event line could not be written (plan 3.3's
     /// obligation on the sink, see [`LatchSink`]); the session is over like
     /// a peer that vanished.
-    SinkBroken
+    SinkBroken,
+    /// The handshake gate of GitHub issue #1 refused the connection: its FIRST
+    /// line was not a well-formed `version` handshake, so exactly one `error`
+    /// event carrying [`HANDSHAKE_REQUIRED`] went out and NOTHING else was read
+    /// or run on that connection (`core-protocol.md` "Handshake": the handshake
+    /// comes before any other command). Like [`PeerClosed`] it ends THIS
+    /// connection only: the daemon stays, its lock file and its idle window
+    /// untouched.
+    HandshakeRefused
 }
 
 /// What one SERVED session left of the daemon's ONE shared idle window
@@ -1306,14 +1334,136 @@ pub enum SessionSilence {
     Silent(i64)
 }
 
-/// Serve ONE accepted connection: hand the socket pair to plan 3.4's
-/// interpreter loop — [`interpret.run_session`] with the daemon's
-/// lock-DERIVED session id — exactly as [`open_session`] hands a pair to
-/// the same loop on the interface side. NO separate handshake is performed
-/// here: the interface's FIRST line IS the `version` request of
-/// [`open_session`], which THIS build's interpreter answers with the `hello`
-/// line the interface's checker then verifies (decision 29/30 split: the
-/// transport guarantees the ORDER, the interpreter answers the VERB).
+/// What the handshake gate of [`serve_one_connection`] consumed at the start of
+/// a connection: the raw text it read — which the interpreter is handed back
+/// VERBATIM, so the session continues exactly as it did before the gate existed
+/// — the FIRST complete line of that text, `None` when the stream ended before
+/// one arrived, and the way the read ENDED if it ended at all (the
+/// [`interpret::TextRead.Done`] or [`interpret::TextRead.Unreadable`] the gate
+/// reached, handed to the loop AFTER the replay so that the END of the session
+/// stays the interpreter's answer, never the gate's).
+struct FirstRead {
+    /// Every chunk of text the gate read, in the order it read them.
+    pub raw: Option::<String>,
+
+    /// The first complete line of the connection without its `\n`, or `None`
+    /// when the stream ended before a line was complete.
+    pub line: Option::<String>,
+
+    /// How the read ended, when it ended at all.
+    pub end: Option::<interpret::TextRead>,
+}
+
+/// Read as far as the FIRST COMPLETE LINE of a served connection, through
+/// [`StreamText`] itself: the read deadline, its re-arm and the idle
+/// bookkeeping of decision 39 belong to the reading of a COMMAND LINE, so they
+/// run on the handshake line HERE exactly as they ran when the interpreter read
+/// it. [`proto::codec::Framing`] frames the chunks — the SAME framing plan 3.4's
+/// loop uses — and the raw text is kept so the loop re-reads every line of what
+/// was consumed, never one fewer than arrived.
+fn read_first_line(text: &mut StreamText) -> FirstRead {
+    let mut raw = String::new();
+    let mut framing = proto::codec::Framing { partial: String::new() };
+    let mut line: Option::<String> = None;
+    let mut end: Option::<interpret::TextRead> = None;
+    loop {
+        match interpret::TextInput::read_text(text) {
+            interpret::TextRead::Text(chunk) => {
+                raw.push_str(&chunk);
+                let lines = proto::codec::feed(&mut framing, &chunk);
+                // `framing` is ONLY the gate's device for finding the first
+                // line; whatever else the chunk held, and any half line after
+                // it, goes to the interpreter inside `raw`.
+                match lines.into_iter().next() {
+                    None => { }
+                    Some(held) => {
+                        line = Some(held.to_string());
+                        break;
+                    }
+                }
+            }
+            interpret::TextRead::Done => {
+                end = Some(interpret::TextRead::Done);
+                break;
+            }
+            interpret::TextRead::Unreadable(why) => {
+                end = Some(interpret::TextRead::Unreadable(why.to_string()));
+                break;
+            }
+        }
+    }
+    return FirstRead {
+        raw: if raw.len() > 0 { Some(raw) } else { None },
+        line: line,
+        end: end
+    };
+}
+
+/// Whether the FIRST line of a served connection IS the documented handshake:
+/// a `version` request of the command table whose nonce
+/// [`is_wellformed_nonce`] accepts. The line is read by `proto`'s codec and
+/// NOTHING else, so the gate and the interpreter can never disagree about what
+/// the line IS — the gate only says whether it is a handshake.
+fn accepts_as_handshake(line: String) -> bool {
+    match proto::codec::decode_line(&line) {
+        Err(_) => { return false; }
+        Ok(message) => {
+            match message {
+                proto::codec::Message::Inbound(proto::command::Command::Version(nonce)) => {
+                    return is_wellformed_nonce(&nonce);
+                }
+                _ => { return false; }
+            }
+        }
+    }
+}
+
+/// The read side the handshake gate hands plan 3.4's loop: the text the gate
+/// already consumed first, then the end of read the gate reached (if it reached
+/// one), then the socket itself. NOTHING is invented — the interpreter reads the
+/// bytes of the connection, framed by its own loop, and nothing a peer never
+/// sent can be answered for it.
+struct Replayed<'a> {
+    /// The connection itself, read on after the replay is spent.
+    pub inner: &'a mut StreamText,
+
+    /// The text the gate read, handed out ONCE.
+    pub replay: Option::<String>,
+
+    /// The end of read the gate reached, handed out ONCE after the replay.
+    pub inner_end: Option::<interpret::TextRead>,
+}
+
+impl interpret::TextInput for Replayed<'_> {
+    fn read_text(&mut self) -> interpret::TextRead {
+        match self.replay.take() {
+            None => { }
+            Some(held) => { return interpret::TextRead::Text(held); }
+        }
+        match self.inner_end.take() {
+            None => { }
+            Some(held) => { return held; }
+        }
+        return interpret::TextInput::read_text(self.inner);
+    }
+}
+
+/// Serve ONE accepted connection: gate its FIRST line on the handshake, then
+/// hand the socket pair to plan 3.4's interpreter loop —
+/// [`interpret.run_session`] with the daemon's lock-DERIVED session id —
+/// exactly as [`open_session`] hands a pair to the same loop on the interface
+/// side. THE HANDSHAKE IS ENFORCED HERE (GitHub issue #1, the user's option 1 of
+/// 2026-12-01): `core-protocol.md`'s Handshake section says the `version`
+/// handshake is performed "before any other command", and until this gate that
+/// rule lived ONLY on the interface side (`open_session`), so ANY local process
+/// that reached the socket could drive a data-changing verb without ever proving
+/// it was talking to OUR daemon. The gate reads the first LINE of the
+/// connection: a well-formed `version` request is handed to the interpreter
+/// UNCHANGED (which answers it with the `hello` line exactly as before),
+/// anything else is refused with the ONE `error` event of
+/// [`HANDSHAKE_REQUIRED`] and the connection closes. A connection that asked
+/// for NOTHING but a half line is refused by NOTHING — it asked nothing, so the
+/// session ends the ordinary way with no event at all.
 pub fn serve_one_connection(stream: TcpStream, window_seconds: i64, session: &str, work: &mut dyn interpret::Work) -> (SessionEnd, SessionSilence) {
     // The listener of [`serve_daemon`] is NON-BLOCKING, and on this platform
     // the accepted socket INHERITS that, which would turn every read into an
@@ -1343,7 +1493,43 @@ pub fn serve_one_connection(stream: TcpStream, window_seconds: i64, session: &st
                 commands_read: 0
             };
             let mut sink = LatchSink { writer: writer, broken: false };
-            let stop = interpret::run_session(&mut text, &mut sink, work, session.to_string());
+            // THE GATE, ahead of EVERYTHING: the first line of the connection is
+            // read here and nowhere else can an unhandshaked peer get a word in
+            // (GitHub issue #1). The read goes through [`StreamText`] itself, so
+            // the read deadline, the re-arm and the idle bookkeeping of decision
+            // 39 run on that line EXACTLY as they did when the interpreter read
+            // it; [`Replayed`] hands what was read back to the loop.
+            let gate = read_first_line(&mut text);
+            // A connection that completed NO line at all is NOT refused: it asked
+            // for nothing, so nothing is answered and the loop ends the session as
+            // it always did. A completed line must BE the handshake.
+            let refused = match gate.line {
+                Some(line) => { !accepts_as_handshake(line) }
+                None => { false }
+            };
+            if refused {
+                // EXACTLY ONE event, then the socket closes: no interpreter, and
+                // therefore no verb — data-changing or otherwise — ran on this
+                // connection. No lock file and no store file was touched.
+                match proto::codec::encode_frame(&proto::codec::Message::Outbound(proto::event::Event::Error(None, proto::event::ErrorReason::Other(HANDSHAKE_REQUIRED.to_string()), HANDSHAKE_REQUIRED_TEXT.to_string()))) {
+                    Err(_) => { }
+                    Ok(frame) => { sink.write_line(frame); }
+                }
+                let left = if text.commands_read > 0 {
+                    SessionSilence::Restarted(millis_between(text.last_command, Instant::now()))
+                } else {
+                    SessionSilence::Silent(millis_between(started, Instant::now()))
+                };
+                return (SessionEnd::HandshakeRefused, left);
+            }
+            let stop = {
+                let mut input = Replayed {
+                    inner: &mut text,
+                    replay: gate.raw,
+                    inner_end: gate.end
+                };
+                interpret::run_session(&mut input, &mut sink, work, session.to_string())
+            };
             // What the session LEFT of the SHARED window, measured FROM the
             // last COMMAND LINE it READ — or, when it read NONE, its WHOLE
             // length, because then the doc's "WITHOUT commands" ran
@@ -1470,6 +1656,9 @@ pub fn serve_daemon(listener: &TcpListener, data_dir: &std::path::Path, idle_sec
                     SessionEnd::PeerClosed => { }
                     SessionEnd::HalfLine(_) => { }
                     SessionEnd::SinkBroken => { }
+                    // A refused connection ran NOTHING and ended at once: like
+                    // [`SessionEnd.PeerClosed`] it leaves the daemon standing.
+                    SessionEnd::HandshakeRefused => { }
                     SessionEnd::Unreadable(_) => { }
                 }
                 match served.1 {
@@ -3812,4 +4001,234 @@ fn the_idle_timeout_flag_of_the_daemon_argv_beats_the_configuration_key() {
         (None, held_issues) => { println!("an EXPLICIT --idle-timeout= was refused because the key is bad: {count} issue(s)", count = held_issues.len().to_string()); cleanup_scratch(&dir); assert!(false); }
     }
     cleanup_scratch(&dir);
+}
+
+// ----------------------------------------------------------------------------
+// The handshake gate of GitHub issue #1: what the DAEMON refuses, and what it
+// hands to plan 3.4's loop UNCHANGED. The seam is a real socket, connected and
+// written by the CALLING THREAD before the daemon serves it, so the first frame
+// of the connection is fixed by the socket itself, never by a thread's schedule.
+// ----------------------------------------------------------------------------
+
+/// The frame of one command of the table, built by the codec: the scripted seam
+/// of the gate tests writes REAL frames of the vocabulary, never invented bytes.
+#[cfg(test)]
+fn inbound_frame(command: proto::command::Command) -> String {
+    match proto::codec::encode_frame(&proto::codec::Message::Inbound(command)) {
+        Err(_) => { return String::new(); }
+        Ok(held) => { return held; }
+    }
+}
+
+/// The scripted seam of the gate tests: the CALLING THREAD connects to the
+/// ALREADY-BOUND listener (so the connection sits in the listener's backlog
+/// BEFORE the daemon looks at it), writes `frames` as the peer's FIRST bytes,
+/// and the answer is read from the SAME thread AFTER [`serve_one_connection`]
+/// returned — the order of the frames is fixed by the socket, not by a thread's
+/// schedule. The answer is everything the daemon wrote before it closed the
+/// connection: the read ends at the EOF the refusal (or the end of the script)
+/// forces, and its deadline keeps the read BOUNDED.
+#[cfg(test)]
+fn served_over_gate(listener: &TcpListener, window_seconds: i64, session: String, frames: Vec::<String>, closes_write: bool) -> (SessionEnd, SessionSilence, String) {
+    let address = match listener.local_addr() {
+        Err(_) => { panic!("the listener of the gate tests named no address to connect to"); }
+        Ok(held) => { held }
+    };
+    let client = match TcpStream::connect(address) {
+        Err(_) => { panic!("the gate-test peer could not be connected at [{address}]"); }
+        Ok(held) => { held }
+    };
+    let mut reader = match client.try_clone() {
+        Err(_) => { panic!("the gate-test peer has no read side"); }
+        Ok(held) => { held }
+    };
+    let mut writer = client;
+    for frame in frames {
+        match writer.write_all(frame.as_bytes()) {
+            Err(_) => { }
+            Ok(_) => { }
+        }
+    }
+    match writer.flush() {
+        Err(_) => { }
+        Ok(_) => { }
+    }
+    if closes_write {
+        match writer.shutdown(std::net::Shutdown::Write) {
+            Err(_) => { }
+            Ok(_) => { }
+        }
+    }
+    match listener.accept() {
+        Err(_) => { panic!("the listener of the gate tests accepted nothing"); }
+        Ok(pair) => {
+            let mut nowhere = interpret::wired_nowhere();
+            let served = serve_one_connection(pair.0, window_seconds, &session, &mut nowhere);
+            // The daemon ANSWERED and then closed the connection: whatever it
+            // wrote is read to the end, deadline bounded in case a refusal ever
+            // failed to close the socket.
+            match reader.set_read_timeout(Some(Duration::from_secs(5))) {
+                Err(_) => { }
+                Ok(_) => { }
+            }
+            let mut answer = String::new();
+            match reader.read_to_string(&mut answer) {
+                Err(_) => { }
+                Ok(_) => { }
+            }
+            return (served.0, served.1, answer);
+        }
+    }
+}
+
+/// The ONE answer a refused connection gets: exactly one line, and that line is
+/// the `error` event of [`HANDSHAKE_REQUIRED`] with NO `cmd` — nothing was ever
+/// named, because nothing ran.
+#[cfg(test)]
+fn assert_one_refusal(answer: &String) {
+    let (lines, tail) = proto::codec::split_lines(answer);
+    if lines.len() != 1 || tail.len() > 0 {
+        println!("a refused connection was answered [{}] as {} line(s) plus a tail [{}]", answer, lines.len().to_string(), tail);
+        assert!(false);
+    }
+    let decoded = match proto::codec::decode_line(&lines[0]) {
+        Err(_) => { panic!("the refusal of a gated connection is not a line this build can decode: [{}]", lines[0]); }
+        Ok(held) => { held }
+    };
+    match decoded {
+        proto::codec::Message::Outbound(proto::event::Event::Error(cmd, reason, text)) => {
+            if cmd.is_some() {
+                println!("the refusal of a connection that ran NOTHING names a command: [{:?}]", cmd);
+                assert!(false);
+            }
+            let code = proto::event::reason_name(&reason);
+            if code != HANDSHAKE_REQUIRED.to_string() {
+                println!("the refusal code is [{code}], not [{handshake}]", handshake = HANDSHAKE_REQUIRED.to_string());
+                assert!(false);
+            }
+            if text != HANDSHAKE_REQUIRED_TEXT.to_string() {
+                println!("the refusal text is [{text}], other than the pinned text of the gate");
+                assert!(false);
+            }
+        }
+        _ => {
+            println!("a refused connection was answered something other than the refusal error: [{answer}]");
+            assert!(false);
+        }
+    }
+}
+
+#[test]
+fn a_first_frame_that_is_not_a_version_handshake_is_refused_and_closed() {
+    // GitHub issue #1, THE DAEMON'S OWN GATE: a connection whose FIRST line is a
+    // command of the table is refused BEFORE one line of it is run. The scripted
+    // seam sends `cancel` first — a verb that changes nothing and yet must NOT be
+    // run — and the answer is exactly ONE `error` event of `handshake-required`,
+    // then the connection closes.
+    let port = free_port(58101);
+    match TcpListener::bind(("127.0.0.1", port.try_into().unwrap_or(0))) {
+        Err(_) => { println!("the listener of the gate tests could not be bound at [{at}]", at = port.to_string()); assert!(false); }
+        Ok(listener) => {
+            let frames = [inbound_frame(proto::command::Command::Cancel)].to_vec();
+            let served = served_over_gate(&listener, 5, "core-6f2c".to_string(), frames, true);
+            match served.0 {
+                SessionEnd::HandshakeRefused => { }
+                _ => { println!("a connection whose first frame is not the handshake ended as {end:?}", end = served.0); assert!(false); }
+            }
+            // A refusal READ a command line, so it leaves the daemon's ONE shared
+            // window the way any command line read leaves it: RESTARTED from that
+            // line, never the whole session length — and the accept loop's match
+            // keeps the daemon standing for the next interface (the refusal is
+            // NEITHER of the doc's two exits).
+            match served.1 {
+                SessionSilence::Restarted(_) => { }
+                _ => { println!("a refused connection reported the silence of a session that read NOTHING AT ALL: {left:?}", left = served.1); assert!(false); }
+            }
+            assert_one_refusal(&served.2);
+        }
+    }
+}
+
+#[test]
+fn an_unparseable_first_frame_is_refused() {
+    // Not even a line of the table. The gate reads with `proto`'s codec and
+    // NOTHING else, so a line the codec refuses is refused — and it is NOT
+    // answered with `unknown-command`, which would be an answer to a COMMAND, and
+    // an un-handshaked connection never got one.
+    let port = free_port(58211);
+    match TcpListener::bind(("127.0.0.1", port.try_into().unwrap_or(0))) {
+        Err(_) => { println!("the listener of the gate tests could not be bound at [{at}]", at = port.to_string()); assert!(false); }
+        Ok(listener) => {
+            let frames = ["this is not a frame of the table\n".to_string()].to_vec();
+            let served = served_over_gate(&listener, 5, "core-6f2c".to_string(), frames, true);
+            match served.0 {
+                SessionEnd::HandshakeRefused => { }
+                _ => { println!("a connection whose first frame cannot be decoded ended as {end:?}", end = served.0); assert!(false); }
+            }
+            assert_one_refusal(&served.2);
+        }
+    }
+}
+
+#[test]
+fn a_version_first_frame_with_a_malformed_nonce_is_refused() {
+    // A `version` line whose nonce is NOT the 16 lowercase hex characters of
+    // `core-protocol.md`. The UPPERCASE spelling is the honest near miss, so this
+    // pins the gate to `proto::handshake::is_wellformed_nonce` and not to a
+    // length check: the SAME frame with the nonce in lowercase is answered by the
+    // test below.
+    let port = free_port(58311);
+    match TcpListener::bind(("127.0.0.1", port.try_into().unwrap_or(0))) {
+        Err(_) => { println!("the listener of the gate tests could not be bound at [{at}]", at = port.to_string()); assert!(false); }
+        Ok(listener) => {
+            let frames = [version_request_frame("6F2C1A48E0B7D9C3")].to_vec();
+            let served = served_over_gate(&listener, 5, "core-6f2c".to_string(), frames, true);
+            match served.0 {
+                SessionEnd::HandshakeRefused => { }
+                _ => { println!("a `version` first frame with a malformed nonce ended as {end:?}", end = served.0); assert!(false); }
+            }
+            assert_one_refusal(&served.2);
+        }
+    }
+}
+
+#[test]
+fn a_version_first_frame_is_answered_with_hello_normally() {
+    // The OTHER half of the gate: the handshake line is handed to the interpreter
+    // UNCHANGED, so the `version` request of the FIRST line is still answered with
+    // the `hello` line of the same session — the echo of the interface-side
+    // checker is untouched — and the rest of the session runs exactly as it did,
+    // the `shutdown` that follows it included. The gate reads first, so NOTHING
+    // of the session is lost: the whole text of what it read goes back.
+    let port = free_port(58411);
+    let nonce = "6f2c1a48e0b7d9c3".to_string();
+    match TcpListener::bind(("127.0.0.1", port.try_into().unwrap_or(0))) {
+        Err(_) => { println!("the listener of the gate tests could not be bound at [{at}]", at = port.to_string()); assert!(false); }
+        Ok(listener) => {
+            let frames = [version_request_frame(&nonce.to_string()), inbound_frame(proto::command::Command::Shutdown)].to_vec();
+            let served = served_over_gate(&listener, 5, "core-6f2c".to_string(), frames, true);
+            match served.0 {
+                SessionEnd::ShutDown => { }
+                _ => { println!("a handshaked connection that went on to `shutdown` ended as {end:?}", end = served.0); assert!(false); }
+            }
+            let (lines, tail) = proto::codec::split_lines(&served.2);
+            if lines.len() != 1 || tail.len() > 0 {
+                println!("a handshaked connection was answered [{}] as {} line(s) plus a tail [{}]", served.2, lines.len().to_string(), tail);
+                assert!(false);
+            }
+            match proto::codec::decode_line(&lines[0]) {
+                Err(_) => { println!("the answer to the handshake [{line}] does not decode", line = lines[0]); assert!(false); }
+                Ok(message) => {
+                    match message {
+                        proto::codec::Message::Outbound(proto::event::Event::Hello(echoed, session_text, version)) => {
+                            if echoed != nonce { println!("the `hello` line echoes [{echoed}], not the nonce this connection announced [{asked}]", asked = nonce); assert!(false); }
+                            if session_text != "core-6f2c".to_string() { println!("the `hello` line names the session [{session_text}], not the session of this connection"); assert!(false); }
+                            if version != PROTOCOL_VERSION { println!("the `hello` line claims version {claimed}, not the version this build speaks", claimed = version); assert!(false); }
+                        }
+                        _ => { println!("the first answer of a handshaked connection is not the `hello` line: [{line}]", line = lines[0]); assert!(false); }
+                    }
+                }
+            }
+        }
+    }
 }

@@ -78,6 +78,12 @@ Draft, not yet accepted: the nonce is simply echoed; the `session` field is
 informational. The exact shape of the `hello` payload is not fixed by
 architecture.md.
 
+The daemon **accepts a connection only if its first frame is a `version`
+handshake** (nonce: 16 lowercase hex chars). Any other first frame is refused
+with an `error` event carrying code `handshake-required` and the connection is
+closed. An interface that does not receive `hello` treats the connection as
+failed.
+
 ## Versioning
 
 Every line — command and event alike — carries an integer `v` field, the
@@ -195,7 +201,10 @@ Error:
 ```
 
 Draft, not yet accepted: `code` values (`unknown-command`, `plugin-failed`,
-`converter-missing`, `io`, `busy`) are named here for the first time.
+`converter-missing`, `io`, `busy`, `handshake-required`) are named here for the
+first time. `handshake-required` is the refusal of a connection whose first
+frame was not a `version` handshake; it carries no `cmd`, because no command was
+ever run on that connection.
 
 ## Cancellation
 
