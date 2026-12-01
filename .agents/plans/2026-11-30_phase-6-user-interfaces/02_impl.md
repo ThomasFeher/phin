@@ -7,10 +7,10 @@ VCS: git | branch: main | base: 3a03a607dbccb1a665f3f8997e81fe6a2fa54ce3 | plan 
 | id | status (TODO | DOING | REVIEW | DONE | BLOCKED(user-decision)) | cycles | commit (sha) |
 |----|-------------------------------|--------|--------------|
 | T1 | DONE | 2 | 38ce2e1 |
-| T2 | DONE | 2 | pending |
+| T2 | DONE | 2 | b3743a5 |
 | T9 | TODO | 0 | |
 | T10 | TODO | 0 | |
-| T3 | TODO | 0 | |
+| T3 | DOING | 1 | |
 | T4 | TODO | 0 | |
 | T5 | TODO | 0 | |
 | T6 | TODO | 0 | |

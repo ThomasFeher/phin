@@ -14,6 +14,7 @@
 pub mod analysis_work;
 pub mod import_work;
 pub mod interpret;
+pub mod refine_work;
 pub mod writer;
 
 #[test]

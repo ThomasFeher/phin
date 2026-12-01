@@ -38,6 +38,7 @@
 
 use core::protocol::analysis_work::AnalysisWork;
 use core::protocol::interpret;
+use core::protocol::refine_work;
 use core::protocol::writer::EventSink;
 use core::technical::transport;
 use core::technical::transport_cfg;
@@ -270,18 +271,23 @@ fn daemon_status(args: Vec::<String>) -> i32 {
                     return 1;
                 }
                 transport::DaemonStart::Ready(handle) => {
-                    // Plan items 4.8 and 5.8b: `import`, `analyze` and `report`
-                    // ARE wired here, and every other verb of the table keeps
-                    // being refused by the untouched `interpret::wired_nowhere()`
-                    // fallback `ImportWork` delegates to (decision 26). The data
+                    // Plan items 4.8, 5.8b and 6.2: `import`, `analyze`,
+                    // `report` and `set-category` ARE wired here, and every
+                    // other verb of the table keeps being refused by the
+                    // untouched `interpret::wired_nowhere()` fallback
+                    // `ImportWork` delegates to (decision 26). The data
                     // directory is the one this daemon was STARTED with
                     // (`--data-dir=` or the current directory, the precedence
                     // `transport::daemon_settings` already applied), which is
-                    // where `transactions.csv`, `annotations.csv` and
+                    // where `transactions.csv`, `annotations.csv`,
+                    // `overrides.csv`, `rules/90-learned.txt` and
                     // `state/markers.csv` of `data-files.md` are read and
                     // written and where the generated `report/` documents land.
-                    let mut analysis_work = AnalysisWork::new(settings.data_dir.clone());
-                    let exit = transport::serve_daemon(&handle.listener, &settings.data_dir, settings.idle_seconds, &mut analysis_work, handle.session);
+                    // Decision D5: the outermost layer is the refine work of
+                    // plan item 6.2, wrapping the analysis work exactly as the
+                    // analysis work wraps the import work.
+                    let mut refine_work = refine_work::RefineWork::new(settings.data_dir.clone(), AnalysisWork::new(settings.data_dir.clone()));
+                    let exit = transport::serve_daemon(&handle.listener, &settings.data_dir, settings.idle_seconds, &mut refine_work, handle.session);
                     match exit {
                         // The two DOCUMENTED clean exits; a lock left BEHIND
                         // (`Removal::Failed`) breaks `data-files.md:143`
@@ -312,8 +318,10 @@ fn daemon_status(args: Vec::<String>) -> i32 {
     }
 }
 
-/// The data directory of the pipe session of [`main`], as DATA for
-/// [`AnalysisWork::new`]: the `--data-dir=` flag when the caller handed one (the
+/// The data directory of the pipe session of [`main`], as DATA for the OUTERMOST
+/// work the session hands the interpreter — [`refine_work::RefineWork::new`],
+/// which wraps [`AnalysisWork::new`] for every verb but `set-category` (decision
+/// D5): the `--data-dir=` flag when the caller handed one (the
 /// very same flag `transport::daemon_settings` parses for the `--serve`
 /// branch, `transport::DATA_DIR_FLAG`), otherwise the CURRENT DIRECTORY of
 /// `data-files.md:152` ("data directory (default: current directory)"). A
@@ -352,13 +360,15 @@ fn main() {
     }
     let mut input = StdinText { ended: false };
     let mut sink: LatchLines<std::io::Stdout> = LatchLines { out: std::io::stdout(), broken: false };
-    // Plan items 4.8 and 5.8b inject the analysis work HERE too, and this time
-    // the `--serve` branch above is not the only production call site: this pipe
-    // session of plan item 3.4 is the other one. Every verb but `import`,
-    // `analyze` and `report` is still refused by the untouched
-    // `interpret::wired_nowhere()` fallback.
-    let mut analysis_work = AnalysisWork::new(pipe_data_dir(&args));
-    let how = interpret::run(&mut input, &mut sink, &mut analysis_work);
+    // Plan items 4.8, 5.8b and 6.2 inject the refine work HERE too, and this
+    // time the `--serve` branch above is not the only production call site:
+    // this pipe session of plan item 3.4 is the other one. Every verb but
+    // `import`, `analyze`, `report` and `set-category` is still refused by the
+    // untouched `interpret::wired_nowhere()` fallback. Decision D5 applies here
+    // identically: one new outermost layer, the rest of the chain untouched.
+    let pipe_dir = pipe_data_dir(&args);
+    let mut refine_work = refine_work::RefineWork::new(pipe_dir.clone(), AnalysisWork::new(pipe_dir.clone()));
+    let how = interpret::run(&mut input, &mut sink, &mut refine_work);
     std::process::exit(exit_code(how, sink.broken));
 }
 

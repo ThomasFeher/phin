@@ -206,6 +206,13 @@ first time. `handshake-required` is the refusal of a connection whose first
 frame was not a `version` handshake; it carries no `cmd`, because no command was
 ever run on that connection.
 
+`set-category` may additionally report `unknown-transaction` (the `id` names no
+stored transaction), `unknown-category` (the `category` names no node of the
+`categories.csv` tree), or `invalid-parameter` (a parameter — the `reason` —
+carries a line break, which no line of `overrides.csv` can hold) as the `code`
+of its `error` event; every one of those refusals leaves every data file
+untouched.
+
 ## Cancellation
 
 The interface sends `cancel` while a command is running. The core finishes
