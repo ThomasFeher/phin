@@ -83,12 +83,22 @@ Columns: `id;ref;text;items;source;confidence`
 | `id` | hex + optional `#N` | Annotation id, its own content hash. |
 | `ref` | transaction `id` or empty | Linked transaction; empty = orphan/pending, not linked. |
 | `text` | text | The annotation as extracted from the mail. |
-| `items` | text | Purchased items, `|`-separated; may be empty. |
+| `items` | text | Purchased items, `|`-separated; may be empty. Within this column `\|` is a literal `|` and `\\` a literal `\` (escaping applies to this column only). |
 | `source` | text | Provenance: the mbox file (and folder) it came from. |
 | `confidence` | `0…1` decimal | Confidence of the automatic link; low-confidence links stay pending for the user to confirm or reject. |
 
 Mail data never creates a transaction (R002). Draft, not yet accepted: the
 column set and the `|` separator inside `items` are fixed here.
+
+**Escaping inside `items`.** A purchased item can itself contain `|` (legal in
+an RFC 2822 subject), so within `items` only, `\` is an escape character: `\|`
+denotes a literal `|`, `\\` a literal `\`. Every other sequence denotes
+itself: a `\` before any other character keeps its backslash, a lone trailing
+`\` likewise, and there is no malformed-escape error. The writer escapes `\`
+first, then `|`. On read, empty items are dropped after trimming, as before.
+**No escaping applies to any other column**: `;` and `"` are handled by the CSV
+codec above, and a `|` inside `text` or `source` is harmless because those
+columns never split.
 
 ### `overrides.csv` — user-made classification of one transaction
 

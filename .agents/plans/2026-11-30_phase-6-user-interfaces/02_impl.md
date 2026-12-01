@@ -12,10 +12,13 @@ VCS: git | branch: main | base: 3a03a607dbccb1a665f3f8997e81fe6a2fa54ce3 | plan 
 | T4 | TODO | 0 | |
 | T5 | TODO | 0 | |
 | T6 | TODO | 0 | |
-| T7 | DOING | 0 | |
-| T8 | TODO | 0 | |
+| T7 | DONE | 1 | ec8de35 |
+| T8 | DOING | 1 | |
 
 ## Findings log (implementation)
+- [developer|reviewer] T7 gate: `serve_one_connection` reads the first line via `StreamText` and replays it into `interpret::run_session` (new private `FirstRead`/`read_first_line`, `accepts_as_handshake`, `Replayed`); refusal writes exactly one `error` event code `handshake-required` (new public consts `HANDSHAKE_REQUIRED`/`HANDSHAKE_REQUIRED_TEXT`) then closes. New public `SessionEnd::HandshakeRefused` (only `serve_daemon` matches on `SessionEnd`) — source core/src/technical/transport.rs.
+- [reviewer] T7 numbers: `cargo test` = 435 passed / 0 failed (cli 1, core lib 385, core bin 4, import_lifecycle 4, transport_lifecycle 4, gui 1, proto 35, tui 1); gate tests run via `cargo test -p core --lib`; hygiene gate empty — source: reviewer run output.
+- [developer|reviewer] Pre-existing flakiness: `free_port` TOCTOU probes collide when two cargo-test suites run concurrently (GitHub issue #11 territory) — T7's new test port bases 58101/58211/58311/58411 are spaced 100 apart; full suite green serially 4x — source: transport.rs test helpers.
 - [orchestrator] VCS pre-flight: repo is git, branch `main`, base `3a03a60`; tree clean outside the plan dir (no NEEDS_USER for pre-existing dirt); plan path not git-ignored (`git check-ignore` exit 1) → plan dir committed first as `ba92c19`.
 - [orchestrator] Format gate passed: `Plan format: detailed-v1`, `## Task index` (8 ids T1..T8), `## Tasks` with exactly one `### Tn —` section per id (01_plan.md:68,109,146,190,237,275,313,348).
 - [orchestrator] Execution order: T7 → T8 → T1 → T2 → T3 → T4 → T5 → T6. T7 is dependency-free and the plan says to run it "BEFORE Phase 6 multiplies interface processes"; T8 is dependency-free and its note says "if T8 runs first, T4 tests inherit the escaping for free". All code tasks run sequentially (one writer at a time).
