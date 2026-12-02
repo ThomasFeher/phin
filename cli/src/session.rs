@@ -95,7 +95,7 @@ impl Client {
     /// them already names the configured address, and the join says so one
     /// after the other. Nothing here removes a lock file, so a failed open
     /// leaves a running daemon exactly as it was (D9).
-    pub fn open(data_dir: &std::path::Path, core_executable: &str) -> Result::<Client, String> {
+    pub fn open(data_dir: &std::path::Path, core_executable: &str) -> Result<Client, String> {
         let (idle_seconds, _config_issues) = transport_cfg::idle_timeout_or_default(data_dir);
         // The configuration complaints are NOT swallowed here: `connect_or_spawn`
         // reads the very same file and answers its own
@@ -106,11 +106,17 @@ impl Client {
             idle_seconds,
             transport::HANDSHAKE_TIMEOUT_SECONDS,
             transport::DEFAULT_SPAWN_WAIT_SECONDS,
-            &mut transport::SpawnByArgv { }
+            &mut transport::SpawnByArgv {},
         );
         match held.0 {
-            None => { return Err(failures_text(held.1)); }
-            Some(connection) => { return Ok(Client { connection: connection }); }
+            None => {
+                return Err(failures_text(held.1));
+            }
+            Some(connection) => {
+                return Ok(Client {
+                    connection: connection,
+                });
+            }
         }
     }
 
@@ -129,12 +135,17 @@ impl Client {
         // the end of the stream means something DIFFERENT for `shutdown` (see
         // [`Outcome::Ended`]).
         let shutdown_asked = match &command {
-            Command::Shutdown => { true }
-            _other => { false }
+            Command::Shutdown => true,
+            _other => false,
         };
         let frame = match encode_frame(&Message::Inbound(command)) {
-            Err(reason) => { return Outcome::Lost(format!("the command could not be written: {}", proto::codec::error_text(&reason))); }
-            Ok(held) => { held }
+            Err(reason) => {
+                return Outcome::Lost(format!(
+                    "the command could not be written: {}",
+                    proto::codec::error_text(&reason)
+                ));
+            }
+            Ok(held) => held,
         };
         self.connection.sink.write_line(frame);
         if self.connection.sink.broken {
@@ -152,12 +163,21 @@ impl Client {
                             continue;
                         }
                         let decoded = match decode_line(line) {
-                            Err(reason) => { return Outcome::Lost(format!("the daemon sent a line the protocol cannot read: {}", proto::codec::error_text(&reason))); }
-                            Ok(held) => { held }
+                            Err(reason) => {
+                                return Outcome::Lost(format!(
+                                    "the daemon sent a line the protocol cannot read: {}",
+                                    proto::codec::error_text(&reason)
+                                ));
+                            }
+                            Ok(held) => held,
                         };
                         let event = match decoded {
-                            Message::Outbound(held) => { held }
-                            Message::Inbound(other) => { return Outcome::Lost(format!("the daemon sent a command rather than an event: {other:?}")); }
+                            Message::Outbound(held) => held,
+                            Message::Inbound(other) => {
+                                return Outcome::Lost(format!(
+                                    "the daemon sent a command rather than an event: {other:?}"
+                                ));
+                            }
                         };
                         on_event(&event);
                         match event {
@@ -165,9 +185,13 @@ impl Client {
                             // event is the failure. `hello` is a handshake the
                             // interface already made, and every other event is
                             // progress: the loop keeps going.
-                            Event::Result(_, _) | Event::Cancelled(_) => { return Outcome::Done(event); }
-                            Event::Error(_, _, _) => { return Outcome::Error(event); }
-                            _other => { }
+                            Event::Result(_, _) | Event::Cancelled(_) => {
+                                return Outcome::Done(event);
+                            }
+                            Event::Error(_, _, _) => {
+                                return Outcome::Error(event);
+                            }
+                            _other => {}
                         }
                     }
                 }
@@ -181,9 +205,13 @@ impl Client {
                     if shutdown_asked {
                         return Outcome::Ended;
                     }
-                    return Outcome::Lost("the connection ended without answering the command".to_string());
+                    return Outcome::Lost(
+                        "the connection ended without answering the command".to_string(),
+                    );
                 }
-                TextRead::Unreadable(reason) => { return Outcome::Lost(reason); }
+                TextRead::Unreadable(reason) => {
+                    return Outcome::Lost(reason);
+                }
             }
         }
     }
@@ -195,17 +223,25 @@ impl Client {
 /// which never reaches an outcome.
 pub fn exit_code(outcome: &Outcome) -> i32 {
     match outcome {
-        Outcome::Done(_event) => { return 0; }
-        Outcome::Ended => { return 0; }
-        Outcome::Error(_event) => { return 1; }
-        Outcome::Lost(_reason) => { return 1; }
+        Outcome::Done(_event) => {
+            return 0;
+        }
+        Outcome::Ended => {
+            return 0;
+        }
+        Outcome::Error(_event) => {
+            return 1;
+        }
+        Outcome::Lost(_reason) => {
+            return 1;
+        }
     }
 }
 
 /// Every reason one session was impossible, in one text: each failure already
 /// names the configured address and what went wrong, so they are joined as
 /// given (D9: no removal, no rewrite, no second daemon).
-fn failures_text(failures: Vec::<transport::SessionFailure>) -> String {
+fn failures_text(failures: Vec<transport::SessionFailure>) -> String {
     let mut parts = Vec::<String>::new();
     for failure in failures.iter() {
         parts.push(failure_text(failure));
@@ -224,26 +260,39 @@ fn failures_text(failures: Vec::<transport::SessionFailure>) -> String {
 fn failure_text(failure: &transport::SessionFailure) -> String {
     match failure {
         transport::SessionFailure::LockUnreadable(address, complaint) => {
-            return format!("the lock file of the data directory could not be read ({complaint}), so no handshake is possible and no second daemon is started: [{address}]");
+            return format!(
+                "the lock file of the data directory could not be read ({complaint}), so no handshake is possible and no second daemon is started: [{address}]"
+            );
         }
         transport::SessionFailure::NotAtEndpoint(address, complaint) => {
-            return format!("the listener at [{address}] is not a phin daemon this build can handshake: {complaint}");
+            return format!(
+                "the listener at [{address}] is not a phin daemon this build can handshake: {complaint}"
+            );
         }
         transport::SessionFailure::ConfigRejected(issues) => {
             let mut texts = Vec::<String>::new();
             for issue in issues.iter() {
                 texts.push(config_issue_text(issue));
             }
-            return format!("the configuration of the data directory was refused: {}", texts.join("; "));
+            return format!(
+                "the configuration of the data directory was refused: {}",
+                texts.join("; ")
+            );
         }
         transport::SessionFailure::VersionSpoken(seen, spoken, address) => {
-            return format!("the listener at [{address}] speaks protocol version {seen}, this build speaks {spoken}");
+            return format!(
+                "the listener at [{address}] speaks protocol version {seen}, this build speaks {spoken}"
+            );
         }
         transport::SessionFailure::SpawnRefused(address, reason) => {
-            return format!("the core daemon could not be started ({reason}) for the address [{address}]");
+            return format!(
+                "the core daemon could not be started ({reason}) for the address [{address}]"
+            );
         }
         transport::SessionFailure::SpawnedUnreachable(address, reason) => {
-            return format!("the core daemon was started but never answered at [{address}]: {reason}");
+            return format!(
+                "the core daemon was started but never answered at [{address}]: {reason}"
+            );
         }
     }
 }
@@ -253,13 +302,27 @@ fn failure_text(failure: &transport::SessionFailure) -> String {
 /// `analysis_work.rs`, `main.rs`), so the interface never invents its own.
 fn config_issue_text(issue: &transport_cfg::ConfigIssue) -> String {
     match issue {
-        transport_cfg::ConfigIssue::NotReadable(text) => { return format!("the configuration file could not be read: {text}"); }
-        transport_cfg::ConfigIssue::NotTOML(text) => { return format!("the configuration file is not TOML: {text}"); }
-        transport_cfg::ConfigIssue::WrongType(text) => { return format!("a configuration key holds the wrong type: {text}"); }
-        transport_cfg::ConfigIssue::PortOutOfRange(value) => { return format!("the configured port {value} cannot be bound"); }
-        transport_cfg::ConfigIssue::PluginsNotStrings(text) => { return format!("the configured plugin list is malformed: {text}"); }
-        transport_cfg::ConfigIssue::PluginNotFound(text) => { return format!("the configured plugin [{text}] cannot be found in the data directory"); }
-        transport_cfg::ConfigIssue::PluginNotExecutable(text) => { return format!("the configured plugin [{text}] is not executable"); }
+        transport_cfg::ConfigIssue::NotReadable(text) => {
+            return format!("the configuration file could not be read: {text}");
+        }
+        transport_cfg::ConfigIssue::NotTOML(text) => {
+            return format!("the configuration file is not TOML: {text}");
+        }
+        transport_cfg::ConfigIssue::WrongType(text) => {
+            return format!("a configuration key holds the wrong type: {text}");
+        }
+        transport_cfg::ConfigIssue::PortOutOfRange(value) => {
+            return format!("the configured port {value} cannot be bound");
+        }
+        transport_cfg::ConfigIssue::PluginsNotStrings(text) => {
+            return format!("the configured plugin list is malformed: {text}");
+        }
+        transport_cfg::ConfigIssue::PluginNotFound(text) => {
+            return format!("the configured plugin [{text}] cannot be found in the data directory");
+        }
+        transport_cfg::ConfigIssue::PluginNotExecutable(text) => {
+            return format!("the configured plugin [{text}] is not executable");
+        }
     }
 }
 
@@ -281,10 +344,26 @@ mod tests {
         // 0 for `result` and `cancelled`, 1 for an `error` event and for a lost
         // connection; the usage error that gives 2 never reaches this table.
         let payload = serde_json::Map::<String, serde_json::Value>::new();
-        assert_eq!(exit_code(&Outcome::Done(Event::Result("list-pending".to_string(), payload))), 0);
-        assert_eq!(exit_code(&Outcome::Done(Event::Cancelled(Some("import".to_string())))), 0);
+        assert_eq!(
+            exit_code(&Outcome::Done(Event::Result(
+                "list-pending".to_string(),
+                payload
+            ))),
+            0
+        );
+        assert_eq!(
+            exit_code(&Outcome::Done(Event::Cancelled(Some("import".to_string())))),
+            0
+        );
         assert_eq!(exit_code(&Outcome::Ended), 0);
-        assert_eq!(exit_code(&Outcome::Error(Event::Error(Some("analyze".to_string()), proto::event::ErrorReason::Io, "no".to_string()))), 1);
+        assert_eq!(
+            exit_code(&Outcome::Error(Event::Error(
+                Some("analyze".to_string()),
+                proto::event::ErrorReason::Io,
+                "no".to_string()
+            ))),
+            1
+        );
         assert_eq!(exit_code(&Outcome::Lost("gone".to_string())), 1);
     }
 
@@ -294,31 +373,63 @@ mod tests {
         // user can act on (D2's `--core-executable` and `--core-executable=`
         // mistake shows up here, not in a stack trace).
         for failure in [
-            transport::SessionFailure::LockUnreadable("127.0.0.1:1".to_string(), "permission denied".to_string()),
-            transport::SessionFailure::NotAtEndpoint("127.0.0.1:1".to_string(), "no line".to_string()),
-            transport::SessionFailure::ConfigRejected([transport_cfg::ConfigIssue::NotTOML("x".to_string())].to_vec()),
+            transport::SessionFailure::LockUnreadable(
+                "127.0.0.1:1".to_string(),
+                "permission denied".to_string(),
+            ),
+            transport::SessionFailure::NotAtEndpoint(
+                "127.0.0.1:1".to_string(),
+                "no line".to_string(),
+            ),
+            transport::SessionFailure::ConfigRejected(
+                [transport_cfg::ConfigIssue::NotTOML("x".to_string())].to_vec(),
+            ),
             transport::SessionFailure::VersionSpoken(2, 1, "127.0.0.1:1".to_string()),
-            transport::SessionFailure::SpawnRefused("127.0.0.1:1".to_string(), "the daemon child could not be started".to_string()),
-            transport::SessionFailure::SpawnedUnreachable("127.0.0.1:1".to_string(), "nothing listened there".to_string())
+            transport::SessionFailure::SpawnRefused(
+                "127.0.0.1:1".to_string(),
+                "the daemon child could not be started".to_string(),
+            ),
+            transport::SessionFailure::SpawnedUnreachable(
+                "127.0.0.1:1".to_string(),
+                "nothing listened there".to_string(),
+            ),
         ] {
             let text = failure_text(&failure);
             let names_address = match &failure {
-                transport::SessionFailure::ConfigRejected(_issues) => { false }
-                _other => { true }
+                transport::SessionFailure::ConfigRejected(_issues) => false,
+                _other => true,
             };
             if names_address {
-                assert!(text.contains("127.0.0.1:1"), "the failure text names the configured address: {text}");
+                assert!(
+                    text.contains("127.0.0.1:1"),
+                    "the failure text names the configured address: {text}"
+                );
             } else {
                 // The endpoint itself was refused: there is NO address to name,
                 // and the complaint about the key that produced it is what the
                 // user can act on.
-                assert!(text.contains("not TOML"), "the config complaint is carried: {text}");
+                assert!(
+                    text.contains("not TOML"),
+                    "the config complaint is carried: {text}"
+                );
             }
             assert!(exit_code(&Outcome::Lost(text.to_string())) == 1);
         }
         // A list of them is joined, and an empty list is reported honestly.
-        let joined = failures_text([transport::SessionFailure::SpawnRefused("a".to_string(), "r".to_string()), transport::SessionFailure::SpawnRefused("b".to_string(), "r".to_string())].to_vec());
-        assert!(joined.contains("; "), "two failures are shown one after the other: {joined}");
-        assert_eq!(failures_text(Vec::<transport::SessionFailure>::new()), "the session failed without a reason");
+        let joined = failures_text(
+            [
+                transport::SessionFailure::SpawnRefused("a".to_string(), "r".to_string()),
+                transport::SessionFailure::SpawnRefused("b".to_string(), "r".to_string()),
+            ]
+            .to_vec(),
+        );
+        assert!(
+            joined.contains("; "),
+            "two failures are shown one after the other: {joined}"
+        );
+        assert_eq!(
+            failures_text(Vec::<transport::SessionFailure>::new()),
+            "the session failed without a reason"
+        );
     }
 }

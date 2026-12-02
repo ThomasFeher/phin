@@ -60,18 +60,28 @@ fn backup_path(path: &std::path::Path) -> std::path::PathBuf {
 
 /// Create the target's directory when it is missing, so a store file may be
 /// written before its directory exists.
-fn ensure_directory(path: &std::path::Path) -> Result::<(), WriteError> {
+fn ensure_directory(path: &std::path::Path) -> Result<(), WriteError> {
     match path.parent() {
-        None => { return Ok(()); }
+        None => {
+            return Ok(());
+        }
         Some(dir) => {
-            if dir.is_empty() { return Ok(()); }
+            if dir.is_empty() {
+                return Ok(());
+            }
             match std::fs::create_dir_all(dir) {
                 Err(reason) => {
                     let kind = reason.kind();
                     let message = format!("{reason}");
-                    return Err(WriteError::DirectoryRejected(dir.to_path_buf(), kind, message));
+                    return Err(WriteError::DirectoryRejected(
+                        dir.to_path_buf(),
+                        kind,
+                        message,
+                    ));
                 }
-                Ok(_) => { return Ok(()); }
+                Ok(_) => {
+                    return Ok(());
+                }
             }
         }
     }
@@ -80,7 +90,7 @@ fn ensure_directory(path: &std::path::Path) -> Result::<(), WriteError> {
 /// The bytes the target holds now, empty when it does not exist or is empty.
 /// A read failure that is not "not found" (the target is a directory, …) is
 /// [`WriteError::PreviousUnreadable`].
-fn previous_content(path: &std::path::Path) -> Result::<Vec::<u8>, WriteError> {
+fn previous_content(path: &std::path::Path) -> Result<Vec<u8>, WriteError> {
     match std::fs::read(path) {
         Err(reason) => {
             let kind = reason.kind();
@@ -88,21 +98,30 @@ fn previous_content(path: &std::path::Path) -> Result::<Vec::<u8>, WriteError> {
                 return Ok(Vec::<u8>::new());
             }
             let message = format!("{reason}");
-            return Err(WriteError::PreviousUnreadable(path.to_path_buf(), kind, message));
+            return Err(WriteError::PreviousUnreadable(
+                path.to_path_buf(),
+                kind,
+                message,
+            ));
         }
-        Ok(bytes) => { return Ok(bytes); }
+        Ok(bytes) => {
+            return Ok(bytes);
+        }
     }
 }
 
 /// Step 1: write `content` to the temporary sibling, returning its path.
-pub fn write_temp(path: &std::path::Path, content: &str) -> Result::<std::path::PathBuf, WriteError> {
+pub fn write_temp(path: &std::path::Path, content: &str) -> Result<std::path::PathBuf, WriteError> {
     return write_temp_bytes(path, content.as_bytes());
 }
 
 /// Step 1 for binary content: write `content` to the temporary sibling,
 /// returning its path. The byte-level sibling of [`write_temp`], shared by
 /// [`write_atomic`] (which goes through it) and [`write_atomic_bytes`].
-fn write_temp_bytes(path: &std::path::Path, content: &[u8]) -> Result::<std::path::PathBuf, WriteError> {
+fn write_temp_bytes(
+    path: &std::path::Path,
+    content: &[u8],
+) -> Result<std::path::PathBuf, WriteError> {
     let temp = temp_path(path);
     match std::fs::write(&temp, content) {
         Err(reason) => {
@@ -110,14 +129,16 @@ fn write_temp_bytes(path: &std::path::Path, content: &[u8]) -> Result::<std::pat
             let message = format!("{reason}");
             return Err(WriteError::TempWriteFailed(temp, kind, message));
         }
-        Ok(_) => { return Ok(temp); }
+        Ok(_) => {
+            return Ok(temp);
+        }
     }
 }
 
 /// Step 2: keep the previous version as `<path>.bak`. Empty `previous` bytes
 /// mean there is nothing to keep, so no `.bak` is written and an existing one
 /// is left untouched.
-pub fn back_up(path: &std::path::Path, previous: &Vec::<u8>) -> Result::<BackupOutcome, WriteError> {
+pub fn back_up(path: &std::path::Path, previous: &Vec<u8>) -> Result<BackupOutcome, WriteError> {
     if previous.len() == 0 {
         return Ok(BackupOutcome::NothingToKeep);
     }
@@ -128,48 +149,58 @@ pub fn back_up(path: &std::path::Path, previous: &Vec::<u8>) -> Result::<BackupO
             let message = format!("{reason}");
             return Err(WriteError::BackupWriteFailed(backup, kind, message));
         }
-        Ok(_) => { return Ok(BackupOutcome::PreviousKept); }
+        Ok(_) => {
+            return Ok(BackupOutcome::PreviousKept);
+        }
     }
 }
 
 /// Step 3: rename the temporary file into place — the atomic swap.
-pub fn commit(temp: &std::path::PathBuf, path: &std::path::Path) -> Result::<(), WriteError> {
+pub fn commit(temp: &std::path::PathBuf, path: &std::path::Path) -> Result<(), WriteError> {
     match std::fs::rename(temp, path) {
         Err(reason) => {
             let kind = reason.kind();
             let message = format!("{reason}");
             return Err(WriteError::RenameFailed(path.to_path_buf(), kind, message));
         }
-        Ok(_) => { return Ok(()); }
+        Ok(_) => {
+            return Ok(());
+        }
     }
 }
 
 /// Write `content` to `path` atomically: temporary file in the same directory,
 /// previous version kept as `<path>.bak`, target directory created when missing.
-pub fn write_atomic(path: &std::path::Path, content: &str) -> Result::<BackupOutcome, WriteError> {
+pub fn write_atomic(path: &std::path::Path, content: &str) -> Result<BackupOutcome, WriteError> {
     match ensure_directory(path) {
-        Err(reason) => { return Err(reason); }
-        Ok(_) => { }
+        Err(reason) => {
+            return Err(reason);
+        }
+        Ok(_) => {}
     }
     let previous = previous_content(path);
     match previous {
-        Err(reason) => { return Err(reason); }
-        Ok(previous_bytes) => {
-            match write_temp(path, content) {
-                Err(reason) => { return Err(reason); }
-                Ok(temp) => {
-                    match back_up(path, &previous_bytes) {
-                        Err(reason) => { return Err(reason); }
-                        Ok(outcome) => {
-                            match commit(&temp, path) {
-                                Err(reason) => { return Err(reason); }
-                                Ok(_) => { return Ok(outcome); }
-                            }
-                        }
-                    }
-                }
-            }
+        Err(reason) => {
+            return Err(reason);
         }
+        Ok(previous_bytes) => match write_temp(path, content) {
+            Err(reason) => {
+                return Err(reason);
+            }
+            Ok(temp) => match back_up(path, &previous_bytes) {
+                Err(reason) => {
+                    return Err(reason);
+                }
+                Ok(outcome) => match commit(&temp, path) {
+                    Err(reason) => {
+                        return Err(reason);
+                    }
+                    Ok(_) => {
+                        return Ok(outcome);
+                    }
+                },
+            },
+        },
     }
 }
 
@@ -180,30 +211,39 @@ pub fn write_atomic(path: &std::path::Path, content: &str) -> Result::<BackupOut
 /// document is a byte string, and it is the ONLY reason this writer exists: the
 /// export module hands back bytes and its caller performs the write here, so
 /// `fs_atomic` stays the single owner of atomicity (planning decision 18).
-pub fn write_atomic_bytes(path: &std::path::Path, content: &[u8]) -> Result::<BackupOutcome, WriteError> {
+pub fn write_atomic_bytes(
+    path: &std::path::Path,
+    content: &[u8],
+) -> Result<BackupOutcome, WriteError> {
     match ensure_directory(path) {
-        Err(reason) => { return Err(reason); }
-        Ok(_) => { }
+        Err(reason) => {
+            return Err(reason);
+        }
+        Ok(_) => {}
     }
     let previous = previous_content(path);
     match previous {
-        Err(reason) => { return Err(reason); }
-        Ok(previous_bytes) => {
-            match write_temp_bytes(path, content) {
-                Err(reason) => { return Err(reason); }
-                Ok(temp) => {
-                    match back_up(path, &previous_bytes) {
-                        Err(reason) => { return Err(reason); }
-                        Ok(outcome) => {
-                            match commit(&temp, path) {
-                                Err(reason) => { return Err(reason); }
-                                Ok(_) => { return Ok(outcome); }
-                            }
-                        }
-                    }
-                }
-            }
+        Err(reason) => {
+            return Err(reason);
         }
+        Ok(previous_bytes) => match write_temp_bytes(path, content) {
+            Err(reason) => {
+                return Err(reason);
+            }
+            Ok(temp) => match back_up(path, &previous_bytes) {
+                Err(reason) => {
+                    return Err(reason);
+                }
+                Ok(outcome) => match commit(&temp, path) {
+                    Err(reason) => {
+                        return Err(reason);
+                    }
+                    Ok(_) => {
+                        return Ok(outcome);
+                    }
+                },
+            },
+        },
     }
 }
 
@@ -235,8 +275,10 @@ fn scratch_root() -> std::path::PathBuf {
 fn make_scratch(name: &str) -> std::path::PathBuf {
     let scratch = scratch_root().join(name);
     match std::fs::create_dir_all(&scratch) {
-        Err(reason) => { panic!("cannot create the scratch directory of a fs_atomic test: {reason}"); }
-        Ok(_) => { }
+        Err(reason) => {
+            panic!("cannot create the scratch directory of a fs_atomic test: {reason}");
+        }
+        Ok(_) => {}
     }
     return scratch;
 }
@@ -251,7 +293,7 @@ fn remove_scratch(dir: std::path::PathBuf) {
         let current = pending.pop().unwrap();
         visited.push(current.to_path_buf());
         match std::fs::read_dir(&current) {
-            Err(_) => { }
+            Err(_) => {}
             Ok(entries) => {
                 for entry in entries {
                     let path = entry.unwrap().path();
@@ -260,8 +302,8 @@ fn remove_scratch(dir: std::path::PathBuf) {
                         continue;
                     }
                     match std::fs::remove_file(&path) {
-                        Err(_) => { }
-                        Ok(_) => { }
+                        Err(_) => {}
+                        Ok(_) => {}
                     }
                 }
             }
@@ -272,8 +314,8 @@ fn remove_scratch(dir: std::path::PathBuf) {
     while index > 0 {
         index = index - 1;
         match std::fs::remove_dir(&visited[index]) {
-            Err(_) => { }
-            Ok(_) => { }
+            Err(_) => {}
+            Ok(_) => {}
         }
     }
     // This module's OWN scratch parent: gone once the last fs_atomic test of
@@ -281,12 +323,12 @@ fn remove_scratch(dir: std::path::PathBuf) {
     // removal is simply refused then); no OTHER module shares it, so this can
     // never drop their trees. The process segment goes first, then the parent.
     match std::fs::remove_dir(scratch_root()) {
-        Err(_) => { }
-        Ok(_) => { }
+        Err(_) => {}
+        Ok(_) => {}
     }
     match std::fs::remove_dir(std::path::PathBuf::from(SCRATCH_PARENT)) {
-        Err(_) => { }
-        Ok(_) => { }
+        Err(_) => {}
+        Ok(_) => {}
     }
 }
 
@@ -313,17 +355,24 @@ fn scratch_parent_is_module_private() {
     let root = scratch_root();
     assert!(root.starts_with(std::path::PathBuf::from(SCRATCH_PARENT)));
     assert!(scratch.starts_with(&root));
-    assert!(root.to_string_lossy().contains(std::process::id().to_string().as_str()),
-            "the scratch root of this process carries its process id: {root:?}");
+    assert!(
+        root.to_string_lossy()
+            .contains(std::process::id().to_string().as_str()),
+        "the scratch root of this process carries its process id: {root:?}"
+    );
     remove_scratch(scratch);
 }
 
 /// The bytes of `path`, or an empty `Vec` when it does not exist.
 #[cfg(test)]
-fn scratch_bytes(path: &std::path::PathBuf) -> Vec::<u8> {
+fn scratch_bytes(path: &std::path::PathBuf) -> Vec<u8> {
     match std::fs::read(&path) {
-        Err(_) => { return Vec::<u8>::new(); }
-        Ok(bytes) => { return bytes; }
+        Err(_) => {
+            return Vec::<u8>::new();
+        }
+        Ok(bytes) => {
+            return bytes;
+        }
     }
 }
 
@@ -331,8 +380,12 @@ fn scratch_bytes(path: &std::path::PathBuf) -> Vec::<u8> {
 #[cfg(test)]
 fn scratch_is_dir(path: &std::path::PathBuf) -> bool {
     match path.parent() {
-        None => { return false; }
-        Some(dir) => { return dir.is_dir(); }
+        None => {
+            return false;
+        }
+        Some(dir) => {
+            return dir.is_dir();
+        }
     }
 }
 
@@ -340,8 +393,12 @@ fn scratch_is_dir(path: &std::path::PathBuf) -> bool {
 #[cfg(test)]
 fn scratch_exists(path: &std::path::PathBuf) -> bool {
     match std::fs::read(&path) {
-        Err(_) => { return false; }
-        Ok(_) => { return true; }
+        Err(_) => {
+            return false;
+        }
+        Ok(_) => {
+            return true;
+        }
     }
 }
 
@@ -350,8 +407,8 @@ fn scratch_exists(path: &std::path::PathBuf) -> bool {
 fn scratch_write(path: &std::path::PathBuf, content: &str) {
     let bytes = content.as_bytes();
     match std::fs::write(&path, &bytes) {
-        Err(_) => { }
-        Ok(_) => { }
+        Err(_) => {}
+        Ok(_) => {}
     }
 }
 
@@ -447,32 +504,45 @@ fn a_failing_step_is_a_typed_error_and_the_old_file_survives() {
     // failure is typed, not a panic.
     let directory = scratch.join("rules");
     match std::fs::create_dir_all(&directory) {
-        Err(_) => { panic!("cannot create the scratch directory rules: cannot proceed"); }
-        Ok(_) => { }
+        Err(_) => {
+            panic!("cannot create the scratch directory rules: cannot proceed");
+        }
+        Ok(_) => {}
     }
     match write_atomic(&directory, "90-learned\n") {
-        Err(reason) => {
-            match reason {
-                WriteError::PreviousUnreadable(path, _, _) => { assert!(path == directory); }
-                _ => { assert!(false); }
+        Err(reason) => match reason {
+            WriteError::PreviousUnreadable(path, _, _) => {
+                assert!(path == directory);
             }
+            _ => {
+                assert!(false);
+            }
+        },
+        Ok(_) => {
+            assert!(false);
         }
-        Ok(_) => { assert!(false); }
     }
     // The directory and its content are untouched.
     assert!(directory.is_dir());
 
     // A parent that is a plain file: the directory cannot be created.
-    let blocked = scratch.join("blocked-by-file").join("inner").join("rules.txt");
+    let blocked = scratch
+        .join("blocked-by-file")
+        .join("inner")
+        .join("rules.txt");
     scratch_write(&scratch.join("blocked-by-file"), "not a directory\n");
     match write_atomic(&blocked, "text\n") {
-        Err(reason) => {
-            match reason {
-                WriteError::DirectoryRejected(path, _, _) => { assert!(path == scratch.join("blocked-by-file").join("inner")); }
-                _ => { assert!(false); }
+        Err(reason) => match reason {
+            WriteError::DirectoryRejected(path, _, _) => {
+                assert!(path == scratch.join("blocked-by-file").join("inner"));
             }
+            _ => {
+                assert!(false);
+            }
+        },
+        Ok(_) => {
+            assert!(false);
         }
-        Ok(_) => { assert!(false); }
     }
     assert!(scratch_bytes(&scratch.join("blocked-by-file")) == "not a directory\n".as_bytes());
     assert!(!scratch_exists(&blocked));
@@ -491,17 +561,23 @@ fn a_rename_that_cannot_happen_keeps_the_old_content_and_reports_it() {
     assert!(back_up(&target, &previous).unwrap() == BackupOutcome::PreviousKept);
     let directory = scratch.join("cannot-be-replaced");
     match std::fs::create_dir_all(&directory) {
-        Err(_) => { panic!("cannot create the scratch directory: cannot proceed"); }
-        Ok(_) => { }
+        Err(_) => {
+            panic!("cannot create the scratch directory: cannot proceed");
+        }
+        Ok(_) => {}
     }
     match commit(&temp, &directory) {
-        Err(reason) => {
-            match reason {
-                WriteError::RenameFailed(path, _, _) => { assert!(path == directory); }
-                _ => { assert!(false); }
+        Err(reason) => match reason {
+            WriteError::RenameFailed(path, _, _) => {
+                assert!(path == directory);
             }
+            _ => {
+                assert!(false);
+            }
+        },
+        Ok(_) => {
+            assert!(false);
         }
-        Ok(_) => { assert!(false); }
     }
     assert!(scratch_bytes(&target) == "old content\n".as_bytes());
     assert!(scratch_bytes(&backup_path(&target)) == "old content\n".as_bytes());

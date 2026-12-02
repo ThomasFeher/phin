@@ -54,13 +54,13 @@
 //! number wraps around. The biggest-spendings table sums nothing at all, so
 //! it has no overflowing fold to begin with.
 
+use super::analyse_categories::belongs_to_year;
+use super::view;
 use crate::domain::result;
-use crate::domain::result::add_row;
 use crate::domain::result::Cell;
 use crate::domain::result::Kind;
 use crate::domain::result::Table;
-use super::analyse_categories::belongs_to_year;
-use super::view;
+use crate::domain::result::add_row;
 
 /// The canonical slug of the monthly-statistics analysis: the built-in name
 /// the `analyze` command, the `report` document and an analysis plugin all
@@ -100,10 +100,12 @@ const MONTH_KEY_LEN: usize = 7;
 /// A month with no transaction has NO row (months are not padded). The table
 /// name carries the year when one was given, e.g. `"monthly statistics 2024"`
 /// (planning decision 16).
-pub fn monthly_stats(entries: &[view::Entry], year: Option::<i64>) -> result::Table {
+pub fn monthly_stats(entries: &[view::Entry], year: Option<i64>) -> result::Table {
     let suffix = match year {
-        None => { String::new() }
-        Some(value) => { format!(" {value}") }
+        None => String::new(),
+        Some(value) => {
+            format!(" {value}")
+        }
     };
     let mut table = result::table(
         &format!("monthly statistics{suffix}"),
@@ -113,25 +115,30 @@ pub fn monthly_stats(entries: &[view::Entry], year: Option::<i64>) -> result::Ta
             ("income", Kind::Money),
             ("expense", Kind::Money),
             ("average expense (truncated)", Kind::Money),
-        ]);
+        ],
+    );
     let mut months = Vec::<Month>::new();
     for entry in entries.iter() {
         let date = entry.transaction.date.as_str();
-        if !belongs_to_year(date, year) { continue; }
+        if !belongs_to_year(date, year) {
+            continue;
+        }
         // The month key is the `YYYY-MM` prefix of the canonical date. A date
         // short enough to have no such prefix cannot come from the store
         // (`crate::domain::transaction` stores canonical dates only); skipping
         // the entry keeps this function free of any panic on a caller hand-
         // built entry.
         let key = match date.get(..MONTH_KEY_LEN) {
-            None => { continue; }
-            Some(key) => { key }
+            None => {
+                continue;
+            }
+            Some(key) => key,
         };
         let month = month_with(&mut months, key);
         add_amount(&mut month.totals, entry.transaction.amount);
     }
     // Ascending: lexicographic order on the ISO key IS chronological order.
-    months.sort_by(|left, right| { left.key.cmp(&right.key) });
+    months.sort_by(|left, right| left.key.cmp(&right.key));
     for month in months.iter() {
         push_month_row(&mut table, &month.key, &month.totals);
     }
@@ -154,10 +161,12 @@ pub fn monthly_stats(entries: &[view::Entry], year: Option::<i64>) -> result::Ta
 /// name carries the year when one was given, e.g. `"biggest spendings 2024"`
 /// (planning decision 16; that is the display text of the doc example
 /// `doc/architecture/plugin-protocol.md`, too).
-pub fn biggest_spendings(entries: &[view::Entry], year: Option::<i64>, top: usize) -> result::Table {
+pub fn biggest_spendings(entries: &[view::Entry], year: Option<i64>, top: usize) -> result::Table {
     let suffix = match year {
-        None => { String::new() }
-        Some(value) => { format!(" {value}") }
+        None => String::new(),
+        Some(value) => {
+            format!(" {value}")
+        }
     };
     let mut table = result::table(
         &format!("biggest spendings{suffix}"),
@@ -165,16 +174,21 @@ pub fn biggest_spendings(entries: &[view::Entry], year: Option::<i64>, top: usiz
             ("date", Kind::Date),
             ("description", Kind::Text),
             ("amount", Kind::Money),
-        ]);
+        ],
+    );
     let mut spendings = Vec::<&view::Entry>::new();
     for entry in entries.iter() {
         // Expenses only; a zero amount is neutral, neither income nor a
         // spending, and is not shown either.
-        if entry.transaction.amount >= 0 { continue; }
-        if !belongs_to_year(&entry.transaction.date, year) { continue; }
+        if entry.transaction.amount >= 0 {
+            continue;
+        }
+        if !belongs_to_year(&entry.transaction.date, year) {
+            continue;
+        }
         spendings.push(entry);
     }
-    spendings.sort_by(|left, right| { spendings_order(left, right) });
+    spendings.sort_by(|left, right| spendings_order(left, right));
     // `top` beyond the expense count simply keeps all rows; `top == 0` leaves
     // the header-only table.
     spendings.truncate(top);
@@ -216,19 +230,32 @@ fn spendings_order(left: &view::Entry, right: &view::Entry) -> std::cmp::Orderin
     let left_magnitude = left.transaction.amount.checked_abs();
     let right_magnitude = right.transaction.amount.checked_abs();
     match (left_magnitude, right_magnitude) {
-        (None, None) => { }
-        (None, Some(_)) => { return std::cmp::Ordering::Less; }
-        (Some(_), None) => { return std::cmp::Ordering::Greater; }
+        (None, None) => {}
+        (None, Some(_)) => {
+            return std::cmp::Ordering::Less;
+        }
+        (Some(_), None) => {
+            return std::cmp::Ordering::Greater;
+        }
         (Some(left_value), Some(right_value)) => {
             // Descending on the magnitude.
             let by_magnitude = right_value.cmp(&left_value);
-            if by_magnitude != std::cmp::Ordering::Equal { return by_magnitude; }
+            if by_magnitude != std::cmp::Ordering::Equal {
+                return by_magnitude;
+            }
         }
     }
     let by_date = left.transaction.date.cmp(&right.transaction.date);
-    if by_date != std::cmp::Ordering::Equal { return by_date; }
-    let by_description = left.transaction.description.cmp(&right.transaction.description);
-    if by_description != std::cmp::Ordering::Equal { return by_description; }
+    if by_date != std::cmp::Ordering::Equal {
+        return by_date;
+    }
+    let by_description = left
+        .transaction
+        .description
+        .cmp(&right.transaction.description);
+    if by_description != std::cmp::Ordering::Equal {
+        return by_description;
+    }
     return left.transaction.id.cmp(&right.transaction.id);
 }
 
@@ -255,11 +282,21 @@ struct Month {
 }
 
 /// The bucket with that month key, appended on first use.
-fn month_with<'a>(months: &'a mut Vec::<Month>, key: &str) -> &'a mut Month {
-    let index = match months.iter().position(|month| { month.key == key }) {
-        Some(index) => { index }
+fn month_with<'a>(months: &'a mut Vec<Month>, key: &str) -> &'a mut Month {
+    let index = match months.iter().position(|month| month.key == key) {
+        Some(index) => index,
         None => {
-            months.push(Month { key: key.to_string(), totals: Totals { income: 0, expense: 0, count: 0, expense_count: 0, income_overflowed: false, expense_overflowed: false } });
+            months.push(Month {
+                key: key.to_string(),
+                totals: Totals {
+                    income: 0,
+                    expense: 0,
+                    count: 0,
+                    expense_count: 0,
+                    income_overflowed: false,
+                    expense_overflowed: false,
+                },
+            });
             months.len() - 1
         }
     };
@@ -280,22 +317,34 @@ fn month_with<'a>(months: &'a mut Vec::<Month>, key: &str) -> &'a mut Month {
 fn add_amount(totals: &mut Totals, amount: i64) {
     if amount > 0 {
         match totals.income.checked_add(amount) {
-            Some(sum) => { totals.income = sum; }
-            None => { totals.income_overflowed = true; }
+            Some(sum) => {
+                totals.income = sum;
+            }
+            None => {
+                totals.income_overflowed = true;
+            }
         }
     } else if amount < 0 {
         match totals.expense.checked_add(amount) {
-            Some(sum) => { totals.expense = sum; }
-            None => { totals.expense_overflowed = true; }
+            Some(sum) => {
+                totals.expense = sum;
+            }
+            None => {
+                totals.expense_overflowed = true;
+            }
         }
         match totals.expense_count.checked_add(1) {
-            Some(count) => { totals.expense_count = count; }
-            None => { }
+            Some(count) => {
+                totals.expense_count = count;
+            }
+            None => {}
         }
     }
     match totals.count.checked_add(1) {
-        Some(count) => { totals.count = count; }
-        None => { }
+        Some(count) => {
+            totals.count = count;
+        }
+        None => {}
     }
 }
 
@@ -306,7 +355,9 @@ fn add_amount(totals: &mut Totals, amount: i64) {
 /// dividend is negative and the divisor positive, so the truncation moves
 /// toward zero, e.g. `-148282 / 5` is `-29656`, not `-29657`.
 fn average_expense(totals: &Totals) -> i64 {
-    if totals.expense_count == 0 { return 0; }
+    if totals.expense_count == 0 {
+        return 0;
+    }
     return totals.expense / totals.expense_count;
 }
 
@@ -345,12 +396,8 @@ fn push_month_row(table: &mut Table, key: &str, totals: &Totals) {
     // broken fold starts the marker run (decision 34, exactly as in
     // `analyse_cashflow`). An overflowed expense sum makes the average
     // unreadable, so the average is only computed in the whole-number branch.
-    let marker_from: usize = if totals.income_overflowed {
-        2
-    } else {
-        3
-    };
-    let cells: Vec::<Cell> = vec![
+    let marker_from: usize = if totals.income_overflowed { 2 } else { 3 };
+    let cells: Vec<Cell> = vec![
         Cell::Text(key.to_string()),
         Cell::Count(totals.count),
         marker_or_money(2, marker_from, totals.income),
@@ -390,8 +437,10 @@ const SCRATCH_PARENT: &str = "test-scratch-analyse-stats";
 fn make_store(name: &str) -> std::path::PathBuf {
     let store = std::path::PathBuf::from(SCRATCH_PARENT).join(name);
     match std::fs::create_dir_all(&store) {
-        Err(reason) => { panic!("cannot create the scratch store of an analysis test: {reason}"); }
-        Ok(_) => { }
+        Err(reason) => {
+            panic!("cannot create the scratch store of an analysis test: {reason}");
+        }
+        Ok(_) => {}
     }
     return store;
 }
@@ -402,17 +451,19 @@ fn make_store(name: &str) -> std::path::PathBuf {
 fn write_file(store: &std::path::PathBuf, rel: &str, text: &str) {
     let path = store.join(rel);
     match path.parent() {
-        None => { }
-        Some(parent) => {
-            match std::fs::create_dir_all(parent) {
-                Err(reason) => { panic!("cannot create an analysis fixture directory: {reason}"); }
-                Ok(_) => { }
+        None => {}
+        Some(parent) => match std::fs::create_dir_all(parent) {
+            Err(reason) => {
+                panic!("cannot create an analysis fixture directory: {reason}");
             }
-        }
+            Ok(_) => {}
+        },
     }
     match std::fs::write(&path, text) {
-        Err(reason) => { panic!("cannot write an analysis fixture: {reason}"); }
-        Ok(_) => { }
+        Err(reason) => {
+            panic!("cannot write an analysis fixture: {reason}");
+        }
+        Ok(_) => {}
     }
 }
 
@@ -422,12 +473,30 @@ fn write_file(store: &std::path::PathBuf, rel: &str, text: &str) {
 /// run, so a failure is ignored; no OTHER module shares that parent).
 #[cfg(test)]
 fn remove_scratch(store: std::path::PathBuf) {
-    for name in ["transactions.csv", "overrides.csv", "annotations.csv", "categories.csv", "rules/10-built-in.rules"] {
-        match std::fs::remove_file(&store.join(name)) { Err(_) => { } Ok(_) => { } }
+    for name in [
+        "transactions.csv",
+        "overrides.csv",
+        "annotations.csv",
+        "categories.csv",
+        "rules/10-built-in.rules",
+    ] {
+        match std::fs::remove_file(&store.join(name)) {
+            Err(_) => {}
+            Ok(_) => {}
+        }
     }
-    match std::fs::remove_dir(&store.join("rules")) { Err(_) => { } Ok(_) => { } }
-    match std::fs::remove_dir(&store) { Err(_) => { } Ok(_) => { } }
-    match std::fs::remove_dir(std::path::PathBuf::from(SCRATCH_PARENT)) { Err(_) => { } Ok(_) => { } }
+    match std::fs::remove_dir(&store.join("rules")) {
+        Err(_) => {}
+        Ok(_) => {}
+    }
+    match std::fs::remove_dir(&store) {
+        Err(_) => {}
+        Ok(_) => {}
+    }
+    match std::fs::remove_dir(std::path::PathBuf::from(SCRATCH_PARENT)) {
+        Err(_) => {}
+        Ok(_) => {}
+    }
 }
 
 /// The verbatim text of `testdata/rules/sample.rules`. Neither analysis reads
@@ -517,10 +586,12 @@ fn fill_fixture_store(store: &std::path::PathBuf) {
 /// its whole number; a marker row fails the test rather than being silently
 /// read as a number.
 #[cfg(test)]
-fn monthly_rows_of(table: &Table) -> Vec::<(String, i64, i64, i64, i64)> {
+fn monthly_rows_of(table: &Table) -> Vec<(String, i64, i64, i64, i64)> {
     let mut found = Vec::<(String, i64, i64, i64, i64)>::new();
     for row in table.rows.iter() {
-        if row.len() != 5 { panic!("A TEST TABLE ROW MUST HOLD FIVE CELLS: {row:?}"); }
+        if row.len() != 5 {
+            panic!("A TEST TABLE ROW MUST HOLD FIVE CELLS: {row:?}");
+        }
         let month = row_text(&row[0]);
         let transactions = count_cell(1, &row[1]);
         let income = money_cell(2, &row[2]);
@@ -536,10 +607,12 @@ fn monthly_rows_of(table: &Table) -> Vec::<(String, i64, i64, i64, i64)> {
 /// `Cell::Date` (T5 renders and T10 round-trips the type), so a plain text
 /// cell fails the test.
 #[cfg(test)]
-fn spending_rows_of(table: &Table) -> Vec::<(String, String, i64)> {
+fn spending_rows_of(table: &Table) -> Vec<(String, String, i64)> {
     let mut found = Vec::<(String, String, i64)>::new();
     for row in table.rows.iter() {
-        if row.len() != 3 { panic!("A TEST TABLE ROW MUST HOLD THREE CELLS: {row:?}"); }
+        if row.len() != 3 {
+            panic!("A TEST TABLE ROW MUST HOLD THREE CELLS: {row:?}");
+        }
         let date = date_cell(&row[0]);
         let description = row_text(&row[1]);
         let amount = money_cell(2, &row[2]);
@@ -550,10 +623,12 @@ fn spending_rows_of(table: &Table) -> Vec::<(String, String, i64)> {
 
 /// The amounts of the biggest-spendings table, in row order.
 #[cfg(test)]
-fn spending_amounts(table: &Table) -> Vec::<i64> {
+fn spending_amounts(table: &Table) -> Vec<i64> {
     let mut found = Vec::<i64>::new();
     for row in table.rows.iter() {
-        if row.len() != 3 { panic!("A TEST TABLE ROW MUST HOLD THREE CELLS: {row:?}"); }
+        if row.len() != 3 {
+            panic!("A TEST TABLE ROW MUST HOLD THREE CELLS: {row:?}");
+        }
         found.push(money_cell(2, &row[2]));
     }
     return found;
@@ -563,8 +638,10 @@ fn spending_amounts(table: &Table) -> Vec::<i64> {
 #[cfg(test)]
 fn row_text(cell: &Cell) -> String {
     return match cell {
-        Cell::Text(text) => { text.to_string() }
-        other => { panic!("THE TEXT CELL MUST BE TEXT: {other:?}") }
+        Cell::Text(text) => text.to_string(),
+        other => {
+            panic!("THE TEXT CELL MUST BE TEXT: {other:?}")
+        }
     };
 }
 
@@ -573,8 +650,10 @@ fn row_text(cell: &Cell) -> String {
 #[cfg(test)]
 fn date_cell(cell: &Cell) -> String {
     return match cell {
-        Cell::Date(text) => { text.to_string() }
-        other => { panic!("THE DATE CELL MUST BE A DATE CELL: {other:?}") }
+        Cell::Date(text) => text.to_string(),
+        other => {
+            panic!("THE DATE CELL MUST BE A DATE CELL: {other:?}")
+        }
     };
 }
 
@@ -582,8 +661,10 @@ fn date_cell(cell: &Cell) -> String {
 #[cfg(test)]
 fn count_cell(index: usize, cell: &Cell) -> i64 {
     return match cell {
-        Cell::Count(number) => { *number }
-        other => { panic!("THE CELL AT INDEX {index} MUST BE A COUNT: {other:?}") }
+        Cell::Count(number) => *number,
+        other => {
+            panic!("THE CELL AT INDEX {index} MUST BE A COUNT: {other:?}")
+        }
     };
 }
 
@@ -591,8 +672,10 @@ fn count_cell(index: usize, cell: &Cell) -> i64 {
 #[cfg(test)]
 fn money_cell(index: usize, cell: &Cell) -> i64 {
     return match cell {
-        Cell::Money(amount) => { *amount }
-        other => { panic!("THE CELL AT INDEX {index} MUST BE MONEY: {other:?}") }
+        Cell::Money(amount) => *amount,
+        other => {
+            panic!("THE CELL AT INDEX {index} MUST BE MONEY: {other:?}")
+        }
     };
 }
 
@@ -601,11 +684,24 @@ fn money_cell(index: usize, cell: &Cell) -> i64 {
 /// analysis reads it.
 #[cfg(test)]
 fn expense_entry(id: &str, date: &str, amount: i64, description: &str) -> view::Entry {
-    let transaction = match crate::domain::transaction::from_stored(id, date, amount, "EUR", description, "TEST", "test.pdf") {
-        Ok(transaction) => { transaction }
-        Err(reason) => { panic!("THE HAND-BUILT TEST ENTRY MUST BE VALID: {reason:?}"); }
+    let transaction = match crate::domain::transaction::from_stored(
+        id,
+        date,
+        amount,
+        "EUR",
+        description,
+        "TEST",
+        "test.pdf",
+    ) {
+        Ok(transaction) => transaction,
+        Err(reason) => {
+            panic!("THE HAND-BUILT TEST ENTRY MUST BE VALID: {reason:?}");
+        }
     };
-    return view::Entry { transaction, category: crate::domain::classify::Classification::Unknown };
+    return view::Entry {
+        transaction,
+        category: crate::domain::classify::Classification::Unknown,
+    };
 }
 
 /// Hand-computed rows of the fixture store WITHOUT a year (decision D-I, the
@@ -622,7 +718,7 @@ fn expense_entry(id: &str, date: &str, amount: i64, description: &str) -> view::
 /// `-2574.25`). The expense sums are T3's hand-added monthly sums, the same
 /// 22 fixture rows; the four transaction counts add to 6+4+4+8 = 22.
 #[cfg(test)]
-fn expected_fixture_monthly_rows() -> Vec::<(String, i64, i64, i64, i64)> {
+fn expected_fixture_monthly_rows() -> Vec<(String, i64, i64, i64, i64)> {
     return vec![
         ("2024-01".to_string(), 6, 42000, -148282, -29656),
         ("2024-02".to_string(), 4, 85000, -14946, -4982),
@@ -639,13 +735,16 @@ fn fixture_monthly_stats_are_hand_computed() {
     let table = monthly_stats(&view.entries, None);
     // Display name: no year, so no suffix (decision 16).
     assert!(table.name == "monthly statistics");
-    assert!(result::header(&table) == vec![
-        "month".to_string(),
-        "transactions".to_string(),
-        "income".to_string(),
-        "expense".to_string(),
-        "average expense (truncated)".to_string(),
-    ]);
+    assert!(
+        result::header(&table)
+            == vec![
+                "month".to_string(),
+                "transactions".to_string(),
+                "income".to_string(),
+                "expense".to_string(),
+                "average expense (truncated)".to_string(),
+            ]
+    );
     assert!(table.rows.len() == 4);
     assert_eq!(monthly_rows_of(&table), expected_fixture_monthly_rows());
     // The average divides by the EXPENSE count, per row, each truncation
@@ -661,16 +760,25 @@ fn fixture_monthly_stats_are_hand_computed() {
     // is 2024, so a `Some(2023)` run must leave the header standing ALONE).
     // [`belongs_to_year`] says NO to the other year, and the stats for that
     // year hold no row.
-    assert!(!belongs_to_year("2024-01-03", Some(2023)), "a fixture date of 2024 does not belong to 2023");
+    assert!(
+        !belongs_to_year("2024-01-03", Some(2023)),
+        "a fixture date of 2024 does not belong to 2023"
+    );
     let other_year = monthly_stats(&view.entries, Some(2023));
-    assert!(result::is_empty(&other_year), "the all-2024 fixture leaves the 2023 table with no row at all");
-    assert_eq!(result::header(&other_year), vec![
-        "month".to_string(),
-        "transactions".to_string(),
-        "income".to_string(),
-        "expense".to_string(),
-        "average expense (truncated)".to_string(),
-    ]);
+    assert!(
+        result::is_empty(&other_year),
+        "the all-2024 fixture leaves the 2023 table with no row at all"
+    );
+    assert_eq!(
+        result::header(&other_year),
+        vec![
+            "month".to_string(),
+            "transactions".to_string(),
+            "income".to_string(),
+            "expense".to_string(),
+            "average expense (truncated)".to_string(),
+        ]
+    );
     remove_scratch(store);
 }
 
@@ -682,17 +790,27 @@ fn top_n_with_ties_is_deterministic() {
     // Hand-computed top 3 of the 16 fixture expenses: the magnitudes 123456,
     // 12990 and 8990 are the three largest.
     let top_three = biggest_spendings(&view.entries, None, 3);
-    assert_eq!(spending_rows_of(&top_three), vec![
-        ("2024-01-24".to_string(), "MEGA MART 04".to_string(), -123456),
-        ("2024-01-28".to_string(), "LIDL 0815".to_string(), -12990),
-        ("2024-02-03".to_string(), "ALDI 4711".to_string(), -8990),
-    ]);
+    assert_eq!(
+        spending_rows_of(&top_three),
+        vec![
+            (
+                "2024-01-24".to_string(),
+                "MEGA MART 04".to_string(),
+                -123456
+            ),
+            ("2024-01-28".to_string(), "LIDL 0815".to_string(), -12990),
+            ("2024-02-03".to_string(), "ALDI 4711".to_string(), -8990),
+        ]
+    );
     // Hand-computed top 10 magnitudes of the fixture: 123456, 12990, 8990,
     // 6789, 5990, 4500, 3999, 3456, 2999, 2500 — all distinct, no tie here.
     let top_ten = biggest_spendings(&view.entries, None, TOP_DEFAULT);
-    assert_eq!(spending_amounts(&top_ten), vec![
-        -123456, -12990, -8990, -6789, -5990, -4500, -3999, -3456, -2999, -2500,
-    ]);
+    assert_eq!(
+        spending_amounts(&top_ten),
+        vec![
+            -123456, -12990, -8990, -6789, -5990, -4500, -3999, -3456, -2999, -2500,
+        ]
+    );
     // Deterministic: the same input, run a second time, yields the identical
     // sequence (Q1).
     let again = biggest_spendings(&view.entries, None, TOP_DEFAULT);
@@ -722,30 +840,47 @@ fn the_duplicate_pair_orders_by_id() {
     let bare = expense_entry("80c63211a8", "2024-03-05", -1500, "REWE MARKT 12");
     let suffixed = expense_entry("80c63211a8#2", "2024-03-05", -1500, "REWE MARKT 12");
     assert_eq!(spendings_order(&bare, &suffixed), std::cmp::Ordering::Less);
-    assert_eq!(spendings_order(&suffixed, &bare), std::cmp::Ordering::Greater);
+    assert_eq!(
+        spendings_order(&suffixed, &bare),
+        std::cmp::Ordering::Greater
+    );
     remove_scratch(store);
 }
 
 #[test]
 fn month_without_expenses_has_zero_average_and_no_panic() {
     let store = make_store("analyse-stats-month-income-only");
-    write_file(&store, "transactions.csv", "# columns: id;date;amount;currency;description;counterparty;source\n1111aaaabbbb;2024-05-10;5000;EUR;TEST INCOME;TEST;test.pdf\n");
+    write_file(
+        &store,
+        "transactions.csv",
+        "# columns: id;date;amount;currency;description;counterparty;source\n1111aaaabbbb;2024-05-10;5000;EUR;TEST INCOME;TEST;test.pdf\n",
+    );
     let view = view::read_view(&store);
     let table = monthly_stats(&view.entries, None);
     // A month of income only: expense 0 and average 0, never a divide-by-
     // zero; the transaction count is still 1.
-    assert_eq!(monthly_rows_of(&table), vec![("2024-05".to_string(), 1, 5000, 0, 0)]);
+    assert_eq!(
+        monthly_rows_of(&table),
+        vec![("2024-05".to_string(), 1, 5000, 0, 0)]
+    );
     remove_scratch(store);
 }
 
 #[test]
 fn single_transaction_month() {
     let store = make_store("analyse-stats-month-single");
-    write_file(&store, "transactions.csv", "# columns: id;date;amount;currency;description;counterparty;source\n2222aaaacccc;2024-06-01;-4000;EUR;TEST MERCHANT;TEST;test.pdf\n");
+    write_file(
+        &store,
+        "transactions.csv",
+        "# columns: id;date;amount;currency;description;counterparty;source\n2222aaaacccc;2024-06-01;-4000;EUR;TEST MERCHANT;TEST;test.pdf\n",
+    );
     let view = view::read_view(&store);
     let table = monthly_stats(&view.entries, None);
     // One expense transaction: the average is the expense itself, -4000/1.
-    assert_eq!(monthly_rows_of(&table), vec![("2024-06".to_string(), 1, 0, -4000, -4000)]);
+    assert_eq!(
+        monthly_rows_of(&table),
+        vec![("2024-06".to_string(), 1, 0, -4000, -4000)]
+    );
     remove_scratch(store);
 }
 
@@ -758,20 +893,26 @@ fn empty_month_and_empty_store_yield_header_only() {
     let view = view::read_view(&store);
     let monthly = monthly_stats(&view.entries, None);
     assert!(result::is_empty(&monthly));
-    assert_eq!(result::header(&monthly), vec![
-        "month".to_string(),
-        "transactions".to_string(),
-        "income".to_string(),
-        "expense".to_string(),
-        "average expense (truncated)".to_string(),
-    ]);
+    assert_eq!(
+        result::header(&monthly),
+        vec![
+            "month".to_string(),
+            "transactions".to_string(),
+            "income".to_string(),
+            "expense".to_string(),
+            "average expense (truncated)".to_string(),
+        ]
+    );
     let biggest = biggest_spendings(&view.entries, None, TOP_DEFAULT);
     assert!(result::is_empty(&biggest));
-    assert_eq!(result::header(&biggest), vec![
-        "date".to_string(),
-        "description".to_string(),
-        "amount".to_string(),
-    ]);
+    assert_eq!(
+        result::header(&biggest),
+        vec![
+            "date".to_string(),
+            "description".to_string(),
+            "amount".to_string(),
+        ]
+    );
     remove_scratch(store);
 }
 
@@ -837,16 +978,33 @@ fn i64_min_orders_first_and_abs_is_never_used() {
     // A `top` beyond the expense count shows ALL rows (edge case), here a
     // `top` beyond any count the store could hold.
     let shown = biggest_spendings(&first_pair, None, usize::MAX);
-    assert_eq!(spending_rows_of(&shown), vec![
-        ("2024-01-01".to_string(), "MERCHANT ONE".to_string(), i64::MIN),
-        ("2024-01-24".to_string(), "MEGA MART 04".to_string(), -123456),
-    ]);
+    assert_eq!(
+        spending_rows_of(&shown),
+        vec![
+            (
+                "2024-01-01".to_string(),
+                "MERCHANT ONE".to_string(),
+                i64::MIN
+            ),
+            (
+                "2024-01-24".to_string(),
+                "MEGA MART 04".to_string(),
+                -123456
+            ),
+        ]
+    );
     // The total order itself, hand-pinned: the checked_abs of `i64::MIN` is
     // `None` and `None` orders first, so the huge row is Greater against it.
     let second_pair = [
         expense_entry("2b5a9d2799", "2024-01-24", -123456, "MEGA MART 04"),
         expense_entry("5555555555", "2024-01-01", i64::MIN, "MERCHANT ONE"),
     ];
-    assert_eq!(spendings_order(&second_pair[0], &second_pair[1]), std::cmp::Ordering::Greater);
-    assert_eq!(spendings_order(&second_pair[1], &second_pair[0]), std::cmp::Ordering::Less);
+    assert_eq!(
+        spendings_order(&second_pair[0], &second_pair[1]),
+        std::cmp::Ordering::Greater
+    );
+    assert_eq!(
+        spendings_order(&second_pair[1], &second_pair[0]),
+        std::cmp::Ordering::Less
+    );
 }

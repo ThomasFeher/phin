@@ -89,8 +89,9 @@ const ESCAPED_SEPARATOR: &str = ">From ";
 
 /// Month abbreviations of an RFC 822 date header, in the order of the calendar
 /// (`Jan` = 1), lowercase because the header's month name is case-insensitive.
-const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun",
-                            "jul", "aug", "sep", "oct", "nov", "dec"];
+const MONTHS: [&str; 12] = [
+    "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+];
 
 /// Split an mbox file into its messages.
 ///
@@ -134,16 +135,18 @@ pub fn header<'a>(message: &'a Message, name: &str) -> Option<&'a str> {
 /// item 4.5 has to be able to tell an unread message from an unknown one.
 pub fn x_mozilla_status(message: &Message) -> Option<u32> {
     let text = match header(message, "X-Mozilla-Status") {
-        None => { return None; }
-        Some(value) => { value.trim() }
+        None => {
+            return None;
+        }
+        Some(value) => value.trim(),
     };
     let digits = match text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
-        None => { text }
-        Some(stripped) => { stripped.trim() }
+        None => text,
+        Some(stripped) => stripped.trim(),
     };
     return match u32::from_str_radix(digits, 16) {
-        Err(_) => { None }
-        Ok(flag) => { Some(flag) }
+        Err(_) => None,
+        Ok(flag) => Some(flag),
     };
 }
 
@@ -172,23 +175,31 @@ pub fn parse_rfc822_date(text: &str) -> Option<String> {
         (Some(day_text), Some(month_text), Some(year_text), Some(time_text), Some(zone_text)) => {
             (day_text, month_text, year_text, time_text, zone_text)
         }
-        _ => { return None; }
+        _ => {
+            return None;
+        }
     };
     // A form the pinned layout does not describe: one field too many.
     if fields.next().is_some() {
         return None;
     }
     let day = match two_ascii_digits(day_text) {
-        None => { return None; }
-        Some(day) => { day }
+        None => {
+            return None;
+        }
+        Some(day) => day,
     };
     let month = match month_number(month_text) {
-        None => { return None; }
-        Some(month) => { month }
+        None => {
+            return None;
+        }
+        Some(month) => month,
     };
     let year = match four_ascii_digits(year_text) {
-        None => { return None; }
-        Some(year) => { year }
+        None => {
+            return None;
+        }
+        Some(year) => year,
     };
     // The day of the month the header names, not merely of any month: the
     // pinned form fixes day, month and year together, so an impossible calendar
@@ -218,16 +229,18 @@ pub fn parse_rfc822_date(text: &str) -> Option<String> {
 fn messages_in(text: &str, from_offset: usize, from_zero: bool) -> Vec<Message> {
     let mut messages: Vec<Message> = Vec::new();
     let mut at = match next_separator(text, if from_zero { 0 } else { from_offset }) {
-        None => { return messages; }
-        Some(at) => { at }
+        None => {
+            return messages;
+        }
+        Some(at) => at,
     };
     while at < text.len() {
         // The end of this message is the start of the next one, or the end of the
         // text for the last message: that is the resume offset of
         // [`messages_from`], and the reason it can be handed back unchanged.
         let next = match next_separator(text, at + SEPARATOR.len()) {
-            None => { text.len() }
-            Some(next) => { next }
+            None => text.len(),
+            Some(next) => next,
         };
         messages.push(message_of(text, at, next));
         at = next;
@@ -252,8 +265,10 @@ fn next_separator(text: &str, at: usize) -> Option<usize> {
     let mut cursor = at;
     loop {
         let new_line = match find_byte(bytes, b'\n', cursor) {
-            None => { return None; }
-            Some(index) => { index }
+            None => {
+                return None;
+            }
+            Some(index) => index,
         };
         let candidate = new_line + 1;
         if candidate >= bytes.len() {
@@ -307,18 +322,40 @@ fn find_byte(bytes: &[u8], needle: u8, at: usize) -> Option<usize> {
 /// after the envelope line has an empty body and no attachments.
 fn message_of(text: &str, start: usize, end: usize) -> Message {
     let region = match text.get(start..end) {
-        None => { return Message { start, end, headers: Vec::new(), body: String::new(), attachments: Vec::new() }; }
-        Some(region) => { region }
+        None => {
+            return Message {
+                start,
+                end,
+                headers: Vec::new(),
+                body: String::new(),
+                attachments: Vec::new(),
+            };
+        }
+        Some(region) => region,
     };
     // The envelope line is the separator itself; the first header line, if any,
     // starts behind it.
     let envelope_end = match line_end(region, 0) {
-        None => { return Message { start, end, headers: Vec::new(), body: String::new(), attachments: Vec::new() }; }
-        Some(at) => { at + 1 }
+        None => {
+            return Message {
+                start,
+                end,
+                headers: Vec::new(),
+                body: String::new(),
+                attachments: Vec::new(),
+            };
+        }
+        Some(at) => at + 1,
     };
     let (headers, body_start) = parse_header_block(region, envelope_end);
     let attachments = attachments_of(header_of(&headers, "Content-Type"), region, body_start);
-    return Message { start, end, headers, body: unescape_body(&region[body_start..]), attachments };
+    return Message {
+        start,
+        end,
+        headers,
+        body: unescape_body(&region[body_start..]),
+        attachments,
+    };
 }
 
 /// Parse the header block that begins at `block_start` of `text`: contiguous
@@ -336,22 +373,28 @@ fn parse_header_block(text: &str, block_start: usize) -> (Vec<(String, String)>,
     let mut at = block_start;
     while at < text.len() {
         let line_end = match line_end(text, at) {
-            None => { text.len() }
-            Some(line_end) => { line_end }
+            None => text.len(),
+            Some(line_end) => line_end,
         };
         let line = &text[at..line_end];
         if line.len() == 0 {
             // The blank line ends the header block; the body starts behind it.
-            let body_start = if line_end < text.len() { line_end + 1 } else { text.len() };
+            let body_start = if line_end < text.len() {
+                line_end + 1
+            } else {
+                text.len()
+            };
             return (headers, body_start);
         }
         let first = match line.as_bytes().first() {
-            None => { return (headers, line_end); }
-            Some(first) => { *first }
+            None => {
+                return (headers, line_end);
+            }
+            Some(first) => *first,
         };
         if first == b' ' || first == b'\t' {
             match headers.last_mut() {
-                None => { }
+                None => {}
                 Some(field) => {
                     field.1.push(' ');
                     field.1.push_str(line.trim());
@@ -365,7 +408,9 @@ fn parse_header_block(text: &str, block_start: usize) -> (Vec<(String, String)>,
                 // Not a field: it belongs to the body of a message that has none.
                 return (headers, at);
             }
-            Some(field) => { headers.push(field); }
+            Some(field) => {
+                headers.push(field);
+            }
         }
         at = next_line_of(text, line_end);
     }
@@ -377,8 +422,10 @@ fn parse_header_block(text: &str, block_start: usize) -> (Vec<(String, String)>,
 /// colon sits at the start), so the line is not a field at all.
 fn field_of(line: &str) -> Option<(String, String)> {
     let colon = match line.find(':') {
-        None => { return None; }
-        Some(colon) => { colon }
+        None => {
+            return None;
+        }
+        Some(colon) => colon,
     };
     let name = line[..colon].trim();
     if name.len() == 0 {
@@ -399,7 +446,11 @@ fn line_end(text: &str, at: usize) -> Option<usize> {
 /// The offset of the line AFTER the one ending at `line_end` (which is the
 /// offset of its `'\n'`); the end of the text when there is no next line.
 fn next_line_of(text: &str, line_end: usize) -> usize {
-    return if line_end < text.len() { line_end + 1 } else { text.len() };
+    return if line_end < text.len() {
+        line_end + 1
+    } else {
+        text.len()
+    };
 }
 
 /// The body text of a message, with every line the mailbox writer escaped as
@@ -414,12 +465,17 @@ fn unescape_body(body: &str) -> String {
     for line in body.split_inclusive('\n') {
         // split_inclusive keeps the terminator, so the line structure survives.
         let (content, terminator) = match line.strip_suffix('\n') {
-            None => { (line, "") }
-            Some(content) => { (content, "\n") }
+            None => (line, ""),
+            Some(content) => (content, "\n"),
         };
         match content.strip_prefix(ESCAPED_SEPARATOR) {
-            None => { unescaped.push_str(content); }
-            Some(rest) => { unescaped.push_str(SEPARATOR); unescaped.push_str(rest); }
+            None => {
+                unescaped.push_str(content);
+            }
+            Some(rest) => {
+                unescaped.push_str(SEPARATOR);
+                unescaped.push_str(rest);
+            }
         }
         unescaped.push_str(terminator);
     }
@@ -450,13 +506,11 @@ fn month_number(text: &str) -> Option<u32> {
         return None;
     }
     return match MONTHS.iter().position(|month| **month == *lowered) {
-        None => { None }
-        Some(index) => {
-            match u32::try_from(index + 1) {
-                Err(_) => { None }
-                Ok(number) => { Some(number) }
-            }
-        }
+        None => None,
+        Some(index) => match u32::try_from(index + 1) {
+            Err(_) => None,
+            Ok(number) => Some(number),
+        },
     };
 }
 
@@ -468,12 +522,16 @@ fn month_number(text: &str) -> Option<u32> {
 /// that arm only keeps this function total.
 fn days_in_month(year: u32, month: u32) -> u32 {
     return match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => { 31 }
-        4 | 6 | 9 | 11 => { 30 }
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
         2 => {
-            if is_leap_year(year) { 29 } else { 28 }
+            if is_leap_year(year) {
+                29
+            } else {
+                28
+            }
         }
-        _ => { 0 }
+        _ => 0,
     };
 }
 
@@ -542,7 +600,8 @@ fn four_ascii_digits(text: &str) -> Option<u32> {
 /// already checked both are digits. Split out because [`two_ascii_digits`] and
 /// [`valid_time`] both need it, and no `as` conversion is involved.
 fn two_digits(bytes: &[u8], at: usize) -> u32 {
-    return (u32::from(bytes[at]) - u32::from(b'0')) * 10 + (u32::from(bytes[at + 1]) - u32::from(b'0'));
+    return (u32::from(bytes[at]) - u32::from(b'0')) * 10
+        + (u32::from(bytes[at + 1]) - u32::from(b'0'));
 }
 
 // ---------------------------------------------------------------------------
@@ -567,15 +626,23 @@ struct Part {
 fn attachments_of(content_type: Option<&str>, region: &str, body_start: usize) -> Vec<Attachment> {
     let mut attachments: Vec<Attachment> = Vec::new();
     let boundary = match content_type {
-        None => { return attachments; }
-        Some(value) => {
-            match boundary_of(value) {
-                None => { return attachments; }
-                Some(boundary) => { boundary }
-            }
+        None => {
+            return attachments;
         }
+        Some(value) => match boundary_of(value) {
+            None => {
+                return attachments;
+            }
+            Some(boundary) => boundary,
+        },
     };
-    collect_attachments(region, body_start, &boundary, MAX_MIME_NESTING, &mut attachments);
+    collect_attachments(
+        region,
+        body_start,
+        &boundary,
+        MAX_MIME_NESTING,
+        &mut attachments,
+    );
     return attachments;
 }
 
@@ -583,15 +650,21 @@ fn attachments_of(content_type: Option<&str>, region: &str, body_start: usize) -
 /// every part that is a file ([`attachment_of`]) and descending into nested
 /// `multipart/*` parts until `depth` runs out (the bound that keeps a malformed
 /// mailbox from walking forever).
-fn collect_attachments(text: &str, from: usize, boundary: &str, depth: usize, out: &mut Vec<Attachment>) {
+fn collect_attachments(
+    text: &str,
+    from: usize,
+    boundary: &str,
+    depth: usize,
+    out: &mut Vec<Attachment>,
+) {
     for part in mime_parts(text, from, boundary) {
         let part_type = match header_of(&part.headers, "Content-Type") {
-            None => { "" }
-            Some(value) => { value }
+            None => "",
+            Some(value) => value,
         };
         if part_type.to_ascii_lowercase().starts_with("multipart/") {
             match boundary_of(part_type) {
-                None => { }
+                None => {}
                 Some(inner) => {
                     if depth > 0 {
                         collect_attachments(&part.body, 0, &inner, depth - 1, out);
@@ -601,8 +674,10 @@ fn collect_attachments(text: &str, from: usize, boundary: &str, depth: usize, ou
             continue;
         }
         match attachment_of(&part) {
-            None => { }
-            Some(attachment) => { out.push(attachment); }
+            None => {}
+            Some(attachment) => {
+                out.push(attachment);
+            }
         }
     }
 }
@@ -620,19 +695,23 @@ const MAX_MIME_NESTING: usize = 4;
 /// broken is skipped SILENTLY (the plan requires no report for that case).
 fn attachment_of(part: &Part) -> Option<Attachment> {
     let part_type = match header_of(&part.headers, "Content-Type") {
-        None => { "" }
-        Some(value) => { value }
+        None => "",
+        Some(value) => value,
     };
     if part_type.to_ascii_lowercase().starts_with("text/") {
         return None;
     }
     let file_name = match part_file_name(part) {
-        None => { return None; }
-        Some(file_name) => { file_name }
+        None => {
+            return None;
+        }
+        Some(file_name) => file_name,
     };
     let bytes = match part_content_bytes(part) {
-        None => { return None; }
-        Some(bytes) => { bytes }
+        None => {
+            return None;
+        }
+        Some(bytes) => bytes,
     };
     return Some(Attachment { file_name, bytes });
 }
@@ -644,18 +723,18 @@ fn attachment_of(part: &Part) -> Option<Attachment> {
 /// pinned order is the disposition, then the type.
 fn part_file_name(part: &Part) -> Option<String> {
     let disposition = match header_of(&part.headers, "Content-Disposition") {
-        None => { "" }
-        Some(value) => { value }
+        None => "",
+        Some(value) => value,
     };
     let content_type = match header_of(&part.headers, "Content-Type") {
-        None => { "" }
-        Some(value) => { value }
+        None => "",
+        Some(value) => value,
     };
     for candidate in [disposition, content_type] {
         let parameters = parameters(candidate);
         for key in ["filename", "name"] {
             match parameters.get(key) {
-                None => { }
+                None => {}
                 Some(file_name) => {
                     if file_name.len() > 0 {
                         return Some(file_name.clone());
@@ -675,12 +754,14 @@ fn part_file_name(part: &Part) -> Option<String> {
 /// delimiter.
 fn part_content_bytes(part: &Part) -> Option<Vec<u8>> {
     match header_of(&part.headers, "Content-Transfer-Encoding") {
-        None => { return Some(trimmed_body_bytes(&part.body)); }
+        None => {
+            return Some(trimmed_body_bytes(&part.body));
+        }
         Some(encoding) => {
             if encoding.trim().eq_ignore_ascii_case("base64") {
                 return match decode_base64(&part.body) {
-                    None => { None }
-                    Some(bytes) => { Some(bytes) }
+                    None => None,
+                    Some(bytes) => Some(bytes),
                 };
             }
             return Some(trimmed_body_bytes(&part.body));
@@ -720,20 +801,23 @@ fn mime_parts(text: &str, from: usize, boundary: &str) -> Vec<Part> {
             stop += 1;
         }
         let part_end = match lines.get(stop) {
-            None => { text.len() }
-            Some((offset, _)) => { *offset }
+            None => text.len(),
+            Some((offset, _)) => *offset,
         };
         let part_start = match lines.get(content_first) {
-            None => { part_end }
-            Some((offset, _)) => { *offset }
+            None => part_end,
+            Some((offset, _)) => *offset,
         };
         if part_start < part_end {
             let part_text = match text.get(part_start..part_end) {
-                None => { "" }
-                Some(part_text) => { part_text }
+                None => "",
+                Some(part_text) => part_text,
             };
             let (headers, content_start) = parse_header_block(part_text, 0);
-            parts.push(Part { headers, body: part_text[content_start..].to_string() });
+            parts.push(Part {
+                headers,
+                body: part_text[content_start..].to_string(),
+            });
         }
         index = stop;
     }
@@ -748,8 +832,8 @@ fn lines_with_offsets(text: &str, from: usize) -> Vec<(usize, &str)> {
     let mut at = from;
     while at < text.len() {
         let end = match line_end(text, at) {
-            None => { text.len() }
-            Some(end) => { end }
+            None => text.len(),
+            Some(end) => end,
         };
         lines.push((at, &text[at..end]));
         at = next_line_of(text, end);
@@ -763,7 +847,7 @@ fn lines_with_offsets(text: &str, from: usize) -> Vec<(usize, &str)> {
 /// two dashes RFC 2046 fixes there. [`None`] for a single-part message.
 fn boundary_of(content_type: &str) -> Option<String> {
     return match parameters(content_type).get("boundary") {
-        None => { None }
+        None => None,
         Some(boundary) => {
             if boundary.len() == 0 {
                 return None;
@@ -799,8 +883,10 @@ fn parameters(value: &str) -> HashMap<String, String> {
     pieces.push(piece);
     for piece in pieces.iter().skip(1) {
         let equal = match piece.find('=') {
-            None => { continue; }
-            Some(equal) => { equal }
+            None => {
+                continue;
+            }
+            Some(equal) => equal,
         };
         let key = piece[..equal].trim().to_ascii_lowercase();
         if key.len() == 0 {
@@ -841,8 +927,10 @@ fn decode_base64(text: &str) -> Option<Vec<u8>> {
             return None;
         }
         let value = match base_six_value(character) {
-            None => { return None; }
-            Some(value) => { value }
+            None => {
+                return None;
+            }
+            Some(value) => value,
         };
         buffer = (buffer << 6) | value;
         groups += 1;
@@ -875,12 +963,12 @@ fn decode_base64(text: &str) -> Option<Vec<u8>> {
 /// The 6-bit value of a base64 alphabet character, [`None`] for anything else.
 fn base_six_value(character: char) -> Option<u32> {
     return match character {
-        'A'..='Z' => { Some(u32::from(character) - u32::from('A')) }
-        'a'..='z' => { Some(u32::from(character) - u32::from('a') + 26) }
-        '0'..='9' => { Some(u32::from(character) - u32::from('0') + 52) }
-        '+' => { Some(62) }
-        '/' => { Some(63) }
-        _ => { None }
+        'A'..='Z' => Some(u32::from(character) - u32::from('A')),
+        'a'..='z' => Some(u32::from(character) - u32::from('a') + 26),
+        '0'..='9' => Some(u32::from(character) - u32::from('0') + 52),
+        '+' => Some(62),
+        '/' => Some(63),
+        _ => None,
     };
 }
 
@@ -889,8 +977,8 @@ fn base_six_value(character: char) -> Option<u32> {
 /// never a panic (the task pins `as` conversions out of code like this).
 fn low_byte(value: u32) -> u8 {
     return match u8::try_from(value & 0xFF) {
-        Ok(byte) => { byte }
-        Err(_) => { 0 }
+        Ok(byte) => byte,
+        Err(_) => 0,
     };
 }
 
@@ -904,12 +992,12 @@ fn low_byte(value: u32) -> u8 {
 
 #[cfg(test)]
 mod tests {
-    use super::messages_from;
-    use super::split_messages;
-    use super::header;
-    use super::x_mozilla_status;
     use super::Attachment;
     use super::Message;
+    use super::header;
+    use super::messages_from;
+    use super::split_messages;
+    use super::x_mozilla_status;
 
     /// Locate `testdata/` relative to the test's working directory.
     ///
@@ -923,10 +1011,18 @@ mod tests {
         let mut dir = start;
         loop {
             let candidate = dir.join("testdata");
-            if candidate.is_dir() { return candidate; }
+            if candidate.is_dir() {
+                return candidate;
+            }
             match dir.parent() {
-                None => { panic!("mbox tests cannot find testdata relative to the test's working directory"); }
-                Some(parent) => { dir = parent.to_path_buf(); }
+                None => {
+                    panic!(
+                        "mbox tests cannot find testdata relative to the test's working directory"
+                    );
+                }
+                Some(parent) => {
+                    dir = parent.to_path_buf();
+                }
             }
         }
     }
@@ -937,8 +1033,10 @@ mod tests {
     fn fixture_text(name: &str) -> String {
         let path = find_testdata_dir().join(name);
         return match std::fs::read_to_string(&path) {
-            Err(reason) => { panic!("cannot read fixture {}: {reason}", path.display()); }
-            Ok(text) => { text }
+            Err(reason) => {
+                panic!("cannot read fixture {}: {reason}", path.display());
+            }
+            Ok(text) => text,
         };
     }
 
@@ -946,8 +1044,10 @@ mod tests {
     fn fixture_bytes(name: &str) -> Vec<u8> {
         let path = find_testdata_dir().join(name);
         return match std::fs::read(&path) {
-            Err(reason) => { panic!("cannot read fixture {}: {reason}", path.display()); }
-            Ok(bytes) => { bytes }
+            Err(reason) => {
+                panic!("cannot read fixture {}: {reason}", path.display());
+            }
+            Ok(bytes) => bytes,
         };
     }
 
@@ -969,11 +1069,21 @@ mod tests {
     /// end of the text — the exactness the resume offset depends on.
     fn assert_offsets_are_exact(messages: &Vec<Message>, text: &str) {
         assert!(messages.len() > 0, "expected at least one message");
-        assert!(messages[0].start == 0, "the first message starts at byte 0, got {}", messages[0].start);
+        assert!(
+            messages[0].start == 0,
+            "the first message starts at byte 0, got {}",
+            messages[0].start
+        );
         for index in 0..messages.len() - 1 {
-            assert!(messages[index].end == messages[index + 1].start, "message {index} must end where the next one starts");
+            assert!(
+                messages[index].end == messages[index + 1].start,
+                "message {index} must end where the next one starts"
+            );
         }
-        assert!(messages[messages.len() - 1].end == text.len(), "the last end is the resume offset at the text's end");
+        assert!(
+            messages[messages.len() - 1].end == text.len(),
+            "the last end is the resume offset at the text's end"
+        );
     }
 
     #[test]
@@ -982,15 +1092,24 @@ mod tests {
         // links); the count of the fixture is 9 from that HEAD on.
         let text = fixture_text("mail_paypal.mbox");
         let messages = split_messages(&text);
-        assert!(messages.len() == 9, "mail_paypal.mbox must yield 9 messages, got {}", messages.len());
+        assert!(
+            messages.len() == 9,
+            "mail_paypal.mbox must yield 9 messages, got {}",
+            messages.len()
+        );
         assert_offsets_are_exact(&messages, &text);
         // Every message carries a Date header of the pinned RFC 822 form.
         for message in &messages {
             let date = match header(message, "Date") {
-                None => { panic!("a fixture message has no Date header: {message:?}"); }
-                Some(date) => { date }
+                None => {
+                    panic!("a fixture message has no Date header: {message:?}");
+                }
+                Some(date) => date,
             };
-            assert!(super::parse_rfc822_date(date).is_some(), "fixture Date header is not the pinned RFC 822 form: {date}");
+            assert!(
+                super::parse_rfc822_date(date).is_some(),
+                "fixture Date header is not the pinned RFC 822 form: {date}"
+            );
         }
     }
 
@@ -998,7 +1117,11 @@ mod tests {
     fn fixture_with_pdf_yields_exactly_12_messages() {
         let text = fixture_text("mail_with_pdf.mbox");
         let messages = split_messages(&text);
-        assert!(messages.len() == 12, "mail_with_pdf.mbox must yield 12 messages, got {}", messages.len());
+        assert!(
+            messages.len() == 12,
+            "mail_with_pdf.mbox must yield 12 messages, got {}",
+            messages.len()
+        );
         assert_offsets_are_exact(&messages, &text);
     }
 
@@ -1009,42 +1132,82 @@ mod tests {
         // Exactly ONE attachment across the whole thread: the application/pdf
         // part of the thread's fourth message; the text/plain and text/html
         // parts of a multipart are body, not attachment.
-        let attachments: Vec<&Attachment> = messages.iter().flat_map(|message| message.attachments.iter()).collect();
-        let names: Vec<String> = attachments.iter().map(|attachment| attachment.file_name.clone()).collect();
-        assert!(attachments.len() == 1, "exactly one attachment expected across 12 messages, got names: {names:?}");
+        let attachments: Vec<&Attachment> = messages
+            .iter()
+            .flat_map(|message| message.attachments.iter())
+            .collect();
+        let names: Vec<String> = attachments
+            .iter()
+            .map(|attachment| attachment.file_name.clone())
+            .collect();
+        assert!(
+            attachments.len() == 1,
+            "exactly one attachment expected across 12 messages, got names: {names:?}"
+        );
         let attachment = attachments[0];
-        assert!(attachment.file_name == "bank_b1.pdf", "file_name: {}", attachment.file_name);
-        assert!(attachment.bytes.starts_with(b"%PDF"), "decoded bytes must be a PDF; the first bytes are not %PDF");
+        assert!(
+            attachment.file_name == "bank_b1.pdf",
+            "file_name: {}",
+            attachment.file_name
+        );
+        assert!(
+            attachment.bytes.starts_with(b"%PDF"),
+            "decoded bytes must be a PDF; the first bytes are not %PDF"
+        );
         // Byte-identical to the generated fixture PDF: the README's claim,
         // proven here on the digest, not on length.
         let pdf_bytes = fixture_bytes("bank_b1.pdf");
-        assert!(sha256_hex_of(&attachment.bytes) == sha256_hex_of(&pdf_bytes), "the decoded attachment is not the fixture bank_b1.pdf");
+        assert!(
+            sha256_hex_of(&attachment.bytes) == sha256_hex_of(&pdf_bytes),
+            "the decoded attachment is not the fixture bank_b1.pdf"
+        );
     }
 
     #[test]
     fn escaped_from_does_not_split() {
         let text = fixture_text("mail_with_pdf.mbox");
         // The raw file stores the quoted form at column 0…
-        assert!(text.contains("\n>From the internet: hello\n"), "the escaped From line is missing from the regenerated fixture");
+        assert!(
+            text.contains("\n>From the internet: hello\n"),
+            "the escaped From line is missing from the regenerated fixture"
+        );
         let messages = split_messages(&text);
         // …and the message count is STILL 12: the line never splits anything.
-        assert!(messages.len() == 12, "the escaped From line must not split the mailbox, got {} messages", messages.len());
+        assert!(
+            messages.len() == 12,
+            "the escaped From line must not split the mailbox, got {} messages",
+            messages.len()
+        );
         assert_offsets_are_exact(&messages, &text);
         // Exactly one message body carries the line UN-ESCAPED back to a
         // column-0 "From "; no exposed body keeps the escape anywhere.
         let mut unescaped_bodies = 0;
         for message in &messages {
-            assert!(!message.body.contains(">From "), "an exposed body must not keep the mbox escape: {:?}", message.body);
-            if message.body.lines().any(|line| line == "From the internet: hello") {
+            assert!(
+                !message.body.contains(">From "),
+                "an exposed body must not keep the mbox escape: {:?}",
+                message.body
+            );
+            if message
+                .body
+                .lines()
+                .any(|line| line == "From the internet: hello")
+            {
                 unescaped_bodies += 1;
             }
         }
-        assert!(unescaped_bodies == 1, "exactly one body must carry the un-escaped From line, got {unescaped_bodies}");
+        assert!(
+            unescaped_bodies == 1,
+            "exactly one body must carry the un-escaped From line, got {unescaped_bodies}"
+        );
         // The un-escaping never moves a byte the resume works with: on the
         // extended fixture, resuming at the last end yields nothing new and
         // resuming mid-file yields exactly the FOLLOWING messages.
         assert!(messages_from(&text, messages[11].end).is_empty());
-        assert!(messages_from(&text, messages[5].end).len() == 6, "resume at message 5's end yields the 6 following messages");
+        assert!(
+            messages_from(&text, messages[5].end).len() == 6,
+            "resume at message 5's end yields the 6 following messages"
+        );
     }
 
     #[test]
@@ -1055,18 +1218,37 @@ mod tests {
         // Message 3 of the fixture is stored UNREAD (0001 ⇒ flag 1), and every
         // other message — the ninth one of issue #9 included — is stored read.
         let statuses: Vec<Option<u32>> = messages.iter().map(x_mozilla_status).collect();
-        let expected: Vec<Option<u32>> = vec![Some(0), Some(0), Some(1), Some(0), Some(0), Some(0), Some(0), Some(0), Some(0)];
+        let expected: Vec<Option<u32>> = vec![
+            Some(0),
+            Some(0),
+            Some(1),
+            Some(0),
+            Some(0),
+            Some(0),
+            Some(0),
+            Some(0),
+            Some(0),
+        ];
         assert!(statuses == expected, "X-Mozilla-Status flags: {statuses:?}");
         // Inline: the header name is case-insensitive and a 0x prefix is
         // tolerated…
         let one = &split_messages("From a@b\nx-mozilla-status: 0x00ad\n\nbody\n")[0];
-        assert!(x_mozilla_status(one) == Some(0xAD), "0x prefix must be tolerated: {one:?}");
+        assert!(
+            x_mozilla_status(one) == Some(0xAD),
+            "0x prefix must be tolerated: {one:?}"
+        );
         // …while NO header, and a non-hex value, are None — never a guess of 0,
         // so an unknown flag stays distinguishable from a read one.
         let none = &split_messages("From a@b\nSubject: s\n\nbody\n")[0];
-        assert!(x_mozilla_status(none) == None, "no header means no flag: {none:?}");
+        assert!(
+            x_mozilla_status(none) == None,
+            "no header means no flag: {none:?}"
+        );
         let broken = &split_messages("From a@b\nX-Mozilla-Status: not hex\n\nbody\n")[0];
-        assert!(x_mozilla_status(broken) == None, "a non-hex value means no flag: {broken:?}");
+        assert!(
+            x_mozilla_status(broken) == None,
+            "a non-hex value means no flag: {broken:?}"
+        );
     }
 
     #[test]
@@ -1075,49 +1257,112 @@ mod tests {
         // column 0 of the text.
         let text = "From anna@example.com Mon Jan 01 10:00:00 2024\nSubject: one\n\nfirst body\nFrom tobias@example.com Mon Jan 01 10:00:01 2024\nSubject: two\n\nsecond body\nFrom anna@example.com Mon Jan 01 10:00:02 2024\nSubject: three\n\nthird body\n";
         let messages = messages_from(text, 0);
-        assert!(messages.len() == 3, "three messages expected, got {}", messages.len());
+        assert!(
+            messages.len() == 3,
+            "three messages expected, got {}",
+            messages.len()
+        );
         assert_offsets_are_exact(&messages, text);
         // Resume at the end of the last message processed: exactly what was
         // APPENDED since comes back, with the same byte offsets.
         let rest = messages_from(text, messages[1].end);
-        assert!(rest.len() == 1 && rest[0].start == messages[2].start && rest[0].end == messages[2].end, "the resumed message is the third one, offsets and all: {rest:?}");
+        assert!(
+            rest.len() == 1 && rest[0].start == messages[2].start && rest[0].end == messages[2].end,
+            "the resumed message is the third one, offsets and all: {rest:?}"
+        );
         // Resume past the very end: nothing new.
         assert!(messages_from(text, messages[2].end).is_empty());
         // An offset INSIDE a message treats that message as already known: the
         // first message returned is the next one that STARTS after it.
         let mid = messages_from(text, messages[1].start + 4);
-        assert!(mid.len() == 1 && mid[0].start == messages[2].start, "an in-message offset resumes at the NEXT message");
+        assert!(
+            mid.len() == 1 && mid[0].start == messages[2].start,
+            "an in-message offset resumes at the NEXT message"
+        );
         // The whole-file split and the resume from 0 agree message for message.
         assert!(split_messages(text) == messages);
     }
 
     #[test]
     fn parse_rfc822_date() {
-        assert!(super::parse_rfc822_date("02 Apr 2024 12:00:00 +0100") == Some("2024-04-02".to_string()));
-        assert!(super::parse_rfc822_date("25 Dec 2023 23:59:59 -0500") == Some("2023-12-25".to_string()));
+        assert!(
+            super::parse_rfc822_date("02 Apr 2024 12:00:00 +0100")
+                == Some("2024-04-02".to_string())
+        );
+        assert!(
+            super::parse_rfc822_date("25 Dec 2023 23:59:59 -0500")
+                == Some("2023-12-25".to_string())
+        );
         // The month name is case-insensitive; the zone offset is checked but
         // never applied (the date is the local calendar date the header states).
-        assert!(super::parse_rfc822_date("02 apr 2024 12:00:00 -0700") == Some("2024-04-02".to_string()));
+        assert!(
+            super::parse_rfc822_date("02 apr 2024 12:00:00 -0700")
+                == Some("2024-04-02".to_string())
+        );
         // Anything outside the pinned form is None, never an approximation.
         assert!(super::parse_rfc822_date("garbage") == None);
         assert!(super::parse_rfc822_date("") == None);
-        assert!(super::parse_rfc822_date("2 Apr 2024 12:00:00 +0100") == None, "the pinned form has a TWO-digit day");
-        assert!(super::parse_rfc822_date("02 Xyz 2024 12:00:00 +0100") == None, "unknown month name");
-        assert!(super::parse_rfc822_date("02 Apr 2024 12:00:00") == None, "no zone field");
-        assert!(super::parse_rfc822_date("02 Apr 2024 12:00:00 GMT") == None, "an abbreviation is not a numeric offset");
-        assert!(super::parse_rfc822_date("02 Apr 2024 24:00:00 +0100") == None, "out of range hour");
-        assert!(super::parse_rfc822_date("02 Apr 2024 12:60:00 +0100") == None, "out of range minute");
-        assert!(super::parse_rfc822_date("32 Apr 2024 12:00:00 +0100") == None, "out of range day");
+        assert!(
+            super::parse_rfc822_date("2 Apr 2024 12:00:00 +0100") == None,
+            "the pinned form has a TWO-digit day"
+        );
+        assert!(
+            super::parse_rfc822_date("02 Xyz 2024 12:00:00 +0100") == None,
+            "unknown month name"
+        );
+        assert!(
+            super::parse_rfc822_date("02 Apr 2024 12:00:00") == None,
+            "no zone field"
+        );
+        assert!(
+            super::parse_rfc822_date("02 Apr 2024 12:00:00 GMT") == None,
+            "an abbreviation is not a numeric offset"
+        );
+        assert!(
+            super::parse_rfc822_date("02 Apr 2024 24:00:00 +0100") == None,
+            "out of range hour"
+        );
+        assert!(
+            super::parse_rfc822_date("02 Apr 2024 12:60:00 +0100") == None,
+            "out of range minute"
+        );
+        assert!(
+            super::parse_rfc822_date("32 Apr 2024 12:00:00 +0100") == None,
+            "out of range day"
+        );
         // The day is capped by the MONTH, not by 31: an impossible calendar date
         // is no date, and February follows the leap-year rule.
-        assert!(super::parse_rfc822_date("31 Feb 2024 12:00:00 +0100") == None, "February has no 31st, in a leap year or not");
-        assert!(super::parse_rfc822_date("30 Feb 2024 12:00:00 +0100") == None, "February has no 30th, in a leap year or not");
-        assert!(super::parse_rfc822_date("29 Feb 2024 12:00:00 +0100") == Some("2024-02-29".to_string()), "2024 is a leap year, so it has a 29 February");
-        assert!(super::parse_rfc822_date("29 Feb 2023 12:00:00 +0100") == None, "2023 is not a leap year, so it has no 29 February");
+        assert!(
+            super::parse_rfc822_date("31 Feb 2024 12:00:00 +0100") == None,
+            "February has no 31st, in a leap year or not"
+        );
+        assert!(
+            super::parse_rfc822_date("30 Feb 2024 12:00:00 +0100") == None,
+            "February has no 30th, in a leap year or not"
+        );
+        assert!(
+            super::parse_rfc822_date("29 Feb 2024 12:00:00 +0100")
+                == Some("2024-02-29".to_string()),
+            "2024 is a leap year, so it has a 29 February"
+        );
+        assert!(
+            super::parse_rfc822_date("29 Feb 2023 12:00:00 +0100") == None,
+            "2023 is not a leap year, so it has no 29 February"
+        );
         // A 31st in a month that HAS 31 days stays a date.
-        assert!(super::parse_rfc822_date("31 Mar 2024 18:45:20 +0100") == Some("2024-03-31".to_string()), "31 March is an ordinary date");
-        assert!(super::parse_rfc822_date("02 Apr 2024 12:00:00 +0100 extra") == None, "trailing garbage");
-        assert!(super::parse_rfc822_date("02 Apr 20241 12:00:00 +0100") == None, "the year must be four digits");
+        assert!(
+            super::parse_rfc822_date("31 Mar 2024 18:45:20 +0100")
+                == Some("2024-03-31".to_string()),
+            "31 March is an ordinary date"
+        );
+        assert!(
+            super::parse_rfc822_date("02 Apr 2024 12:00:00 +0100 extra") == None,
+            "trailing garbage"
+        );
+        assert!(
+            super::parse_rfc822_date("02 Apr 20241 12:00:00 +0100") == None,
+            "the year must be four digits"
+        );
     }
 
     #[test]
@@ -1127,29 +1372,70 @@ mod tests {
         assert!(split_messages("no envelope line here\nat all\n").is_empty());
         // A HEADER-LESS message: the first line that is not a field opens the
         // body instead, and nothing panics.
-        let messages = split_messages("From a@b Mon Jan 01 00:00:00 2024\nplain text at once\n\nmore\n");
-        assert!(messages.len() == 1, "one header-less message, got {}", messages.len());
-        assert!(messages[0].headers.is_empty(), "no header was there to read: {:?}", messages[0].headers);
-        assert!(messages[0].body.starts_with("plain text at once"), "the body starts at the non-field line: {:?}", messages[0].body);
+        let messages =
+            split_messages("From a@b Mon Jan 01 00:00:00 2024\nplain text at once\n\nmore\n");
+        assert!(
+            messages.len() == 1,
+            "one header-less message, got {}",
+            messages.len()
+        );
+        assert!(
+            messages[0].headers.is_empty(),
+            "no header was there to read: {:?}",
+            messages[0].headers
+        );
+        assert!(
+            messages[0].body.starts_with("plain text at once"),
+            "the body starts at the non-field line: {:?}",
+            messages[0].body
+        );
         // A message that is only the envelope line: no headers, no body, no panic.
         let messages = split_messages("From solo");
-        assert!(messages.len() == 1 && messages[0].headers.is_empty() && messages[0].body.is_empty());
+        assert!(
+            messages.len() == 1 && messages[0].headers.is_empty() && messages[0].body.is_empty()
+        );
         // BOUNDARY-LESS: the Content-Type names multipart but the body has no
         // delimiter line — the message has no attachments, and no panic.
-        let messages = split_messages("From a@b\nContent-Type: multipart/mixed; boundary=ABSENT\n\nno delimiters here\n");
-        assert!(messages.len() == 1 && messages[0].attachments.is_empty(), "boundary-less message: {:?}", messages);
+        let messages = split_messages(
+            "From a@b\nContent-Type: multipart/mixed; boundary=ABSENT\n\nno delimiters here\n",
+        );
+        assert!(
+            messages.len() == 1 && messages[0].attachments.is_empty(),
+            "boundary-less message: {:?}",
+            messages
+        );
         // A malformed base64 part is SKIPPED SILENTLY (the pinned rule).
-        let messages = split_messages("From a@b\nContent-Type: multipart/mixed; boundary=B\n\n--B\nContent-Type: application/octet-stream; name=\"bad.bin\"\nContent-Transfer-Encoding: base64\n\n!!! not base64 !!!\n\n--B--\n");
-        assert!(messages.len() == 1 && messages[0].attachments.is_empty(), "a broken base64 part must vanish without a trace: {:?}", messages[0].attachments);
+        let messages = split_messages(
+            "From a@b\nContent-Type: multipart/mixed; boundary=B\n\n--B\nContent-Type: application/octet-stream; name=\"bad.bin\"\nContent-Transfer-Encoding: base64\n\n!!! not base64 !!!\n\n--B--\n",
+        );
+        assert!(
+            messages.len() == 1 && messages[0].attachments.is_empty(),
+            "a broken base64 part must vanish without a trace: {:?}",
+            messages[0].attachments
+        );
         // Text BEFORE the first From line is no message and is dropped.
         let messages = split_messages("junk preamble\nFrom a@b\n\nbody\n");
-        assert!(messages.len() == 1 && messages[0].start == 14, "preamble dropped, message starts at 14: {:?}", messages.iter().map(|m| m.start).collect::<Vec<usize>>());
+        assert!(
+            messages.len() == 1 && messages[0].start == 14,
+            "preamble dropped, message starts at 14: {:?}",
+            messages.iter().map(|m| m.start).collect::<Vec<usize>>()
+        );
         // From-like text NOT at column 0 never splits: inside a header value,
         // indented in a body, at the very start of a LINE inside a MIME body,
         // and the ">From " escape itself stays one message.
-        let messages = split_messages("From a@b\nX-Note: From the boss\n From indented\n>From escaped\n\nbody From inside\n");
-        assert!(messages.len() == 1, "only column-0 From splits: {}", messages.len());
-        assert!(messages[0].body.starts_with("From escaped\n"), "the escaped line is un-escaped, the rest of the body survives: {:?}", messages[0].body);
+        let messages = split_messages(
+            "From a@b\nX-Note: From the boss\n From indented\n>From escaped\n\nbody From inside\n",
+        );
+        assert!(
+            messages.len() == 1,
+            "only column-0 From splits: {}",
+            messages.len()
+        );
+        assert!(
+            messages[0].body.starts_with("From escaped\n"),
+            "the escaped line is un-escaped, the rest of the body survives: {:?}",
+            messages[0].body
+        );
         assert!(messages[0].body.contains("body From inside"));
     }
 
@@ -1158,16 +1444,32 @@ mod tests {
         // Continuation lines starting with a space or a tab are joined onto the
         // PREVIOUS field with a single space (the pinned unfolding rule), and
         // header() is case-insensitive.
-        let messages = split_messages("From a@b\nSubject: broken\n\tand folded \nX-Mozilla-Status: 0000\n\nbody\n");
+        let messages = split_messages(
+            "From a@b\nSubject: broken\n\tand folded \nX-Mozilla-Status: 0000\n\nbody\n",
+        );
         let message = match messages.first() {
-            None => { panic!("one message expected: {messages:?}"); }
-            Some(message) => { message }
+            None => {
+                panic!("one message expected: {messages:?}");
+            }
+            Some(message) => message,
         };
-        assert!(header(message, "subject") == Some("broken and folded"), "unfolded Subject: {:?}", header(message, "SUBJECT"));
+        assert!(
+            header(message, "subject") == Some("broken and folded"),
+            "unfolded Subject: {:?}",
+            header(message, "SUBJECT")
+        );
         assert!(header(message, "SUBJECT") == Some("broken and folded"));
-        assert!(x_mozilla_status(message) == Some(0), "the flag header survives the folding: {:?}", message.headers);
+        assert!(
+            x_mozilla_status(message) == Some(0),
+            "the flag header survives the folding: {:?}",
+            message.headers
+        );
         // The envelope line itself is never a header field.
-        assert!(header(message, "From").is_none(), "the envelope line is not a header: {:?}", message.headers);
+        assert!(
+            header(message, "From").is_none(),
+            "the envelope line is not a header: {:?}",
+            message.headers
+        );
     }
 
     #[test]
@@ -1178,10 +1480,24 @@ mod tests {
         // multipart is still nobody's attachment.
         let text = "From a@b\nContent-Type: multipart/mixed; boundary=OUT\n\n--OUT\nContent-Type: text/plain\n\nseen\n--OUT\nContent-Type: multipart/alternative; boundary=IN\n\n--IN\nContent-Type: text/html; name=\"not-an-attachment.html\"\n\n<b>hi</b>\n--IN\nContent-Type: application/octet-stream; name=\"inner.bin\"\nContent-Transfer-Encoding: base64\n\naGVsbG8=\n--IN--\n--OUT--\n";
         let messages = split_messages(text);
-        assert!(messages.len() == 1, "one message expected, got {}", messages.len());
+        assert!(
+            messages.len() == 1,
+            "one message expected, got {}",
+            messages.len()
+        );
         let attachments = &messages[0].attachments;
-        let names: Vec<String> = attachments.iter().map(|attachment| attachment.file_name.clone()).collect();
-        assert!(names == ["inner.bin".to_string()], "the nested file part is found, and named text parts are not attachments: {names:?}");
-        assert!(attachments.len() == 1 && attachments[0].bytes == b"hello".to_vec(), "the nested base64 decodes: {:?}", attachments);
+        let names: Vec<String> = attachments
+            .iter()
+            .map(|attachment| attachment.file_name.clone())
+            .collect();
+        assert!(
+            names == ["inner.bin".to_string()],
+            "the nested file part is found, and named text parts are not attachments: {names:?}"
+        );
+        assert!(
+            attachments.len() == 1 && attachments[0].bytes == b"hello".to_vec(),
+            "the nested base64 decodes: {:?}",
+            attachments
+        );
     }
 }

@@ -5,3 +5,8 @@
     * if changes are necessary ask the user
     * keep up to date at all time
 * `doc/architecture/core-protocol.md`, `doc/architecture/plugin-protocol.md`, `doc/architecture/data-files.md`: interface documentation (part of the architecture, source of truth for the protocols and the data files)
+
+# Formatting
+
+* All Rust in this workspace is formatted with `rustfmt` (default settings, edition 2024). Run `cargo fmt --all` before committing; `cargo fmt --all -- --check` must be clean.
+* Keep reformatting in its own commit, separate from task changes.

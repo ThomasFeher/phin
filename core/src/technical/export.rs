@@ -135,8 +135,8 @@ const HTML_INFILTER: &str = "HTML (StarCalc)";
 /// file's stem: `report.pdf` for a PDF, `report.ods` for an ODS.
 fn produced_file(target: Target) -> &'static str {
     return match target {
-        Target::Pdf => { "report.pdf" }
-        Target::Ods => { "report.ods" }
+        Target::Pdf => "report.pdf",
+        Target::Ods => "report.ods",
     };
 }
 
@@ -146,7 +146,9 @@ fn produced_file(target: Target) -> &'static str {
 pub fn converter_hint(target: Target) -> String {
     return match target {
         Target::Pdf => {
-            format!("PDF export needs `{PANDOC_PROGRAM}` (tried first) or `{OFFICE_PROGRAM}`; neither is installed")
+            format!(
+                "PDF export needs `{PANDOC_PROGRAM}` (tried first) or `{OFFICE_PROGRAM}`; neither is installed"
+            )
         }
         Target::Ods => {
             format!("ODS export needs `{OFFICE_PROGRAM}`; it is not installed")
@@ -202,12 +204,12 @@ fn run(program: &str, args: &[String]) -> Run {
 /// a run that failed); it is mapped to a typed failure rather than a panic.
 fn failure_of(outcome: Run, target: Target) -> ConvertError {
     return match outcome {
-        Run::Missing => { ConvertError::ConverterMissing(converter_hint(target)) }
-        Run::Failed(complaint) => { ConvertError::Failed(complaint) }
-        Run::Errored(reason) => { ConvertError::Io(reason) }
-        Run::Ran => {
-            ConvertError::Failed(format!("{target:?} conversion failed: the converter exited successfully"))
-        }
+        Run::Missing => ConvertError::ConverterMissing(converter_hint(target)),
+        Run::Failed(complaint) => ConvertError::Failed(complaint),
+        Run::Errored(reason) => ConvertError::Io(reason),
+        Run::Ran => ConvertError::Failed(format!(
+            "{target:?} conversion failed: the converter exited successfully"
+        )),
     };
 }
 
@@ -231,8 +233,20 @@ fn clean_up(workspace: &Path, produced: &Path) {
 ///
 /// The convenience wrapper every caller uses; see [`convert_with`] for what
 /// actually happens and for the injectable program names.
-pub fn convert(target: Target, markdown: &str, html: &str, workspace: &Path) -> Result::<Vec::<u8>, ConvertError> {
-    return convert_with(OFFICE_PROGRAM, PANDOC_PROGRAM, target, markdown, html, workspace);
+pub fn convert(
+    target: Target,
+    markdown: &str,
+    html: &str,
+    workspace: &Path,
+) -> Result<Vec<u8>, ConvertError> {
+    return convert_with(
+        OFFICE_PROGRAM,
+        PANDOC_PROGRAM,
+        target,
+        markdown,
+        html,
+        workspace,
+    );
 }
 
 /// The same conversion with BOTH converter program names injected — the seam
@@ -255,37 +269,53 @@ pub fn convert(target: Target, markdown: &str, html: &str, workspace: &Path) -> 
 /// The produced file's bytes are then read and returned; every intermediate this
 /// call created is removed best-effort, on the failure paths as well, so a
 /// failed export leaves no half-baked document behind.
-pub fn convert_with(office_program: &str, pandoc_program: &str, target: Target, markdown: &str, html: &str, workspace: &Path) -> Result::<Vec::<u8>, ConvertError> {
+pub fn convert_with(
+    office_program: &str,
+    pandoc_program: &str,
+    target: Target,
+    markdown: &str,
+    html: &str,
+    workspace: &Path,
+) -> Result<Vec<u8>, ConvertError> {
     // Both converters are handed plain path arguments, so the workspace is made
     // absolute and canonical once here (a relative path would turn LibreOffice's
     // `file://…/lo-profile` argument into nonsense).
     match std::fs::create_dir_all(workspace) {
         Err(reason) => {
             let shown = workspace.to_string_lossy().to_string();
-            return Err(ConvertError::Io(format!("cannot create the export workspace {shown}: {reason}")));
+            return Err(ConvertError::Io(format!(
+                "cannot create the export workspace {shown}: {reason}"
+            )));
         }
-        Ok(_) => { }
+        Ok(_) => {}
     }
     let dir = match std::fs::canonicalize(workspace) {
         Err(reason) => {
             let shown = workspace.to_string_lossy().to_string();
-            return Err(ConvertError::Io(format!("cannot reach the export workspace {shown}: {reason}")));
+            return Err(ConvertError::Io(format!(
+                "cannot reach the export workspace {shown}: {reason}"
+            )));
         }
-        Ok(dir) => { dir }
+        Ok(dir) => dir,
     };
     let markdown_path = dir.join(MARKDOWN_FILE);
     let html_path = dir.join(HTML_FILE);
     let produced = dir.join(produced_file(target));
 
     // The two intermediates both converters read.
-    for (path, content) in [(markdown_path.as_path(), markdown), (html_path.as_path(), html)] {
+    for (path, content) in [
+        (markdown_path.as_path(), markdown),
+        (html_path.as_path(), html),
+    ] {
         match std::fs::write(path, content) {
             Err(reason) => {
                 let shown = path.to_string_lossy().to_string();
                 clean_up(&dir, &produced);
-                return Err(ConvertError::Io(format!("cannot write the export intermediate {shown}: {reason}")));
+                return Err(ConvertError::Io(format!(
+                    "cannot write the export intermediate {shown}: {reason}"
+                )));
             }
-            Ok(_) => { }
+            Ok(_) => {}
         }
     }
 
@@ -293,7 +323,7 @@ pub fn convert_with(office_program: &str, pandoc_program: &str, target: Target, 
         Target::Ods => {
             let args = office_args(&dir, "ods", true);
             match run(office_program, &args) {
-                Run::Ran => { }
+                Run::Ran => {}
                 outcome => {
                     clean_up(&dir, &produced);
                     return Err(failure_of(outcome, target));
@@ -308,13 +338,13 @@ pub fn convert_with(office_program: &str, pandoc_program: &str, target: Target, 
                 produced.to_string_lossy().to_string(),
             ];
             match run(pandoc_program, &pandoc_args) {
-                Run::Ran => { }
+                Run::Ran => {}
                 Run::Missing => {
                     // pandoc absent: the normal state of this machine, so the
                     // fallback is the usual path rather than an error path.
                     let args = office_args(&dir, "pdf", false);
                     match run(office_program, &args) {
-                        Run::Ran => { }
+                        Run::Ran => {}
                         outcome => {
                             clean_up(&dir, &produced);
                             return Err(failure_of(outcome, target));
@@ -336,11 +366,15 @@ pub fn convert_with(office_program: &str, pandoc_program: &str, target: Target, 
             clean_up(&dir, &produced);
             let shown = produced.to_string_lossy().to_string();
             if reason.kind() == std::io::ErrorKind::NotFound {
-                return Err(ConvertError::Failed(format!("the converter exited successfully but wrote no {shown}")));
+                return Err(ConvertError::Failed(format!(
+                    "the converter exited successfully but wrote no {shown}"
+                )));
             }
-            return Err(ConvertError::Io(format!("cannot read the converted file {shown}: {reason}")));
+            return Err(ConvertError::Io(format!(
+                "cannot read the converted file {shown}: {reason}"
+            )));
         }
-        Ok(bytes) => { bytes }
+        Ok(bytes) => bytes,
     };
     clean_up(&dir, &produced);
     return Ok(bytes);
@@ -351,8 +385,11 @@ pub fn convert_with(office_program: &str, pandoc_program: &str, target: Target, 
 /// output is a spreadsheet (`to_ods`), and the `--convert-to`/`--outdir`/input
 /// triple that makes LibreOffice write `<dir>/report.<kind>`. The exact strings
 /// are pinned in the module doc from a hand-run of the same line.
-fn office_args(dir: &Path, kind: &str, to_ods: bool) -> Vec::<String> {
-    let profile_url = format!("-env:UserInstallation=file://{}", dir.join(PROFILE_DIR).display());
+fn office_args(dir: &Path, kind: &str, to_ods: bool) -> Vec<String> {
+    let profile_url = format!(
+        "-env:UserInstallation=file://{}",
+        dir.join(PROFILE_DIR).display()
+    );
     let mut args = vec![
         "--headless".to_string(),
         profile_url,
@@ -389,8 +426,10 @@ mod tests {
     fn make_scratch(name: &str) -> PathBuf {
         let scratch = PathBuf::from(SCRATCH_PARENT).join(name);
         match std::fs::create_dir_all(&scratch) {
-            Err(reason) => { panic!("cannot create the scratch directory of an export test: {reason}"); }
-            Ok(_) => { }
+            Err(reason) => {
+                panic!("cannot create the scratch directory of an export test: {reason}");
+            }
+            Ok(_) => {}
         }
         return scratch;
     }
@@ -410,7 +449,7 @@ mod tests {
             let current = pending.pop().unwrap();
             visited.push(current.to_path_buf());
             match std::fs::read_dir(&current) {
-                Err(_) => { }
+                Err(_) => {}
                 Ok(entries) => {
                     for entry in entries {
                         let path = entry.unwrap().path();
@@ -419,8 +458,8 @@ mod tests {
                             continue;
                         }
                         match std::fs::remove_file(&path) {
-                            Err(_) => { }
-                            Ok(_) => { }
+                            Err(_) => {}
+                            Ok(_) => {}
                         }
                     }
                 }
@@ -431,16 +470,16 @@ mod tests {
         while index > 0 {
             index = index - 1;
             match std::fs::remove_dir(&visited[index]) {
-                Err(_) => { }
-                Ok(_) => { }
+                Err(_) => {}
+                Ok(_) => {}
             }
         }
         // This module's OWN scratch parent: gone once the last export test
         // finished, still in use while others run, so a failure is ignored. No
         // OTHER module shares it, so this can never drop their trees.
         match std::fs::remove_dir(PathBuf::from(SCRATCH_PARENT)) {
-            Err(_) => { }
-            Ok(_) => { }
+            Err(_) => {}
+            Ok(_) => {}
         }
     }
 
@@ -458,26 +497,35 @@ mod tests {
     /// A two-table rendered document: the input of every conversion. The values
     /// are hand-pinned, never read back from the code under test (decision D-I).
     fn sample_document() -> (String, String) {
-        let mut categories = result::table("income and expenses by category", &[
-            ("category", Kind::Text),
-            ("net", Kind::Money),
-        ]);
-        result::add_row(&mut categories, vec![
-            Cell::Text("finance:expense:food".to_string()),
-            Cell::Money(-3999),
-        ]).unwrap();
-        result::add_row(&mut categories, vec![
-            Cell::Text("finance:expense:transport".to_string()),
-            Cell::Money(-1200),
-        ]).unwrap();
-        let mut months = result::table("monthly statistics", &[
-            ("month", Kind::Text),
-            ("count", Kind::Count),
-        ]);
-        result::add_row(&mut months, vec![
-            Cell::Text("2024-01".to_string()),
-            Cell::Count(2),
-        ]).unwrap();
+        let mut categories = result::table(
+            "income and expenses by category",
+            &[("category", Kind::Text), ("net", Kind::Money)],
+        );
+        result::add_row(
+            &mut categories,
+            vec![
+                Cell::Text("finance:expense:food".to_string()),
+                Cell::Money(-3999),
+            ],
+        )
+        .unwrap();
+        result::add_row(
+            &mut categories,
+            vec![
+                Cell::Text("finance:expense:transport".to_string()),
+                Cell::Money(-1200),
+            ],
+        )
+        .unwrap();
+        let mut months = result::table(
+            "monthly statistics",
+            &[("month", Kind::Text), ("count", Kind::Count)],
+        );
+        result::add_row(
+            &mut months,
+            vec![Cell::Text("2024-01".to_string()), Cell::Count(2)],
+        )
+        .unwrap();
         let tables: [&result::Table; 2] = [&categories, &months];
         let markdown = render::markdown_document("Report <2024>", &tables);
         let html = render::html_document("Report <2024>", &tables);
@@ -494,7 +542,14 @@ mod tests {
         // so the missing-converter branch runs without touching PATH.
         let workspace = make_workspace("missing-converter");
         let (markdown, html) = sample_document();
-        let outcome = convert_with(NO_SUCH_PROGRAM, NO_SUCH_PROGRAM, Target::Ods, &markdown, &html, &workspace);
+        let outcome = convert_with(
+            NO_SUCH_PROGRAM,
+            NO_SUCH_PROGRAM,
+            Target::Ods,
+            &markdown,
+            &html,
+            &workspace,
+        );
         match &outcome {
             Err(ConvertError::ConverterMissing(hint)) => {
                 // The text names the program the user has to install, so the
@@ -502,7 +557,9 @@ mod tests {
                 assert!(hint.contains(OFFICE_PROGRAM), "{hint}");
                 assert!(hint.contains("ODS"), "{hint}");
             }
-            other => { panic!("a bogus converter program must be ConverterMissing, got {other:?}"); }
+            other => {
+                panic!("a bogus converter program must be ConverterMissing, got {other:?}");
+            }
         }
         remove_scratch(make_scratch("missing-converter"));
     }
@@ -517,14 +574,17 @@ mod tests {
                 // A real OpenDocument is a ZIP container: the magic pins that,
                 // not some hand-written expectation about LibreOffice.
                 assert!(!bytes.is_empty(), "the ODS conversion returned no bytes");
-                assert!(bytes.starts_with(&[b'P', b'K', 0x03, 0x04]), "not a ZIP container: {bytes:?}");
+                assert!(
+                    bytes.starts_with(&[b'P', b'K', 0x03, 0x04]),
+                    "not a ZIP container: {bytes:?}"
+                );
                 // The caller's atomic byte write of the converted document: the
                 // second version lands in the target, the first in `<target>.bak`.
                 let target = workspace.join("out.ods");
                 let first = fs_atomic::write_atomic_bytes(&target, &bytes);
                 assert!(first.unwrap() == fs_atomic::BackupOutcome::NothingToKeep);
                 assert!(!backup_of(&target).exists());
-                let half: Vec::<u8> = bytes[..bytes.len() / 2].to_vec();
+                let half: Vec<u8> = bytes[..bytes.len() / 2].to_vec();
                 let second = fs_atomic::write_atomic_bytes(&target, &half);
                 assert!(second.unwrap() == fs_atomic::BackupOutcome::PreviousKept);
                 assert!(std::fs::read(&target).unwrap() == half);
@@ -536,7 +596,9 @@ mod tests {
                 // above is the one taken here.
                 assert!(hint.contains(OFFICE_PROGRAM), "{hint}");
             }
-            Err(reason) => { panic!("the ODS conversion of a rendered document must not fail: {reason:?}"); }
+            Err(reason) => {
+                panic!("the ODS conversion of a rendered document must not fail: {reason:?}");
+            }
         }
         remove_scratch(make_scratch("ods-real"));
     }
@@ -548,9 +610,24 @@ mod tests {
         // This machine's normal state: pandoc is NOT installed, so the
         // LibreOffice-from-HTML fallback has to carry the PDF on its own.
         let fallback = make_workspace("pdf-fallback");
-        match convert_with(OFFICE_PROGRAM, NO_SUCH_PROGRAM, Target::Pdf, &markdown, &html, &fallback) {
-            Ok(bytes) => { assert!(bytes.starts_with(b"%PDF-"), "not a PDF: {} bytes", bytes.len()); }
-            Err(reason) => { panic!("the LibreOffice PDF fallback must produce a PDF: {reason:?}"); }
+        match convert_with(
+            OFFICE_PROGRAM,
+            NO_SUCH_PROGRAM,
+            Target::Pdf,
+            &markdown,
+            &html,
+            &fallback,
+        ) {
+            Ok(bytes) => {
+                assert!(
+                    bytes.starts_with(b"%PDF-"),
+                    "not a PDF: {} bytes",
+                    bytes.len()
+                );
+            }
+            Err(reason) => {
+                panic!("the LibreOffice PDF fallback must produce a PDF: {reason:?}");
+            }
         }
 
         // The real entry point: whichever converter is installed must produce a
@@ -558,22 +635,45 @@ mod tests {
         // with pandoc takes the pandoc branch instead.
         let real = make_workspace("pdf-real");
         match convert(Target::Pdf, &markdown, &html, &real) {
-            Ok(bytes) => { assert!(bytes.starts_with(b"%PDF-"), "not a PDF: {} bytes", bytes.len()); }
+            Ok(bytes) => {
+                assert!(
+                    bytes.starts_with(b"%PDF-"),
+                    "not a PDF: {} bytes",
+                    bytes.len()
+                );
+            }
             Err(ConvertError::ConverterMissing(hint)) => {
                 // Asserted, not skipped: both converters are gone.
-                assert!(hint.contains(OFFICE_PROGRAM) && hint.contains(PANDOC_PROGRAM), "{hint}");
+                assert!(
+                    hint.contains(OFFICE_PROGRAM) && hint.contains(PANDOC_PROGRAM),
+                    "{hint}"
+                );
             }
-            Err(reason) => { panic!("the PDF conversion of a rendered document must not fail: {reason:?}"); }
+            Err(reason) => {
+                panic!("the PDF conversion of a rendered document must not fail: {reason:?}");
+            }
         }
 
         // Neither converter available: a typed warning naming both programs, and
         // this branch starts no converter at all, so it is cheap.
         let none = make_workspace("pdf-none");
-        match convert_with(NO_SUCH_PROGRAM, NO_SUCH_PROGRAM, Target::Pdf, &markdown, &html, &none) {
+        match convert_with(
+            NO_SUCH_PROGRAM,
+            NO_SUCH_PROGRAM,
+            Target::Pdf,
+            &markdown,
+            &html,
+            &none,
+        ) {
             Err(ConvertError::ConverterMissing(hint)) => {
-                assert!(hint.contains(OFFICE_PROGRAM) && hint.contains(PANDOC_PROGRAM), "{hint}");
+                assert!(
+                    hint.contains(OFFICE_PROGRAM) && hint.contains(PANDOC_PROGRAM),
+                    "{hint}"
+                );
             }
-            other => { panic!("two bogus converter programs must be ConverterMissing, got {other:?}"); }
+            other => {
+                panic!("two bogus converter programs must be ConverterMissing, got {other:?}");
+            }
         }
         remove_scratch(make_scratch("pdf-fallback"));
         remove_scratch(make_scratch("pdf-real"));
@@ -587,9 +687,22 @@ mod tests {
         let workspace = make_workspace("no-partial");
         let target = workspace.join("2024.pdf");
         let (markdown, html) = sample_document();
-        let outcome = convert_with(NO_SUCH_PROGRAM, NO_SUCH_PROGRAM, Target::Pdf, &markdown, &html, &workspace);
-        assert!(matches!(outcome, Err(ConvertError::ConverterMissing(_))), "{outcome:?}");
-        assert!(!std::path::Path::new(&target).exists(), "a partial target appeared at {target:?}");
+        let outcome = convert_with(
+            NO_SUCH_PROGRAM,
+            NO_SUCH_PROGRAM,
+            Target::Pdf,
+            &markdown,
+            &html,
+            &workspace,
+        );
+        assert!(
+            matches!(outcome, Err(ConvertError::ConverterMissing(_))),
+            "{outcome:?}"
+        );
+        assert!(
+            !std::path::Path::new(&target).exists(),
+            "a partial target appeared at {target:?}"
+        );
         remove_scratch(make_scratch("no-partial"));
     }
 
@@ -597,10 +710,16 @@ mod tests {
     fn write_atomic_bytes_round_trips_binary_and_keeps_bak() {
         let scratch = make_scratch("bytes-bak");
         let target = scratch.join("report.pdf");
-        let first: Vec::<u8> = vec![0u8, 0xFF, 0x00, 0x41];
-        let second: Vec::<u8> = vec![1, 2, 3];
-        assert!(fs_atomic::write_atomic_bytes(&target, &first).unwrap() == fs_atomic::BackupOutcome::NothingToKeep);
-        assert!(fs_atomic::write_atomic_bytes(&target, &second).unwrap() == fs_atomic::BackupOutcome::PreviousKept);
+        let first: Vec<u8> = vec![0u8, 0xFF, 0x00, 0x41];
+        let second: Vec<u8> = vec![1, 2, 3];
+        assert!(
+            fs_atomic::write_atomic_bytes(&target, &first).unwrap()
+                == fs_atomic::BackupOutcome::NothingToKeep
+        );
+        assert!(
+            fs_atomic::write_atomic_bytes(&target, &second).unwrap()
+                == fs_atomic::BackupOutcome::PreviousKept
+        );
         assert!(std::fs::read(&target).unwrap() == second);
         // The version the second write replaced is exactly the first content,
         // every byte of the binary round trip intact.
@@ -615,7 +734,7 @@ mod tests {
         let scratch = make_scratch("bytes-missing-dir");
         let target = scratch.join("report").join("2024.ods");
         assert!(!scratch.join("report").exists());
-        let bytes: Vec::<u8> = vec![b'P', b'K', 0x03, 0x04];
+        let bytes: Vec<u8> = vec![b'P', b'K', 0x03, 0x04];
         let outcome = fs_atomic::write_atomic_bytes(&target, &bytes);
         assert!(outcome.unwrap() == fs_atomic::BackupOutcome::NothingToKeep);
         assert!(std::fs::read(&target).unwrap() == bytes);
@@ -634,16 +753,27 @@ mod tests {
         match convert(Target::Ods, &markdown, &html, &workspace) {
             Ok(bytes) => {
                 assert!(!bytes.is_empty());
-                assert!(!workspace.join("report.md").exists(), "report.md survived the cleanup");
-                assert!(!workspace.join("report.html").exists(), "report.html survived the cleanup");
-                assert!(!workspace.join("report.ods").exists(), "report.ods survived the cleanup");
+                assert!(
+                    !workspace.join("report.md").exists(),
+                    "report.md survived the cleanup"
+                );
+                assert!(
+                    !workspace.join("report.html").exists(),
+                    "report.html survived the cleanup"
+                );
+                assert!(
+                    !workspace.join("report.ods").exists(),
+                    "report.ods survived the cleanup"
+                );
             }
             Err(ConvertError::ConverterMissing(_)) | Err(ConvertError::Failed(_)) => {
                 // LibreOffice absent or refusing: the intermediates may remain,
                 // but no target exists — this module never writes one. The arm's
                 // pattern IS the assertion that the failure is typed.
             }
-            Err(reason) => { panic!("the ODS conversion failed for an unexpected reason: {reason:?}"); }
+            Err(reason) => {
+                panic!("the ODS conversion failed for an unexpected reason: {reason:?}");
+            }
         }
         remove_scratch(make_scratch("cleanup"));
     }

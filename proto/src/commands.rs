@@ -159,14 +159,14 @@ pub struct CommandSpec {
     pub name: String,
     /// The parameters of the command in the order of the doc's table; empty for
     /// the commands the doc writes with `–`, which take no parameter.
-    pub parameters: Vec::<Parameter>,
+    pub parameters: Vec<Parameter>,
     /// The two parameters of which exactly one must be present, as the doc
     /// writes them: `confirm-annotation` takes `id` | `reject`, so a line
     /// carrying both is [`crate::codec::CodecError.ConflictingFields`] (one of
     /// them would silently win) and a line carrying neither is
     /// [`crate::codec::CodecError.MissingField`] naming the parameter the doc
     /// lists first. [`None`] when the command has no alternative.
-    pub either: Option::<(String, String)>,
+    pub either: Option<(String, String)>,
 }
 
 /// The command table: one row per command of the "All known commands" table of
@@ -179,15 +179,72 @@ pub struct CommandSpec {
 /// Appending a row does NOT reach the typed [`crate::command::Command`] view of
 /// the vocabulary, which is a separate description of the same table (see
 /// [`position_of`] and the note in `proto/src/command.rs`).
-pub fn command_rows() -> Vec::<CommandSpec> {
-    return [row("version", [parameter("nonce", ValueKind::Text, true)].to_vec(), None), row("import", [parameter("path", ValueKind::Text, true)].to_vec(), None), row("report", [parameter("format", ValueKind::Text, true), parameter("year", ValueKind::Integer, false)].to_vec(), None), row("analyze", [parameter("name", ValueKind::Text, true), parameter("year", ValueKind::Integer, false)].to_vec(), None), row("set-category", [parameter("id", ValueKind::Text, true), parameter("category", ValueKind::Text, true), parameter("reason", ValueKind::Text, true)].to_vec(), None), row("confirm-annotation", [parameter("annotation", ValueKind::Text, true), parameter("id", ValueKind::Text, false), parameter("reject", ValueKind::RejectMarker, false)].to_vec(), Some(("id".to_string(), "reject".to_string()))), row("list-pending", Vec::<Parameter>::new(), None), row("cancel", Vec::<Parameter>::new(), None), row("shutdown", Vec::<Parameter>::new(), None)].to_vec();
+pub fn command_rows() -> Vec<CommandSpec> {
+    return [
+        row(
+            "version",
+            [parameter("nonce", ValueKind::Text, true)].to_vec(),
+            None,
+        ),
+        row(
+            "import",
+            [parameter("path", ValueKind::Text, true)].to_vec(),
+            None,
+        ),
+        row(
+            "report",
+            [
+                parameter("format", ValueKind::Text, true),
+                parameter("year", ValueKind::Integer, false),
+            ]
+            .to_vec(),
+            None,
+        ),
+        row(
+            "analyze",
+            [
+                parameter("name", ValueKind::Text, true),
+                parameter("year", ValueKind::Integer, false),
+            ]
+            .to_vec(),
+            None,
+        ),
+        row(
+            "set-category",
+            [
+                parameter("id", ValueKind::Text, true),
+                parameter("category", ValueKind::Text, true),
+                parameter("reason", ValueKind::Text, true),
+            ]
+            .to_vec(),
+            None,
+        ),
+        row(
+            "confirm-annotation",
+            [
+                parameter("annotation", ValueKind::Text, true),
+                parameter("id", ValueKind::Text, false),
+                parameter("reject", ValueKind::RejectMarker, false),
+            ]
+            .to_vec(),
+            Some(("id".to_string(), "reject".to_string())),
+        ),
+        row("list-pending", Vec::<Parameter>::new(), None),
+        row("cancel", Vec::<Parameter>::new(), None),
+        row("shutdown", Vec::<Parameter>::new(), None),
+    ]
+    .to_vec();
 }
 
 /// One row of the command table: its `cmd` name, its parameters in the order
 /// the doc's table lists them, and its pair of alternatives, [`None`] when the
 /// command has none.
-fn row(name: &str, parameters: Vec::<Parameter>, either: Option::<(String, String)>) -> CommandSpec {
-    return CommandSpec { name: name.to_string(), parameters: parameters, either: either };
+fn row(name: &str, parameters: Vec<Parameter>, either: Option<(String, String)>) -> CommandSpec {
+    return CommandSpec {
+        name: name.to_string(),
+        parameters: parameters,
+        either: either,
+    };
 }
 
 /// One parameter of a row: its name as the doc's table writes it, the wire type
@@ -195,20 +252,33 @@ fn row(name: &str, parameters: Vec::<Parameter>, either: Option::<(String, Strin
 /// without it (the members of an `either` pair are optional one by one, because
 /// the pair as a whole is what must be present — see [`CommandSpec.either`]).
 fn parameter(name: &str, kind: ValueKind, required: bool) -> Parameter {
-    return Parameter { name: name.to_string(), kind: kind, required: required };
+    return Parameter {
+        name: name.to_string(),
+        kind: kind,
+        required: required,
+    };
 }
 
 /// The `cmd` name of every row of `rows`, in table order.
-pub fn command_names(rows: &Vec::<CommandSpec>) -> Vec::<String> {
-    return rows.iter().map(|held| -> String { return held.name.to_string(); }).collect();
+pub fn command_names(rows: &Vec<CommandSpec>) -> Vec<String> {
+    return rows
+        .iter()
+        .map(|held| -> String {
+            return held.name.to_string();
+        })
+        .collect();
 }
 
 /// The parameter names of the row `row`, in the order of the row.
-pub fn parameter_names(row: &CommandSpec) -> Vec::<String> {
-    return row.parameters.iter().map(|held| -> String { return held.name.to_string(); }).collect();
+pub fn parameter_names(row: &CommandSpec) -> Vec<String> {
+    return row
+        .parameters
+        .iter()
+        .map(|held| -> String {
+            return held.name.to_string();
+        })
+        .collect();
 }
-
-
 
 /// The position in the command table of the row named `name`, [`None`] when the
 /// table holds no such row.
@@ -217,8 +287,10 @@ pub fn parameter_names(row: &CommandSpec) -> Vec::<String> {
 /// row by position cannot pair a line with another row's parameters, and a row
 /// appended to the table is addressable by name and by position with no other
 /// change.
-pub fn position_of(rows: &Vec::<CommandSpec>, name: String) -> Option::<usize> {
-    return rows.iter().position(|held| -> bool { return held.name == name; });
+pub fn position_of(rows: &Vec<CommandSpec>, name: String) -> Option<usize> {
+    return rows.iter().position(|held| -> bool {
+        return held.name == name;
+    });
 }
 
 /// The `cmd` name of the row of the command table at `position`.
@@ -229,8 +301,10 @@ pub fn position_of(rows: &Vec::<CommandSpec>, name: String) -> Option::<usize> {
 /// [`crate::codec::decode_line`] reads is refused as
 /// [`crate::codec::CodecError.MissingDiscriminator`] rather than answering for
 /// a command nobody named.
-pub fn row_name(rows: &Vec::<CommandSpec>, position: usize) -> String {
-    if let Some(row) = rows.get(position) { return row.name.to_string(); }
+pub fn row_name(rows: &Vec<CommandSpec>, position: usize) -> String {
+    if let Some(row) = rows.get(position) {
+        return row.name.to_string();
+    }
     return String::new();
 }
 
@@ -254,16 +328,31 @@ pub fn row_name(rows: &Vec::<CommandSpec>, position: usize) -> String {
 /// will call it for parameters on their way out. Takes `fields` by reference,
 /// so a caller can read the values out of the same object afterwards (see
 /// [`take_fields`]).
-pub fn check_parameters(row: &CommandSpec, fields: &Map::<String, Value>) -> Result::<(), CodecError> {
+pub fn check_parameters(row: &CommandSpec, fields: &Map<String, Value>) -> Result<(), CodecError> {
     for parameter in &row.parameters {
         match fields.get(&parameter.name) {
-            Some(held) => { if !value_matches(parameter.kind.clone(), held) { return Err(CodecError::WrongType(parameter.name.to_string())); } }
-            None => { if parameter.required { return Err(CodecError::MissingField(parameter.name.to_string())); } }
+            Some(held) => {
+                if !value_matches(parameter.kind.clone(), held) {
+                    return Err(CodecError::WrongType(parameter.name.to_string()));
+                }
+            }
+            None => {
+                if parameter.required {
+                    return Err(CodecError::MissingField(parameter.name.to_string()));
+                }
+            }
         }
     }
     if let Some(pair) = &row.either {
-        if fields.contains_key(&pair.0) && fields.contains_key(&pair.1) { return Err(CodecError::ConflictingFields(pair.0.to_string(), pair.1.to_string())); }
-        if !fields.contains_key(&pair.0) && !fields.contains_key(&pair.1) { return Err(CodecError::MissingField(pair.0.to_string())); }
+        if fields.contains_key(&pair.0) && fields.contains_key(&pair.1) {
+            return Err(CodecError::ConflictingFields(
+                pair.0.to_string(),
+                pair.1.to_string(),
+            ));
+        }
+        if !fields.contains_key(&pair.0) && !fields.contains_key(&pair.1) {
+            return Err(CodecError::MissingField(pair.0.to_string()));
+        }
     }
     return Ok(());
 }
@@ -281,14 +370,23 @@ pub fn check_parameters(row: &CommandSpec, fields: &Map::<String, Value>) -> Res
 /// read of [`crate::command`] tell an absent optional parameter from a value
 /// without inventing a type of its own. A `name` the table does not contain is
 /// [`crate::codec::CodecError.UnknownCommand`].
-pub fn take_fields(rows: &Vec::<CommandSpec>, fields: &mut Map::<String, Value>, name: String) -> Result::<Vec::<Value>, CodecError> {
-    let row = row_named(&rows, name.to_string()).ok_or(CodecError::UnknownCommand(name.to_string()))?;
+pub fn take_fields(
+    rows: &Vec<CommandSpec>,
+    fields: &mut Map<String, Value>,
+    name: String,
+) -> Result<Vec<Value>, CodecError> {
+    let row =
+        row_named(&rows, name.to_string()).ok_or(CodecError::UnknownCommand(name.to_string()))?;
     check_parameters(&row, fields)?;
     let mut taken = Vec::<Value>::new();
     for parameter in &row.parameters {
         match fields.remove(&parameter.name) {
-            Some(held) => { taken.push(held); }
-            None => { taken.push(Value::Null); }
+            Some(held) => {
+                taken.push(held);
+            }
+            None => {
+                taken.push(Value::Null);
+            }
         }
     }
     return Ok(taken);
@@ -303,11 +401,18 @@ pub fn take_fields(rows: &Vec::<CommandSpec>, fields: &mut Map::<String, Value>,
 /// annotation has no `id` field. Values for a `name` the table does not contain
 /// are not written at all: the table names the fields of a frame, so writing a
 /// frame invents no field of its own.
-pub fn put_fields(fields: &mut Map::<String, Value>, rows: &Vec::<CommandSpec>, name: String, values: &Vec::<Value>) {
+pub fn put_fields(
+    fields: &mut Map<String, Value>,
+    rows: &Vec<CommandSpec>,
+    name: String,
+    values: &Vec<Value>,
+) {
     if let Some(row) = row_named(&rows, name.to_string()) {
         for held in row.parameters.iter().enumerate() {
             if let Some(carried) = values.get(held.0) {
-                if *carried != Value::Null { fields.insert(held.1.name.to_string(), carried.clone()); }
+                if *carried != Value::Null {
+                    fields.insert(held.1.name.to_string(), carried.clone());
+                }
             }
         }
     }
@@ -318,10 +423,14 @@ pub fn put_fields(fields: &mut Map::<String, Value>, rows: &Vec::<CommandSpec>, 
 /// frame. `serde_json`'s `Number::from` is total for an `i64` (decision 14 of
 /// the plan item), so writing a number cannot fail and nothing here can fail
 /// either.
-pub fn optional_number(value: Option::<i64>) -> Value {
+pub fn optional_number(value: Option<i64>) -> Value {
     match value {
-        Some(given) => { return Value::Number(serde_json::Number::from(given)); }
-        None => { return Value::Null; }
+        Some(given) => {
+            return Value::Number(serde_json::Number::from(given));
+        }
+        None => {
+            return Value::Null;
+        }
     }
 }
 
@@ -337,13 +446,28 @@ pub fn optional_number(value: Option::<i64>) -> Value {
 /// lists first — the same error [`check_parameters`] has already raised for
 /// such a line, so [`crate::command`] cannot reach it through a line a peer
 /// sends, only through a row and a typed command disagreeing.
-pub fn take_alternative(rows: &Vec::<CommandSpec>, taken: &Vec::<Value>, name: String) -> Result::<(String, Value, ValueKind), CodecError> {
-    let row = row_named(&rows, name.to_string()).ok_or(CodecError::UnknownCommand(name.to_string()))?;
-    let pair = row.either.ok_or(CodecError::MissingField("parameter".to_string()))?;
+pub fn take_alternative(
+    rows: &Vec<CommandSpec>,
+    taken: &Vec<Value>,
+    name: String,
+) -> Result<(String, Value, ValueKind), CodecError> {
+    let row =
+        row_named(&rows, name.to_string()).ok_or(CodecError::UnknownCommand(name.to_string()))?;
+    let pair = row
+        .either
+        .ok_or(CodecError::MissingField("parameter".to_string()))?;
     for held in row.parameters.iter().enumerate() {
-        if held.1.name != pair.0 && held.1.name != pair.1 { continue; }
+        if held.1.name != pair.0 && held.1.name != pair.1 {
+            continue;
+        }
         if let Some(carried) = taken.get(held.0) {
-            if *carried != Value::Null { return Ok((held.1.name.to_string(), carried.clone(), held.1.kind.clone())); }
+            if *carried != Value::Null {
+                return Ok((
+                    held.1.name.to_string(),
+                    carried.clone(),
+                    held.1.kind.clone(),
+                ));
+            }
         }
     }
     return Err(CodecError::MissingField(pair.0.to_string()));
@@ -357,12 +481,18 @@ pub fn take_alternative(rows: &Vec::<CommandSpec>, taken: &Vec::<Value>, name: S
 /// Used by the read side of the table ([`text_value`] and [`optional_int_value`])
 /// to name the parameter a value is missing from or wrongly typed in the message
 /// it answers with, so the read path never writes a parameter name of its own.
-fn parameter_name(rows: &Vec::<CommandSpec>, name: String, index: usize) -> String {
+fn parameter_name(rows: &Vec<CommandSpec>, name: String, index: usize) -> String {
     for row in rows {
-        if row.name != name { continue; }
+        if row.name != name {
+            continue;
+        }
         match row.parameters.get(index) {
-            Some(parameter) => { return parameter.name.to_string(); }
-            None => { return "parameter".to_string(); }
+            Some(parameter) => {
+                return parameter.name.to_string();
+            }
+            None => {
+                return "parameter".to_string();
+            }
         }
     }
     return "parameter".to_string();
@@ -379,11 +509,23 @@ fn parameter_name(rows: &Vec::<CommandSpec>, name: String, index: usize) -> Stri
 /// mean a row of the table and the typed view of [`crate::command`] disagree;
 /// a peer cannot provoke them. This is the read side of the table, which is
 /// why the typed read of [`crate::command`] holds no field extractor of its own.
-pub fn text_value(rows: &Vec::<CommandSpec>, name: String, taken: &Vec::<Value>, index: usize) -> Result::<String, CodecError> {
+pub fn text_value(
+    rows: &Vec<CommandSpec>,
+    name: String,
+    taken: &Vec<Value>,
+    index: usize,
+) -> Result<String, CodecError> {
     let named = parameter_name(&rows, name, index);
-    let held = taken.get(index).ok_or(CodecError::MissingField(named.to_string()))?;
-    if *held == Value::Null { return Err(CodecError::MissingField(named.to_string())); }
-    return Ok(held.as_str().ok_or(CodecError::WrongType(named.to_string()))?.to_string());
+    let held = taken
+        .get(index)
+        .ok_or(CodecError::MissingField(named.to_string()))?;
+    if *held == Value::Null {
+        return Err(CodecError::MissingField(named.to_string()));
+    }
+    return Ok(held
+        .as_str()
+        .ok_or(CodecError::WrongType(named.to_string()))?
+        .to_string());
 }
 
 /// The integer value of the optional parameter at `index` of the command named
@@ -392,10 +534,20 @@ pub fn text_value(rows: &Vec::<CommandSpec>, name: String, taken: &Vec::<Value>,
 /// JSON integer the row declares for it when it does, and a value that is not an
 /// integer is [`crate::codec::CodecError.WrongType`] naming the parameter the
 /// row holds at that position.
-pub fn optional_int_value(rows: &Vec::<CommandSpec>, name: String, taken: &Vec::<Value>, index: usize) -> Result::<Option::<i64>, CodecError> {
+pub fn optional_int_value(
+    rows: &Vec<CommandSpec>,
+    name: String,
+    taken: &Vec<Value>,
+    index: usize,
+) -> Result<Option<i64>, CodecError> {
     let named = parameter_name(&rows, name, index);
     if let Some(held) = taken.get(index) {
-        if *held != Value::Null { return Ok(Some(held.as_i64().ok_or(CodecError::WrongType(named.to_string()))?)); }
+        if *held != Value::Null {
+            return Ok(Some(
+                held.as_i64()
+                    .ok_or(CodecError::WrongType(named.to_string()))?,
+            ));
+        }
     }
     return Ok(None);
 }
@@ -414,9 +566,11 @@ pub fn optional_int_value(rows: &Vec::<CommandSpec>, name: String, taken: &Vec::
 /// `codec`'s encoder refuses such a message with
 /// [`crate::codec::CodecError.ReservedField`] instead of writing a frame that
 /// cannot be read back, so nothing is silently dropped.
-pub fn reserved_field(fields: &Map::<String, Value>) -> Option::<String> {
+pub fn reserved_field(fields: &Map<String, Value>) -> Option<String> {
     for name in [PROTOCOL_FIELD, EVENT_FIELD, COMMAND_FIELD].to_vec() {
-        if fields.contains_key(name) { return Some(name.to_string()); }
+        if fields.contains_key(name) {
+            return Some(name.to_string());
+        }
     }
     return None;
 }
@@ -424,17 +578,28 @@ pub fn reserved_field(fields: &Map::<String, Value>) -> Option::<String> {
 /// The row of the command table named `name`, [`None`] when the table holds no
 /// such row. The one lookup of the table by name; every other function of this
 /// module goes through it.
-fn row_named(rows: &Vec::<CommandSpec>, name: String) -> Option::<CommandSpec> {
-    return rows.iter().find(|held| -> bool { return held.name == name; }).cloned();
+fn row_named(rows: &Vec<CommandSpec>, name: String) -> Option<CommandSpec> {
+    return rows
+        .iter()
+        .find(|held| -> bool {
+            return held.name == name;
+        })
+        .cloned();
 }
 
 /// The JSON value `held` actually has, checked against the [`ValueKind`] the
 /// row declares for that parameter.
 fn value_matches(kind: ValueKind, held: &Value) -> bool {
     match kind {
-        ValueKind::Text => { return held.as_str().is_some(); }
-        ValueKind::Integer => { return held.as_i64().is_some(); }
-        ValueKind::RejectMarker => { return *held == Value::Bool(true); }
+        ValueKind::Text => {
+            return held.as_str().is_some();
+        }
+        ValueKind::Integer => {
+            return held.as_i64().is_some();
+        }
+        ValueKind::RejectMarker => {
+            return *held == Value::Bool(true);
+        }
     }
 }
 
@@ -447,15 +612,22 @@ fn value_matches(kind: ValueKind, held: &Value) -> bool {
 /// `\|`, which is NOT ` | `, so `confirm-annotation`'s "`id` \| `reject`" stays
 /// ONE cell and reaches the parser as the text of that cell.
 #[cfg(test)]
-fn table_cells(line: &String) -> Vec::<String> {
-    return line.to_string().replace(" | ", "\n").split('\n').map(|cell| -> String { return cell.to_string(); }).collect();
+fn table_cells(line: &String) -> Vec<String> {
+    return line
+        .to_string()
+        .replace(" | ", "\n")
+        .split('\n')
+        .map(|cell| -> String {
+            return cell.to_string();
+        })
+        .collect();
 }
 
 /// The backtick-quoted words of `text`, in the order they are written: the
 /// names of the parameters of a cell of the command table, or the name of the
 /// command itself.
 #[cfg(test)]
-fn quoted_words(text: &String) -> Vec::<String> {
+fn quoted_words(text: &String) -> Vec<String> {
     let mut words = Vec::<String>::new();
     let mut word = String::new();
     let mut inside = false;
@@ -484,16 +656,16 @@ fn quoted_words(text: &String) -> Vec::<String> {
 #[derive(Debug, Eq, PartialEq)]
 struct DocCommandRow {
     pub name: String,
-    pub parameters: Vec::<String>,
-    pub optional: Vec::<String>,
-    pub alternatives: Option::<(String, String)>,
+    pub parameters: Vec<String>,
+    pub optional: Vec<String>,
+    pub alternatives: Option<(String, String)>,
 }
 
 /// The command table of the doc, as `Vec::<DocCommandRow>` in the order the doc
 /// lists its commands, from the header row `| Command | Parameters | Meaning |`
 /// to the last row that starts a table cell.
 #[cfg(test)]
-fn doc_command_table(text: &str) -> Vec::<DocCommandRow> {
+fn doc_command_table(text: &str) -> Vec<DocCommandRow> {
     let mut rows = Vec::<DocCommandRow>::new();
     let (lines, _tail) = crate::codec::split_lines(&text);
     let mut reading = false;
@@ -516,7 +688,12 @@ fn doc_command_table(text: &str) -> Vec::<DocCommandRow> {
         }
         let name = &cells[0];
         let given = &cells[1];
-        let alternatives: Vec::<String> = given.split("\\|").map(|part| -> String { return part.to_string(); }).collect();
+        let alternatives: Vec<String> = given
+            .split("\\|")
+            .map(|part| -> String {
+                return part.to_string();
+            })
+            .collect();
         let written = quoted_words(&alternatives[0]);
         let mut parameters = Vec::<String>::new();
         for word in &written {
@@ -546,7 +723,12 @@ fn doc_command_table(text: &str) -> Vec::<DocCommandRow> {
         if names.len() == 0 {
             continue;
         }
-        rows.push(DocCommandRow { name: names[0].to_string(), parameters: parameters, optional: optional, alternatives: pair });
+        rows.push(DocCommandRow {
+            name: names[0].to_string(),
+            parameters: parameters,
+            optional: optional,
+            alternatives: pair,
+        });
     }
     return rows;
 }
@@ -566,25 +748,40 @@ fn command_table_holds_exactly_the_commands_of_the_documented_table() {
     let documented = doc_command_table(&text);
     let rows = command_rows();
     if documented.len() == 0 {
-        panic!("the command table of doc/architecture/core-protocol.md was not read: the cross-check has nothing to compare against, so either the doc lost its table or this test reads the wrong file");
+        panic!(
+            "the command table of doc/architecture/core-protocol.md was not read: the cross-check has nothing to compare against, so either the doc lost its table or this test reads the wrong file"
+        );
     }
     if documented.len() != rows.len() {
         let count_doc = documented.len();
         let count_table = rows.len();
-        panic!("the doc lists {count_doc} commands and the command table of proto/src/commands.rs holds {count_table} rows, so one side drifted: the doc has {documented:?} and the table has {rows:?}");
+        panic!(
+            "the doc lists {count_doc} commands and the command table of proto/src/commands.rs holds {count_table} rows, so one side drifted: the doc has {documented:?} and the table has {rows:?}"
+        );
     }
     let mut position = 0;
     for entry in &documented {
         let row = rows.get(position);
         if row == None {
-            panic!("the command table holds no row at position {position} of the doc's table, which lists {entry:?}");
+            panic!(
+                "the command table holds no row at position {position} of the doc's table, which lists {entry:?}"
+            );
         }
         let spec = row.unwrap();
         if entry.name != spec.name {
-            panic!("position {position} of the command table is named [{named}] while the doc's table names it [{documented_as}]", named = spec.name, documented_as = entry.name);
+            panic!(
+                "position {position} of the command table is named [{named}] while the doc's table names it [{documented_as}]",
+                named = spec.name,
+                documented_as = entry.name
+            );
         }
         if entry.parameters != parameter_names(&spec) {
-            panic!("the parameters of the command [{name}] are {doc_parameters:?} in the doc and {table_parameters:?} in the command table", name = entry.name, doc_parameters = entry.parameters, table_parameters = parameter_names(&spec));
+            panic!(
+                "the parameters of the command [{name}] are {doc_parameters:?} in the doc and {table_parameters:?} in the command table",
+                name = entry.name,
+                doc_parameters = entry.parameters,
+                table_parameters = parameter_names(&spec)
+            );
         }
         let mut optional = entry.optional.clone();
         match &entry.alternatives {
@@ -598,13 +795,23 @@ fn command_table_holds_exactly_the_commands_of_the_documented_table() {
                 optional.push(first.to_string());
                 optional.push(second.to_string());
             }
-            None => { }
+            None => {}
         }
         if optional != optional_parameter_names(&spec) {
-            panic!("the optional parameters of the command [{name}] are {doc_optional:?} in the doc (its `optional` entries plus its alternative pair) and {table_optional:?} in the command table", name = entry.name, doc_optional = optional, table_optional = optional_parameter_names(&spec));
+            panic!(
+                "the optional parameters of the command [{name}] are {doc_optional:?} in the doc (its `optional` entries plus its alternative pair) and {table_optional:?} in the command table",
+                name = entry.name,
+                doc_optional = optional,
+                table_optional = optional_parameter_names(&spec)
+            );
         }
         if entry.alternatives != spec.either {
-            panic!("the command [{name}] takes {doc_pair:?} in the doc and {table_pair:?} in the command table, so the alternative pair drifted", name = entry.name, doc_pair = entry.alternatives, table_pair = spec.either);
+            panic!(
+                "the command [{name}] takes {doc_pair:?} in the doc and {table_pair:?} in the command table, so the alternative pair drifted",
+                name = entry.name,
+                doc_pair = entry.alternatives,
+                table_pair = spec.either
+            );
         }
         position = position + 1;
     }
@@ -646,10 +853,12 @@ fn the_documented_command_rows_are_nine_now() {
 /// `required = false` one by one because the pair as a whole is what must be
 /// present — see [`CommandSpec.either`]).
 #[cfg(test)]
-fn optional_parameter_names(row: &CommandSpec) -> Vec::<String> {
+fn optional_parameter_names(row: &CommandSpec) -> Vec<String> {
     let mut names = Vec::<String>::new();
     for parameter in &row.parameters {
-        if !parameter.required { names.push(parameter.name.to_string()); }
+        if !parameter.required {
+            names.push(parameter.name.to_string());
+        }
     }
     return names;
 }
@@ -660,7 +869,11 @@ fn optional_parameter_names(row: &CommandSpec) -> Vec::<String> {
 /// the append property adds DATA and nothing else.
 #[cfg(test)]
 fn extra_row() -> CommandSpec {
-    return row("archive", [parameter("path", ValueKind::Text, true)].to_vec(), None);
+    return row(
+        "archive",
+        [parameter("path", ValueKind::Text, true)].to_vec(),
+        None,
+    );
 }
 
 #[test]
@@ -690,7 +903,10 @@ fn appending_a_row_to_the_command_table_validates_the_new_command_with_no_other_
 
     // A complete command line for the appended command validates against its row.
     let mut fields = Map::<String, Value>::new();
-    fields.insert("path".to_string(), Value::String("/data/2024/march.pdf".to_string()));
+    fields.insert(
+        "path".to_string(),
+        Value::String("/data/2024/march.pdf".to_string()),
+    );
     assert!(check_parameters(&extra, &fields).is_ok());
     // The same table reads its parameters in the order of the row...
     let read = take_fields(&rows, &mut fields, "archive".to_string());
@@ -712,14 +928,22 @@ fn appending_a_row_to_the_command_table_validates_the_new_command_with_no_other_
     // A line for the appended command that leaves the required parameter out is
     // the typed error naming that parameter -- still with no other change.
     let mut nothing = Map::<String, Value>::new();
-    assert!(take_fields(&rows, &mut nothing, "archive".to_string()).unwrap_err() == CodecError::MissingField("path".to_string()));
+    assert!(
+        take_fields(&rows, &mut nothing, "archive".to_string()).unwrap_err()
+            == CodecError::MissingField("path".to_string())
+    );
     // A line carrying a parameter the appended row does not declare is ignored,
     // exactly as it is for a documented command.
     let mut more = Map::<String, Value>::new();
     more.insert("path".to_string(), Value::String("/x".to_string()));
     more.insert("until".to_string(), Value::String("2025".to_string()));
     assert!(check_parameters(&extra, &more).is_ok());
-    assert!(take_fields(&rows, &mut more, "archive".to_string()).unwrap().len() == 1);
+    assert!(
+        take_fields(&rows, &mut more, "archive".to_string())
+            .unwrap()
+            .len()
+            == 1
+    );
     assert!(more.contains_key("until"));
     // The typed [`crate::command::Command`] view of the vocabulary is the SECOND
     // description this check does NOT reach: reading the very same line for
@@ -739,33 +963,59 @@ fn a_missing_required_parameter_is_the_typed_error_naming_that_parameter() {
     let rows = command_rows();
     let mut nothing = Map::<String, Value>::new();
     // `import` without the `path` of the file to import.
-    assert!(take_fields(&rows, &mut nothing, "import".to_string()).unwrap_err() == CodecError::MissingField("path".to_string()));
+    assert!(
+        take_fields(&rows, &mut nothing, "import".to_string()).unwrap_err()
+            == CodecError::MissingField("path".to_string())
+    );
     // `version` without the `nonce` the doc requires of it.
     let mut version_fields = Map::<String, Value>::new();
     version_fields.insert("id".to_string(), Value::String("c1".to_string()));
-    assert!(take_fields(&rows, &mut version_fields, "version".to_string()).unwrap_err() == CodecError::MissingField("nonce".to_string()));
+    assert!(
+        take_fields(&rows, &mut version_fields, "version".to_string()).unwrap_err()
+            == CodecError::MissingField("nonce".to_string())
+    );
     // `set-category` with the annotation and the reason but without the
     // `category` the annotation gets.
     let mut category_fields = Map::<String, Value>::new();
     category_fields.insert("id".to_string(), Value::String("a1".to_string()));
-    category_fields.insert("reason".to_string(), Value::String("missed plate".to_string()));
-    assert!(take_fields(&rows, &mut category_fields, "set-category".to_string()).unwrap_err() == CodecError::MissingField("category".to_string()));
+    category_fields.insert(
+        "reason".to_string(),
+        Value::String("missed plate".to_string()),
+    );
+    assert!(
+        take_fields(&rows, &mut category_fields, "set-category".to_string()).unwrap_err()
+            == CodecError::MissingField("category".to_string())
+    );
     // `report` without the `format` to report in.
     let mut year_fields = Map::<String, Value>::new();
-    year_fields.insert("year".to_string(), Value::Number(serde_json::Number::from(-2025)));
-    assert!(take_fields(&rows, &mut year_fields, "report".to_string()).unwrap_err() == CodecError::MissingField("format".to_string()));
+    year_fields.insert(
+        "year".to_string(),
+        Value::Number(serde_json::Number::from(-2025)),
+    );
+    assert!(
+        take_fields(&rows, &mut year_fields, "report".to_string()).unwrap_err()
+            == CodecError::MissingField("format".to_string())
+    );
     // `confirm-annotation` with the annotation but without either of the
     // alternatives of [`CommandSpec.either`]: the error names the first one the
     // doc lists, so the interface is told what to send.
     let mut target_fields = Map::<String, Value>::new();
     target_fields.insert("annotation".to_string(), Value::String("a1".to_string()));
-    assert!(check_parameters(&confirm_annotation_row(&rows), &target_fields).unwrap_err() == CodecError::MissingField(confirm_annotation_row(&rows).either.unwrap().0.to_string()));
+    assert!(
+        check_parameters(&confirm_annotation_row(&rows), &target_fields).unwrap_err()
+            == CodecError::MissingField(
+                confirm_annotation_row(&rows).either.unwrap().0.to_string()
+            )
+    );
     // `cancel` takes no parameter at all (the doc lists its Parameters as `–`),
     // so a line that carries nothing beyond the framing is complete: the table
     // holds an empty parameter list for it and requires nothing of it.
     let mut cancel_fields = Map::<String, Value>::new();
     cancel_fields.insert("id".to_string(), Value::String("c9".to_string()));
-    assert!(take_fields(&rows, &mut cancel_fields, "cancel".to_string()).unwrap() == Vec::<Value>::new());
+    assert!(
+        take_fields(&rows, &mut cancel_fields, "cancel".to_string()).unwrap()
+            == Vec::<Value>::new()
+    );
     assert!(cancel_fields.contains_key("id"));
     assert!(parameter_names(&cancel_row(&rows)) == Vec::<String>::new());
     // A parameter name that is not a parameter of the row is never reported as
@@ -773,7 +1023,10 @@ fn a_missing_required_parameter_is_the_typed_error_naming_that_parameter() {
     // declares are required of it.
     let mut extra_fields = Map::<String, Value>::new();
     extra_fields.insert("path".to_string(), Value::String("/x".to_string()));
-    extra_fields.insert("unknown".to_string(), Value::Number(serde_json::Number::from(1)));
+    extra_fields.insert(
+        "unknown".to_string(),
+        Value::Number(serde_json::Number::from(1)),
+    );
     assert!(check_parameters(&import_row(&rows), &extra_fields).is_ok());
     // An ordinary parameter present but holding the WRONG JSON type is the
     // typed error naming that parameter, for a required and for an optional
@@ -782,39 +1035,48 @@ fn a_missing_required_parameter_is_the_typed_error_naming_that_parameter() {
     // (`format` is carried, so the reported problem is the type and not an
     // absence the row would otherwise hit first).
     let mut path_as_number = Map::<String, Value>::new();
-    path_as_number.insert("path".to_string(), Value::Number(serde_json::Number::from(7)));
-    assert!(check_parameters(&import_row(&rows), &path_as_number).unwrap_err() == CodecError::WrongType("path".to_string()));
+    path_as_number.insert(
+        "path".to_string(),
+        Value::Number(serde_json::Number::from(7)),
+    );
+    assert!(
+        check_parameters(&import_row(&rows), &path_as_number).unwrap_err()
+            == CodecError::WrongType("path".to_string())
+    );
     let mut year_as_text = Map::<String, Value>::new();
     year_as_text.insert("format".to_string(), Value::String("json".to_string()));
     year_as_text.insert("year".to_string(), Value::String("2024".to_string()));
-    assert!(check_parameters(&report_row(&rows), &year_as_text).unwrap_err() == CodecError::WrongType("year".to_string()));
+    assert!(
+        check_parameters(&report_row(&rows), &year_as_text).unwrap_err()
+            == CodecError::WrongType("year".to_string())
+    );
 }
 
 /// The row of the command `confirm-annotation`, looked up in the table by name
 /// (the test of the parameter checks above needs the row itself to call
 /// [`check_parameters`] with, the way [`take_fields`] does).
 #[cfg(test)]
-fn confirm_annotation_row(rows: &Vec::<CommandSpec>) -> CommandSpec {
+fn confirm_annotation_row(rows: &Vec<CommandSpec>) -> CommandSpec {
     return row_named(rows, "confirm-annotation".to_string()).unwrap();
 }
 
 /// The row of the command `report`, looked up in the table by name: the row of
 /// the command the doc gives one optional parameter to.
 #[cfg(test)]
-fn report_row(rows: &Vec::<CommandSpec>) -> CommandSpec {
+fn report_row(rows: &Vec<CommandSpec>) -> CommandSpec {
     return row_named(rows, "report".to_string()).unwrap();
 }
 
 /// The row of the command `cancel`, looked up in the table by name: the row of
 /// a command the doc gives no parameters to.
 #[cfg(test)]
-fn cancel_row(rows: &Vec::<CommandSpec>) -> CommandSpec {
+fn cancel_row(rows: &Vec<CommandSpec>) -> CommandSpec {
     return row_named(rows, "cancel".to_string()).unwrap();
 }
 
 /// The row of the command `import`, looked up in the table by name.
 #[cfg(test)]
-fn import_row(rows: &Vec::<CommandSpec>) -> CommandSpec {
+fn import_row(rows: &Vec<CommandSpec>) -> CommandSpec {
     return row_named(rows, "import".to_string()).unwrap();
 }
 
@@ -846,7 +1108,10 @@ fn an_optional_parameter_of_the_table_may_be_left_out_of_a_line() {
     // With the year present the same row reads both parameters and writes both.
     let mut both = Map::<String, Value>::new();
     both.insert("format".to_string(), Value::String("csv".to_string()));
-    both.insert("year".to_string(), Value::Number(serde_json::Number::from(2025)));
+    both.insert(
+        "year".to_string(),
+        Value::Number(serde_json::Number::from(2025)),
+    );
     let values = take_fields(&rows, &mut both, "report".to_string()).unwrap();
     assert!(values.len() == 2);
     put_fields(&mut written, &rows, "report".to_string(), &values);
@@ -865,16 +1130,39 @@ fn an_optional_parameter_of_the_table_may_be_left_out_of_a_line() {
 /// writing them here adds no name the table does not already hold, and the
 /// wire name each one is written under comes out of the table itself.
 #[cfg(test)]
-fn typed_view() -> Vec::<crate::command::Command> {
+fn typed_view() -> Vec<crate::command::Command> {
     let mut typed = Vec::<crate::command::Command>::new();
-    typed.push(crate::command::Command::Version("6f2c1a48e0b7d9c3".to_string()));
-    typed.push(crate::command::Command::Import("/data/statements/2024/bank_a.pdf".to_string()));
-    typed.push(crate::command::Command::Report("html".to_string(), Some(2024)));
-    typed.push(crate::command::Command::Analyze("biggest-spendings".to_string(), Some(2024)));
-    typed.push(crate::command::Command::Analyze("cashflow".to_string(), None));
-    typed.push(crate::command::Command::SetCategory("3f9a1c7e".to_string(), "food:supermarket".to_string(), "user".to_string()));
-    typed.push(crate::command::Command::ConfirmAnnotation("ann00000001".to_string(), crate::command::ConfirmTarget::Id("3f9a1c7e".to_string())));
-    typed.push(crate::command::Command::ConfirmAnnotation("ann00000002".to_string(), crate::command::ConfirmTarget::Reject));
+    typed.push(crate::command::Command::Version(
+        "6f2c1a48e0b7d9c3".to_string(),
+    ));
+    typed.push(crate::command::Command::Import(
+        "/data/statements/2024/bank_a.pdf".to_string(),
+    ));
+    typed.push(crate::command::Command::Report(
+        "html".to_string(),
+        Some(2024),
+    ));
+    typed.push(crate::command::Command::Analyze(
+        "biggest-spendings".to_string(),
+        Some(2024),
+    ));
+    typed.push(crate::command::Command::Analyze(
+        "cashflow".to_string(),
+        None,
+    ));
+    typed.push(crate::command::Command::SetCategory(
+        "3f9a1c7e".to_string(),
+        "food:supermarket".to_string(),
+        "user".to_string(),
+    ));
+    typed.push(crate::command::Command::ConfirmAnnotation(
+        "ann00000001".to_string(),
+        crate::command::ConfirmTarget::Id("3f9a1c7e".to_string()),
+    ));
+    typed.push(crate::command::Command::ConfirmAnnotation(
+        "ann00000002".to_string(),
+        crate::command::ConfirmTarget::Reject,
+    ));
     typed.push(crate::command::Command::ListPending);
     typed.push(crate::command::Command::Cancel);
     typed.push(crate::command::Command::Shutdown);
@@ -904,7 +1192,9 @@ fn every_typed_command_writes_the_parameters_of_the_row_it_names() {
         let place = position_of(&rows, name.to_string());
         if place == None {
             let carried = name.to_string();
-            panic!("the typed view writes a command under [{carried}], which the command table holds no row for, so a position of the typed view stands for a row the vocabulary does not have");
+            panic!(
+                "the typed view writes a command under [{carried}], which the command table holds no row for, so a position of the typed view stands for a row the vocabulary does not have"
+            );
         }
         let row = &rows.get(place.unwrap()).unwrap();
         names.push(name.to_string());
@@ -916,16 +1206,22 @@ fn every_typed_command_writes_the_parameters_of_the_row_it_names() {
             if !declared.contains(&key.to_string()) {
                 let written_as = name.to_string();
                 let carried = key.to_string();
-                panic!("the typed command written under [{written_as}] writes the field [{carried}], which the row of [{written_as}] does not declare as a parameter, so that typed command stands for another row of the table");
+                panic!(
+                    "the typed command written under [{written_as}] writes the field [{carried}], which the row of [{written_as}] does not declare as a parameter, so that typed command stands for another row of the table"
+                );
             }
         }
         // ...and no required parameter of that row may be left out of it.
         for parameter in &row.parameters {
-            if !parameter.required { continue; }
+            if !parameter.required {
+                continue;
+            }
             if !fields.contains_key(&parameter.name) {
                 let written_as = name.to_string();
                 let carried = parameter.name.to_string();
-                panic!("the typed command written under [{written_as}] leaves the required parameter [{carried}] of the row of [{written_as}] out, so that typed command stands for another row of the table");
+                panic!(
+                    "the typed command written under [{written_as}] leaves the required parameter [{carried}] of the row of [{written_as}] out, so that typed command stands for another row of the table"
+                );
             }
         }
         // And the frame of the command reads back as the same command, which is
@@ -933,7 +1229,9 @@ fn every_typed_command_writes_the_parameters_of_the_row_it_names() {
         let message = crate::codec::Message::Inbound(command);
         let written = crate::codec::encode_frame(&message).unwrap();
         if crate::codec::decode_line(&written).unwrap() != message {
-            panic!("the frame [{written}] the codec writes for the typed command named [{name}] reads back as a different command, so the row that typed command stands for is not the row its values belong to");
+            panic!(
+                "the frame [{written}] the codec writes for the typed command named [{name}] reads back as a different command, so the row that typed command stands for is not the row its values belong to"
+            );
         }
     }
     // Every row of the table is named by at least one typed command, and no
@@ -945,14 +1243,18 @@ fn every_typed_command_writes_the_parameters_of_the_row_it_names() {
     // the distinct ones before they are compared.
     let mut distinct = Vec::<String>::new();
     for held in names {
-        if distinct.contains(&held.to_string()) { continue; }
+        if distinct.contains(&held.to_string()) {
+            continue;
+        }
         distinct.push(held.to_string());
     }
     distinct.sort();
     let mut documented = command_names(&rows);
     documented.sort();
     if documented != distinct {
-        panic!("the rows of the command table are named {documented:?} while the typed view of proto/src/command.rs is written under {distinct:?}, so one row of the vocabulary has no typed command");
+        panic!(
+            "the rows of the command table are named {documented:?} while the typed view of proto/src/command.rs is written under {distinct:?}, so one row of the vocabulary has no typed command"
+        );
     }
 }
 
@@ -961,10 +1263,12 @@ fn every_typed_command_writes_the_parameters_of_the_row_it_names() {
 /// reads them before the parameters of a message, and [`reserved_field`] reports
 /// them when a caller tries to use one of them as a payload field.
 #[cfg(test)]
-fn object_fields(line: &str) -> Vec::<String> {
+fn object_fields(line: &str) -> Vec<String> {
     let parsed = serde_json::from_str::<Value>(&line);
     if !parsed.is_ok() {
-        panic!("cannot parse the doc line [{line}] as a JSON object, so the cross-check of the documented examples cannot name the fields the line carries");
+        panic!(
+            "cannot parse the doc line [{line}] as a JSON object, so the cross-check of the documented examples cannot name the fields the line carries"
+        );
     }
     let read = parsed.unwrap();
     let mut names = Vec::<String>::new();
@@ -979,7 +1283,9 @@ fn object_fields(line: &str) -> Vec::<String> {
             }
         }
         None => {
-            panic!("the doc line [{line}] is not a JSON object, so the cross-check of the documented examples has no fields to name");
+            panic!(
+                "the doc line [{line}] is not a JSON object, so the cross-check of the documented examples has no fields to name"
+            );
         }
     }
     return names;
@@ -1012,7 +1318,7 @@ fn marker_id(line: &str) -> String {
 /// example per marker and no example without a marker (as the test helper of
 /// `proto/src/codec.rs` does).
 #[cfg(test)]
-fn doc_test_examples(text: &str) -> (Vec::<String>, Vec::<String>) {
+fn doc_test_examples(text: &str) -> (Vec<String>, Vec<String>) {
     let mut ids = Vec::<String>::new();
     let mut examples = Vec::<String>::new();
     let (lines, _tail) = crate::codec::split_lines(&text);
@@ -1067,7 +1373,9 @@ fn every_documented_command_example_carries_the_parameters_of_its_table_row() {
     }
     let found = examples.len();
     if found != markers {
-        panic!("the scan of the test-examples of the doc read {found} examples for {markers} test-example markers the doc holds, so one example is missing or double counted and the cross-check below would not see every documented command line");
+        panic!(
+            "the scan of the test-examples of the doc read {found} examples for {markers} test-example markers the doc holds, so one example is missing or double counted and the cross-check below would not see every documented command line"
+        );
     }
     let mut commands = 0;
     let mut position = 0;
@@ -1091,7 +1399,9 @@ fn every_documented_command_example_carries_the_parameters_of_its_table_row() {
                 let place = position_of(&rows, name.to_string());
                 if place == None {
                     let carried = name.to_string();
-                    panic!("the command line of the doc example [{id}] carries the command [{carried}], which the command table of proto/src/commands.rs holds no row for, so the row of the command the doc shows is missing from the table");
+                    panic!(
+                        "the command line of the doc example [{id}] carries the command [{carried}], which the command table of proto/src/commands.rs holds no row for, so the row of the command the doc shows is missing from the table"
+                    );
                 }
                 let row = &rows.get(place.unwrap()).unwrap();
                 let given = object_fields(example);
@@ -1100,7 +1410,9 @@ fn every_documented_command_example_carries_the_parameters_of_its_table_row() {
                 for field in &given {
                     if !declared.contains(&field.to_string()) {
                         let carried = field.to_string();
-                        panic!("the doc example [{id}] carries the field [{carried}], which the command table does not declare as a parameter of the command [{name}]: the row declares {names}");
+                        panic!(
+                            "the doc example [{id}] carries the field [{carried}], which the command table does not declare as a parameter of the command [{name}]: the row declares {names}"
+                        );
                     }
                 }
                 for parameter in &row.parameters {
@@ -1115,17 +1427,23 @@ fn every_documented_command_example_carries_the_parameters_of_its_table_row() {
                         }
                     }
                     if !carried_by_example {
-                        panic!("the doc example [{id}] leaves the required parameter [{required}] of the command [{name}] out, so the doc and the table do not agree on what the command takes");
+                        panic!(
+                            "the doc example [{id}] leaves the required parameter [{required}] of the command [{name}] out, so the doc and the table do not agree on what the command takes"
+                        );
                     }
                 }
             }
             _ => {
-                panic!("the doc example [{id}] decoded to a message that is not an inbound command line, so the cross-check cannot compare its fields with the parameters of a row: [{example}]");
+                panic!(
+                    "the doc example [{id}] decoded to a message that is not an inbound command line, so the cross-check cannot compare its fields with the parameters of a row: [{example}]"
+                );
             }
         }
     }
     if commands == 0 {
-        panic!("the doc holds no test-example of an inbound command line, so the cross-check of the documented command lines with the command table has nothing to compare: the doc lost its examples of commands or renamed their ids");
+        panic!(
+            "the doc holds no test-example of an inbound command line, so the cross-check of the documented command lines with the command table has nothing to compare: the doc lost its examples of commands or renamed their ids"
+        );
     }
 }
 
@@ -1150,7 +1468,9 @@ fn the_protocol_version_is_one_constant_read_by_the_codec_and_the_vocabulary() {
     let decoded = crate::codec::decode_line(&line);
     if !decoded.is_ok() {
         let reason = crate::codec::error_text(&decoded.unwrap_err());
-        panic!("the line of version {PROTOCOL_VERSION} that the codec is asked to read does not decode ({reason}), so the version this module holds and the version the codec reads no longer agree about a line a caller sends");
+        panic!(
+            "the line of version {PROTOCOL_VERSION} that the codec is asked to read does not decode ({reason}), so the version this module holds and the version the codec reads no longer agree about a line a caller sends"
+        );
     }
     // The frame `codec` writes for that line carries the version of this module
     // as [`PROTOCOL_FIELD`], which is what makes the two names one claim.
@@ -1158,7 +1478,9 @@ fn the_protocol_version_is_one_constant_read_by_the_codec_and_the_vocabulary() {
     let frame = crate::codec::encode_frame(&message);
     if !frame.is_ok() {
         let reason = crate::codec::error_text(&frame.unwrap_err());
-        panic!("the codec cannot write the frame of the line it just read ({reason}), so the vocabulary and the framing cannot agree on the version field of a frame");
+        panic!(
+            "the codec cannot write the frame of the line it just read ({reason}), so the vocabulary and the framing cannot agree on the version field of a frame"
+        );
     }
     let reparsed = serde_json::from_str::<Value>(&frame.unwrap()).unwrap();
     let expected = serde_json::to_value(PROTOCOL_VERSION).unwrap();
@@ -1178,13 +1500,22 @@ fn a_payload_field_the_framing_uses_is_the_typed_error_naming_it() {
     let mut carrying = Map::<String, Value>::new();
     carrying.insert("state".to_string(), Value::String("pending".to_string()));
     assert!(reserved_field(&carrying) == None);
-    carrying.insert(PROTOCOL_FIELD.to_string(), Value::Number(serde_json::Number::from(2)));
+    carrying.insert(
+        PROTOCOL_FIELD.to_string(),
+        Value::Number(serde_json::Number::from(2)),
+    );
     assert!(reserved_field(&carrying).unwrap() == PROTOCOL_FIELD);
     let mut event = Map::<String, Value>::new();
-    event.insert(EVENT_FIELD.to_string(), Value::String("progress".to_string()));
+    event.insert(
+        EVENT_FIELD.to_string(),
+        Value::String("progress".to_string()),
+    );
     assert!(reserved_field(&event).unwrap() == EVENT_FIELD);
     let mut command = Map::<String, Value>::new();
-    command.insert(COMMAND_FIELD.to_string(), Value::String("report".to_string()));
+    command.insert(
+        COMMAND_FIELD.to_string(),
+        Value::String("report".to_string()),
+    );
     assert!(reserved_field(&command).unwrap() == COMMAND_FIELD);
     // The names are held here, next to the rows of the vocabulary, because
     // the doc is what names them: its "Versioning" section names `v` and its
@@ -1216,13 +1547,19 @@ fn the_handshake_answer_carries_the_version_this_build_speaks_under_the_names_of
     let mut response = String::new();
     let mut position = 0;
     while position < ids.len() {
-        if ids[position].to_string() == "core-handshake-request" { request = examples[position].to_string(); }
-        if ids[position].to_string() == "core-handshake-response" { response = examples[position].to_string(); }
+        if ids[position].to_string() == "core-handshake-request" {
+            request = examples[position].to_string();
+        }
+        if ids[position].to_string() == "core-handshake-response" {
+            response = examples[position].to_string();
+        }
         position = position + 1;
     }
     if request.len() == 0 || response.len() == 0 {
         let read_ids = ids;
-        panic!("the test-examples of the handshake of doc/architecture/core-protocol.md were not both read (the ids found were {read_ids:?}), so the cross-check of the handshake pair has nothing to compare the payload names of this module with");
+        panic!(
+            "the test-examples of the handshake of doc/architecture/core-protocol.md were not both read (the ids found were {read_ids:?}), so the cross-check of the handshake pair has nothing to compare the payload names of this module with"
+        );
     }
     // The line the interface sends is a command of the table, and it reads back
     // as the `version` command carrying the nonce this module already names as a
@@ -1231,27 +1568,40 @@ fn the_handshake_answer_carries_the_version_this_build_speaks_under_the_names_of
     let sent = crate::codec::decode_line(&request);
     if !sent.is_ok() {
         let reason = crate::codec::error_text(&sent.unwrap_err());
-        panic!("the handshake request [{request}] of the doc does not decode as a command ({reason}), so the row of the command the doc's own example sends is missing from the table");
+        panic!(
+            "the handshake request [{request}] of the doc does not decode as a command ({reason}), so the row of the command the doc's own example sends is missing from the table"
+        );
     }
     let nonce = request_nonce(&sent.unwrap());
     if nonce.len() == 0 {
-        panic!("the handshake request [{request}] of the doc is not the `version` command carrying a `nonce`, so plan item 3.5 has no nonce to echo back");
+        panic!(
+            "the handshake request [{request}] of the doc is not the `version` command carrying a `nonce`, so plan item 3.5 has no nonce to echo back"
+        );
     }
     // The fields the doc writes into its answer, besides the framing of the line
     // ([`PROTOCOL_FIELD`] and [`EVENT_FIELD`], which [`object_fields`] skips), are
     // exactly the three payload names this module owns.
     let mut documented = object_fields(&response);
     documented.sort();
-    let mut owned = [HELLO_NONCE_FIELD.to_string(), HELLO_SESSION_FIELD.to_string(), HELLO_VERSION_FIELD.to_string()].to_vec();
+    let mut owned = [
+        HELLO_NONCE_FIELD.to_string(),
+        HELLO_SESSION_FIELD.to_string(),
+        HELLO_VERSION_FIELD.to_string(),
+    ]
+    .to_vec();
     owned.sort();
     if documented != owned {
         let names = documented;
         let held = owned;
-        panic!("the handshake answer [{response}] of the doc writes the fields {names:?}, while proto/src/commands.rs names the payload of a `hello` line {held:?}, so the answer plan item 3.5 writes and the line the interface is documented to read disagree on a field name");
+        panic!(
+            "the handshake answer [{response}] of the doc writes the fields {names:?}, while proto/src/commands.rs names the payload of a `hello` line {held:?}, so the answer plan item 3.5 writes and the line the interface is documented to read disagree on a field name"
+        );
     }
     let read_back = serde_json::from_str::<Value>(&response);
     if !read_back.is_ok() {
-        panic!("the handshake answer [{response}] of the doc does not parse as one JSON object, so the version and the session it carries cannot be read for the cross-check");
+        panic!(
+            "the handshake answer [{response}] of the doc does not parse as one JSON object, so the version and the session it carries cannot be read for the cross-check"
+        );
     }
     let example = read_back.unwrap();
     // The version the doc's example claims the daemon speaks, read as an integer
@@ -1260,20 +1610,33 @@ fn the_handshake_answer_carries_the_version_this_build_speaks_under_the_names_of
     let mut claimed = 0;
     let mut session = String::new();
     match example.get(HELLO_VERSION_FIELD) {
-        Some(held) => { claimed = held.as_i64().unwrap_or(0); }
-        None => { }
+        Some(held) => {
+            claimed = held.as_i64().unwrap_or(0);
+        }
+        None => {}
     }
     match example.get(HELLO_SESSION_FIELD) {
-        Some(held) => { session = held.as_str().map(|given| -> String { return given.to_string(); }).unwrap_or(String::new()); }
-        None => { }
+        Some(held) => {
+            session = held
+                .as_str()
+                .map(|given| -> String {
+                    return given.to_string();
+                })
+                .unwrap_or(String::new());
+        }
+        None => {}
     }
     if claimed != PROTOCOL_VERSION {
         let doc_version = claimed;
         let spoken = PROTOCOL_VERSION;
-        panic!("the handshake answer of the doc claims version {doc_version} under [{HELLO_VERSION_FIELD}] while proto/src/commands.rs speaks version {spoken}, so the handshake plan item 3.5 answers would not be the documented one");
+        panic!(
+            "the handshake answer of the doc claims version {doc_version} under [{HELLO_VERSION_FIELD}] while proto/src/commands.rs speaks version {spoken}, so the handshake plan item 3.5 answers would not be the documented one"
+        );
     }
     if session.len() == 0 {
-        panic!("the handshake answer of the doc carries no text under [{HELLO_SESSION_FIELD}], so the session field plan item 3.5 has to answer with has nothing to be cross-checked with");
+        panic!(
+            "the handshake answer of the doc carries no text under [{HELLO_SESSION_FIELD}], so the session field plan item 3.5 has to answer with has nothing to be cross-checked with"
+        );
     }
     // The frame this build writes for that answer — the nonce of the request
     // echoed back, the `session` of the doc's example, and THIS build's protocol
@@ -1282,35 +1645,53 @@ fn the_handshake_answer_carries_the_version_this_build_speaks_under_the_names_of
     // frame lexicographically without the `preserve_order` feature, as
     // `proto/src/codec.rs` documents for every frame, and re-parsing both sides
     // sorts both of them the same way.
-    let named = crate::event::event_kind(&crate::event::Event::Hello(nonce.to_string(), session.to_string(), PROTOCOL_VERSION));
-    let message = crate::codec::Message::Outbound(crate::event::Event::Hello(nonce.to_string(), session.to_string(), PROTOCOL_VERSION));
+    let named = crate::event::event_kind(&crate::event::Event::Hello(
+        nonce.to_string(),
+        session.to_string(),
+        PROTOCOL_VERSION,
+    ));
+    let message = crate::codec::Message::Outbound(crate::event::Event::Hello(
+        nonce.to_string(),
+        session.to_string(),
+        PROTOCOL_VERSION,
+    ));
     let framed = crate::codec::encode_frame(&message);
     if !framed.is_ok() {
         let reason = crate::codec::error_text(&framed.unwrap_err());
-        panic!("the codec cannot write the handshake answer of plan item 3.5 ({reason}), so the payload of a `hello` line collides with the framing of a frame");
+        panic!(
+            "the codec cannot write the handshake answer of plan item 3.5 ({reason}), so the payload of a `hello` line collides with the framing of a frame"
+        );
     }
     let frame = framed.unwrap();
     let parsed = serde_json::from_str::<Value>(&frame);
     if !parsed.is_ok() {
-        panic!("the frame [{frame}] the codec writes for the handshake answer does not parse as one JSON object, so the interface could not read the answer plan item 3.5 gives it");
+        panic!(
+            "the frame [{frame}] the codec writes for the handshake answer does not parse as one JSON object, so the interface could not read the answer plan item 3.5 gives it"
+        );
     }
     let written = parsed.unwrap();
     if written.to_string() != example.to_string() {
         let got = written.to_string();
         let expected = example.to_string();
-        panic!("the handshake answer this build writes ({got}) is not the handshake answer of the doc ({expected}) read as one JSON object, so the interface reads a different handshake than the documented one");
+        panic!(
+            "the handshake answer this build writes ({got}) is not the handshake answer of the doc ({expected}) read as one JSON object, so the interface reads a different handshake than the documented one"
+        );
     }
     // The version of the payload and the version of the line are one number in
     // that frame...
     if written.get(PROTOCOL_FIELD) != written.get(HELLO_VERSION_FIELD) {
-        panic!("the frame [{frame}] the codec writes carries a different version under [{PROTOCOL_FIELD}] than under [{HELLO_VERSION_FIELD}], so the version of the line and the version of the answer disagree");
+        panic!(
+            "the frame [{frame}] the codec writes carries a different version under [{PROTOCOL_FIELD}] than under [{HELLO_VERSION_FIELD}], so the version of the line and the version of the answer disagree"
+        );
     }
     // ...and the frame reads back as the message it was written from, which is what
     // lets the transport of plan item 3.6 compare the echoed nonce of the handshake
     // against the line the interface received.
     if crate::codec::decode_line(&frame).unwrap() != message {
         let written_line = frame;
-        panic!("the handshake answer [{written_line}] this build writes does not read back as the event it was written from, so the nonce the interface was promised could not be checked against it");
+        panic!(
+            "the handshake answer [{written_line}] this build writes does not read back as the event it was written from, so the nonce the interface was promised could not be checked against it"
+        );
     }
     assert!(named == "hello");
     assert!(nonce == "6f2c1a48e0b7d9c3");
@@ -1323,7 +1704,11 @@ fn the_handshake_answer_carries_the_version_this_build_speaks_under_the_names_of
 #[cfg(test)]
 fn request_nonce(message: &crate::codec::Message) -> String {
     match message {
-        crate::codec::Message::Inbound(crate::command::Command::Version(given)) => { return given.to_string(); }
-        _ => { return String::new(); }
+        crate::codec::Message::Inbound(crate::command::Command::Version(given)) => {
+            return given.to_string();
+        }
+        _ => {
+            return String::new();
+        }
     }
 }

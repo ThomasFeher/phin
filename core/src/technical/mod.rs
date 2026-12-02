@@ -5,8 +5,8 @@
 //! performs I/O belongs here; the domain only ever sees the data this side
 //! produces.
 
-pub mod analyse_categories;
 pub mod analyse_cashflow;
+pub mod analyse_categories;
 pub mod analyse_stats;
 pub mod analysis_host;
 pub mod csv;
@@ -23,8 +23,8 @@ pub mod pdf_text;
 pub mod plugin_proc;
 pub mod render;
 pub mod state;
-pub mod store_transactions;
 pub mod store_sidefiles;
+pub mod store_transactions;
 pub mod transport;
 pub mod transport_cfg;
 pub mod view;
@@ -46,12 +46,22 @@ fn find_domain_dir() -> std::path::PathBuf {
     let mut dir = start;
     loop {
         let candidate = dir.join("src").join("domain");
-        if candidate.is_dir() { return candidate; }
+        if candidate.is_dir() {
+            return candidate;
+        }
         let packaged = dir.join("core").join("src").join("domain");
-        if packaged.is_dir() { return packaged; }
+        if packaged.is_dir() {
+            return packaged;
+        }
         match dir.parent() {
-            None => { panic!("purity test cannot find core/src/domain relative to the test's working directory"); }
-            Some(parent) => { dir = parent.to_path_buf(); }
+            None => {
+                panic!(
+                    "purity test cannot find core/src/domain relative to the test's working directory"
+                );
+            }
+            Some(parent) => {
+                dir = parent.to_path_buf();
+            }
         }
     }
 }
@@ -64,7 +74,7 @@ fn find_domain_dir() -> std::path::PathBuf {
 /// on purpose: the plan asks for a grep, and a source-level mention is enough
 /// to tell a reviewer that the domain has started doing I/O.
 #[cfg(test)]
-fn collect_offenders(dir: std::path::PathBuf) -> Vec::<String> {
+fn collect_offenders(dir: std::path::PathBuf) -> Vec<String> {
     const FORBIDDEN: [&str; 2] = ["std::fs", "std::net"];
     let mut offenders = Vec::<String>::new();
     let mut pending = Vec::<std::path::PathBuf>::new();
@@ -79,7 +89,9 @@ fn collect_offenders(dir: std::path::PathBuf) -> Vec::<String> {
                 continue;
             }
             let shown = path.to_string_lossy().to_string();
-            if !shown.ends_with(".rs") { continue; }
+            if !shown.ends_with(".rs") {
+                continue;
+            }
             let source = std::fs::read_to_string(path).unwrap();
             for (index, line) in source.lines().enumerate() {
                 for word in FORBIDDEN {
@@ -109,5 +121,8 @@ fn domain_sources_are_pure() {
             println!("purity violation: {line}");
         }
     }
-    assert!(offenders.is_empty(), "core/src/domain must stay pure: no file system, no network");
+    assert!(
+        offenders.is_empty(),
+        "core/src/domain must stay pure: no file system, no network"
+    );
 }

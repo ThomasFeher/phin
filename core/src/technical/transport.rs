@@ -141,13 +141,13 @@ use crate::protocol::interpret;
 use crate::protocol::writer::EventSink;
 use crate::technical::fs_atomic;
 use proto::codec::error_text;
+use proto::commands::PROTOCOL_VERSION;
+use proto::handshake::HandshakeCheck;
 use proto::handshake::LockRecord;
 use proto::handshake::check_handshake_answer;
-use proto::handshake::HandshakeCheck;
 use proto::handshake::is_wellformed_nonce;
 use proto::handshake::session_id_of;
 use proto::handshake::version_request_frame;
-use proto::commands::PROTOCOL_VERSION;
 // ONLY the TESTS of this module read JSON now (the production config reading
 // moved to `transport_cfg`, sub-row 3.6b) — and the tests name `Map`
 // QUALIFIED, so only `Value` is imported, TEST-ONLY:
@@ -168,24 +168,15 @@ use serde_json::Value;
 // plus a TEST-ONLY `use` for the names only its own tests read.
 // ---------------------------------------------------------------------------
 
-use crate::technical::transport_cfg::{
-    ConfigIssue,
-    Endpoint,
-    LockReading,
-    Removal,
-    endpoint_complaint,
-    endpoint_from_config,
-    parse_endpoint,
-    endpoint_text,
-    lock_path,
-    mint_nonce,
-    read_lock,
-    remove_lock,
-    write_lock,
-    DEFAULT_PORT
-};
 #[cfg(test)]
-use crate::technical::transport_cfg::{CONFIG_FILE_NAME, DEFAULT_ADDRESS, LOCK_FILE_NAME, STATE_DIR_NAME};
+use crate::technical::transport_cfg::{
+    CONFIG_FILE_NAME, DEFAULT_ADDRESS, LOCK_FILE_NAME, STATE_DIR_NAME,
+};
+use crate::technical::transport_cfg::{
+    ConfigIssue, DEFAULT_PORT, Endpoint, LockReading, Removal, endpoint_complaint,
+    endpoint_from_config, endpoint_text, lock_path, mint_nonce, parse_endpoint, read_lock,
+    remove_lock, write_lock,
+};
 
 // [`StreamText`]'s unit tests call the TRAIT METHOD `read_text` DIRECTLY
 // (`interpret::TextInput`, plan 3.4's seam), which THIS toolchain only
@@ -232,7 +223,8 @@ pub const HANDSHAKE_REQUIRED: &str = "handshake-required";
 /// The `text` the gate of [`serve_one_connection`] shows along with
 /// [`HANDSHAKE_REQUIRED`]: what a refused peer is told, and what the Handshake
 /// section of `core-protocol.md` describes.
-pub const HANDSHAKE_REQUIRED_TEXT: &str = "the first frame of a connection must be a version handshake with a 16-hex-char nonce";
+pub const HANDSHAKE_REQUIRED_TEXT: &str =
+    "the first frame of a connection must be a version handshake with a 16-hex-char nonce";
 // ---------------------------------------------------------------------------
 // One connection: the pair the interpreter of plan 3.4 is fed
 // ---------------------------------------------------------------------------
@@ -289,7 +281,7 @@ pub struct StreamText {
     /// "NOTHING was ever read HERE", in which case the WHOLE session length
     //   is the silence the shared window must LOSE (see
     /// [`serve_one_connection`]'s doc).
-    pub commands_read: i64
+    pub commands_read: i64,
 }
 
 /// Hand out the next text of the connection.
@@ -317,12 +309,20 @@ impl interpret::TextInput for StreamText {
             // (decision 39), NEVER below ONE SECOND — so a session that sits
             // silent LOSES the window it was GIVEN, and the NEXT connection is
             // handed only what is LEFT by [`serve_daemon`].
-            set_read_deadline(&self.reader, remaining_window_seconds(self.window_seconds, millis_between(self.last_command, Instant::now())));
+            set_read_deadline(
+                &self.reader,
+                remaining_window_seconds(
+                    self.window_seconds,
+                    millis_between(self.last_command, Instant::now()),
+                ),
+            );
             let mut buffer = vec![0u8];
             match self.reader.read(&mut buffer) {
                 Err(reason) => {
                     let kind = reason.kind();
-                    if kind == std::io::ErrorKind::WouldBlock || kind == std::io::ErrorKind::TimedOut {
+                    if kind == std::io::ErrorKind::WouldBlock
+                        || kind == std::io::ErrorKind::TimedOut
+                    {
                         // The idle timeout of this connection: the session ends
                         // CLEANly, and the field says why.
                         self.timed_out = true;
@@ -357,7 +357,9 @@ impl interpret::TextInput for StreamText {
                             self.unreadable = "the peer sent bytes that are not UTF-8".to_string();
                             return interpret::TextRead::Unreadable(self.unreadable.to_string());
                         }
-                        Ok(decoded) => { self.pending += &decoded; }
+                        Ok(decoded) => {
+                            self.pending += &decoded;
+                        }
                     }
                     if self.pending.len() > PENDING_MAX_BYTES {
                         // This transport's own resource limit: a peer that
@@ -365,7 +367,9 @@ impl interpret::TextInput for StreamText {
                         // allowed to grow the pending text forever.
                         let shown = self.pending.len();
                         self.ended = true;
-                        self.unreadable = format!("pending text exceeded {PENDING_MAX_BYTES} bytes without a line end ({shown} bytes)");
+                        self.unreadable = format!(
+                            "pending text exceeded {PENDING_MAX_BYTES} bytes without a line end ({shown} bytes)"
+                        );
                         return interpret::TextRead::Unreadable(self.unreadable.to_string());
                     }
                     if self.pending.contains("\n") {
@@ -401,7 +405,7 @@ pub struct LatchSink {
     /// 3.4, and states that the same obligation applies to the sink of plan 3.6).
     /// A failure of EITHER the write or the flush latches, exactly as
     /// `LatchLines` of `core/src/main.rs` does.
-    pub broken: bool
+    pub broken: bool,
 }
 
 impl EventSink for LatchSink {
@@ -410,13 +414,15 @@ impl EventSink for LatchSink {
             // Dropped on purpose: this is the line after the stream broke.
         } else {
             match self.writer.write_all(line.as_bytes()) {
-                Err(_) => { self.broken = true; }
-                Ok(_) => {
-                    match self.writer.flush() {
-                        Err(_) => { self.broken = true; }
-                        Ok(_) => { }
-                    }
+                Err(_) => {
+                    self.broken = true;
                 }
+                Ok(_) => match self.writer.flush() {
+                    Err(_) => {
+                        self.broken = true;
+                    }
+                    Ok(_) => {}
+                },
             }
         }
     }
@@ -447,7 +453,7 @@ pub struct Connection {
     /// this connection announced; `core-protocol.md:385` says a session that
     /// ends at the socket keeps that id, and the caller who starts a NEW
     /// connection must NOT reuse it (`commands.rs:87`).
-    pub session: String
+    pub session: String,
 }
 
 /// Why one attempt at an endpoint came down to what it came down to. One enum
@@ -492,7 +498,7 @@ pub enum Attempt {
     NoVersionField(String, String),
     /// The peer streamed more than [`PENDING_MAX_BYTES`] bytes without a line
     /// end: the endpoint and the size seen.
-    PendingFull(String, usize)
+    PendingFull(String, usize),
 }
 
 /// Why the endpoint cannot be handed a session at all.
@@ -529,7 +535,7 @@ pub enum Why {
     Undecodable,
     /// The peer streamed more than [`PENDING_MAX_BYTES`] bytes without a line
     /// end.
-    PendingFull
+    PendingFull,
 }
 
 /// Why a session was not handed out. Clause (d) depends on the FIRST text naming
@@ -556,7 +562,7 @@ pub enum SessionFailure {
     NotAtEndpoint(String, String),
     /// The endpoint could not be read from the configuration file; the list
     /// is [`endpoint_from_config`]'s typed complaints.
-    ConfigRejected(Vec::<ConfigIssue>),
+    ConfigRejected(Vec<ConfigIssue>),
     /// The peer reports a protocol version this build does not speak; a
     /// version TRANSITION is plan 3.13's, so this transport starts no
     /// second daemon at the taken address. The texts are the version seen,
@@ -571,7 +577,7 @@ pub enum SessionFailure {
     /// handshake at the configured address within
     /// [`DEFAULT_SPAWN_WAIT_SECONDS`] (or the caller-given wait); the texts
     /// are the configured address and why the last attempt failed.
-    SpawnedUnreachable(String, String)
+    SpawnedUnreachable(String, String),
 }
 
 /// The seam that starts the daemon child, taking the executable path and the
@@ -583,7 +589,7 @@ pub enum SessionFailure {
 /// that stores the argv it was given and starts nothing.
 pub trait Spawner {
     /// Start `executable` with `args`, and say whether the START was made.
-    fn start(&mut self, executable: String, args: Vec::<String>) -> bool;
+    fn start(&mut self, executable: String, args: Vec<String>) -> bool;
 }
 
 /// The PRODUCTION spawner: `std::process::Command`, and a DROPPED `Child`
@@ -593,16 +599,20 @@ pub trait Spawner {
 /// process, which ... performs the handshake" — the DAEMON then lives on
 /// for the next interface).
 #[derive(Debug)]
-pub struct SpawnByArgv { }
+pub struct SpawnByArgv {}
 
 impl Spawner for SpawnByArgv {
-    fn start(&mut self, executable: String, args: Vec::<String>) -> bool {
+    fn start(&mut self, executable: String, args: Vec<String>) -> bool {
         match std::process::Command::new(&executable).args(&args).spawn() {
-            Err(_) => { return false; }
+            Err(_) => {
+                return false;
+            }
             // The child is DROPPED on purpose: holding it would make this
             // transport the parent that must WAIT, and the daemon must
             // outlive the session that started it.
-            Ok(_) => { return true; }
+            Ok(_) => {
+                return true;
+            }
         }
     }
 }
@@ -620,17 +630,36 @@ impl Spawner for SpawnByArgv {
 /// path cannot be handed over as text at all (`to_str`), which no argument
 /// could carry faithfully; `connect_or_spawn` reports it as
 /// [`SessionFailure.SpawnRefused`].
-pub fn spawn_arguments(endpoint: &Endpoint, data_dir: &std::path::Path, idle_seconds: i64) -> Option::<Vec::<String>> {
+pub fn spawn_arguments(
+    endpoint: &Endpoint,
+    data_dir: &std::path::Path,
+    idle_seconds: i64,
+) -> Option<Vec<String>> {
     match data_dir.to_str() {
-        None => { return None; }
+        None => {
+            return None;
+        }
         Some(held) => {
             let args = [
                 DAEMON_FLAG.to_string(),
                 format!("{flag}{value}", flag = ADDRESS_FLAG, value = endpoint.host),
-                format!("{flag}{value}", flag = PORT_FLAG, value = endpoint.port.to_string()),
-                format!("{flag}{value}", flag = DATA_DIR_FLAG, value = held.to_string()),
-                format!("{flag}{value}", flag = IDLE_FLAG, value = idle_seconds.to_string())
-            ].to_vec();
+                format!(
+                    "{flag}{value}",
+                    flag = PORT_FLAG,
+                    value = endpoint.port.to_string()
+                ),
+                format!(
+                    "{flag}{value}",
+                    flag = DATA_DIR_FLAG,
+                    value = held.to_string()
+                ),
+                format!(
+                    "{flag}{value}",
+                    flag = IDLE_FLAG,
+                    value = idle_seconds.to_string()
+                ),
+            ]
+            .to_vec();
             return Some(args);
         }
     }
@@ -654,17 +683,70 @@ const DISCOVERY_POLL_MILLIS: i64 = 50;
 /// pair NEVER handed out. Clause (d)'s "no command sent" is guaranteed
 /// UPSTREAM by [`open_session`], which wrote the version request frame and
 /// read ONE answer line and NOTHING else before this mapping runs.
-fn refuse(attempt: Attempt, address: String) -> Vec::<SessionFailure> {
+fn refuse(attempt: Attempt, address: String) -> Vec<SessionFailure> {
     match attempt {
-        Attempt::NotOurDaemon(at, complaint) => { return [SessionFailure::NotAtEndpoint(at.to_string(), complaint.to_string())].to_vec(); }
-        Attempt::Undecodable(at, complaint) => { return [SessionFailure::NotAtEndpoint(at.to_string(), complaint.to_string())].to_vec(); }
-        Attempt::Broke(at, complaint) => { return [SessionFailure::NotAtEndpoint(at.to_string(), complaint.to_string())].to_vec(); }
-        Attempt::FrameUnwritten(at, complaint) => { return [SessionFailure::NotAtEndpoint(at.to_string(), complaint.to_string())].to_vec(); }
-        Attempt::PendingFull(at, seen) => { return [SessionFailure::NotAtEndpoint(at.to_string(), format!("the peer streamed {seen} bytes without a line end", seen = seen))].to_vec(); }
-        Attempt::NoVersionField(at, _) => { return [SessionFailure::NotAtEndpoint(at.to_string(), "the handshake answer carried no version field".to_string())].to_vec(); }
-        Attempt::VersionProblem(seen, spoken, at) => { return [SessionFailure::VersionSpoken(seen, spoken, at.to_string())].to_vec(); }
-        Attempt::NothingListening(at, complaint) => { return [SessionFailure::SpawnedUnreachable(at.to_string(), complaint.to_string())].to_vec(); }
-        Attempt::Handshook(_, _) => { return [SessionFailure::NotAtEndpoint(address, "a handshake answered without a session pair".to_string())].to_vec(); }
+        Attempt::NotOurDaemon(at, complaint) => {
+            return [SessionFailure::NotAtEndpoint(
+                at.to_string(),
+                complaint.to_string(),
+            )]
+            .to_vec();
+        }
+        Attempt::Undecodable(at, complaint) => {
+            return [SessionFailure::NotAtEndpoint(
+                at.to_string(),
+                complaint.to_string(),
+            )]
+            .to_vec();
+        }
+        Attempt::Broke(at, complaint) => {
+            return [SessionFailure::NotAtEndpoint(
+                at.to_string(),
+                complaint.to_string(),
+            )]
+            .to_vec();
+        }
+        Attempt::FrameUnwritten(at, complaint) => {
+            return [SessionFailure::NotAtEndpoint(
+                at.to_string(),
+                complaint.to_string(),
+            )]
+            .to_vec();
+        }
+        Attempt::PendingFull(at, seen) => {
+            return [SessionFailure::NotAtEndpoint(
+                at.to_string(),
+                format!(
+                    "the peer streamed {seen} bytes without a line end",
+                    seen = seen
+                ),
+            )]
+            .to_vec();
+        }
+        Attempt::NoVersionField(at, _) => {
+            return [SessionFailure::NotAtEndpoint(
+                at.to_string(),
+                "the handshake answer carried no version field".to_string(),
+            )]
+            .to_vec();
+        }
+        Attempt::VersionProblem(seen, spoken, at) => {
+            return [SessionFailure::VersionSpoken(seen, spoken, at.to_string())].to_vec();
+        }
+        Attempt::NothingListening(at, complaint) => {
+            return [SessionFailure::SpawnedUnreachable(
+                at.to_string(),
+                complaint.to_string(),
+            )]
+            .to_vec();
+        }
+        Attempt::Handshook(_, _) => {
+            return [SessionFailure::NotAtEndpoint(
+                address,
+                "a handshake answered without a session pair".to_string(),
+            )]
+            .to_vec();
+        }
     }
 }
 
@@ -696,7 +778,14 @@ fn refuse(attempt: Attempt, address: String) -> Vec::<SessionFailure> {
 /// A successful pair is handed to the caller ONLY after the checked answer
 /// of [`open_session`], so [`interpret.run_session`] CANNOT be entered
 /// before a pair exists; what the caller feeds it is clause (e)'s business.
-pub fn connect_or_spawn(executable: String, data_dir: &std::path::Path, idle_seconds: i64, handshake_seconds: i64, spawn_wait_seconds: i64, spawner: &mut dyn Spawner) -> (Option::<Connection>, Vec::<SessionFailure>) {
+pub fn connect_or_spawn(
+    executable: String,
+    data_dir: &std::path::Path,
+    idle_seconds: i64,
+    handshake_seconds: i64,
+    spawn_wait_seconds: i64,
+    spawner: &mut dyn Spawner,
+) -> (Option<Connection>, Vec<SessionFailure>) {
     let endpoint_read = endpoint_from_config(data_dir);
     match endpoint_read {
         (None, issues) => {
@@ -704,13 +793,18 @@ pub fn connect_or_spawn(executable: String, data_dir: &std::path::Path, idle_sec
         }
         (Some(endpoint), config_issues) => {
             if config_issues.len() > 0 {
-                return (None, [SessionFailure::ConfigRejected(config_issues)].to_vec());
+                return (
+                    None,
+                    [SessionFailure::ConfigRejected(config_issues)].to_vec(),
+                );
             }
             let address = endpoint_text(endpoint.host.to_string(), endpoint.port);
             let lock_read = read_lock(data_dir);
             let mut stale_nonce = String::new();
             match lock_read {
-                LockReading::Read(record) => { stale_nonce = record.nonce.to_string(); }
+                LockReading::Read(record) => {
+                    stale_nonce = record.nonce.to_string();
+                }
                 LockReading::Unreadable(kind, complaint) => {
                     // THE LOCK FILE EXISTS but this build CANNOT READ IT.
                     // `architecture.md:247`: "IF A LOCK FILE EXISTS, THE
@@ -724,8 +818,16 @@ pub fn connect_or_spawn(executable: String, data_dir: &std::path::Path, idle_sec
                     // THE CONFIGURED ADDRESS and NO SPAWN happens. (The
                     // OLD tuple return read this exact state as ABSENT —
                     // the bug the review of plan item 3.6b recorded.)
-                    let message = format!("the lock file of [{dir}] exists but could not be read ({why}): {seen}", dir = lock_path(data_dir).display(), why = kind.to_string(), seen = complaint);
-                    return (None, [SessionFailure::LockUnreadable(address, message)].to_vec());
+                    let message = format!(
+                        "the lock file of [{dir}] exists but could not be read ({why}): {seen}",
+                        dir = lock_path(data_dir).display(),
+                        why = kind.to_string(),
+                        seen = complaint
+                    );
+                    return (
+                        None,
+                        [SessionFailure::LockUnreadable(address, message)].to_vec(),
+                    );
                 }
                 LockReading::Malformed(partial, _) => {
                     // The TEXT was READ and `proto`'s parser REFUSED it
@@ -743,16 +845,21 @@ pub fn connect_or_spawn(executable: String, data_dir: &std::path::Path, idle_sec
                                 stale_nonce = record.nonce.to_string();
                             }
                         }
-                        None => { }
+                        None => {}
                     }
                 }
-                LockReading::Absent => { }
+                LockReading::Absent => {}
             }
             if stale_nonce.len() > 0 {
                 // The lock is READABLE and names a nonce: CONNECT and
                 // HANDSHAKE (`architecture.md:247`). Success is REUSE
                 // and the lock file stays (nothing here removes it).
-                let attempt = open_session(&endpoint, stale_nonce.to_string(), handshake_seconds, idle_seconds);
+                let attempt = open_session(
+                    &endpoint,
+                    stale_nonce.to_string(),
+                    handshake_seconds,
+                    idle_seconds,
+                );
                 match attempt {
                     (Some(connection), _) => {
                         return (Some(connection), Vec::<SessionFailure>::new());
@@ -764,7 +871,7 @@ pub fn connect_or_spawn(executable: String, data_dir: &std::path::Path, idle_sec
                         // every other refusal is FINAL, the address is TAKEN
                         // (`architecture.md:250`), and NO SPAWN happens.
                         match why {
-                            Attempt::NothingListening(_, _) => { }
+                            Attempt::NothingListening(_, _) => {}
                             _ => {
                                 return (None, refuse(why, address.to_string()));
                             }
@@ -780,7 +887,14 @@ pub fn connect_or_spawn(executable: String, data_dir: &std::path::Path, idle_sec
                 }
                 Some(args) => {
                     if spawner.start(executable.to_string(), args) != true {
-                        return (None, [SessionFailure::SpawnRefused(address.to_string(), "the daemon child could not be started".to_string())].to_vec());
+                        return (
+                            None,
+                            [SessionFailure::SpawnRefused(
+                                address.to_string(),
+                                "the daemon child could not be started".to_string(),
+                            )]
+                            .to_vec(),
+                        );
                     }
                     // Wait for the SPAWNED daemon: ITS OWN fresh lock file
                     // (the nonce of the daemon that wrote it, decision 33 —
@@ -791,11 +905,14 @@ pub fn connect_or_spawn(executable: String, data_dir: &std::path::Path, idle_sec
                     // in code, not just in prose.
                     let total_millis = spawn_wait_seconds * 1000;
                     let mut waited: i64 = 0;
-                    let mut last_complaint = "the spawned daemon had written no usable lock file yet".to_string();
+                    let mut last_complaint =
+                        "the spawned daemon had written no usable lock file yet".to_string();
                     loop {
                         let mut fresh_nonce = String::new();
                         match read_lock(data_dir) {
-                            LockReading::Read(record) => { fresh_nonce = record.nonce.to_string(); }
+                            LockReading::Read(record) => {
+                                fresh_nonce = record.nonce.to_string();
+                            }
                             LockReading::Malformed(partial, _) => {
                                 // A partial-but-USABLE fresh lock (a
                                 // repeated or unknown KEY the parser
@@ -808,31 +925,34 @@ pub fn connect_or_spawn(executable: String, data_dir: &std::path::Path, idle_sec
                                             fresh_nonce = record.nonce.to_string();
                                         }
                                     }
-                                    None => { }
+                                    None => {}
                                 }
                             }
                             // ABSENT or UNREADABLE YET: the SPAWNED daemon
                             // has not written its lock READABLY (the
                             // BOUNDED budget below decides, never a pid
                             // check).
-                            _ => { }
+                            _ => {}
                         }
                         if fresh_nonce.len() > 0 && fresh_nonce != stale_nonce {
-                            let attempt = open_session(&endpoint, fresh_nonce, handshake_seconds, idle_seconds);
+                            let attempt = open_session(
+                                &endpoint,
+                                fresh_nonce,
+                                handshake_seconds,
+                                idle_seconds,
+                            );
                             match attempt {
                                 (Some(connection), _) => {
                                     return (Some(connection), Vec::<SessionFailure>::new());
                                 }
-                                (None, why) => {
-                                    match why {
-                                        Attempt::NothingListening(_, complaint) => {
-                                            last_complaint = complaint;
-                                        }
-                                        _ => {
-                                            return (None, refuse(why, address.to_string()));
-                                        }
+                                (None, why) => match why {
+                                    Attempt::NothingListening(_, complaint) => {
+                                        last_complaint = complaint;
                                     }
-                                }
+                                    _ => {
+                                        return (None, refuse(why, address.to_string()));
+                                    }
+                                },
                             }
                         }
                         if waited >= total_millis {
@@ -870,7 +990,12 @@ pub fn connect_or_spawn(executable: String, data_dir: &std::path::Path, idle_sec
 ///    reaches this transport before a checked handshake answer — clause (d)
 ///    and finding 1.2 turn on this, and `interpret::run_session` of plan 3.4
 ///    CANNOT be entered before a pair exists.
-pub fn open_session(endpoint: &Endpoint, nonce: String, handshake_seconds: i64, idle_seconds: i64) -> (Option::<Connection>, Attempt) {
+pub fn open_session(
+    endpoint: &Endpoint,
+    nonce: String,
+    handshake_seconds: i64,
+    idle_seconds: i64,
+) -> (Option<Connection>, Attempt) {
     let address = endpoint_text(endpoint.host.to_string(), endpoint.port);
     // STEP 0 of the gate — `transport_cfg`'s `parse_endpoint` WIRED INTO
     // IT (it had NO production caller, dead surface the 0-warning gate
@@ -892,7 +1017,7 @@ pub fn open_session(endpoint: &Endpoint, nonce: String, handshake_seconds: i64, 
             }
             return (None, Attempt::FrameUnwritten(address, complaints));
         }
-        (Some(_), _) => { }
+        (Some(_), _) => {}
     }
     // 3.6a review finding 4: `version_request_frame` SWALLOWS a codec refusal
     // into `String::new` (`handshake.rs:267-272`), so the builder of a
@@ -905,7 +1030,16 @@ pub fn open_session(endpoint: &Endpoint, nonce: String, handshake_seconds: i64, 
     // this check is the CALLER-SIDE half of the contract, whatever a
     // hand-started caller hands in.
     if !is_wellformed_nonce(&nonce) {
-        return (None, Attempt::FrameUnwritten(address, format!("the nonce [{held_nonce}] is not a wellformed instance id, so no version request frame was built", held_nonce = nonce)));
+        return (
+            None,
+            Attempt::FrameUnwritten(
+                address,
+                format!(
+                    "the nonce [{held_nonce}] is not a wellformed instance id, so no version request frame was built",
+                    held_nonce = nonce
+                ),
+            ),
+        );
     }
     let socket_attempt = open_socket(endpoint);
     match socket_attempt {
@@ -928,7 +1062,13 @@ pub fn open_session(endpoint: &Endpoint, nonce: String, handshake_seconds: i64, 
                         // codec refuses; a nonce this module validates cannot
                         // produce that, so this is a refusal of THIS side to ASK,
                         // not an outcome of the peer: NOTHING was asked.
-                        return (None, Attempt::FrameUnwritten(address, "the codec refused the version request frame".to_string()));
+                        return (
+                            None,
+                            Attempt::FrameUnwritten(
+                                address,
+                                "the codec refused the version request frame".to_string(),
+                            ),
+                        );
                     }
                     match writer.write_all(frame.as_bytes()) {
                         Err(reason) => {
@@ -939,7 +1079,16 @@ pub fn open_session(endpoint: &Endpoint, nonce: String, handshake_seconds: i64, 
                             let answer = read_answer_line(&writer, handshake_seconds);
                             match answer {
                                 AnswerLine::Expired => {
-                                    return (None, Attempt::Broke(address, format!("the answer line never ended within {handshake_seconds} seconds", handshake_seconds = handshake_seconds)));
+                                    return (
+                                        None,
+                                        Attempt::Broke(
+                                            address,
+                                            format!(
+                                                "the answer line never ended within {handshake_seconds} seconds",
+                                                handshake_seconds = handshake_seconds
+                                            ),
+                                        ),
+                                    );
                                 }
                                 AnswerLine::Broken(why) => {
                                     return (None, Attempt::Broke(address, why));
@@ -966,24 +1115,59 @@ pub fn open_session(endpoint: &Endpoint, nonce: String, handshake_seconds: i64, 
                                                 flushed: false,
                                                 window_seconds: idle_seconds,
                                                 last_command: Instant::now(),
-                                                commands_read: 0
+                                                commands_read: 0,
                                             };
-                                            let sink = LatchSink { writer: writer, broken: false };
-                                            return (Some(Connection { text: text, sink: sink, address: address.to_string(), session: session.to_string() }), Attempt::Handshook(PROTOCOL_VERSION.to_string(), session));
+                                            let sink = LatchSink {
+                                                writer: writer,
+                                                broken: false,
+                                            };
+                                            return (
+                                                Some(Connection {
+                                                    text: text,
+                                                    sink: sink,
+                                                    address: address.to_string(),
+                                                    session: session.to_string(),
+                                                }),
+                                                Attempt::Handshook(
+                                                    PROTOCOL_VERSION.to_string(),
+                                                    session,
+                                                ),
+                                            );
                                         }
                                         HandshakeCheck::NotEchoed(sent_back, announced) => {
-                                            let complaint = format!("the listener answered the version request with the nonce [{asked_back}], not the nonce [{announced}] of this lock file: it is not our daemon", asked_back = sent_back, announced = announced);
-                                            return (None, Attempt::NotOurDaemon(address, complaint));
+                                            let complaint = format!(
+                                                "the listener answered the version request with the nonce [{asked_back}], not the nonce [{announced}] of this lock file: it is not our daemon",
+                                                asked_back = sent_back,
+                                                announced = announced
+                                            );
+                                            return (
+                                                None,
+                                                Attempt::NotOurDaemon(address, complaint),
+                                            );
                                         }
                                         HandshakeCheck::NotHello(name) => {
-                                            let complaint = format!("the listener answered the version request with a [{name}] line, not a hello: it is not our daemon", name = name);
-                                            return (None, Attempt::NotOurDaemon(address, complaint));
+                                            let complaint = format!(
+                                                "the listener answered the version request with a [{name}] line, not a hello: it is not our daemon",
+                                                name = name
+                                            );
+                                            return (
+                                                None,
+                                                Attempt::NotOurDaemon(address, complaint),
+                                            );
                                         }
                                         HandshakeCheck::UnreadableAnswer(reason) => {
-                                            return (None, Attempt::Undecodable(address, error_text(&reason)));
+                                            return (
+                                                None,
+                                                Attempt::Undecodable(address, error_text(&reason)),
+                                            );
                                         }
                                         HandshakeCheck::VersionMismatch(spoken, this_build) => {
-                                            return (None, Attempt::VersionProblem(spoken, this_build, address));
+                                            return (
+                                                None,
+                                                Attempt::VersionProblem(
+                                                    spoken, this_build, address,
+                                                ),
+                                            );
                                         }
                                     }
                                 }
@@ -1022,7 +1206,7 @@ enum AnswerLine {
     Broken(String),
     /// The peer streamed more than [`PENDING_MAX_BYTES`] bytes without a line
     //  end: the size seen, the same bound [`StreamText`] applies to a session.
-    TooLong(usize)
+    TooLong(usize),
 }
 
 fn read_answer_line(mut reader: &TcpStream, timeout_seconds: i64) -> AnswerLine {
@@ -1041,10 +1225,16 @@ fn read_answer_line(mut reader: &TcpStream, timeout_seconds: i64) -> AnswerLine 
             }
             Ok(read) => {
                 if read == 0 {
-                    return AnswerLine::Broken("the peer closed its side before an answer line ended".to_string());
+                    return AnswerLine::Broken(
+                        "the peer closed its side before an answer line ended".to_string(),
+                    );
                 }
                 match String::from_utf8(buffer) {
-                    Err(_) => { return AnswerLine::Broken("the peer sent bytes that are not UTF-8".to_string()); }
+                    Err(_) => {
+                        return AnswerLine::Broken(
+                            "the peer sent bytes that are not UTF-8".to_string(),
+                        );
+                    }
                     Ok(decoded) => {
                         pending += &decoded;
                         if pending.len() > PENDING_MAX_BYTES {
@@ -1055,7 +1245,7 @@ fn read_answer_line(mut reader: &TcpStream, timeout_seconds: i64) -> AnswerLine 
                                 let line = &pending[..index];
                                 return AnswerLine::Got(line.to_string());
                             }
-                            None => { }
+                            None => {}
                         }
                     }
                 }
@@ -1069,10 +1259,14 @@ fn read_answer_line(mut reader: &TcpStream, timeout_seconds: i64) -> AnswerLine 
 /// NON-CASTING `try_into` conversion, and a NEGATIVE value — which no caller
 /// of this module may pass, the flags validate their numbers — clamps to an
 /// INSTANT timeout rather than silently switching the timeout OFF.
-fn timeout_value(seconds: i64) -> Option::<Duration> {
+fn timeout_value(seconds: i64) -> Option<Duration> {
     match seconds.try_into() {
-        Err(_) => { return Some(Duration::from_secs(0)); }
-        Ok(unsigned) => { return Some(Duration::from_secs(unsigned)); }
+        Err(_) => {
+            return Some(Duration::from_secs(0));
+        }
+        Ok(unsigned) => {
+            return Some(Duration::from_secs(unsigned));
+        }
     }
 }
 
@@ -1080,8 +1274,8 @@ fn timeout_value(seconds: i64) -> Option::<Duration> {
 /// this module): same NON-CASTING route as [`timeout_value`].
 fn millis_pause(value: i64) -> Duration {
     return match value.try_into() {
-        Err(_) => { Duration::from_millis(0) }
-        Ok(millis) => { Duration::from_millis(millis) }
+        Err(_) => Duration::from_millis(0),
+        Ok(millis) => Duration::from_millis(millis),
     };
 }
 
@@ -1093,8 +1287,8 @@ fn millis_pause(value: i64) -> Duration {
 /// no error for it (`core-protocol.md:16` only fixes THAT a timeout is set).
 fn set_read_deadline(socket: &TcpStream, seconds: i64) {
     match socket.set_read_timeout(timeout_value(seconds)) {
-        Err(_) => { }
-        Ok(_) => { }
+        Err(_) => {}
+        Ok(_) => {}
     }
 }
 
@@ -1109,8 +1303,8 @@ fn set_read_deadline(socket: &TcpStream, seconds: i64) {
 fn millis_between(then: Instant, now: Instant) -> i64 {
     let passed = (now - then).as_millis();
     return match i64::try_from(passed) {
-        Err(_) => { i64::MAX }
-        Ok(held) => { held }
+        Err(_) => i64::MAX,
+        Ok(held) => held,
     };
 }
 
@@ -1150,19 +1344,26 @@ pub const HANDSHAKE_TIMEOUT_SECONDS: i64 = 5;
 /// the NON-CASTING `try_into` conversion decides whether the configured port
 /// is bindable AT ALL — a port out of `0..65535` never reaches a peer, which
 /// `parse_endpoint` and `endpoint_from_config` refuse upstream as well.
-fn open_socket(endpoint: &Endpoint) -> Result::<TcpStream, std::io::Error> {
+fn open_socket(endpoint: &Endpoint) -> Result<TcpStream, std::io::Error> {
     match bind_port(endpoint) {
-        None => { return Err::<TcpStream, std::io::Error>(std::io::Error::new(std::io::ErrorKind::InvalidInput, "the configured port cannot be bound by this toolchain")); }
-        Some(short) => { return TcpStream::connect((endpoint.host.to_string(), short)); }
+        None => {
+            return Err::<TcpStream, std::io::Error>(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "the configured port cannot be bound by this toolchain",
+            ));
+        }
+        Some(short) => {
+            return TcpStream::connect((endpoint.host.to_string(), short));
+        }
     }
 }
 
 /// The port of an endpoint as the value the toolchain binds and connects
 /// with: see [`open_socket`] and [`bind_listener`].
-fn bind_port(endpoint: &Endpoint) -> Option::<u16> {
+fn bind_port(endpoint: &Endpoint) -> Option<u16> {
     return match endpoint.port.try_into() {
-        Err(_) => { None }
-        Ok(short) => { Some(short) }
+        Err(_) => None,
+        Ok(short) => Some(short),
     };
 }
 
@@ -1176,11 +1377,46 @@ fn bind_port(endpoint: &Endpoint) -> Option::<u16> {
 /// renders it itself rather than let the lock's failure reason be lost.
 fn write_failure_text(reason: &fs_atomic::WriteError) -> String {
     match reason {
-        fs_atomic::WriteError::DirectoryRejected(path, kind, text) => { return format!("the directory of [{at}] was refused ({why}): {text}", at = path.display(), why = kind.to_string(), text = text); }
-        fs_atomic::WriteError::PreviousUnreadable(path, kind, text) => { return format!("the previous lock at [{at}] could not be read ({why}): {text}", at = path.display(), why = kind.to_string(), text = text); }
-        fs_atomic::WriteError::TempWriteFailed(path, kind, text) => { return format!("the temporary lock file next to [{at}] could not be written ({why}): {text}", at = path.display(), why = kind.to_string(), text = text); }
-        fs_atomic::WriteError::BackupWriteFailed(path, kind, text) => { return format!("the backup of the previous lock at [{at}] could not be written ({why}): {text}", at = path.display(), why = kind.to_string(), text = text); }
-        fs_atomic::WriteError::RenameFailed(path, kind, text) => { return format!("the lock file could not be renamed into place at [{at}] ({why}): {text}", at = path.display(), why = kind.to_string(), text = text); }
+        fs_atomic::WriteError::DirectoryRejected(path, kind, text) => {
+            return format!(
+                "the directory of [{at}] was refused ({why}): {text}",
+                at = path.display(),
+                why = kind.to_string(),
+                text = text
+            );
+        }
+        fs_atomic::WriteError::PreviousUnreadable(path, kind, text) => {
+            return format!(
+                "the previous lock at [{at}] could not be read ({why}): {text}",
+                at = path.display(),
+                why = kind.to_string(),
+                text = text
+            );
+        }
+        fs_atomic::WriteError::TempWriteFailed(path, kind, text) => {
+            return format!(
+                "the temporary lock file next to [{at}] could not be written ({why}): {text}",
+                at = path.display(),
+                why = kind.to_string(),
+                text = text
+            );
+        }
+        fs_atomic::WriteError::BackupWriteFailed(path, kind, text) => {
+            return format!(
+                "the backup of the previous lock at [{at}] could not be written ({why}): {text}",
+                at = path.display(),
+                why = kind.to_string(),
+                text = text
+            );
+        }
+        fs_atomic::WriteError::RenameFailed(path, kind, text) => {
+            return format!(
+                "the lock file could not be renamed into place at [{at}] ({why}): {text}",
+                at = path.display(),
+                why = kind.to_string(),
+                text = text
+            );
+        }
     }
 }
 
@@ -1201,7 +1437,7 @@ pub struct DaemonHandle {
     /// The minted nonce, the `nonce=` value of the lock file.
     pub nonce: String,
     /// `session_id_of(nonce)`, handed to `interpret::run_session` per connection.
-    pub session: String
+    pub session: String,
 }
 
 /// What daemon start-up came down to.
@@ -1220,15 +1456,22 @@ pub enum DaemonStart {
     /// daemon cannot let interfaces discover it, so it must not serve (the
     /// texts are the address and [`write_failure_text`] of `fs_atomic`'s
     /// typed complaint).
-    LockUnwritten(String, String)
+    LockUnwritten(String, String),
 }
 
 /// The bind of the daemon's listener on the configured address
 /// (`core-protocol.md:12`: TCP on `127.0.0.1`).
-fn bind_listener(endpoint: &Endpoint) -> Result::<TcpListener, std::io::Error> {
+fn bind_listener(endpoint: &Endpoint) -> Result<TcpListener, std::io::Error> {
     match bind_port(endpoint) {
-        None => { return Err::<TcpListener, std::io::Error>(std::io::Error::new(std::io::ErrorKind::InvalidInput, "the configured port cannot be bound by this toolchain")); }
-        Some(short) => { return TcpListener::bind((endpoint.host.to_string(), short)); }
+        None => {
+            return Err::<TcpListener, std::io::Error>(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "the configured port cannot be bound by this toolchain",
+            ));
+        }
+        Some(short) => {
+            return TcpListener::bind((endpoint.host.to_string(), short));
+        }
     }
 }
 
@@ -1237,7 +1480,12 @@ fn bind_listener(endpoint: &Endpoint) -> Result::<TcpListener, std::io::Error> {
 /// the lock file it writes — see [`mint_nonce`]'s doc for why the DAEMON
 /// mints from its own identity (decision 33).
 pub fn daemon_nonce_seed(address: String, data_dir: &std::path::Path) -> String {
-    let seed = format!("{pid}:{at}:{lock}", pid = std::process::id().to_string(), at = address, lock = lock_path(data_dir).display());
+    let seed = format!(
+        "{pid}:{at}:{lock}",
+        pid = std::process::id().to_string(),
+        at = address,
+        lock = lock_path(data_dir).display()
+    );
     return seed;
 }
 
@@ -1259,7 +1507,10 @@ pub fn daemon_start(endpoint: &Endpoint, data_dir: &std::path::Path) -> DaemonSt
         Ok(listener) => {
             let nonce = mint_nonce(&daemon_nonce_seed(address.to_string(), data_dir));
             let session = session_id_of(&nonce.to_string());
-            let record = LockRecord { address: address.to_string(), nonce: nonce.to_string() };
+            let record = LockRecord {
+                address: address.to_string(),
+                nonce: nonce.to_string(),
+            };
             match write_lock(data_dir, &record) {
                 Err(reason) => {
                     return DaemonStart::LockUnwritten(address, write_failure_text(&reason));
@@ -1272,7 +1523,12 @@ pub fn daemon_start(endpoint: &Endpoint, data_dir: &std::path::Path) -> DaemonSt
                     // and inventing one is forbidden), and it becomes the
                     // read timeout of every connection and the accept-loop's
                     // clock in [`serve_daemon`].
-                    return DaemonStart::Ready(DaemonHandle { listener: listener, address: address, nonce: nonce.to_string(), session: session });
+                    return DaemonStart::Ready(DaemonHandle {
+                        listener: listener,
+                        address: address,
+                        nonce: nonce.to_string(),
+                        session: session,
+                    });
                 }
             }
         }
@@ -1314,7 +1570,7 @@ pub enum SessionEnd {
     /// comes before any other command). Like [`PeerClosed`] it ends THIS
     /// connection only: the daemon stays, its lock file and its idle window
     /// untouched.
-    HandshakeRefused
+    HandshakeRefused,
 }
 
 /// What one SERVED session left of the daemon's ONE shared idle window
@@ -1331,7 +1587,7 @@ pub enum SessionSilence {
     Restarted(i64),
     /// The session read NO command line whatsoever: the milliseconds are the
     /// WHOLE length of the session, which the shared clock ADDS UP.
-    Silent(i64)
+    Silent(i64),
 }
 
 /// What the handshake gate of [`serve_one_connection`] consumed at the start of
@@ -1344,14 +1600,14 @@ pub enum SessionSilence {
 /// stays the interpreter's answer, never the gate's).
 struct FirstRead {
     /// Every chunk of text the gate read, in the order it read them.
-    pub raw: Option::<String>,
+    pub raw: Option<String>,
 
     /// The first complete line of the connection without its `\n`, or `None`
     /// when the stream ended before a line was complete.
-    pub line: Option::<String>,
+    pub line: Option<String>,
 
     /// How the read ended, when it ended at all.
-    pub end: Option::<interpret::TextRead>,
+    pub end: Option<interpret::TextRead>,
 }
 
 /// Read as far as the FIRST COMPLETE LINE of a served connection, through
@@ -1363,9 +1619,11 @@ struct FirstRead {
 /// was consumed, never one fewer than arrived.
 fn read_first_line(text: &mut StreamText) -> FirstRead {
     let mut raw = String::new();
-    let mut framing = proto::codec::Framing { partial: String::new() };
-    let mut line: Option::<String> = None;
-    let mut end: Option::<interpret::TextRead> = None;
+    let mut framing = proto::codec::Framing {
+        partial: String::new(),
+    };
+    let mut line: Option<String> = None;
+    let mut end: Option<interpret::TextRead> = None;
     loop {
         match interpret::TextInput::read_text(text) {
             interpret::TextRead::Text(chunk) => {
@@ -1375,7 +1633,7 @@ fn read_first_line(text: &mut StreamText) -> FirstRead {
                 // line; whatever else the chunk held, and any half line after
                 // it, goes to the interpreter inside `raw`.
                 match lines.into_iter().next() {
-                    None => { }
+                    None => {}
                     Some(held) => {
                         line = Some(held.to_string());
                         break;
@@ -1395,7 +1653,7 @@ fn read_first_line(text: &mut StreamText) -> FirstRead {
     return FirstRead {
         raw: if raw.len() > 0 { Some(raw) } else { None },
         line: line,
-        end: end
+        end: end,
     };
 }
 
@@ -1406,15 +1664,17 @@ fn read_first_line(text: &mut StreamText) -> FirstRead {
 /// the line IS — the gate only says whether it is a handshake.
 fn accepts_as_handshake(line: String) -> bool {
     match proto::codec::decode_line(&line) {
-        Err(_) => { return false; }
-        Ok(message) => {
-            match message {
-                proto::codec::Message::Inbound(proto::command::Command::Version(nonce)) => {
-                    return is_wellformed_nonce(&nonce);
-                }
-                _ => { return false; }
-            }
+        Err(_) => {
+            return false;
         }
+        Ok(message) => match message {
+            proto::codec::Message::Inbound(proto::command::Command::Version(nonce)) => {
+                return is_wellformed_nonce(&nonce);
+            }
+            _ => {
+                return false;
+            }
+        },
     }
 }
 
@@ -1428,21 +1688,25 @@ struct Replayed<'a> {
     pub inner: &'a mut StreamText,
 
     /// The text the gate read, handed out ONCE.
-    pub replay: Option::<String>,
+    pub replay: Option<String>,
 
     /// The end of read the gate reached, handed out ONCE after the replay.
-    pub inner_end: Option::<interpret::TextRead>,
+    pub inner_end: Option<interpret::TextRead>,
 }
 
 impl interpret::TextInput for Replayed<'_> {
     fn read_text(&mut self) -> interpret::TextRead {
         match self.replay.take() {
-            None => { }
-            Some(held) => { return interpret::TextRead::Text(held); }
+            None => {}
+            Some(held) => {
+                return interpret::TextRead::Text(held);
+            }
         }
         match self.inner_end.take() {
-            None => { }
-            Some(held) => { return held; }
+            None => {}
+            Some(held) => {
+                return held;
+            }
         }
         return interpret::TextInput::read_text(self.inner);
     }
@@ -1464,7 +1728,12 @@ impl interpret::TextInput for Replayed<'_> {
 /// [`HANDSHAKE_REQUIRED`] and the connection closes. A connection that asked
 /// for NOTHING but a half line is refused by NOTHING — it asked nothing, so the
 /// session ends the ordinary way with no event at all.
-pub fn serve_one_connection(stream: TcpStream, window_seconds: i64, session: &str, work: &mut dyn interpret::Work) -> (SessionEnd, SessionSilence) {
+pub fn serve_one_connection(
+    stream: TcpStream,
+    window_seconds: i64,
+    session: &str,
+    work: &mut dyn interpret::Work,
+) -> (SessionEnd, SessionSilence) {
     // The listener of [`serve_daemon`] is NON-BLOCKING, and on this platform
     // the accepted socket INHERITS that, which would turn every read into an
     // instant `WouldBlock`: the accepted stream is put back to BLOCKING and
@@ -1473,13 +1742,20 @@ pub fn serve_one_connection(stream: TcpStream, window_seconds: i64, session: &st
     // NOT the full timeout, and [`StreamText.read_text`] RE-ARMS it from
     // there on, so the arrival of an interface NEVER extends anything.
     match stream.set_nonblocking(false) {
-        Err(_) => { }
-        Ok(_) => { }
+        Err(_) => {}
+        Ok(_) => {}
     }
     let started = Instant::now();
     set_read_deadline(&stream, window_seconds);
     match stream.try_clone() {
-        Err(_) => { return (SessionEnd::Unreadable("the socket pair of the connection could not be made".to_string()), SessionSilence::Silent(millis_between(started, Instant::now()))); }
+        Err(_) => {
+            return (
+                SessionEnd::Unreadable(
+                    "the socket pair of the connection could not be made".to_string(),
+                ),
+                SessionSilence::Silent(millis_between(started, Instant::now())),
+            );
+        }
         Ok(writer) => {
             let mut text = StreamText {
                 reader: stream,
@@ -1490,9 +1766,12 @@ pub fn serve_one_connection(stream: TcpStream, window_seconds: i64, session: &st
                 flushed: false,
                 window_seconds: window_seconds,
                 last_command: started,
-                commands_read: 0
+                commands_read: 0,
             };
-            let mut sink = LatchSink { writer: writer, broken: false };
+            let mut sink = LatchSink {
+                writer: writer,
+                broken: false,
+            };
             // THE GATE, ahead of EVERYTHING: the first line of the connection is
             // read here and nowhere else can an unhandshaked peer get a word in
             // (GitHub issue #1). The read goes through [`StreamText`] itself, so
@@ -1504,16 +1783,24 @@ pub fn serve_one_connection(stream: TcpStream, window_seconds: i64, session: &st
             // for nothing, so nothing is answered and the loop ends the session as
             // it always did. A completed line must BE the handshake.
             let refused = match gate.line {
-                Some(line) => { !accepts_as_handshake(line) }
-                None => { false }
+                Some(line) => !accepts_as_handshake(line),
+                None => false,
             };
             if refused {
                 // EXACTLY ONE event, then the socket closes: no interpreter, and
                 // therefore no verb — data-changing or otherwise — ran on this
                 // connection. No lock file and no store file was touched.
-                match proto::codec::encode_frame(&proto::codec::Message::Outbound(proto::event::Event::Error(None, proto::event::ErrorReason::Other(HANDSHAKE_REQUIRED.to_string()), HANDSHAKE_REQUIRED_TEXT.to_string()))) {
-                    Err(_) => { }
-                    Ok(frame) => { sink.write_line(frame); }
+                match proto::codec::encode_frame(&proto::codec::Message::Outbound(
+                    proto::event::Event::Error(
+                        None,
+                        proto::event::ErrorReason::Other(HANDSHAKE_REQUIRED.to_string()),
+                        HANDSHAKE_REQUIRED_TEXT.to_string(),
+                    ),
+                )) {
+                    Err(_) => {}
+                    Ok(frame) => {
+                        sink.write_line(frame);
+                    }
                 }
                 let left = if text.commands_read > 0 {
                     SessionSilence::Restarted(millis_between(text.last_command, Instant::now()))
@@ -1526,7 +1813,7 @@ pub fn serve_one_connection(stream: TcpStream, window_seconds: i64, session: &st
                 let mut input = Replayed {
                     inner: &mut text,
                     replay: gate.raw,
-                    inner_end: gate.end
+                    inner_end: gate.end,
                 };
                 interpret::run_session(&mut input, &mut sink, work, session.to_string())
             };
@@ -1548,9 +1835,15 @@ pub fn serve_one_connection(stream: TcpStream, window_seconds: i64, session: &st
                 return (SessionEnd::IdleTimeout, left);
             }
             match stop {
-                interpret::Stop::ShutdownRequested => { return (SessionEnd::ShutDown, left); }
-                interpret::Stop::StreamBroken(why) => { return (SessionEnd::Unreadable(why), left); }
-                interpret::Stop::HalfLineAtEnd(tail) => { return (SessionEnd::HalfLine(tail), left); }
+                interpret::Stop::ShutdownRequested => {
+                    return (SessionEnd::ShutDown, left);
+                }
+                interpret::Stop::StreamBroken(why) => {
+                    return (SessionEnd::Unreadable(why), left);
+                }
+                interpret::Stop::HalfLineAtEnd(tail) => {
+                    return (SessionEnd::HalfLine(tail), left);
+                }
                 interpret::Stop::EndOfInput => {
                     if sink.broken {
                         return (SessionEnd::SinkBroken, left);
@@ -1575,7 +1868,7 @@ pub enum DaemonExit {
     /// A connection sent `shutdown`: exit.
     ShutdownExit(Removal),
     /// The listener itself broke; the texts are the complaint and the removal.
-    ListenerBroken(String, Removal)
+    ListenerBroken(String, Removal),
 }
 
 /// The accept-loop's pause as a WAIT: 250 ms BEFORE the next look at the
@@ -1605,10 +1898,16 @@ const ACCEPT_POLL_MILLIS: i64 = 250;
 /// of one interface can EVER land inside a command's block on another's
 /// socket. True CONCURRENT serving of several OPEN sessions is DEFERRED
 /// (see the module doc); the tests pin the interleaving THIS build DELIVERS.
-pub fn serve_daemon(listener: &TcpListener, data_dir: &std::path::Path, idle_seconds: i64, work: &mut dyn interpret::Work, session: String) -> DaemonExit {
+pub fn serve_daemon(
+    listener: &TcpListener,
+    data_dir: &std::path::Path,
+    idle_seconds: i64,
+    work: &mut dyn interpret::Work,
+    session: String,
+) -> DaemonExit {
     match listener.set_nonblocking(true) {
-        Err(_) => { }
-        Ok(_) => { }
+        Err(_) => {}
+        Ok(_) => {}
     }
     // The idle clock is ONE WINDOW (decision 39, `core-protocol.md:16`: the
     // timeout is "15 minutes WITHOUT commands" — commands ANYWHERE, in a
@@ -1653,23 +1952,27 @@ pub fn serve_daemon(listener: &TcpListener, data_dir: &std::path::Path, idle_sec
                     SessionEnd::ShutDown => {
                         return DaemonExit::ShutdownExit(remove_lock(data_dir));
                     }
-                    SessionEnd::PeerClosed => { }
-                    SessionEnd::HalfLine(_) => { }
-                    SessionEnd::SinkBroken => { }
+                    SessionEnd::PeerClosed => {}
+                    SessionEnd::HalfLine(_) => {}
+                    SessionEnd::SinkBroken => {}
                     // A refused connection ran NOTHING and ended at once: like
                     // [`SessionEnd.PeerClosed`] it leaves the daemon standing.
-                    SessionEnd::HandshakeRefused => { }
-                    SessionEnd::Unreadable(_) => { }
+                    SessionEnd::HandshakeRefused => {}
+                    SessionEnd::Unreadable(_) => {}
                 }
                 match served.1 {
                     // A COMMAND LINE WAS read inside the session: the window
                     // RESTARTS from THAT line, so the clock BECOMES the
                     // silence the session left after it.
-                    SessionSilence::Restarted(held) => { since_command_ms = held; }
+                    SessionSilence::Restarted(held) => {
+                        since_command_ms = held;
+                    }
                     // NO command line at all: the WHOLE session length is
                     // silence the shared window must LOSE — ARRIVING was
                     // NEVER activity for it.
-                    SessionSilence::Silent(held) => { since_command_ms = since_command_ms.saturating_add(held); }
+                    SessionSilence::Silent(held) => {
+                        since_command_ms = since_command_ms.saturating_add(held);
+                    }
                 }
                 // The session's own REAL time arrived in `held`, so this
                 // POLL is OVER by THAT much and the NEXT one must not count
@@ -1722,7 +2025,7 @@ pub struct DaemonSettings {
     /// which itself falls back to [`DEFAULT_IDLE_SECONDS`] = the 15 MINUTES
     /// without commands of `core-protocol.md:16`. The value is EXACTLY what
     /// [`spawn_arguments`] hands the daemon child, so parent and child agree.
-    pub idle_seconds: i64
+    pub idle_seconds: i64,
 }
 
 /// Why the daemon flags could not be read.
@@ -1742,69 +2045,81 @@ pub enum DaemonFlagIssue {
     /// list is [`endpoint_from_config`]'s typed complaints. (The daemon this
     /// flow SPAWNS always gets BOTH flags EXPLICITLY from [`spawn_arguments`],
     /// so this refusal only bites a hand-started daemon.)
-    ConfigRejected(Vec::<ConfigIssue>)
+    ConfigRejected(Vec<ConfigIssue>),
 }
 
 /// Read the daemon flags of `argv` (see [`spawn_arguments`]: the SAME
 /// constants build and read the flags). A flag GIVEN TWICE: the LAST value
 /// wins, the same recorded edge as a repeated lock-file key.
-pub fn daemon_settings(args: Vec::<String>) -> (Option::<DaemonSettings>, Vec::<DaemonFlagIssue>) {
+pub fn daemon_settings(args: Vec<String>) -> (Option<DaemonSettings>, Vec<DaemonFlagIssue>) {
     let mut host = String::new();
     let mut port = DEFAULT_PORT;
     let mut port_given = false;
-    let mut idle_flag_seconds: Option::<i64> = None;
+    let mut idle_flag_seconds: Option<i64> = None;
     let mut data_dir = std::path::PathBuf::new();
     match std::env::current_dir() {
-        Err(_) => { }
-        Ok(held) => { data_dir = held; }
+        Err(_) => {}
+        Ok(held) => {
+            data_dir = held;
+        }
     }
     let mut issues = Vec::<DaemonFlagIssue>::new();
     for held in args {
         if held.starts_with(ADDRESS_FLAG) {
             match held.find("=") {
-                Some(index) => { host = held[index + 1 ..].to_string(); }
-                None => { }
+                Some(index) => {
+                    host = held[index + 1..].to_string();
+                }
+                None => {}
             }
         }
         if held.starts_with(PORT_FLAG) {
             match held.find("=") {
-                Some(index) => {
-                    match held[index + 1 ..].to_string().parse::<i64>() {
-                        Err(_) => { issues.push(DaemonFlagIssue::NotANumber(PORT_FLAG.to_string(), held[index + 1 ..].to_string())); }
-                        Ok(value) => {
-                            if value < 0 || value > 65_535 {
-                                issues.push(DaemonFlagIssue::PortOutOfRange(value));
-                            } else {
-                                port = value;
-                                port_given = true;
-                            }
+                Some(index) => match held[index + 1..].to_string().parse::<i64>() {
+                    Err(_) => {
+                        issues.push(DaemonFlagIssue::NotANumber(
+                            PORT_FLAG.to_string(),
+                            held[index + 1..].to_string(),
+                        ));
+                    }
+                    Ok(value) => {
+                        if value < 0 || value > 65_535 {
+                            issues.push(DaemonFlagIssue::PortOutOfRange(value));
+                        } else {
+                            port = value;
+                            port_given = true;
                         }
                     }
-                }
-                None => { }
+                },
+                None => {}
             }
         }
         if held.starts_with(DATA_DIR_FLAG) {
             match held.find("=") {
-                Some(index) => { data_dir = std::path::PathBuf::from(held[index + 1 ..].to_string()); }
-                None => { }
+                Some(index) => {
+                    data_dir = std::path::PathBuf::from(held[index + 1..].to_string());
+                }
+                None => {}
             }
         }
         if held.starts_with(IDLE_FLAG) {
             match held.find("=") {
-                Some(index) => {
-                    match held[index + 1 ..].to_string().parse::<i64>() {
-                        Err(_) => { issues.push(DaemonFlagIssue::NotANumber(IDLE_FLAG.to_string(), held[index + 1 ..].to_string())); }
-                        Ok(value) => {
-                            if value <= 0 {
-                                issues.push(DaemonFlagIssue::IdleTooSmall(value));
-                            } else {
-                                idle_flag_seconds = Some(value);
-                            }
+                Some(index) => match held[index + 1..].to_string().parse::<i64>() {
+                    Err(_) => {
+                        issues.push(DaemonFlagIssue::NotANumber(
+                            IDLE_FLAG.to_string(),
+                            held[index + 1..].to_string(),
+                        ));
+                    }
+                    Ok(value) => {
+                        if value <= 0 {
+                            issues.push(DaemonFlagIssue::IdleTooSmall(value));
+                        } else {
+                            idle_flag_seconds = Some(value);
                         }
                     }
-                }
-                None => { }
+                },
+                None => {}
             }
         }
     }
@@ -1822,8 +2137,12 @@ pub fn daemon_settings(args: Vec::<String>) -> (Option::<DaemonSettings>, Vec::<
                 return (None, [DaemonFlagIssue::ConfigRejected(issues)].to_vec());
             }
             (Some(config_endpoint), _) => {
-                if !host_given { host = config_endpoint.host; }
-                if !port_given { port = config_endpoint.port; }
+                if !host_given {
+                    host = config_endpoint.host;
+                }
+                if !port_given {
+                    port = config_endpoint.port;
+                }
             }
         }
     }
@@ -1835,16 +2154,35 @@ pub fn daemon_settings(args: Vec::<String>) -> (Option::<DaemonSettings>, Vec::<
     // a typed [`ConfigIssue`] list, NEVER a default.
     match idle_flag_seconds {
         Some(held) => {
-            return (Some(DaemonSettings { host: host, port: port, data_dir: data_dir, idle_seconds: held }), Vec::<DaemonFlagIssue>::new());
+            return (
+                Some(DaemonSettings {
+                    host: host,
+                    port: port,
+                    data_dir: data_dir,
+                    idle_seconds: held,
+                }),
+                Vec::<DaemonFlagIssue>::new(),
+            );
         }
-        None => { }
+        None => {}
     }
     match crate::technical::transport_cfg::idle_timeout_or_default(&data_dir) {
         (held_seconds, held_issues) => {
             if held_issues.len() > 0 {
-                return (None, [DaemonFlagIssue::ConfigRejected(held_issues)].to_vec());
+                return (
+                    None,
+                    [DaemonFlagIssue::ConfigRejected(held_issues)].to_vec(),
+                );
             }
-            return (Some(DaemonSettings { host: host, port: port, data_dir: data_dir, idle_seconds: held_seconds }), Vec::<DaemonFlagIssue>::new());
+            return (
+                Some(DaemonSettings {
+                    host: host,
+                    port: port,
+                    data_dir: data_dir,
+                    idle_seconds: held_seconds,
+                }),
+                Vec::<DaemonFlagIssue>::new(),
+            );
         }
     }
 }
@@ -1880,14 +2218,12 @@ pub fn daemon_settings(args: Vec::<String>) -> (Option::<DaemonSettings>, Vec::<
 fn scratch_dir(name: String) -> std::path::PathBuf {
     let dir = scratch_root().join(name).to_path_buf();
     match std::fs::exists(&dir) {
-        Ok(true) => {
-            match std::fs::remove_dir_all(&dir) {
-                Err(_) => { }
-                Ok(_) => { }
-            }
-        }
-        Ok(false) => { }
-        Err(_) => { }
+        Ok(true) => match std::fs::remove_dir_all(&dir) {
+            Err(_) => {}
+            Ok(_) => {}
+        },
+        Ok(false) => {}
+        Err(_) => {}
     }
     // BOUNDED RETRY of the creation: the race documented by the review of
     // plan item 3.6b — a SIBLING test's cleanup removes the shared scratch
@@ -1898,8 +2234,10 @@ fn scratch_dir(name: String) -> std::path::PathBuf {
     let mut tries: i64 = 0;
     while tries < 5 {
         match std::fs::create_dir_all(&dir) {
-            Ok(_) => { break; }
-            Err(_) => { }
+            Ok(_) => {
+                break;
+            }
+            Err(_) => {}
         }
         tries += 1;
     }
@@ -1909,21 +2247,21 @@ fn scratch_dir(name: String) -> std::path::PathBuf {
 #[cfg(test)]
 fn cleanup_scratch(dir: &std::path::PathBuf) {
     match std::fs::remove_dir_all(&dir) {
-        Err(_) => { }
-        Ok(_) => { }
+        Err(_) => {}
+        Ok(_) => {}
     }
     // This run's OWN process segment of the parent, then the parent itself:
     // both EMPTY, both best effort (a sibling test of the same run is still
     // RUNNING inside the segment, so the removal is simply REFUSED).
     match std::fs::remove_dir(scratch_root()) {
-        Err(_) => { }
-        Ok(_) => { }
+        Err(_) => {}
+        Ok(_) => {}
     }
     // The EMPTY parent goes too, best effort: a sibling test still RUNNING
     // keeps the directory non-empty and this removal is simply REFUSED.
     match std::fs::remove_dir(std::path::PathBuf::from("test-scratch-transport")) {
-        Err(_) => { }
-        Ok(_) => { }
+        Err(_) => {}
+        Ok(_) => {}
     }
 }
 
@@ -1931,7 +2269,8 @@ fn cleanup_scratch(dir: &std::path::PathBuf) {
 /// — see [`scratch_dir`] for WHY the process segment exists (GitHub issue #11).
 #[cfg(test)]
 fn scratch_root() -> std::path::PathBuf {
-    return std::path::PathBuf::from("test-scratch-transport").join(format!("p{}", std::process::id()));
+    return std::path::PathBuf::from("test-scratch-transport")
+        .join(format!("p{}", std::process::id()));
 }
 
 /// A port NO listener holds. GitHub issue #11 recorded the probe's flaw: a
@@ -1951,19 +2290,19 @@ fn scratch_root() -> std::path::PathBuf {
 fn free_port(base: i64) -> i64 {
     let mut tries: i64 = 0;
     while tries < 20 {
-        let probe: Option::<TcpListener> = match TcpListener::bind(("127.0.0.1", 0)) {
-            Err(_) => { None }
-            Ok(listener) => { Some(listener) }
+        let probe: Option<TcpListener> = match TcpListener::bind(("127.0.0.1", 0)) {
+            Err(_) => None,
+            Ok(listener) => Some(listener),
         };
         match probe {
-            None => { }
+            None => {}
             Some(listener) => {
                 let held = match listener.local_addr() {
-                    Err(_) => { None }
-                    Ok(address) => { Some(address.port()) }
+                    Err(_) => None,
+                    Ok(address) => Some(address.port()),
                 };
                 match held {
-                    None => { }
+                    None => {}
                     Some(short) => {
                         let port = short as i64;
                         if port != DEFAULT_PORT && port != base {
@@ -1993,13 +2332,13 @@ fn free_port(base: i64) -> i64 {
 fn write_config(dir: &std::path::PathBuf, port: i64) {
     let text = format!("core.address = \"127.0.0.1:{at}\"\n", at = port.to_string());
     match std::fs::write(&dir.join(CONFIG_FILE_NAME.to_string()), text) {
-        Err(_) => { }
-        Ok(_) => { }
+        Err(_) => {}
+        Ok(_) => {}
     }
 }
 
 #[cfg(test)]
-fn contains_string(held: &Vec::<String>, needle: String) -> bool {
+fn contains_string(held: &Vec<String>, needle: String) -> bool {
     for item in held {
         if item.to_string() == needle {
             return true;
@@ -2017,14 +2356,18 @@ fn read_all_text(mut socket: &TcpStream) -> String {
     loop {
         let mut buffer = vec![0u8];
         match socket.read(&mut buffer) {
-            Err(_) => { return collected; }
+            Err(_) => {
+                return collected;
+            }
             Ok(read) => {
                 if read == 0 {
                     return collected;
                 }
                 match String::from_utf8(buffer) {
-                    Err(_) => { }
-                    Ok(decoded) => { collected += &decoded; }
+                    Err(_) => {}
+                    Ok(decoded) => {
+                        collected += &decoded;
+                    }
                 }
             }
         }
@@ -2062,7 +2405,7 @@ struct ListenerSpec {
     /// [`PROTOCOL_VERSION`]: the peer that speaks a version this build does
     /// NOT (route 2 of the review findings). ZERO or NEGATIVE keeps this
     /// build's version.
-    pub hello_version: i64
+    pub hello_version: i64,
 }
 
 /// What a FAKE listener THREAD (the clause (b)/(c) fake daemon answering
@@ -2077,24 +2420,37 @@ struct ListenerSpec {
 /// NO listener at all: its thread returns at once.
 #[cfg(test)]
 struct BoundFakeListener {
-    pub listener: Option::<TcpListener>,
-    pub spec: ListenerSpec
+    pub listener: Option<TcpListener>,
+    pub spec: ListenerSpec,
 }
 
 /// Bind the fake's listener IN THE CALLING THREAD with the SAME port logic
 /// production [`bind_listener`] uses ([`bind_port`] then `TcpListener::bind`),
 /// so the fake daemon and the FOREIGN listener BEHAVE EXACTLY as before.
 #[cfg(test)]
-fn bind_fake_listener(spec: &ListenerSpec) -> Option::<TcpListener> {
-    let endpoint = Endpoint { host: spec.host.to_string(), port: spec.port };
+fn bind_fake_listener(spec: &ListenerSpec) -> Option<TcpListener> {
+    let endpoint = Endpoint {
+        host: spec.host.to_string(),
+        port: spec.port,
+    };
     return match bind_port(&endpoint) {
-        None => { println!("the fake listener port [{at}] is not one this toolchain can bind", at = spec.port.to_string()); None }
-        Some(short) => {
-            match TcpListener::bind((spec.host.to_string(), short)) {
-                Err(_) => { println!("the fake listener could not be bound at [{at}]", at = spec.port.to_string()); None }
-                Ok(listener) => { Some(listener) }
-            }
+        None => {
+            println!(
+                "the fake listener port [{at}] is not one this toolchain can bind",
+                at = spec.port.to_string()
+            );
+            None
         }
+        Some(short) => match TcpListener::bind((spec.host.to_string(), short)) {
+            Err(_) => {
+                println!(
+                    "the fake listener could not be bound at [{at}]",
+                    at = spec.port.to_string()
+                );
+                None
+            }
+            Ok(listener) => Some(listener),
+        },
     };
 }
 
@@ -2102,104 +2458,123 @@ fn bind_fake_listener(spec: &ListenerSpec) -> Option::<TcpListener> {
 fn fake_listener_work(work: BoundFakeListener) {
     let spec = work.spec;
     match work.listener {
-        None => { return; }
+        None => {
+            return;
+        }
         Some(listener) => {
             loop {
-            match listener.accept() {
-                Err(_) => { return; }
-                Ok(held) => {
-                    let mut socket = held.0;
-                    let mut received = String::new();
-                    match read_answer_line(&socket, 5) {
-                        AnswerLine::Got(line) => {
-                            received += &line.to_string();
-                            received += "\n";
-                            if spec.answers_hello {
-                                let mut seen = String::new();
-                                match serde_json::from_str::<Value>(&line) {
-                                    Err(_) => { }
-                                    Ok(held) => {
-                                        match held.as_object() {
-                                            None => { }
-                                            Some(fields) => {
-                                                match fields.get("nonce") {
-                                                    None => { }
-                                                    Some(nonce_value) => {
-                                                        match nonce_value.as_str() {
-                                                            None => { }
-                                                            Some(held_nonce) => { seen = held_nonce.to_string(); }
-                                                        }
+                match listener.accept() {
+                    Err(_) => {
+                        return;
+                    }
+                    Ok(held) => {
+                        let mut socket = held.0;
+                        let mut received = String::new();
+                        match read_answer_line(&socket, 5) {
+                            AnswerLine::Got(line) => {
+                                received += &line.to_string();
+                                received += "\n";
+                                if spec.answers_hello {
+                                    let mut seen = String::new();
+                                    match serde_json::from_str::<Value>(&line) {
+                                        Err(_) => {}
+                                        Ok(held) => match held.as_object() {
+                                            None => {}
+                                            Some(fields) => match fields.get("nonce") {
+                                                None => {}
+                                                Some(nonce_value) => match nonce_value.as_str() {
+                                                    None => {}
+                                                    Some(held_nonce) => {
+                                                        seen = held_nonce.to_string();
                                                     }
-                                                }
+                                                },
+                                            },
+                                        },
+                                    }
+                                    let mut asked_back = seen;
+                                    if spec.reply_nonce.len() > 0 {
+                                        asked_back = spec.reply_nonce.to_string();
+                                    }
+                                    let mut claimed_version = PROTOCOL_VERSION;
+                                    if spec.hello_version > 0 {
+                                        claimed_version = spec.hello_version;
+                                    }
+                                    match proto::codec::encode_frame(
+                                        &proto::codec::Message::Outbound(
+                                            proto::event::Event::Hello(
+                                                asked_back.to_string(),
+                                                spec.session.to_string(),
+                                                claimed_version,
+                                            ),
+                                        ),
+                                    ) {
+                                        Err(_) => {}
+                                        Ok(frame) => match socket.write_all(frame.as_bytes()) {
+                                            Err(_) => {}
+                                            Ok(_) => {}
+                                        },
+                                    }
+                                } else {
+                                    // FOREIGN: an `event` line this build
+                                    // can DECODE (a `result` with its
+                                    // `cmd`) but which is NOT a
+                                    // `hello` — the checker's `NotHello`
+                                    // reading, clause (d)'s "not our
+                                    // daemon". A line this build cannot
+                                    // decode at all would land on the
+                                    // transport's `Undecodable` ATTEMPT
+                                    // instead; BOTH readings REFUSE, and
+                                    // the one here pins the NotHello
+                                    // path of `handshake.rs:355`.
+                                    match socket.write_all(
+                                        "{\"v\":1,\"event\":\"result\",\"cmd\":\"list-pending\"}\n"
+                                            .to_string()
+                                            .as_bytes(),
+                                    ) {
+                                        Err(_) => {}
+                                        Ok(_) => {}
+                                    }
+                                }
+                            }
+                            _ => {
+                                return;
+                            }
+                        }
+                        if !spec.answers_hello {
+                            // Drain the REST of the interface's stream
+                            // (NOTHING is there when the transport
+                            // behaved, and the CLOSED stream ends this
+                            // loop), then write EVERY byte received to
+                            // the log — the clause (d) PROOF.
+                            loop {
+                                let mut buffer = vec![0u8];
+                                match socket.read(&mut buffer) {
+                                    Err(_) => {
+                                        break;
+                                    }
+                                    Ok(read) => {
+                                        if read == 0 {
+                                            break;
+                                        }
+                                        match String::from_utf8(buffer) {
+                                            Err(_) => {}
+                                            Ok(decoded) => {
+                                                received += &decoded;
                                             }
                                         }
                                     }
                                 }
-                                let mut asked_back = seen;
-                                if spec.reply_nonce.len() > 0 {
-                                    asked_back = spec.reply_nonce.to_string();
-                                }
-                                let mut claimed_version = PROTOCOL_VERSION;
-                                if spec.hello_version > 0 {
-                                    claimed_version = spec.hello_version;
-                                }
-                                match proto::codec::encode_frame(&proto::codec::Message::Outbound(proto::event::Event::Hello(asked_back.to_string(), spec.session.to_string(), claimed_version))) {
-                                    Err(_) => { }
-                                    Ok(frame) => {
-                                        match socket.write_all(frame.as_bytes()) {
-                                            Err(_) => { }
-                                            Ok(_) => { }
-                                        }
-                                    }
-                                }
-                            } else {
-                                // FOREIGN: an `event` line this build
-                                // can DECODE (a `result` with its
-                                // `cmd`) but which is NOT a
-                                // `hello` — the checker's `NotHello`
-                                // reading, clause (d)'s "not our
-                                // daemon". A line this build cannot
-                                // decode at all would land on the
-                                // transport's `Undecodable` ATTEMPT
-                                // instead; BOTH readings REFUSE, and
-                                // the one here pins the NotHello
-                                // path of `handshake.rs:355`.
-                                match socket.write_all("{\"v\":1,\"event\":\"result\",\"cmd\":\"list-pending\"}\n".to_string().as_bytes()) {
-                                    Err(_) => { }
-                                    Ok(_) => { }
-                                }
                             }
-                        }
-                        _ => { return; }
-                    }
-                    if !spec.answers_hello {
-                        // Drain the REST of the interface's stream
-                        // (NOTHING is there when the transport
-                        // behaved, and the CLOSED stream ends this
-                        // loop), then write EVERY byte received to
-                        // the log — the clause (d) PROOF.
-                        loop {
-                            let mut buffer = vec![0u8];
-                            match socket.read(&mut buffer) {
-                                Err(_) => { break; }
-                                Ok(read) => {
-                                    if read == 0 {
-                                        break;
-                                    }
-                                    match String::from_utf8(buffer) {
-                                        Err(_) => { }
-                                        Ok(decoded) => { received += &decoded; }
-                                    }
-                                }
+                            match std::fs::write(
+                                &std::path::PathBuf::from(spec.log_path.to_string()),
+                                received,
+                            ) {
+                                Err(_) => {}
+                                Ok(_) => {}
                             }
-                        }
-                        match std::fs::write(&std::path::PathBuf::from(spec.log_path.to_string()), received) {
-                            Err(_) => { }
-                            Ok(_) => { }
                         }
                     }
                 }
-            }
             }
         }
     }
@@ -2211,19 +2586,38 @@ fn fake_listener_work(work: BoundFakeListener) {
 #[cfg(test)]
 fn start_listening_fake(spec: ListenerSpec) {
     let bound = bind_fake_listener(&spec);
-    let work = BoundFakeListener { listener: bound, spec: spec };
+    let work = BoundFakeListener {
+        listener: bound,
+        spec: spec,
+    };
     std::thread::spawn(|| -> () { fake_listener_work(work) });
 }
 
 #[cfg(test)]
 fn start_fake_daemon(host: String, port: i64, session: String) {
-    let spec = ListenerSpec { host: host.to_string(), port: port, session: session.to_string(), log_path: String::new(), answers_hello: true, reply_nonce: String::new(), hello_version: 0 };
+    let spec = ListenerSpec {
+        host: host.to_string(),
+        port: port,
+        session: session.to_string(),
+        log_path: String::new(),
+        answers_hello: true,
+        reply_nonce: String::new(),
+        hello_version: 0,
+    };
     start_listening_fake(spec);
 }
 
 #[cfg(test)]
 fn start_foreign_listener(host: String, port: i64, log_path: String) {
-    let spec = ListenerSpec { host: host.to_string(), port: port, session: String::new(), log_path: log_path.to_string(), answers_hello: false, reply_nonce: String::new(), hello_version: 0 };
+    let spec = ListenerSpec {
+        host: host.to_string(),
+        port: port,
+        session: String::new(),
+        log_path: log_path.to_string(),
+        answers_hello: false,
+        reply_nonce: String::new(),
+        hello_version: 0,
+    };
     start_listening_fake(spec);
 }
 
@@ -2260,7 +2654,7 @@ struct QuietPeerSpec {
     /// the accept loop has ACCEPTED it and its session's READ DEADLINE is
     /// already running, so this is the ONLY way to make a COMMAND LINE ARRIVE
     /// in the MIDDLE of a session (what 3.6d's re-arm is about).
-    pub write_after_connect_millis: i64
+    pub write_after_connect_millis: i64,
 }
 
 /// What the fake INTERFACE THREAD needs: its [`QuietPeerSpec`] PLUS what its
@@ -2277,17 +2671,23 @@ struct QuietPeerSpec {
 #[cfg(test)]
 struct QuietPeerJob {
     pub spec: QuietPeerSpec,
-    pub socket: Option::<TcpStream>,
-    pub anchor: Instant
+    pub socket: Option<TcpStream>,
+    pub anchor: Instant,
 }
 
 /// The socket this fake interface answers ON, arriving WHEN the shape says
 /// it does.
 #[cfg(test)]
-fn peer_socket(connected: Option::<TcpStream>, anchor: Instant, spec: &QuietPeerSpec) -> Option::<TcpStream> {
+fn peer_socket(
+    connected: Option<TcpStream>,
+    anchor: Instant,
+    spec: &QuietPeerSpec,
+) -> Option<TcpStream> {
     match connected {
-        Some(socket) => { return Some(socket); }
-        None => { }
+        Some(socket) => {
+            return Some(socket);
+        }
+        None => {}
     }
     let waited = millis_between(anchor, Instant::now());
     let remaining = spec.wait_before_millis - waited;
@@ -2296,8 +2696,16 @@ fn peer_socket(connected: Option::<TcpStream>, anchor: Instant, spec: &QuietPeer
     }
     let short: u16 = spec.port.try_into().unwrap_or(0);
     match TcpStream::connect((spec.host.to_string(), short)) {
-        Err(_) => { println!("the fake interface never connected at [{at}]", at = spec.port.to_string()); return None; }
-        Ok(socket) => { return Some(socket); }
+        Err(_) => {
+            println!(
+                "the fake interface never connected at [{at}]",
+                at = spec.port.to_string()
+            );
+            return None;
+        }
+        Ok(socket) => {
+            return Some(socket);
+        }
     }
 }
 
@@ -2305,7 +2713,9 @@ fn peer_socket(connected: Option::<TcpStream>, anchor: Instant, spec: &QuietPeer
 fn quiet_peer_work(job: QuietPeerJob) {
     let spec = job.spec;
     match peer_socket(job.socket, job.anchor, &spec) {
-        None => { return; }
+        None => {
+            return;
+        }
         Some(mut socket) => {
             if spec.closes_read {
                 // Shut down FIRST: the probe fact of the sink test below is
@@ -2313,14 +2723,20 @@ fn quiet_peer_work(job: QuietPeerJob) {
                 // the socket buffer, its FLUSH reports OK, and the failure
                 // shows up on a LATER write (`Broken pipe`).
                 match socket.shutdown(std::net::Shutdown::Read) {
-                    Err(_) => { }
-                    Ok(_) => { }
+                    Err(_) => {}
+                    Ok(_) => {}
                 }
                 let mut buffer = vec![0u8];
                 loop {
                     match socket.read(&mut buffer) {
-                        Err(_) => { break; }
-                        Ok(held) => { if held == 0 { break; } }
+                        Err(_) => {
+                            break;
+                        }
+                        Ok(held) => {
+                            if held == 0 {
+                                break;
+                            }
+                        }
                     }
                 }
             }
@@ -2330,25 +2746,25 @@ fn quiet_peer_work(job: QuietPeerJob) {
             if spec.sends_version_request {
                 let asked_nonce = spec.nonce.to_string();
                 match socket.write_all(version_request_frame(&asked_nonce).as_bytes()) {
-                    Err(_) => { }
-                    Ok(_) => { }
+                    Err(_) => {}
+                    Ok(_) => {}
                 }
             }
             if spec.sends_shutdown {
-                match proto::codec::encode_frame(&proto::codec::Message::Inbound(proto::command::Command::Shutdown)) {
-                    Err(_) => { }
-                    Ok(frame) => {
-                        match socket.write_all(frame.as_bytes()) {
-                            Err(_) => { }
-                            Ok(_) => { }
-                        }
-                    }
+                match proto::codec::encode_frame(&proto::codec::Message::Inbound(
+                    proto::command::Command::Shutdown,
+                )) {
+                    Err(_) => {}
+                    Ok(frame) => match socket.write_all(frame.as_bytes()) {
+                        Err(_) => {}
+                        Ok(_) => {}
+                    },
                 }
             }
             if spec.closes_write {
                 match socket.shutdown(std::net::Shutdown::Write) {
-                    Err(_) => { }
-                    Ok(_) => { }
+                    Err(_) => {}
+                    Ok(_) => {}
                 }
             }
             // The socket STAYS OPEN for the hold: dropping it here would
@@ -2368,15 +2784,26 @@ fn start_quiet_peer(spec: QuietPeerSpec) {
     // than the shape says would change WHAT the test is pinning (see
     // [`QuietPeerJob`]).
     let anchor = Instant::now();
-    let mut connected: Option::<TcpStream> = None;
+    let mut connected: Option<TcpStream> = None;
     if spec.wait_before_millis <= 0 {
         let short: u16 = spec.port.try_into().unwrap_or(0);
         match TcpStream::connect((spec.host.to_string(), short)) {
-            Err(_) => { println!("the fake interface could not be connected at [{at}] in the calling thread", at = spec.port.to_string()); }
-            Ok(socket) => { connected = Some(socket); }
+            Err(_) => {
+                println!(
+                    "the fake interface could not be connected at [{at}] in the calling thread",
+                    at = spec.port.to_string()
+                );
+            }
+            Ok(socket) => {
+                connected = Some(socket);
+            }
         }
     }
-    let job = QuietPeerJob { spec: spec, socket: connected, anchor: anchor };
+    let job = QuietPeerJob {
+        spec: spec,
+        socket: connected,
+        anchor: anchor,
+    };
     std::thread::spawn(|| -> () { quiet_peer_work(job) });
 }
 
@@ -2387,32 +2814,39 @@ fn start_quiet_peer(spec: QuietPeerSpec) {
 /// [`fake_daemon_work`] thread.
 #[cfg(test)]
 struct FakeSpawner {
-    pub starts: Vec::<Vec::<String>>,
+    pub starts: Vec<Vec<String>>,
     pub succeed_start: bool,
     pub plays_daemon: bool,
     pub host: String,
     pub port: i64,
     pub data_dir_text: String,
     pub new_nonce: String,
-    pub new_session: String
+    pub new_session: String,
 }
 
 #[cfg(test)]
 impl Spawner for FakeSpawner {
-    fn start(&mut self, executable: String, args: Vec::<String>) -> bool {
+    fn start(&mut self, executable: String, args: Vec<String>) -> bool {
         let mut recorded = [executable.to_string()].to_vec();
         for held in args {
             recorded.push(held.to_string());
         }
         self.starts.push(recorded);
         if self.plays_daemon {
-            let record = LockRecord { address: endpoint_text(self.host.to_string(), self.port), nonce: self.new_nonce.to_string() };
+            let record = LockRecord {
+                address: endpoint_text(self.host.to_string(), self.port),
+                nonce: self.new_nonce.to_string(),
+            };
             let new_dir = std::path::PathBuf::from(self.data_dir_text.to_string());
             match write_lock(&new_dir, &record) {
-                Err(_) => { }
-                Ok(_) => { }
+                Err(_) => {}
+                Ok(_) => {}
             }
-            start_fake_daemon(self.host.to_string(), self.port, self.new_session.to_string());
+            start_fake_daemon(
+                self.host.to_string(),
+                self.port,
+                self.new_session.to_string(),
+            );
         }
         return self.succeed_start;
     }
@@ -2432,16 +2866,26 @@ impl Spawner for FakeSpawner {
 /// outcome — INCLUDING a REFUSAL — means the listener is there.
 #[cfg(test)]
 fn wait_for_handshake(endpoint: &Endpoint, nonce: String) -> Attempt {
-    let mut last = Attempt::NothingListening(endpoint.host.to_string(), "wait exhausted".to_string());
+    let mut last =
+        Attempt::NothingListening(endpoint.host.to_string(), "wait exhausted".to_string());
     let mut tries: i64 = 0;
     while tries < 40 {
-        let attempt = open_session(endpoint, nonce.to_string(), HANDSHAKE_TIMEOUT_SECONDS, DEFAULT_IDLE_SECONDS);
+        let attempt = open_session(
+            endpoint,
+            nonce.to_string(),
+            HANDSHAKE_TIMEOUT_SECONDS,
+            DEFAULT_IDLE_SECONDS,
+        );
         match attempt {
-            (Some(_), why) => { return why; }
+            (Some(_), why) => {
+                return why;
+            }
             (None, why) => {
                 match why {
-                    Attempt::NothingListening(_, _) => { }
-                    _ => { return why; }
+                    Attempt::NothingListening(_, _) => {}
+                    _ => {
+                        return why;
+                    }
                 }
                 last = why;
             }
@@ -2461,38 +2905,78 @@ fn no_daemon_and_no_lock_take_the_spawn_path_and_hand_the_child_its_flags_as_dat
     // The recorder starts NOTHING and REFUSES the START, so the typed
     // [`SessionFailure.SpawnRefused`] naming the CONFIGURED ADDRESS closes
     // the test — the spawn HAVING BEEN ATTEMPTED is what clause (a) asserts.
-    let dir = scratch_dir("no_daemon_and_no_lock_take_the_spawn_path_and_hand_the_child_its_flags_as_data".to_string());
+    let dir = scratch_dir(
+        "no_daemon_and_no_lock_take_the_spawn_path_and_hand_the_child_its_flags_as_data"
+            .to_string(),
+    );
     let port = free_port(40201);
     write_config(&dir, port);
     let mut spawner = FakeSpawner {
-        starts: Vec::<Vec::<String>>::new(),
+        starts: Vec::<Vec<String>>::new(),
         succeed_start: false,
         plays_daemon: false,
         host: DEFAULT_ADDRESS.to_string(),
         port: port,
         data_dir_text: dir.to_string_lossy().to_string(),
         new_nonce: "aaaaaaaaaaaaaaaa".to_string(),
-        new_session: String::new()
+        new_session: String::new(),
     };
-    let held = connect_or_spawn("/marker/executable/handed/as/data".to_string(), &dir, DEFAULT_IDLE_SECONDS, HANDSHAKE_TIMEOUT_SECONDS, 1, &mut spawner);
+    let held = connect_or_spawn(
+        "/marker/executable/handed/as/data".to_string(),
+        &dir,
+        DEFAULT_IDLE_SECONDS,
+        HANDSHAKE_TIMEOUT_SECONDS,
+        1,
+        &mut spawner,
+    );
     match held.0 {
-        Some(_) => { assert!(false); }
-        None => { }
+        Some(_) => {
+            assert!(false);
+        }
+        None => {}
     }
     assert!(held.1.len() == 1);
     let expected_at = endpoint_text(DEFAULT_ADDRESS.to_string(), port);
     match &held.1[0] {
-        SessionFailure::SpawnRefused(at, _) => { assert!(at == &expected_at); }
-        _ => { assert!(false); }
+        SessionFailure::SpawnRefused(at, _) => {
+            assert!(at == &expected_at);
+        }
+        _ => {
+            assert!(false);
+        }
     }
     assert!(spawner.starts.len() == 1);
     let recorded = &spawner.starts[0];
     assert!(recorded[0] == "/marker/executable/handed/as/data");
     assert!(contains_string(recorded, DAEMON_FLAG.to_string()));
-    assert!(contains_string(recorded, format!("{flag}{host}", flag = ADDRESS_FLAG, host = DEFAULT_ADDRESS.to_string())));
-    assert!(contains_string(recorded, format!("{flag}{value}", flag = PORT_FLAG, value = port.to_string())));
-    assert!(contains_string(recorded, format!("{flag}{value}", flag = DATA_DIR_FLAG, value = dir.to_string_lossy().to_string())));
-    assert!(contains_string(recorded, format!("{flag}{value}", flag = IDLE_FLAG, value = DEFAULT_IDLE_SECONDS.to_string())));
+    assert!(contains_string(
+        recorded,
+        format!(
+            "{flag}{host}",
+            flag = ADDRESS_FLAG,
+            host = DEFAULT_ADDRESS.to_string()
+        )
+    ));
+    assert!(contains_string(
+        recorded,
+        format!("{flag}{value}", flag = PORT_FLAG, value = port.to_string())
+    ));
+    assert!(contains_string(
+        recorded,
+        format!(
+            "{flag}{value}",
+            flag = DATA_DIR_FLAG,
+            value = dir.to_string_lossy().to_string()
+        )
+    ));
+    assert!(contains_string(
+        recorded,
+        format!(
+            "{flag}{value}",
+            flag = IDLE_FLAG,
+            value = DEFAULT_IDLE_SECONDS.to_string()
+        )
+    ));
     cleanup_scratch(&dir);
 }
 
@@ -2502,29 +2986,44 @@ fn a_spawned_daemon_that_never_answers_hands_back_a_typed_unreachable() {
     // (recorder) and NOTHING ever wrote a fresh lock nor answered at the
     // endpoint -> typed [`SessionFailure.SpawnedUnreachable`] naming the
     // CONFIGURED ADDRESS, and the STALE NONCE was never handshaked.
-    let dir = scratch_dir("a_spawned_daemon_that_never_answers_hands_back_a_typed_unreachable".to_string());
+    let dir = scratch_dir(
+        "a_spawned_daemon_that_never_answers_hands_back_a_typed_unreachable".to_string(),
+    );
     let port = free_port(40251);
     write_config(&dir, port);
     let mut spawner = FakeSpawner {
-        starts: Vec::<Vec::<String>>::new(),
+        starts: Vec::<Vec<String>>::new(),
         succeed_start: true,
         plays_daemon: false,
         host: DEFAULT_ADDRESS.to_string(),
         port: port,
         data_dir_text: dir.to_string_lossy().to_string(),
         new_nonce: "aaaaaaaaaaaaaaaa".to_string(),
-        new_session: String::new()
+        new_session: String::new(),
     };
-    let held = connect_or_spawn("/marker/executable".to_string(), &dir, DEFAULT_IDLE_SECONDS, HANDSHAKE_TIMEOUT_SECONDS, 0, &mut spawner);
+    let held = connect_or_spawn(
+        "/marker/executable".to_string(),
+        &dir,
+        DEFAULT_IDLE_SECONDS,
+        HANDSHAKE_TIMEOUT_SECONDS,
+        0,
+        &mut spawner,
+    );
     match held.0 {
-        Some(_) => { assert!(false); }
-        None => { }
+        Some(_) => {
+            assert!(false);
+        }
+        None => {}
     }
     assert!(held.1.len() == 1);
     let expected_at = endpoint_text(DEFAULT_ADDRESS.to_string(), port);
     match &held.1[0] {
-        SessionFailure::SpawnedUnreachable(at, _) => { assert!(at == &expected_at); }
-        _ => { assert!(false); }
+        SessionFailure::SpawnedUnreachable(at, _) => {
+            assert!(at == &expected_at);
+        }
+        _ => {
+            assert!(false);
+        }
     }
     assert!(spawner.starts.len() == 1);
     cleanup_scratch(&dir);
@@ -2536,46 +3035,69 @@ fn an_existing_daemon_is_reused_starts_no_second_core_and_keeps_the_lock_file() 
     // -> REUSE. NO SECOND CORE: the recorder-spawner was never called.
     // The lock file is NOT removed on the reuse path
     // (`architecture.md:248`).
-    let dir = scratch_dir("an_existing_daemon_is_reused_starts_no_second_core_and_keeps_the_lock_file".to_string());
+    let dir = scratch_dir(
+        "an_existing_daemon_is_reused_starts_no_second_core_and_keeps_the_lock_file".to_string(),
+    );
     let port = free_port(40301);
     write_config(&dir, port);
     let nonce = "6f2c1a48e0b7d9c3".to_string();
-    let record = LockRecord { address: endpoint_text(DEFAULT_ADDRESS.to_string(), port), nonce: nonce.to_string() };
+    let record = LockRecord {
+        address: endpoint_text(DEFAULT_ADDRESS.to_string(), port),
+        nonce: nonce.to_string(),
+    };
     match write_lock(&dir, &record) {
-        Err(_) => { }
-        Ok(_) => { }
+        Err(_) => {}
+        Ok(_) => {}
     }
     start_fake_daemon(DEFAULT_ADDRESS.to_string(), port, session_id_of(&nonce));
-    let endpoint = Endpoint { host: DEFAULT_ADDRESS.to_string(), port: port };
+    let endpoint = Endpoint {
+        host: DEFAULT_ADDRESS.to_string(),
+        port: port,
+    };
     match wait_for_handshake(&endpoint, nonce.to_string()) {
-        Attempt::Handshook(_, _) => { }
-        _ => { assert!(false); }
+        Attempt::Handshook(_, _) => {}
+        _ => {
+            assert!(false);
+        }
     }
     let mut spawner = FakeSpawner {
-        starts: Vec::<Vec::<String>>::new(),
+        starts: Vec::<Vec<String>>::new(),
         succeed_start: true,
         plays_daemon: false,
         host: DEFAULT_ADDRESS.to_string(),
         port: port,
         data_dir_text: dir.to_string_lossy().to_string(),
         new_nonce: "bbbbbbbbbbbbbbbb".to_string(),
-        new_session: String::new()
+        new_session: String::new(),
     };
-    let held = connect_or_spawn("/marker/executable".to_string(), &dir, DEFAULT_IDLE_SECONDS, HANDSHAKE_TIMEOUT_SECONDS, 0, &mut spawner);
+    let held = connect_or_spawn(
+        "/marker/executable".to_string(),
+        &dir,
+        DEFAULT_IDLE_SECONDS,
+        HANDSHAKE_TIMEOUT_SECONDS,
+        0,
+        &mut spawner,
+    );
     match held.0 {
         Some(connection) => {
             assert!(connection.session == session_id_of(&nonce));
             assert!(connection.address == endpoint_text(DEFAULT_ADDRESS.to_string(), port));
         }
-        None => { assert!(false); }
+        None => {
+            assert!(false);
+        }
     }
     assert!(held.1.len() == 0);
     assert!(spawner.starts.len() == 0);
     // The lock file is STILL there with the SAME nonce: reuse never removes
     // it.
     match read_lock(&dir) {
-        LockReading::Read(fresh) => { assert!(fresh.nonce == nonce); }
-        _ => { assert!(false); }
+        LockReading::Read(fresh) => {
+            assert!(fresh.nonce == nonce);
+        }
+        _ => {
+            assert!(false);
+        }
     }
     cleanup_scratch(&dir);
 }
@@ -2587,44 +3109,64 @@ fn a_stale_lock_gives_a_new_daemon_and_the_lock_file_is_overwritten() {
     // the NEW daemon's OWN fresh nonce (written by the recorder playing
     // the daemon, as `daemon_start` does) is the one handshaked, and
     // the lock file now holds THAT fresh nonce: OVERWRITTEN.
-    let dir = scratch_dir("a_stale_lock_gives_a_new_daemon_and_the_lock_file_is_overwritten".to_string());
+    let dir =
+        scratch_dir("a_stale_lock_gives_a_new_daemon_and_the_lock_file_is_overwritten".to_string());
     let port = free_port(40401);
     write_config(&dir, port);
     let stale = "6f2c1a48e0b7d9c3".to_string();
-    let record = LockRecord { address: endpoint_text(DEFAULT_ADDRESS.to_string(), port), nonce: stale.to_string() };
+    let record = LockRecord {
+        address: endpoint_text(DEFAULT_ADDRESS.to_string(), port),
+        nonce: stale.to_string(),
+    };
     match write_lock(&dir, &record) {
-        Err(_) => { }
-        Ok(_) => { }
+        Err(_) => {}
+        Ok(_) => {}
     }
     let fresh = "bbbbbbbbbbbbbbbb".to_string();
     let mut spawner = FakeSpawner {
-        starts: Vec::<Vec::<String>>::new(),
+        starts: Vec::<Vec<String>>::new(),
         succeed_start: true,
         plays_daemon: true,
         host: DEFAULT_ADDRESS.to_string(),
         port: port,
         data_dir_text: dir.to_string_lossy().to_string(),
         new_nonce: fresh.to_string(),
-        new_session: session_id_of(&fresh)
+        new_session: session_id_of(&fresh),
     };
-    let held = connect_or_spawn("/marker/executable".to_string(), &dir, DEFAULT_IDLE_SECONDS, HANDSHAKE_TIMEOUT_SECONDS, 2, &mut spawner);
+    let held = connect_or_spawn(
+        "/marker/executable".to_string(),
+        &dir,
+        DEFAULT_IDLE_SECONDS,
+        HANDSHAKE_TIMEOUT_SECONDS,
+        2,
+        &mut spawner,
+    );
     assert!(spawner.starts.len() == 1);
     match held.0 {
-        Some(connection) => { assert!(connection.session == session_id_of(&fresh)); }
-        None => { assert!(false); }
+        Some(connection) => {
+            assert!(connection.session == session_id_of(&fresh));
+        }
+        None => {
+            assert!(false);
+        }
     }
     assert!(held.1.len() == 0);
     match read_lock(&dir) {
         // OVERWRITTEN: the lock NOW holds the fresh nonce — clause (c) seen
         // from the FILE.
-        LockReading::Read(now) => { assert!(now.nonce == fresh); }
-        _ => { assert!(false); }
+        LockReading::Read(now) => {
+            assert!(now.nonce == fresh);
+        }
+        _ => {
+            assert!(false);
+        }
     }
     cleanup_scratch(&dir);
 }
 
 #[test]
-fn an_unrelated_listener_is_refused_naming_the_configured_address_and_only_the_handshake_line_reached_it() {
+fn an_unrelated_listener_is_refused_naming_the_configured_address_and_only_the_handshake_line_reached_it()
+ {
     // Clause (d): a listener at the configured address answers the
     // version request with a line that is NOT a `hello`:
     // `architecture.md:250` — an error NAMING THE CONFIGURED ADDRESS,
@@ -2636,41 +3178,66 @@ fn an_unrelated_listener_is_refused_naming_the_configured_address_and_only_the_h
     let port = free_port(40501);
     write_config(&dir, port);
     let nonce = "6f2c1a48e0b7d9c3".to_string();
-    let record = LockRecord { address: endpoint_text(DEFAULT_ADDRESS.to_string(), port), nonce: nonce.to_string() };
+    let record = LockRecord {
+        address: endpoint_text(DEFAULT_ADDRESS.to_string(), port),
+        nonce: nonce.to_string(),
+    };
     match write_lock(&dir, &record) {
-        Err(_) => { }
-        Ok(_) => { }
+        Err(_) => {}
+        Ok(_) => {}
     }
     let log_path = dir.join("peer_saw.log".to_string()).to_path_buf();
-    start_foreign_listener(DEFAULT_ADDRESS.to_string(), port, log_path.to_string_lossy().to_string());
-    let endpoint = Endpoint { host: DEFAULT_ADDRESS.to_string(), port: port };
+    start_foreign_listener(
+        DEFAULT_ADDRESS.to_string(),
+        port,
+        log_path.to_string_lossy().to_string(),
+    );
+    let endpoint = Endpoint {
+        host: DEFAULT_ADDRESS.to_string(),
+        port: port,
+    };
     // Make sure the FOREIGN listener is up BEFORE the DISCOVERY runs
     // (else the test would read the port EMPTY and take the spawn path
     // of clause (c) instead):
     match wait_for_handshake(&endpoint, nonce.to_string()) {
-        Attempt::NotOurDaemon(_, _) => { }
-        _ => { assert!(false); }
+        Attempt::NotOurDaemon(_, _) => {}
+        _ => {
+            assert!(false);
+        }
     }
     let mut spawner = FakeSpawner {
-        starts: Vec::<Vec::<String>>::new(),
+        starts: Vec::<Vec<String>>::new(),
         succeed_start: true,
         plays_daemon: false,
         host: DEFAULT_ADDRESS.to_string(),
         port: port,
         data_dir_text: dir.to_string_lossy().to_string(),
         new_nonce: "bbbbbbbbbbbbbbbb".to_string(),
-        new_session: String::new()
+        new_session: String::new(),
     };
-    let held = connect_or_spawn("/marker/executable".to_string(), &dir, DEFAULT_IDLE_SECONDS, HANDSHAKE_TIMEOUT_SECONDS, 1, &mut spawner);
+    let held = connect_or_spawn(
+        "/marker/executable".to_string(),
+        &dir,
+        DEFAULT_IDLE_SECONDS,
+        HANDSHAKE_TIMEOUT_SECONDS,
+        1,
+        &mut spawner,
+    );
     match held.0 {
-        Some(_) => { assert!(false); }
-        None => { }
+        Some(_) => {
+            assert!(false);
+        }
+        None => {}
     }
     assert!(held.1.len() == 1);
     let expected_at = endpoint_text(DEFAULT_ADDRESS.to_string(), port);
     match &held.1[0] {
-        SessionFailure::NotAtEndpoint(at, _) => { assert!(at == &expected_at); }
-        _ => { assert!(false); }
+        SessionFailure::NotAtEndpoint(at, _) => {
+            assert!(at == &expected_at);
+        }
+        _ => {
+            assert!(false);
+        }
     }
     // NO SPAWN: the address is TAKEN.
     assert!(spawner.starts.len() == 0);
@@ -2679,8 +3246,10 @@ fn an_unrelated_listener_is_refused_naming_the_configured_address_and_only_the_h
     let mut tries: i64 = 0;
     while tries < 40 {
         match std::fs::read_to_string(&log_path) {
-            Err(_) => { }
-            Ok(held_text) => { seen_text = held_text.to_string(); }
+            Err(_) => {}
+            Ok(held_text) => {
+                seen_text = held_text.to_string();
+            }
         }
         if seen_text.len() > 0 {
             break;
@@ -2699,16 +3268,18 @@ fn an_unrelated_listener_is_refused_naming_the_configured_address_and_only_the_h
     // `architecture.md:250`) can have crossed this socket.
     let mut asked = false;
     match proto::codec::decode_line(&seen_text) {
-        Err(_) => { assert!(false); }
-        Ok(held) => {
-            match held {
-                proto::codec::Message::Inbound(proto::command::Command::Version(given)) => {
-                    asked = true;
-                    assert!(given == nonce);
-                }
-                _ => { assert!(false); }
-            }
+        Err(_) => {
+            assert!(false);
         }
+        Ok(held) => match held {
+            proto::codec::Message::Inbound(proto::command::Command::Version(given)) => {
+                asked = true;
+                assert!(given == nonce);
+            }
+            _ => {
+                assert!(false);
+            }
+        },
     }
     assert!(asked);
     let rows = proto::commands::command_rows();
@@ -2737,32 +3308,52 @@ fn an_unreadable_lock_file_refuses_the_session_naming_the_address_and_starts_no_
     let port = free_port(40901);
     write_config(&dir, port);
     match std::fs::create_dir(&dir.join(STATE_DIR_NAME.to_string())) {
-        Err(_) => { assert!(false); }
-        Ok(_) => { }
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
     }
-    match std::fs::create_dir(&dir.join(STATE_DIR_NAME.to_string()).join(LOCK_FILE_NAME.to_string())) {
-        Err(_) => { assert!(false); }
-        Ok(_) => { }
+    match std::fs::create_dir(
+        &dir.join(STATE_DIR_NAME.to_string())
+            .join(LOCK_FILE_NAME.to_string()),
+    ) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
     }
     let mut spawner = FakeSpawner {
-        starts: Vec::<Vec::<String>>::new(),
+        starts: Vec::<Vec<String>>::new(),
         succeed_start: true,
         plays_daemon: false,
         host: DEFAULT_ADDRESS.to_string(),
         port: port,
         data_dir_text: dir.to_string_lossy().to_string(),
         new_nonce: "bbbbbbbbbbbbbbbb".to_string(),
-        new_session: String::new()
+        new_session: String::new(),
     };
-    let held = connect_or_spawn("/marker/executable".to_string(), &dir, DEFAULT_IDLE_SECONDS, HANDSHAKE_TIMEOUT_SECONDS, 1, &mut spawner);
+    let held = connect_or_spawn(
+        "/marker/executable".to_string(),
+        &dir,
+        DEFAULT_IDLE_SECONDS,
+        HANDSHAKE_TIMEOUT_SECONDS,
+        1,
+        &mut spawner,
+    );
     match held.0 {
-        Some(_) => { assert!(false); }
-        None => { }
+        Some(_) => {
+            assert!(false);
+        }
+        None => {}
     }
     assert!(held.1.len() == 1);
     match &held.1[0] {
-        SessionFailure::LockUnreadable(at, _) => { assert!(at == &endpoint_text(DEFAULT_ADDRESS.to_string(), port)); }
-        _ => { assert!(false); }
+        SessionFailure::LockUnreadable(at, _) => {
+            assert!(at == &endpoint_text(DEFAULT_ADDRESS.to_string(), port));
+        }
+        _ => {
+            assert!(false);
+        }
     }
     // NO SECOND DAEMON: the seam was NEVER asked.
     assert!(spawner.starts.len() == 0);
@@ -2781,31 +3372,51 @@ fn the_connection_gate_refuses_a_hand_built_endpoint_the_configuration_would_ref
     // port is FREE, so the ABSENCE of the `NothingListening` reading IS the
     // PROOF the connect never happened (same proof style as the
     // illformed-nonce refusal below).
-    let wide = Endpoint { host: DEFAULT_ADDRESS.to_string(), port: 70_000 };
-    match open_session(&wide, "aaaaaaaaaaaaaaaa".to_string(), HANDSHAKE_TIMEOUT_SECONDS, DEFAULT_IDLE_SECONDS) {
-        (Some(_), _) => { assert!(false); }
-        (None, why) => {
-            match why {
-                Attempt::FrameUnwritten(at, complaint) => {
-                    assert!(at == endpoint_text(DEFAULT_ADDRESS.to_string(), 70_000));
-                    assert!(complaint.len() > 0);
-                }
-                _ => { assert!(false); }
-            }
+    let wide = Endpoint {
+        host: DEFAULT_ADDRESS.to_string(),
+        port: 70_000,
+    };
+    match open_session(
+        &wide,
+        "aaaaaaaaaaaaaaaa".to_string(),
+        HANDSHAKE_TIMEOUT_SECONDS,
+        DEFAULT_IDLE_SECONDS,
+    ) {
+        (Some(_), _) => {
+            assert!(false);
         }
+        (None, why) => match why {
+            Attempt::FrameUnwritten(at, complaint) => {
+                assert!(at == endpoint_text(DEFAULT_ADDRESS.to_string(), 70_000));
+                assert!(complaint.len() > 0);
+            }
+            _ => {
+                assert!(false);
+            }
+        },
     }
-    let blank = Endpoint { host: String::new(), port: free_port(40951) };
-    match open_session(&blank, "aaaaaaaaaaaaaaaa".to_string(), HANDSHAKE_TIMEOUT_SECONDS, DEFAULT_IDLE_SECONDS) {
-        (Some(_), _) => { assert!(false); }
-        (None, why) => {
-            match why {
-                Attempt::FrameUnwritten(at, complaint) => {
-                    assert!(complaint.len() > 0);
-                    assert!(at == endpoint_text(String::new(), blank.port));
-                }
-                _ => { assert!(false); }
-            }
+    let blank = Endpoint {
+        host: String::new(),
+        port: free_port(40951),
+    };
+    match open_session(
+        &blank,
+        "aaaaaaaaaaaaaaaa".to_string(),
+        HANDSHAKE_TIMEOUT_SECONDS,
+        DEFAULT_IDLE_SECONDS,
+    ) {
+        (Some(_), _) => {
+            assert!(false);
         }
+        (None, why) => match why {
+            Attempt::FrameUnwritten(at, complaint) => {
+                assert!(complaint.len() > 0);
+                assert!(at == endpoint_text(String::new(), blank.port));
+            }
+            _ => {
+                assert!(false);
+            }
+        },
     }
 }
 
@@ -2816,7 +3427,7 @@ struct StreamerSpec {
     /// How many bytes the peer streams WITHOUT EVER SENDING A line
     /// end, in 4 KiB WRITES: BELOW, AT THE EDGE of and OVER
     /// [`PENDING_MAX_BYTES`] across the two tests that use this.
-    pub bytes: i64
+    pub bytes: i64,
 }
 
 /// The peer of the two limit tests ALREADY CONNECTED BY THE CALLING THREAD
@@ -2825,8 +3436,8 @@ struct StreamerSpec {
 /// the moment its own `accept` runs, and the WRITE is what the thread does.
 #[cfg(test)]
 struct StreamingPeerJob {
-    pub socket: Option::<TcpStream>,
-    pub spec: StreamerSpec
+    pub socket: Option<TcpStream>,
+    pub spec: StreamerSpec,
 }
 
 #[cfg(test)]
@@ -2848,7 +3459,9 @@ fn streamer_work(job: StreamingPeerJob) {
     // interface's own handle.
     let spec = job.spec;
     match job.socket {
-        None => { return; }
+        None => {
+            return;
+        }
         Some(mut socket) => {
             let mut chunk = String::new();
             while chunk.len() < 4096 {
@@ -2857,12 +3470,16 @@ fn streamer_work(job: StreamingPeerJob) {
             let mut written = 0;
             while written < spec.bytes {
                 match socket.write_all(chunk.as_bytes()) {
-                    Err(_) => { return; }
-                    Ok(_) => { }
+                    Err(_) => {
+                        return;
+                    }
+                    Ok(_) => {}
                 }
                 match socket.flush() {
-                    Err(_) => { return; }
-                    Ok(_) => { }
+                    Err(_) => {
+                        return;
+                    }
+                    Ok(_) => {}
                 }
                 written += 4096;
             }
@@ -2874,16 +3491,28 @@ fn streamer_work(job: StreamingPeerJob) {
 fn start_streaming_peer(spec: StreamerSpec) {
     let short: u16 = spec.port.try_into().unwrap_or(0);
     match TcpStream::connect((spec.host.to_string(), short)) {
-        Err(_) => { println!("the streaming peer could not connect at [{at}] in the calling thread", at = spec.port.to_string()); return; }
+        Err(_) => {
+            println!(
+                "the streaming peer could not connect at [{at}] in the calling thread",
+                at = spec.port.to_string()
+            );
+            return;
+        }
         Ok(socket) => {
-            let job = StreamingPeerJob { socket: Some(socket), spec: spec };
-            std::thread::spawn(|| -> () { streamer_work(job); });
+            let job = StreamingPeerJob {
+                socket: Some(socket),
+                spec: spec,
+            };
+            std::thread::spawn(|| -> () {
+                streamer_work(job);
+            });
         }
     }
 }
 
 #[test]
-fn a_peer_just_under_the_pending_limit_with_no_line_end_ends_as_the_half_line_flush_never_a_complaint() {
+fn a_peer_just_under_the_pending_limit_with_no_line_end_ends_as_the_half_line_flush_never_a_complaint()
+ {
     // THE LOW SIDE of the SAME BOUNDARY ([`PENDING_MAX_BYTES`], the
     // transport's OWN RECORDED INVENTION — NOT plan 3.4's 65_536-LINE
     // pending BUDGET, which `interpret` pins in ITS OWN unit tests):
@@ -2900,15 +3529,23 @@ fn a_peer_just_under_the_pending_limit_with_no_line_end_ends_as_the_half_line_fl
     // EXACTLY the 61440 bytes ONCE, and the limit NEVER complains.
     let port = free_port(41501);
     match TcpListener::bind(("127.0.0.1".to_string(), port.try_into().unwrap_or(0))) {
-        Err(_) => { assert!(false); }
+        Err(_) => {
+            assert!(false);
+        }
         Ok(_listener) => {
-            let spec = StreamerSpec { host: "127.0.0.1".to_string(), port: port, bytes: 61_440 };
+            let spec = StreamerSpec {
+                host: "127.0.0.1".to_string(),
+                port: port,
+                bytes: 61_440,
+            };
             start_streaming_peer(spec);
             // THE CALLER ACCEPTS THE PEER'S OWN CONNECTION — blocking
             // here is BOUNDED by the peer thread's connect, and the
             // accepted socket is EXACTLY what the DAEMON reads:
             match _listener.accept() {
-                Err(_) => { assert!(false); }
+                Err(_) => {
+                    assert!(false);
+                }
                 Ok(held) => {
                     let interface_end = held.0;
                     set_read_deadline(&interface_end, 1);
@@ -2921,14 +3558,17 @@ fn a_peer_just_under_the_pending_limit_with_no_line_end_ends_as_the_half_line_fl
                         flushed: false,
                         window_seconds: 1,
                         last_command: Instant::now(),
-                        commands_read: 0
+                        commands_read: 0,
                     };
                     let mut handed = String::new();
                     let mut tries = 0;
                     while tries < 20 {
                         match stream.read_text() {
-                            interpret::TextRead::Text(half) => { handed = half; break; }
-                            interpret::TextRead::Done => { }
+                            interpret::TextRead::Text(half) => {
+                                handed = half;
+                                break;
+                            }
+                            interpret::TextRead::Done => {}
                             interpret::TextRead::Unreadable(why) => {
                                 println!("limit complained UNDER the limit: {why}", why = why);
                                 assert!(false);
@@ -2936,7 +3576,9 @@ fn a_peer_just_under_the_pending_limit_with_no_line_end_ends_as_the_half_line_fl
                         }
                         tries += 1;
                     }
-                    if handed.len() != 61_440 { assert!(false); }
+                    if handed.len() != 61_440 {
+                        assert!(false);
+                    }
                 }
             }
         }
@@ -2957,15 +3599,23 @@ fn the_pending_limit_refuses_a_peer_streaming_without_a_line_end_and_the_buffer_
     // BOUNDED by the deadline of EVERY read.
     let port = free_port(41601);
     match TcpListener::bind(("127.0.0.1".to_string(), port.try_into().unwrap_or(0))) {
-        Err(_) => { assert!(false); }
+        Err(_) => {
+            assert!(false);
+        }
         Ok(_listener) => {
-            let spec = StreamerSpec { host: "127.0.0.1".to_string(), port: port, bytes: 73_728 };
+            let spec = StreamerSpec {
+                host: "127.0.0.1".to_string(),
+                port: port,
+                bytes: 73_728,
+            };
             start_streaming_peer(spec);
             // THE CALLER ACCEPTS THE PEER'S OWN CONNECTION — blocking
             // here is BOUNDED by the peer thread's connect, and the
             // accepted socket is EXACTLY what the DAEMON reads:
             match _listener.accept() {
-                Err(_) => { assert!(false); }
+                Err(_) => {
+                    assert!(false);
+                }
                 Ok(held) => {
                     let interface_end = held.0;
                     set_read_deadline(&interface_end, 1);
@@ -2978,24 +3628,33 @@ fn the_pending_limit_refuses_a_peer_streaming_without_a_line_end_and_the_buffer_
                         flushed: false,
                         window_seconds: 1,
                         last_command: Instant::now(),
-                        commands_read: 0
+                        commands_read: 0,
                     };
                     let mut first = String::new();
                     let mut tries = 0;
                     while tries < 30 {
                         match stream.read_text() {
-                            interpret::TextRead::Unreadable(why) => { first = why; break; }
-                            interpret::TextRead::Done => { }
-                            interpret::TextRead::Text(_half) => { }
+                            interpret::TextRead::Unreadable(why) => {
+                                first = why;
+                                break;
+                            }
+                            interpret::TextRead::Done => {}
+                            interpret::TextRead::Text(_half) => {}
                         }
                         tries += 1;
                     }
-                    if first.len() == 0 { assert!(false); }
+                    if first.len() == 0 {
+                        assert!(false);
+                    }
                     assert!(first.contains("65536"));
                     assert!(first.contains("65537"));
                     match stream.read_text() {
-                        interpret::TextRead::Unreadable(again) => { assert!(again == first); }
-                        _ => { assert!(false); }
+                        interpret::TextRead::Unreadable(again) => {
+                            assert!(again == first);
+                        }
+                        _ => {
+                            assert!(false);
+                        }
                     }
                 }
             }
@@ -3015,18 +3674,28 @@ fn an_illformed_nonce_is_refused_before_the_peer_is_asked_for_a_version_request(
     // listens there. The endpoint port is a FREE port, so the ABSENCE of
     // the `NothingListening` reading is itself the PROOF that the refusal
     // happened upstream of the connect.
-    let endpoint = Endpoint { host: DEFAULT_ADDRESS.to_string(), port: free_port(40801) };
-    match open_session(&endpoint, "NOT-A-NONCE".to_string(), HANDSHAKE_TIMEOUT_SECONDS, DEFAULT_IDLE_SECONDS) {
-        (Some(_), _) => { assert!(false); }
-        (None, why) => {
-            match why {
-                Attempt::FrameUnwritten(at, why_text) => {
-                    assert!(at == endpoint_text(DEFAULT_ADDRESS.to_string(), endpoint.port));
-                    assert!(why_text.len() > 0);
-                }
-                _ => { assert!(false); }
-            }
+    let endpoint = Endpoint {
+        host: DEFAULT_ADDRESS.to_string(),
+        port: free_port(40801),
+    };
+    match open_session(
+        &endpoint,
+        "NOT-A-NONCE".to_string(),
+        HANDSHAKE_TIMEOUT_SECONDS,
+        DEFAULT_IDLE_SECONDS,
+    ) {
+        (Some(_), _) => {
+            assert!(false);
         }
+        (None, why) => match why {
+            Attempt::FrameUnwritten(at, why_text) => {
+                assert!(at == endpoint_text(DEFAULT_ADDRESS.to_string(), endpoint.port));
+                assert!(why_text.len() > 0);
+            }
+            _ => {
+                assert!(false);
+            }
+        },
     }
 }
 
@@ -3037,7 +3706,7 @@ fn an_illformed_nonce_is_refused_before_the_peer_is_asked_for_a_version_request(
 // ----------------------------------------------------------------------------
 
 #[cfg(test)]
-fn read_stream_lines(socket: &TcpStream) -> Vec::<String> {
+fn read_stream_lines(socket: &TcpStream) -> Vec<String> {
     // EVERY line THIS reader received, in arrival order, empty segments
     // between NEWLINES skipped: the reader is driven to EOF (its write
     // end CLOSED with its session). ONE consumption of the stream, THEN
@@ -3053,7 +3722,7 @@ fn read_stream_lines(socket: &TcpStream) -> Vec::<String> {
 }
 
 #[cfg(test)]
-fn kinds_of(lines: &Vec::<String>) -> String {
+fn kinds_of(lines: &Vec<String>) -> String {
     // The KIND name of every DECODED outbound line, `|`-joined: Vec-of-
     // String equality against a bracket literal does not TYPECHECK in
     // this toolchain (a bracket literal infers `Vec<&str>`), so the
@@ -3061,34 +3730,36 @@ fn kinds_of(lines: &Vec::<String>) -> String {
     let mut kinds = Vec::<String>::new();
     for line in lines {
         match proto::codec::decode_line(&line) {
-            Err(_) => { }
-            Ok(held) => {
-                match held {
-                    proto::codec::Message::Outbound(event) => { kinds.push(proto::event::event_kind(&event)); }
-                    _ => { }
+            Err(_) => {}
+            Ok(held) => match held {
+                proto::codec::Message::Outbound(event) => {
+                    kinds.push(proto::event::event_kind(&event));
                 }
-            }
+                _ => {}
+            },
         }
     }
     return kinds.join("|");
 }
 
 #[cfg(test)]
-fn hello_of(lines: &Vec::<String>) -> (String, String) {
+fn hello_of(lines: &Vec<String>) -> (String, String) {
     // The (nonce, session) of the HELLO line among the lines: clause
     // (e)'s "EACH client gets a hello" observable — its OWN nonce echoed,
     // the daemon's ONE session carried to BOTH readers.
     for line in lines {
         match proto::codec::decode_line(&line) {
-            Err(_) => { }
-            Ok(held) => {
-                match held {
-                    proto::codec::Message::Outbound(proto::event::Event::Hello(nonce_field, session_field, _)) => {
-                        return (nonce_field.to_string(), session_field.to_string());
-                    }
-                    _ => { }
+            Err(_) => {}
+            Ok(held) => match held {
+                proto::codec::Message::Outbound(proto::event::Event::Hello(
+                    nonce_field,
+                    session_field,
+                    _,
+                )) => {
+                    return (nonce_field.to_string(), session_field.to_string());
                 }
-            }
+                _ => {}
+            },
         }
     }
     return (String::new(), String::new());
@@ -3097,7 +3768,7 @@ fn hello_of(lines: &Vec::<String>) -> (String, String) {
 #[cfg(test)]
 #[cfg(test)]
 struct CountingWork {
-    pub log: Vec::<String>,
+    pub log: Vec<String>,
 }
 
 #[cfg(test)]
@@ -3110,33 +3781,48 @@ impl interpret::Work for CountingWork {
     // LINE-BY-LINE interleaving of the two sessions (the forbidden
     // reading) OBSERVABLE: reader B's stream would CARRY part of a
     // two-progress block from reader A's command.
-    fn do_command(&mut self, command: proto::command::Command, sink: &mut dyn EventSink) -> interpret::Answered {
+    fn do_command(
+        &mut self,
+        command: proto::command::Command,
+        sink: &mut dyn EventSink,
+    ) -> interpret::Answered {
         let name = proto::command::command_name(&command);
         self.log.push(name.to_string());
         let mut total: i64 = 2;
         match command {
-            proto::command::Command::Import(_) => { total = 1; }
-            _ => { }
+            proto::command::Command::Import(_) => {
+                total = 1;
+            }
+            _ => {}
         }
         let mut stream = crate::protocol::writer::start(name.to_string(), total);
         let mut written: i64 = 0;
         while written < total {
             match crate::protocol::writer::progress(&mut stream, sink, None) {
-                Err(_) => { assert!(false); }
-                Ok(_) => { }
+                Err(_) => {
+                    assert!(false);
+                }
+                Ok(_) => {}
             }
             written += 1;
         }
-        match crate::protocol::writer::succeed(&mut stream, sink, &serde_json::Map::<String, Value>::new()) {
-            Err(_) => { assert!(false); }
-            Ok(_) => { }
+        match crate::protocol::writer::succeed(
+            &mut stream,
+            sink,
+            &serde_json::Map::<String, Value>::new(),
+        ) {
+            Err(_) => {
+                assert!(false);
+            }
+            Ok(_) => {}
         }
         return interpret::Answered::EndedWith;
     }
 }
 
 #[test]
-fn one_daemon_hands_hellos_to_two_interfaces_which_interleave_whole_command_by_whole_command_never_line_by_line() {
+fn one_daemon_hands_hellos_to_two_interfaces_which_interleave_whole_command_by_whole_command_never_line_by_line()
+ {
     // Clause (e), IN-PROCESS:
     // * ONE daemon — the SAME [`serve_daemon`] call serves BOTH
     //   connections, and EACH reader's hello echoes ITS OWN nonce while
@@ -3158,50 +3844,77 @@ fn one_daemon_hands_hellos_to_two_interfaces_which_interleave_whole_command_by_w
     let port = free_port(40601);
     let short: u16 = port.try_into().unwrap_or(0);
     match TcpListener::bind(("127.0.0.1", short)) {
-        Err(_) => { assert!(false); }
+        Err(_) => {
+            assert!(false);
+        }
         Ok(listener) => {
             match TcpStream::connect(("127.0.0.1", short)) {
-                Err(_) => { assert!(false); }
+                Err(_) => {
+                    assert!(false);
+                }
                 Ok(reader_a) => {
                     match TcpStream::connect(("127.0.0.1", short)) {
-                        Err(_) => { assert!(false); }
+                        Err(_) => {
+                            assert!(false);
+                        }
                         Ok(reader_b) => {
                             // Session A: import, THEN list-pending.
                             {
                                 let mut writer_a = Option::<TcpStream>::None;
                                 match reader_a.try_clone() {
-                                    Err(_) => { }
-                                    Ok(held_clone) => { writer_a = Some(held_clone); }
+                                    Err(_) => {}
+                                    Ok(held_clone) => {
+                                        writer_a = Some(held_clone);
+                                    }
                                 }
                                 match writer_a {
-                                    None => { }
+                                    None => {}
                                     Some(mut writer_a) => {
-                                for frame in [version_request_frame(&"aaaaaaaaaaaaaaaa".to_string())].to_vec() {
-                                    match writer_a.write_all(frame.as_bytes()) {
-                                        Err(_) => { }
-                                        Ok(_) => { }
-                                    }
-                                }
-                                match proto::codec::encode_frame(&proto::codec::Message::Inbound(proto::command::Command::Import("the-garage".to_string()))) {
-                                    Err(_) => { }
-                                    Ok(frame) => {
-                                        match writer_a.write_all(frame.as_bytes()) {
-                                            Err(_) => { assert!(false); }
-                                            Ok(_) => { }
+                                        for frame in
+                                            [version_request_frame(&"aaaaaaaaaaaaaaaa".to_string())]
+                                                .to_vec()
+                                        {
+                                            match writer_a.write_all(frame.as_bytes()) {
+                                                Err(_) => {}
+                                                Ok(_) => {}
+                                            }
+                                        }
+                                        match proto::codec::encode_frame(
+                                            &proto::codec::Message::Inbound(
+                                                proto::command::Command::Import(
+                                                    "the-garage".to_string(),
+                                                ),
+                                            ),
+                                        ) {
+                                            Err(_) => {}
+                                            Ok(frame) => {
+                                                match writer_a.write_all(frame.as_bytes()) {
+                                                    Err(_) => {
+                                                        assert!(false);
+                                                    }
+                                                    Ok(_) => {}
+                                                }
+                                            }
+                                        }
+                                        match proto::codec::encode_frame(
+                                            &proto::codec::Message::Inbound(
+                                                proto::command::Command::ListPending,
+                                            ),
+                                        ) {
+                                            Err(_) => {
+                                                assert!(false);
+                                            }
+                                            Ok(frame) => {
+                                                match writer_a.write_all(frame.as_bytes()) {
+                                                    Err(_) => {
+                                                        assert!(false);
+                                                    }
+                                                    Ok(_) => {}
+                                                }
+                                            }
                                         }
                                     }
                                 }
-                                match proto::codec::encode_frame(&proto::codec::Message::Inbound(proto::command::Command::ListPending)) {
-                                    Err(_) => { assert!(false); }
-                                    Ok(frame) => {
-                                        match writer_a.write_all(frame.as_bytes()) {
-                                            Err(_) => { assert!(false); }
-                                            Ok(_) => { }
-                                        }
-                                    }
-                                }
-                                }
-                            }
                             }
                             // The CLONE is not enough for EOF: the live
                             // `reader_a` ALSO names the connection, so the
@@ -3210,59 +3923,87 @@ fn one_daemon_hands_hellos_to_two_interfaces_which_interleave_whole_command_by_w
                             // Write` (`SHUT_WR`/`SocketShutdown`/`close_write`
                             // are all ABSENT — probe facts).
                             match reader_a.shutdown(std::net::Shutdown::Write) {
-                                Err(_) => { }
-                                Ok(_) => { }
+                                Err(_) => {}
+                                Ok(_) => {}
                             }
                             // Session B: import, NOTHING else.
                             {
                                 let mut writer_b = Option::<TcpStream>::None;
                                 match reader_b.try_clone() {
-                                    Err(_) => { }
-                                    Ok(held_clone) => { writer_b = Some(held_clone); }
-                                }
-                                match writer_b {
-                                    None => { }
-                                    Some(mut writer_b) => {
-                                for frame in [version_request_frame(&"bbbbbbbbbbbbbbbb".to_string())].to_vec() {
-                                    match writer_b.write_all(frame.as_bytes()) {
-                                        Err(_) => { }
-                                        Ok(_) => { }
+                                    Err(_) => {}
+                                    Ok(held_clone) => {
+                                        writer_b = Some(held_clone);
                                     }
                                 }
-                                match proto::codec::encode_frame(&proto::codec::Message::Inbound(proto::command::Command::Import("the-garage".to_string()))) {
-                                    Err(_) => { }
-                                    Ok(frame) => {
-                                        match writer_b.write_all(frame.as_bytes()) {
-                                            Err(_) => { assert!(false); }
-                                            Ok(_) => { }
+                                match writer_b {
+                                    None => {}
+                                    Some(mut writer_b) => {
+                                        for frame in
+                                            [version_request_frame(&"bbbbbbbbbbbbbbbb".to_string())]
+                                                .to_vec()
+                                        {
+                                            match writer_b.write_all(frame.as_bytes()) {
+                                                Err(_) => {}
+                                                Ok(_) => {}
+                                            }
+                                        }
+                                        match proto::codec::encode_frame(
+                                            &proto::codec::Message::Inbound(
+                                                proto::command::Command::Import(
+                                                    "the-garage".to_string(),
+                                                ),
+                                            ),
+                                        ) {
+                                            Err(_) => {}
+                                            Ok(frame) => {
+                                                match writer_b.write_all(frame.as_bytes()) {
+                                                    Err(_) => {
+                                                        assert!(false);
+                                                    }
+                                                    Ok(_) => {}
+                                                }
+                                            }
                                         }
                                     }
                                 }
                             }
-                                }
-                            }
                             match reader_b.shutdown(std::net::Shutdown::Write) {
-                                Err(_) => { }
-                                Ok(_) => { }
+                                Err(_) => {}
+                                Ok(_) => {}
                             }
                             // The write ends are HALF-CLOSED (the scoped
                             // clones DIED and each reader's own write end
                             // got `Shutdown::Write`), so both sessions
                             // END AT EOF,
                             // idle timeout AFTER THE LAST session ends.
-                            let mut work = CountingWork { log: Vec::<String>::new() };
-                            let dbg_exit = serve_daemon(&listener, &dir, 1, &mut work, "core-shared".to_string());
+                            let mut work = CountingWork {
+                                log: Vec::<String>::new(),
+                            };
+                            let dbg_exit = serve_daemon(
+                                &listener,
+                                &dir,
+                                1,
+                                &mut work,
+                                "core-shared".to_string(),
+                            );
                             match dbg_exit {
-                                DaemonExit::IdleExit(Removal::WasAbsent) => { }
-                                DaemonExit::IdleExit(Removal::Removed) => { }
-                                DaemonExit::IdleExit(Removal::Failed(_, _)) => { assert!(false); }
-                                _ => { assert!(false); }
+                                DaemonExit::IdleExit(Removal::WasAbsent) => {}
+                                DaemonExit::IdleExit(Removal::Removed) => {}
+                                DaemonExit::IdleExit(Removal::Failed(_, _)) => {
+                                    assert!(false);
+                                }
+                                _ => {
+                                    assert!(false);
+                                }
                             }
                             // Reader A: hello, then `import` (ONE progress
                             // line), then `list-pending` (TWO), EACH command
                             // a CONTIGUOUS whole block:
                             let lines_a = read_stream_lines(&reader_a);
-                            assert!(kinds_of(&lines_a) == "hello|progress|result|progress|progress|result");
+                            assert!(
+                                kinds_of(&lines_a)
+                                    == "hello|progress|result|progress|progress|result"
+                            );
                             let (nonce_a, session_a) = hello_of(&lines_a);
                             assert!(nonce_a == "aaaaaaaaaaaaaaaa");
                             assert!(session_a == "core-shared");
@@ -3297,60 +4038,75 @@ fn a_connection_sending_shutdown_ends_the_daemon_and_lock_removal_is_reported() 
     // [`Removal`] result — which is exactly what plan 3.5's daemon exit path
     // will report. Clause (g) PROCESS-LEVEL form (a real daemon child, a
     // real shutdown through a real interface) lives in the integration file.
-    let dir = scratch_dir("a_connection_sending_shutdown_ends_the_daemon_and_lock_removal_is_reported".to_string());
+    let dir = scratch_dir(
+        "a_connection_sending_shutdown_ends_the_daemon_and_lock_removal_is_reported".to_string(),
+    );
     let port = free_port(40701);
     let nonce = "6f2c1a48e0b7d9c3".to_string();
-    let record = LockRecord { address: endpoint_text(DEFAULT_ADDRESS.to_string(), port), nonce: nonce.to_string() };
+    let record = LockRecord {
+        address: endpoint_text(DEFAULT_ADDRESS.to_string(), port),
+        nonce: nonce.to_string(),
+    };
     match write_lock(&dir, &record) {
-        Err(_) => { assert!(false); }
-        Ok(_) => { }
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
     }
     match TcpListener::bind(("127.0.0.1", port.try_into().unwrap_or(0))) {
-        Err(_) => { assert!(false); }
+        Err(_) => {
+            assert!(false);
+        }
         Ok(listener) => {
             match TcpStream::connect(("127.0.0.1", port.try_into().unwrap_or(0))) {
-                Err(_) => { assert!(false); }
+                Err(_) => {
+                    assert!(false);
+                }
                 Ok(reader) => {
                     // Version request, THEN the shutdown line, THEN the
                     // write end half-closed: the shape of a real interface
                     // saying GOODBYE to the daemon.
                     match reader.try_clone() {
-                        Err(_) => { assert!(false); }
+                        Err(_) => {
+                            assert!(false);
+                        }
                         Ok(mut writer) => {
                             match writer.write_all(version_request_frame(&nonce).as_bytes()) {
-                                Err(_) => { }
-                                Ok(_) => { }
+                                Err(_) => {}
+                                Ok(_) => {}
                             }
-                            match proto::codec::encode_frame(&proto::codec::Message::Inbound(proto::command::Command::Shutdown)) {
-                                Err(_) => { }
-                                Ok(frame) => {
-                                    match writer.write_all(frame.as_bytes()) {
-                                        Err(_) => { }
-                                        Ok(_) => { }
-                                    }
-                                }
+                            match proto::codec::encode_frame(&proto::codec::Message::Inbound(
+                                proto::command::Command::Shutdown,
+                            )) {
+                                Err(_) => {}
+                                Ok(frame) => match writer.write_all(frame.as_bytes()) {
+                                    Err(_) => {}
+                                    Ok(_) => {}
+                                },
                             }
                         }
                     }
                     match reader.shutdown(std::net::Shutdown::Write) {
-                        Err(_) => { }
-                        Ok(_) => { }
+                        Err(_) => {}
+                        Ok(_) => {}
                     }
                     let mut nowhere = interpret::wired_nowhere();
                     match serve_daemon(&listener, &dir, 1, &mut nowhere, "core-6f2c".to_string()) {
-                        DaemonExit::ShutdownExit(removal) => {
-                            match removal {
-                                Removal::Removed => { }
-                                _ => { assert!(false); }
+                        DaemonExit::ShutdownExit(removal) => match removal {
+                            Removal::Removed => {}
+                            _ => {
+                                assert!(false);
                             }
+                        },
+                        _ => {
+                            assert!(false);
                         }
-                        _ => { assert!(false); }
                     }
                     // THE LOCK FILE IS GONE (the Removal above said
                     // `Removed`; this is the FILE itself, clause (g)'s
                     // "lock removed on daemon exit" observable).
                     match read_lock(&dir) {
-                        LockReading::Absent => { }
+                        LockReading::Absent => {}
                         _ => {
                             println!("lock still present after the daemon exited");
                             assert!(false);
@@ -3373,13 +4129,27 @@ fn a_connection_sending_shutdown_ends_the_daemon_and_lock_removal_is_reported() 
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
-fn start_hello_answering_fake(host: String, port: i64, session: String, reply_nonce: String, hello_version: i64) {
+fn start_hello_answering_fake(
+    host: String,
+    port: i64,
+    session: String,
+    reply_nonce: String,
+    hello_version: i64,
+) {
     // The fake daemon of routes 1 and 2: it answers the version request with
     // a `hello` of THIS build's framing, but with the nonce and/or the
     // protocol version of ANOTHER daemon — the two ways a perfect-looking
     // `hello` is NOT our daemon, which `handshake.rs:424` (the nonce echo)
     // and `handshake.rs:427` (the CLAIMED version) each catch.
-    let spec = ListenerSpec { host: host.to_string(), port: port, session: session.to_string(), log_path: String::new(), answers_hello: true, reply_nonce: reply_nonce.to_string(), hello_version: hello_version };
+    let spec = ListenerSpec {
+        host: host.to_string(),
+        port: port,
+        session: session.to_string(),
+        log_path: String::new(),
+        answers_hello: true,
+        reply_nonce: reply_nonce.to_string(),
+        hello_version: hello_version,
+    };
     start_listening_fake(spec);
 }
 
@@ -3396,22 +4166,35 @@ fn a_hello_answer_echoing_another_nonce_is_refused_as_not_our_daemon() {
     let port = free_port(57801);
     let asked = "6f2c1a48e0b7d9c3".to_string();
     let foreign = "11ab2233cc4455dd".to_string();
-    start_hello_answering_fake("127.0.0.1".to_string(), port, "core-6f2c".to_string(), foreign.to_string(), PROTOCOL_VERSION);
-    let endpoint = Endpoint { host: "127.0.0.1".to_string(), port: port };
+    start_hello_answering_fake(
+        "127.0.0.1".to_string(),
+        port,
+        "core-6f2c".to_string(),
+        foreign.to_string(),
+        PROTOCOL_VERSION,
+    );
+    let endpoint = Endpoint {
+        host: "127.0.0.1".to_string(),
+        port: port,
+    };
     match wait_for_handshake(&endpoint, asked) {
         Attempt::NotOurDaemon(at, complaint) => {
             assert!(at == endpoint_text("127.0.0.1".to_string(), port));
             assert!(complaint.len() > 0);
         }
         came_as => {
-            println!("the wrong-nonce hello came down as {actual:?}, other than the Attempt.NotOurDaemon refusal this row owes the interface", actual = came_as);
+            println!(
+                "the wrong-nonce hello came down as {actual:?}, other than the Attempt.NotOurDaemon refusal this row owes the interface",
+                actual = came_as
+            );
             assert!(false);
         }
     }
 }
 
 #[test]
-fn a_hello_answer_at_another_protocol_version_is_reported_as_the_spoken_version_not_as_not_our_daemon() {
+fn a_hello_answer_at_another_protocol_version_is_reported_as_the_spoken_version_not_as_not_our_daemon()
+ {
     // ROUTE 2, THE VERSION-MISMATCH OUTCOME (the carry-forward obligation of
     // the 3.6a/3.6b reviews): a peer answering the version request with a
     // hello that CLAIMS a version this build does not speak reaches
@@ -3425,14 +4208,26 @@ fn a_hello_answer_at_another_protocol_version_is_reported_as_the_spoken_version_
     // `SpawnedUnreachable`), so only `VersionProblem` can produce this text.
     let port = free_port(57901);
     let asked = "6f2c1a48e0b7d9c3".to_string();
-    start_hello_answering_fake("127.0.0.1".to_string(), port, "core-6f2c".to_string(), String::new(), PROTOCOL_VERSION + 1);
-    let endpoint = Endpoint { host: "127.0.0.1".to_string(), port: port };
+    start_hello_answering_fake(
+        "127.0.0.1".to_string(),
+        port,
+        "core-6f2c".to_string(),
+        String::new(),
+        PROTOCOL_VERSION + 1,
+    );
+    let endpoint = Endpoint {
+        host: "127.0.0.1".to_string(),
+        port: port,
+    };
     match wait_for_handshake(&endpoint, asked) {
         Attempt::VersionProblem(seen, spoken, at) => {
             assert!(seen == PROTOCOL_VERSION + 1);
             assert!(spoken == PROTOCOL_VERSION);
             assert!(at == endpoint_text("127.0.0.1".to_string(), port));
-            let failures = refuse(Attempt::VersionProblem(seen, spoken, at), endpoint_text("127.0.0.1".to_string(), port));
+            let failures = refuse(
+                Attempt::VersionProblem(seen, spoken, at),
+                endpoint_text("127.0.0.1".to_string(), port),
+            );
             assert!(failures.len() == 1);
             for held in failures {
                 match held {
@@ -3442,14 +4237,20 @@ fn a_hello_answer_at_another_protocol_version_is_reported_as_the_spoken_version_
                         assert!(at_text == endpoint_text("127.0.0.1".to_string(), port));
                     }
                     reported => {
-                        println!("the version mismatch was reportable as {actual:?}, not as not-our-daemon/occupied address", actual = reported);
+                        println!(
+                            "the version mismatch was reportable as {actual:?}, not as not-our-daemon/occupied address",
+                            actual = reported
+                        );
                         assert!(false);
                     }
                 }
             }
         }
         came_as => {
-            println!("the version mismatch came down as {actual:?}, other than the Attempt.VersionProblem this row owes the interface", actual = came_as);
+            println!(
+                "the version mismatch came down as {actual:?}, other than the Attempt.VersionProblem this row owes the interface",
+                actual = came_as
+            );
             assert!(false);
         }
     }
@@ -3466,7 +4267,6 @@ fn the_named_default_idle_seconds_is_the_15_minutes_without_commands_of_the_doc(
     assert!(DEFAULT_IDLE_SECONDS == 900_i64);
     assert!(DEFAULT_IDLE_SECONDS == 15_i64 * 60_i64);
 }
-
 
 #[test]
 fn the_sink_latches_at_a_write_that_fails_on_a_socket_whose_reader_has_gone_away() {
@@ -3485,14 +4285,32 @@ fn the_sink_latches_at_a_write_that_fails_on_a_socket_whose_reader_has_gone_away
     // given 20 tries and 50 ms each.
     let port = free_port(57701);
     match TcpListener::bind(("127.0.0.1", port.try_into().unwrap_or(0))) {
-        Err(_) => { assert!(false); }
+        Err(_) => {
+            assert!(false);
+        }
         Ok(listener) => {
-            let spec = QuietPeerSpec { host: "127.0.0.1".to_string(), port: port, nonce: String::new(), wait_before_millis: 0, sends_version_request: false, sends_shutdown: false, closes_write: false, closes_read: true, write_after_connect_millis: 0, hold_millis: 0 };
+            let spec = QuietPeerSpec {
+                host: "127.0.0.1".to_string(),
+                port: port,
+                nonce: String::new(),
+                wait_before_millis: 0,
+                sends_version_request: false,
+                sends_shutdown: false,
+                closes_write: false,
+                closes_read: true,
+                write_after_connect_millis: 0,
+                hold_millis: 0,
+            };
             start_quiet_peer(spec);
             match listener.accept() {
-                Err(_) => { assert!(false); }
+                Err(_) => {
+                    assert!(false);
+                }
                 Ok(pair) => {
-                    let mut sink = LatchSink { writer: pair.0, broken: false };
+                    let mut sink = LatchSink {
+                        writer: pair.0,
+                        broken: false,
+                    };
                     let mut tries: i64 = 0;
                     while !sink.broken && tries < 20 {
                         sink.write_line("one\n".to_string());
@@ -3520,35 +4338,56 @@ fn the_sink_latches_at_a_flush_that_fails_on_an_already_written_line() {
     // pipe` on the SECOND write while the FLUSH of the FIRST reports OK —
     // so NO socket can hand a FAILURE to the flush arm of THIS module. What
     // is pinned HERE is therefore the arm ITSELF, read back out of this
-    // file: the line after the flush call has to be the `Err` arm that SETS
-    // `broken`, exactly as the write arm does, so DROPPING the latch from
-    // the flush arm FAILS this test and the two arms stay SYMMETRIC.
+    // file: the arm that FOLLOWS the flush call has to be an `Err` arm that
+    // SETS `broken`, exactly as the write arm does, so DROPPING the latch
+    // from the flush arm FAILS this test and the two arms stay SYMMETRIC.
+    // The scan is FORMATTING-AGNOSTIC (the workspace is rustfmt-formatted,
+    // see AGENTS.md): the `Err(_)` opener must appear within TWO lines of
+    // the call before any `Ok(` arm can preempt it, and the latch must
+    // appear within TWO lines of that opener (or ON its line).
     // (The arm being UNREACHABLE for a socket is RECORDED for the reviewer:
     // closing it properly means the `std::io::Write` SEAM of `LatchLines`,
     // which is a production change this sub-row does not make.)
     let mut flush_call_seen = false;
     let mut flush_arm_latches = false;
-    let mut previous_line_was_the_flush_call = false;
     match std::fs::read("src/technical/transport.rs".to_string()) {
-        Err(_) => { }
-        Ok(held) => {
-            match String::from_utf8(held) {
-                Err(_) => { }
-                Ok(text) => {
-                    for line in text.split("\n") {
-                        if previous_line_was_the_flush_call {
-                            if line.contains("Err(_)") && line.contains("self.broken = true;") {
+        Err(_) => {}
+        Ok(held) => match String::from_utf8(held) {
+            Err(_) => {}
+            Ok(text) => {
+                let lines: Vec<&str> = text.split("\n").collect();
+                for index in 0..lines.len() {
+                    if !lines[index].contains("self.writer.flush()") {
+                        continue;
+                    }
+                    flush_call_seen = true;
+                    let mut opener = index + 1;
+                    while opener < lines.len() && opener <= index + 2 {
+                        if lines[opener].contains("Ok(") {
+                            break;
+                        }
+                        if lines[opener].contains("Err(_)") {
+                            if lines[opener].contains("self.broken = true") {
                                 flush_arm_latches = true;
                             }
+                            let mut arm = opener + 1;
+                            while arm < lines.len() && arm <= opener + 2 {
+                                if lines[arm].contains("Ok(") {
+                                    break;
+                                }
+                                if lines[arm].contains("self.broken = true") {
+                                    flush_arm_latches = true;
+                                    break;
+                                }
+                                arm += 1;
+                            }
+                            break;
                         }
-                        previous_line_was_the_flush_call = line.contains("self.writer.flush()");
-                        if line.contains("self.writer.flush()") {
-                            flush_call_seen = true;
-                        }
+                        opener += 1;
                     }
                 }
             }
-        }
+        },
     }
     if !flush_call_seen {
         println!("this file no longer flushes per line, so the flush arm is GONE");
@@ -3577,20 +4416,37 @@ fn a_connection_that_never_sends_a_line_ends_the_session_as_the_connections_idle
     // input, and the ONLY thing that can end it is the DEADLINE.
     let port = free_port(57501);
     match TcpListener::bind(("127.0.0.1", port.try_into().unwrap_or(0))) {
-        Err(_) => { assert!(false); }
+        Err(_) => {
+            assert!(false);
+        }
         Ok(listener) => {
-            let spec = QuietPeerSpec { host: "127.0.0.1".to_string(), port: port, nonce: "6f2c1a48e0b7d9c3".to_string(), wait_before_millis: 0, sends_version_request: true, sends_shutdown: false, closes_write: false, closes_read: false, write_after_connect_millis: 0, hold_millis: 4000 };
+            let spec = QuietPeerSpec {
+                host: "127.0.0.1".to_string(),
+                port: port,
+                nonce: "6f2c1a48e0b7d9c3".to_string(),
+                wait_before_millis: 0,
+                sends_version_request: true,
+                sends_shutdown: false,
+                closes_write: false,
+                closes_read: false,
+                write_after_connect_millis: 0,
+                hold_millis: 4000,
+            };
             start_quiet_peer(spec);
             match listener.accept() {
-                Err(_) => { assert!(false); }
+                Err(_) => {
+                    assert!(false);
+                }
                 Ok(pair) => {
                     let mut nowhere = interpret::wired_nowhere();
                     let session_text = "core-6f2c".to_string();
                     let served = serve_one_connection(pair.0, 1, &session_text, &mut nowhere);
                     match served.0 {
-                        SessionEnd::IdleTimeout => { }
+                        SessionEnd::IdleTimeout => {}
                         _ => {
-                            println!("the quiet connection ended otherwise than SessionEnd::IdleTimeout");
+                            println!(
+                                "the quiet connection ended otherwise than SessionEnd::IdleTimeout"
+                            );
                             assert!(false);
                         }
                     }
@@ -3608,35 +4464,42 @@ fn a_daemon_that_never_sees_a_connection_exits_idle_on_the_accept_loop_clock() {
     // command seen, REMOVING the lock file (`data-files.md:143`). Distinct
     // from the test above because NOTHING is being SERVED there — that is
     // the reading of "WITHOUT commands" at the accept boundary.
-    let dir = scratch_dir("a_daemon_that_never_sees_a_connection_exits_idle_on_the_accept_loop_clock".to_string());
+    let dir = scratch_dir(
+        "a_daemon_that_never_sees_a_connection_exits_idle_on_the_accept_loop_clock".to_string(),
+    );
     let port = free_port(57601);
     let nonce = "6f2c1a48e0b7d9c3".to_string();
-    let record = LockRecord { address: endpoint_text("127.0.0.1".to_string(), port), nonce: nonce.to_string() };
+    let record = LockRecord {
+        address: endpoint_text("127.0.0.1".to_string(), port),
+        nonce: nonce.to_string(),
+    };
     match write_lock(&dir, &record) {
-        Err(_) => { assert!(false); }
-        Ok(_) => { }
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
     }
     match TcpListener::bind(("127.0.0.1", port.try_into().unwrap_or(0))) {
-        Err(_) => { assert!(false); }
+        Err(_) => {
+            assert!(false);
+        }
         Ok(listener) => {
             let mut nowhere = interpret::wired_nowhere();
             match serve_daemon(&listener, &dir, 1, &mut nowhere, "core-6f2c".to_string()) {
-                DaemonExit::IdleExit(removal) => {
-                    match removal {
-                        Removal::Removed => { }
-                        _ => {
-                            println!("the idle exit of the accept clock did not report the removal");
-                            assert!(false);
-                        }
+                DaemonExit::IdleExit(removal) => match removal {
+                    Removal::Removed => {}
+                    _ => {
+                        println!("the idle exit of the accept clock did not report the removal");
+                        assert!(false);
                     }
-                }
+                },
                 _ => {
                     println!("a daemon with no connection at all exited otherwise than IdleExit");
                     assert!(false);
                 }
             }
             match read_lock(&dir) {
-                LockReading::Absent => { }
+                LockReading::Absent => {}
                 _ => {
                     println!("the lock file survived the idle exit");
                     assert!(false);
@@ -3661,34 +4524,66 @@ fn a_quiet_connection_ends_the_daemon_through_the_idle_timeout_arm_of_the_accept
     // the READ-DEADLINE route was pinned by NOTHING. The 500 ms delay of
     // the shutdown interface FIXES the accept ORDER (the quiet connection
     // is connected first and is the one ACCEPTED).
-    let dir = scratch_dir("a_quiet_connection_ends_the_daemon_through_the_idle_timeout_arm_of_the_accept_loop".to_string());
+    let dir = scratch_dir(
+        "a_quiet_connection_ends_the_daemon_through_the_idle_timeout_arm_of_the_accept_loop"
+            .to_string(),
+    );
     let port = free_port(57401);
     let nonce = "6f2c1a48e0b7d9c3".to_string();
-    let record = LockRecord { address: endpoint_text("127.0.0.1".to_string(), port), nonce: nonce.to_string() };
+    let record = LockRecord {
+        address: endpoint_text("127.0.0.1".to_string(), port),
+        nonce: nonce.to_string(),
+    };
     match write_lock(&dir, &record) {
-        Err(_) => { assert!(false); }
-        Ok(_) => { }
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
     }
     match TcpListener::bind(("127.0.0.1", port.try_into().unwrap_or(0))) {
-        Err(_) => { assert!(false); }
+        Err(_) => {
+            assert!(false);
+        }
         Ok(listener) => {
-            let quiet = QuietPeerSpec { host: "127.0.0.1".to_string(), port: port, nonce: nonce.to_string(), wait_before_millis: 0, sends_version_request: true, sends_shutdown: false, closes_write: false, closes_read: false, write_after_connect_millis: 0, hold_millis: 5000 };
+            let quiet = QuietPeerSpec {
+                host: "127.0.0.1".to_string(),
+                port: port,
+                nonce: nonce.to_string(),
+                wait_before_millis: 0,
+                sends_version_request: true,
+                sends_shutdown: false,
+                closes_write: false,
+                closes_read: false,
+                write_after_connect_millis: 0,
+                hold_millis: 5000,
+            };
             start_quiet_peer(quiet);
-            let bye = QuietPeerSpec { host: "127.0.0.1".to_string(), port: port, nonce: nonce.to_string(), wait_before_millis: 500, sends_version_request: true, sends_shutdown: true, closes_write: true, closes_read: false, write_after_connect_millis: 0, hold_millis: 0 };
+            let bye = QuietPeerSpec {
+                host: "127.0.0.1".to_string(),
+                port: port,
+                nonce: nonce.to_string(),
+                wait_before_millis: 500,
+                sends_version_request: true,
+                sends_shutdown: true,
+                closes_write: true,
+                closes_read: false,
+                write_after_connect_millis: 0,
+                hold_millis: 0,
+            };
             start_quiet_peer(bye);
             let mut nowhere = interpret::wired_nowhere();
             match serve_daemon(&listener, &dir, 2, &mut nowhere, "core-6f2c".to_string()) {
-                DaemonExit::IdleExit(removal) => {
-                    match removal {
-                        Removal::Removed => { }
-                        _ => {
-                            println!("the read-deadline exit did not report the removal");
-                            assert!(false);
-                        }
+                DaemonExit::IdleExit(removal) => match removal {
+                    Removal::Removed => {}
+                    _ => {
+                        println!("the read-deadline exit did not report the removal");
+                        assert!(false);
                     }
-                }
+                },
                 DaemonExit::ShutdownExit(_) => {
-                    println!("the accept loop served the QUEUED interface: the SessionEnd::IdleTimeout arm of serve_daemon is a NO-OP");
+                    println!(
+                        "the accept loop served the QUEUED interface: the SessionEnd::IdleTimeout arm of serve_daemon is a NO-OP"
+                    );
                     assert!(false);
                 }
                 _ => {
@@ -3697,7 +4592,7 @@ fn a_quiet_connection_ends_the_daemon_through_the_idle_timeout_arm_of_the_accept
                 }
             }
             match read_lock(&dir) {
-                LockReading::Absent => { }
+                LockReading::Absent => {}
                 _ => {
                     println!("the lock file survived the read-deadline exit");
                     assert!(false);
@@ -3707,7 +4602,6 @@ fn a_quiet_connection_ends_the_daemon_through_the_idle_timeout_arm_of_the_accept
         }
     }
 }
-
 
 // ---------------------------------------------------------------------------
 // 3.6d: the ONE shared idle window of user decision 39
@@ -3726,12 +4620,23 @@ struct PeerShape {
     pub sends_shutdown: bool,
     pub closes_write: bool,
     pub hold_millis: i64,
-    pub write_after_connect_millis: i64
+    pub write_after_connect_millis: i64,
 }
 
 #[cfg(test)]
 fn quiet_shape(port: i64, nonce: String, shape: PeerShape) -> QuietPeerSpec {
-    return QuietPeerSpec { host: "127.0.0.1".to_string(), port: port, nonce: nonce.to_string(), wait_before_millis: shape.wait_before_millis, sends_version_request: shape.sends_version_request, sends_shutdown: shape.sends_shutdown, closes_write: shape.closes_write, closes_read: false, write_after_connect_millis: shape.write_after_connect_millis, hold_millis: shape.hold_millis };
+    return QuietPeerSpec {
+        host: "127.0.0.1".to_string(),
+        port: port,
+        nonce: nonce.to_string(),
+        wait_before_millis: shape.wait_before_millis,
+        sends_version_request: shape.sends_version_request,
+        sends_shutdown: shape.sends_shutdown,
+        closes_write: shape.closes_write,
+        closes_read: false,
+        write_after_connect_millis: shape.write_after_connect_millis,
+        hold_millis: shape.hold_millis,
+    };
 }
 
 /// Drive ONE [`serve_daemon`] call of a GIVEN window against TWO interfaces and
@@ -3744,13 +4649,32 @@ fn quiet_shape(port: i64, nonce: String, shape: PeerShape) -> QuietPeerSpec {
 /// line ~2x the timeout (~30 MINUTES of `state/core.lock` at the documented
 /// default), and decision 39 chose the reading in which that is IMPOSSIBLE.
 #[cfg(test)]
-fn shared_window_run(dir_name: String, base: i64, window_seconds: i64, first: PeerShape, second: PeerShape) -> (DaemonExit, i64) {
+fn shared_window_run(
+    dir_name: String,
+    base: i64,
+    window_seconds: i64,
+    first: PeerShape,
+    second: PeerShape,
+) -> (DaemonExit, i64) {
     let dir = scratch_dir(dir_name.to_string());
     let port = free_port(base);
     let nonce = "6f2c1a48e0b7d9c3".to_string();
-    match write_lock(&dir, &LockRecord { address: endpoint_text("127.0.0.1".to_string(), port), nonce: nonce.to_string() }) {
-        Err(_) => { println!("the shared-window test could not write its lock file in its scratch dir at port [{at}]", at = port.to_string()); cleanup_scratch(&dir); assert!(false); }
-        Ok(_) => { }
+    match write_lock(
+        &dir,
+        &LockRecord {
+            address: endpoint_text("127.0.0.1".to_string(), port),
+            nonce: nonce.to_string(),
+        },
+    ) {
+        Err(_) => {
+            println!(
+                "the shared-window test could not write its lock file in its scratch dir at port [{at}]",
+                at = port.to_string()
+            );
+            cleanup_scratch(&dir);
+            assert!(false);
+        }
+        Ok(_) => {}
     }
     match TcpListener::bind(("127.0.0.1", port.try_into().unwrap_or(0))) {
         Err(_) => {
@@ -3758,22 +4682,41 @@ fn shared_window_run(dir_name: String, base: i64, window_seconds: i64, first: Pe
             // [`free_port`] and of [`shared_window_run`] MUST BE PAIRWISE
             // DISTINCT, because the suite runs these tests AT THE SAME TIME
             // (`nproc` of them on this box) and their listeners OVERLAP.
-            println!("the shared-window daemon could not bind its own listener at port [{at}]: another test of this module still holds that port", at = port.to_string());
+            println!(
+                "the shared-window daemon could not bind its own listener at port [{at}]: another test of this module still holds that port",
+                at = port.to_string()
+            );
             let lost = remove_lock(&dir);
             cleanup_scratch(&dir);
             assert!(false);
-            return (DaemonExit::ListenerBroken("this test could not bind its own listener".to_string(), lost), 0);
+            return (
+                DaemonExit::ListenerBroken(
+                    "this test could not bind its own listener".to_string(),
+                    lost,
+                ),
+                0,
+            );
         }
         Ok(listener) => {
             start_quiet_peer(quiet_shape(port, nonce.to_string(), first));
             start_quiet_peer(quiet_shape(port, nonce.to_string(), second));
             let mut nowhere = interpret::wired_nowhere();
             let started = Instant::now();
-            let exit = serve_daemon(&listener, &dir, window_seconds, &mut nowhere, "core-6f2c".to_string());
+            let exit = serve_daemon(
+                &listener,
+                &dir,
+                window_seconds,
+                &mut nowhere,
+                "core-6f2c".to_string(),
+            );
             let spent = millis_between(started, Instant::now());
             match read_lock(&dir) {
-                LockReading::Absent => { }
-                _ => { println!("the lock file survived the exit of the shared-window daemon"); cleanup_scratch(&dir); assert!(false); }
+                LockReading::Absent => {}
+                _ => {
+                    println!("the lock file survived the exit of the shared-window daemon");
+                    cleanup_scratch(&dir);
+                    assert!(false);
+                }
             }
             cleanup_scratch(&dir);
             return (exit, spent);
@@ -3784,8 +4727,11 @@ fn shared_window_run(dir_name: String, base: i64, window_seconds: i64, first: Pe
 #[cfg(test)]
 fn write_scratch_config(dir: &std::path::PathBuf, text: String) {
     match std::fs::write(&dir.join(CONFIG_FILE_NAME.to_string()), text) {
-        Err(_) => { cleanup_scratch(dir); assert!(false); }
-        Ok(_) => { }
+        Err(_) => {
+            cleanup_scratch(dir);
+            assert!(false);
+        }
+        Ok(_) => {}
     }
 }
 
@@ -3810,18 +4756,57 @@ fn an_interface_that_arrives_without_reading_a_command_line_never_extends_the_wi
     // interface's ARRIVAL is anchored to the CALLER's clock (see
     // [`QuietPeerJob`]), so thread-start latency can only make the SECOND
     // interface LATE, NEVER EARLY.
-    let ran = shared_window_run("an_interface_that_arrives_without_reading_a_command_line_never_extends_the_window".to_string(), 57301, 6, PeerShape { wait_before_millis: 3000, write_after_connect_millis: 0, sends_version_request: false, sends_shutdown: false, closes_write: true, hold_millis: 0 }, PeerShape { wait_before_millis: 8000, write_after_connect_millis: 0, sends_version_request: true, sends_shutdown: true, closes_write: true, hold_millis: 0 });
+    let ran = shared_window_run(
+        "an_interface_that_arrives_without_reading_a_command_line_never_extends_the_window"
+            .to_string(),
+        57301,
+        6,
+        PeerShape {
+            wait_before_millis: 3000,
+            write_after_connect_millis: 0,
+            sends_version_request: false,
+            sends_shutdown: false,
+            closes_write: true,
+            hold_millis: 0,
+        },
+        PeerShape {
+            wait_before_millis: 8000,
+            write_after_connect_millis: 0,
+            sends_version_request: true,
+            sends_shutdown: true,
+            closes_write: true,
+            hold_millis: 0,
+        },
+    );
     match ran.0 {
-        DaemonExit::IdleExit(removal) => {
-            match removal {
-                Removal::Removed => { }
-                _ => { println!("the shared-window idle exit did not report the removal of the lock"); assert!(false); }
+        DaemonExit::IdleExit(removal) => match removal {
+            Removal::Removed => {}
+            _ => {
+                println!("the shared-window idle exit did not report the removal of the lock");
+                assert!(false);
             }
+        },
+        DaemonExit::ShutdownExit(_) => {
+            println!(
+                "an interface that ARRIVED after the window had already run out was SERVED: arriving RESTARTED the idle clock, which decision 39 forbids"
+            );
+            assert!(false);
         }
-        DaemonExit::ShutdownExit(_) => { println!("an interface that ARRIVED after the window had already run out was SERVED: arriving RESTARTED the idle clock, which decision 39 forbids"); assert!(false); }
-        came_as => { println!("the daemon came down as {actual:?}, otherwise than on the shared idle window", actual = came_as); assert!(false); }
+        came_as => {
+            println!(
+                "the daemon came down as {actual:?}, otherwise than on the shared idle window",
+                actual = came_as
+            );
+            assert!(false);
+        }
     }
-    if ran.1 < 5800 || ran.1 > 7300 { println!("the daemon lived {ms} ms on a 6 SECOND window an interface ARRIVED inside: the arrival EXTENDED it", ms = ran.1.to_string()); assert!(false); }
+    if ran.1 < 5800 || ran.1 > 7300 {
+        println!(
+            "the daemon lived {ms} ms on a 6 SECOND window an interface ARRIVED inside: the arrival EXTENDED it",
+            ms = ran.1.to_string()
+        );
+        assert!(false);
+    }
 }
 
 #[test]
@@ -3839,18 +4824,56 @@ fn a_session_that_reads_no_command_line_consumes_its_whole_length_of_the_window(
     // t=5.5, so the interface at 7.5 s IS ACCEPTED (1 s of margin inside the
     // mutant's extended window) and the exit becomes ShutdownExit ~7.6 s,
     // which the 7300 ms bound below refuses as well.
-    let ran = shared_window_run("a_session_that_reads_no_command_line_consumes_its_whole_length_of_the_window".to_string(), 57201, 6, PeerShape { wait_before_millis: 2500, write_after_connect_millis: 0, sends_version_request: false, sends_shutdown: false, closes_write: false, hold_millis: 3000 }, PeerShape { wait_before_millis: 7500, write_after_connect_millis: 0, sends_version_request: true, sends_shutdown: true, closes_write: true, hold_millis: 0 });
+    let ran = shared_window_run(
+        "a_session_that_reads_no_command_line_consumes_its_whole_length_of_the_window".to_string(),
+        57201,
+        6,
+        PeerShape {
+            wait_before_millis: 2500,
+            write_after_connect_millis: 0,
+            sends_version_request: false,
+            sends_shutdown: false,
+            closes_write: false,
+            hold_millis: 3000,
+        },
+        PeerShape {
+            wait_before_millis: 7500,
+            write_after_connect_millis: 0,
+            sends_version_request: true,
+            sends_shutdown: true,
+            closes_write: true,
+            hold_millis: 0,
+        },
+    );
     match ran.0 {
-        DaemonExit::IdleExit(removal) => {
-            match removal {
-                Removal::Removed => { }
-                _ => { println!("the shared-window idle exit did not report the removal of the lock"); assert!(false); }
+        DaemonExit::IdleExit(removal) => match removal {
+            Removal::Removed => {}
+            _ => {
+                println!("the shared-window idle exit did not report the removal of the lock");
+                assert!(false);
             }
+        },
+        DaemonExit::ShutdownExit(_) => {
+            println!(
+                "the daemon lived on past the window a SILENT session had used up: the silence that session left was NOT charged to the shared clock"
+            );
+            assert!(false);
         }
-        DaemonExit::ShutdownExit(_) => { println!("the daemon lived on past the window a SILENT session had used up: the silence that session left was NOT charged to the shared clock"); assert!(false); }
-        came_as => { println!("the daemon came down as {actual:?}, otherwise than on the shared idle window", actual = came_as); assert!(false); }
+        came_as => {
+            println!(
+                "the daemon came down as {actual:?}, otherwise than on the shared idle window",
+                actual = came_as
+            );
+            assert!(false);
+        }
     }
-    if ran.1 < 5800 || ran.1 > 7300 { println!("the daemon lived {ms} ms after the window was already spent by a session that read no command", ms = ran.1.to_string()); assert!(false); }
+    if ran.1 < 5800 || ran.1 > 7300 {
+        println!(
+            "the daemon lived {ms} ms after the window was already spent by a session that read no command",
+            ms = ran.1.to_string()
+        );
+        assert!(false);
+    }
 }
 
 #[test]
@@ -3879,10 +4902,16 @@ fn a_session_that_used_its_window_leaves_only_the_remainder_for_the_next_connect
     let remainder = whole_seconds_left(idle_millis - silence_after_the_command_line_ms);
     // THE PIN: 2 SECONDS, NOT 6 — the next connection is handed the remainder,
     // so the daemon can live at most ONE window after the last command line.
-    assert_eq!(remainder, 2, "a session that used 4 s of a 6 SECOND window must leave 2 s for the next connection");
+    assert_eq!(
+        remainder, 2,
+        "a session that used 4 s of a 6 SECOND window must leave 2 s for the next connection"
+    );
     // NEVER ~TWO WINDOWS: the whole life of the daemon is the window up to the
     // command line PLUS the remainder the next connection is handed.
-    assert!(idle_millis + remainder * 1000 <= 2 * idle_millis, "the tail of one window plus the remainder is inside the two-window bound 3.6d promises");
+    assert!(
+        idle_millis + remainder * 1000 <= 2 * idle_millis,
+        "the tail of one window plus the remainder is inside the two-window bound 3.6d promises"
+    );
     // The FLOOR of the same derivation: a window already SPENT still hands the
     // next connection one second, never ZERO (which would end a session before
     // it read anything) and never the FULL window again (which would be the
@@ -3906,17 +4935,52 @@ fn a_session_that_used_its_window_leaves_only_the_remainder_for_the_next_connect
     // derivation above, and the SAME mutant (a late connection handed the
     // FULL window) is caught LIVE by
     // `a_late_connection_gets_the_remainder_of_the_window_as_its_first_read_deadline`.
-    let ran = shared_window_run("a_session_that_used_its_window_leaves_only_the_remainder_for_the_next_connection".to_string(), 57101, WINDOW_SECONDS, PeerShape { wait_before_millis: 0, write_after_connect_millis: 0, sends_version_request: true, sends_shutdown: false, closes_write: false, hold_millis: 4000 }, PeerShape { wait_before_millis: 4300, write_after_connect_millis: 0, sends_version_request: false, sends_shutdown: false, closes_write: false, hold_millis: 5000 });
+    let ran = shared_window_run(
+        "a_session_that_used_its_window_leaves_only_the_remainder_for_the_next_connection"
+            .to_string(),
+        57101,
+        WINDOW_SECONDS,
+        PeerShape {
+            wait_before_millis: 0,
+            write_after_connect_millis: 0,
+            sends_version_request: true,
+            sends_shutdown: false,
+            closes_write: false,
+            hold_millis: 4000,
+        },
+        PeerShape {
+            wait_before_millis: 4300,
+            write_after_connect_millis: 0,
+            sends_version_request: false,
+            sends_shutdown: false,
+            closes_write: false,
+            hold_millis: 5000,
+        },
+    );
     match ran.0 {
-        DaemonExit::IdleExit(removal) => {
-            match removal {
-                Removal::Removed => { }
-                _ => { println!("the idle exit did not report the removal of the lock"); assert!(false); }
+        DaemonExit::IdleExit(removal) => match removal {
+            Removal::Removed => {}
+            _ => {
+                println!("the idle exit did not report the removal of the lock");
+                assert!(false);
             }
+        },
+        came_as => {
+            println!(
+                "the daemon came down as {actual:?}, otherwise than idle",
+                actual = came_as
+            );
+            assert!(false);
         }
-        came_as => { println!("the daemon came down as {actual:?}, otherwise than idle", actual = came_as); assert!(false); }
     }
-    if ran.1 > 3 * WINDOW_SECONDS * 1000 { println!("the daemon lived {ms} ms on a {window} SECOND window: a session that used its window left more than a full window for the next connection", ms = ran.1.to_string(), window = WINDOW_SECONDS.to_string()); assert!(false); }
+    if ran.1 > 3 * WINDOW_SECONDS * 1000 {
+        println!(
+            "the daemon lived {ms} ms on a {window} SECOND window: a session that used its window left more than a full window for the next connection",
+            ms = ran.1.to_string(),
+            window = WINDOW_SECONDS.to_string()
+        );
+        assert!(false);
+    }
     // NO lower bound on the live half: clause (ii) is an UPPER property (the
     // tail must be the remainder, never the window), and a daemon that dies
     // EARLIER than the schedule below is scheduler drift of the SAME kind the
@@ -3943,18 +5007,56 @@ fn a_command_line_read_inside_a_session_restarts_the_window_of_that_connection()
     // the read would expire at ~6 s — BEFORE that interface even ARRIVES — and
     // the exit would be `IdleExit`, which is what the assertion below refuses;
     // the 7400 ms bound refuses it too.
-    let ran = shared_window_run("a_command_line_read_inside_a_session_restarts_the_window_of_that_connection".to_string(), 57001, 6, PeerShape { wait_before_millis: 0, write_after_connect_millis: 3000, sends_version_request: true, sends_shutdown: false, closes_write: false, hold_millis: 4500 }, PeerShape { wait_before_millis: 7800, write_after_connect_millis: 0, sends_version_request: true, sends_shutdown: true, closes_write: true, hold_millis: 0 });
+    let ran = shared_window_run(
+        "a_command_line_read_inside_a_session_restarts_the_window_of_that_connection".to_string(),
+        57001,
+        6,
+        PeerShape {
+            wait_before_millis: 0,
+            write_after_connect_millis: 3000,
+            sends_version_request: true,
+            sends_shutdown: false,
+            closes_write: false,
+            hold_millis: 4500,
+        },
+        PeerShape {
+            wait_before_millis: 7800,
+            write_after_connect_millis: 0,
+            sends_version_request: true,
+            sends_shutdown: true,
+            closes_write: true,
+            hold_millis: 0,
+        },
+    );
     match ran.0 {
-        DaemonExit::ShutdownExit(removal) => {
-            match removal {
-                Removal::Removed => { }
-                _ => { println!("the shutdown exit did not report the removal of the lock"); assert!(false); }
+        DaemonExit::ShutdownExit(removal) => match removal {
+            Removal::Removed => {}
+            _ => {
+                println!("the shutdown exit did not report the removal of the lock");
+                assert!(false);
             }
+        },
+        DaemonExit::IdleExit(_) => {
+            println!(
+                "the session died on the deadline it was handed at accept time: reading a COMMAND LINE inside the session did NOT restart its window"
+            );
+            assert!(false);
         }
-        DaemonExit::IdleExit(_) => { println!("the session died on the deadline it was handed at accept time: reading a COMMAND LINE inside the session did NOT restart its window"); assert!(false); }
-        came_as => { println!("the daemon came down as {actual:?}, otherwise than on the shutdown command", actual = came_as); assert!(false); }
+        came_as => {
+            println!(
+                "the daemon came down as {actual:?}, otherwise than on the shutdown command",
+                actual = came_as
+            );
+            assert!(false);
+        }
     }
-    if ran.1 < 7400 || ran.1 > 9800 { println!("the daemon lived {ms} ms: the command line read INSIDE the session did not restart its window, or the daemon outlived it", ms = ran.1.to_string()); assert!(false); }
+    if ran.1 < 7400 || ran.1 > 9800 {
+        println!(
+            "the daemon lived {ms} ms: the command line read INSIDE the session did not restart its window, or the daemon outlived it",
+            ms = ran.1.to_string()
+        );
+        assert!(false);
+    }
 }
 
 #[test]
@@ -3980,17 +5082,50 @@ fn a_late_connection_gets_the_remainder_of_the_window_as_its_first_read_deadline
     // connection handed NO window at all dies at the ACCEPT, ~4.1-4.4 s, so
     // 4800 ms is the bound that still refuses that mutant while leaving the
     // 1.5 s of scheduler drift the concurrent run needs.
-    let ran = shared_window_run("a_late_connection_gets_the_remainder_of_the_window_as_its_first_read_deadline".to_string(), 56901, 6, PeerShape { wait_before_millis: 4000, write_after_connect_millis: 0, sends_version_request: false, sends_shutdown: false, closes_write: false, hold_millis: 6000 }, PeerShape { wait_before_millis: 7500, write_after_connect_millis: 0, sends_version_request: true, sends_shutdown: true, closes_write: true, hold_millis: 0 });
+    let ran = shared_window_run(
+        "a_late_connection_gets_the_remainder_of_the_window_as_its_first_read_deadline".to_string(),
+        56901,
+        6,
+        PeerShape {
+            wait_before_millis: 4000,
+            write_after_connect_millis: 0,
+            sends_version_request: false,
+            sends_shutdown: false,
+            closes_write: false,
+            hold_millis: 6000,
+        },
+        PeerShape {
+            wait_before_millis: 7500,
+            write_after_connect_millis: 0,
+            sends_version_request: true,
+            sends_shutdown: true,
+            closes_write: true,
+            hold_millis: 0,
+        },
+    );
     match ran.0 {
-        DaemonExit::IdleExit(removal) => {
-            match removal {
-                Removal::Removed => { }
-                _ => { println!("the idle exit did not report the removal of the lock"); assert!(false); }
+        DaemonExit::IdleExit(removal) => match removal {
+            Removal::Removed => {}
+            _ => {
+                println!("the idle exit did not report the removal of the lock");
+                assert!(false);
             }
+        },
+        came_as => {
+            println!(
+                "the daemon came down as {actual:?}, otherwise than idle",
+                actual = came_as
+            );
+            assert!(false);
         }
-        came_as => { println!("the daemon came down as {actual:?}, otherwise than idle", actual = came_as); assert!(false); }
     }
-    if ran.1 < 4800 || ran.1 > 9000 { println!("a connection accepted with 2 SECONDS LEFT lived {ms} ms: its first read deadline was the FULL window, not the remainder", ms = ran.1.to_string()); assert!(false); }
+    if ran.1 < 4800 || ran.1 > 9000 {
+        println!(
+            "a connection accepted with 2 SECONDS LEFT lived {ms} ms: its first read deadline was the FULL window, not the remainder",
+            ms = ran.1.to_string()
+        );
+        assert!(false);
+    }
 }
 
 #[test]
@@ -4001,27 +5136,60 @@ fn the_idle_timeout_key_is_applied_in_both_spellings_and_absent_means_the_defaul
     // documents (`basic_toml` reads the DOTTED key into a `core` TABLE), and
     // an ABSENT key must mean [`DEFAULT_IDLE_SECONDS`] = 900 = the 15 MINUTES
     // the doc fixes.
-    let dir = scratch_dir("the_idle_timeout_key_is_applied_in_both_spellings_and_absent_means_the_default".to_string());
+    let dir = scratch_dir(
+        "the_idle_timeout_key_is_applied_in_both_spellings_and_absent_means_the_default"
+            .to_string(),
+    );
     // 1. THE key is ABSENT, another `core` key is PRESENT: the DEFAULT, and
     //    NOTHING complained.
     write_scratch_config(&dir, "core.address = \"127.0.0.1:47011\"\n".to_string());
     match crate::technical::transport_cfg::idle_timeout_or_default(&dir) {
         (held_seconds, held_issues) => {
-            if held_seconds != DEFAULT_IDLE_SECONDS || held_issues.len() != 0 || DEFAULT_IDLE_SECONDS != 900 { println!("an ABSENT core.idle_timeout did not mean the 900 seconds of the doc: {seen}", seen = held_seconds.to_string()); cleanup_scratch(&dir); assert!(false); }
+            if held_seconds != DEFAULT_IDLE_SECONDS
+                || held_issues.len() != 0
+                || DEFAULT_IDLE_SECONDS != 900
+            {
+                println!(
+                    "an ABSENT core.idle_timeout did not mean the 900 seconds of the doc: {seen}",
+                    seen = held_seconds.to_string()
+                );
+                cleanup_scratch(&dir);
+                assert!(false);
+            }
         }
     }
     // 2. THE DOTTED SPELLING CARRIES a NON-DEFAULT value.
-    write_scratch_config(&dir, "core.address = \"127.0.0.1:47011\"\ncore.idle_timeout = 7\n".to_string());
+    write_scratch_config(
+        &dir,
+        "core.address = \"127.0.0.1:47011\"\ncore.idle_timeout = 7\n".to_string(),
+    );
     match crate::technical::transport_cfg::idle_timeout_or_default(&dir) {
         (held_seconds, held_issues) => {
-            if held_seconds != 7 || held_issues.len() != 0 { println!("the dotted spelling did not APPLY core.idle_timeout = 7, it read {seen}", seen = held_seconds.to_string()); cleanup_scratch(&dir); assert!(false); }
+            if held_seconds != 7 || held_issues.len() != 0 {
+                println!(
+                    "the dotted spelling did not APPLY core.idle_timeout = 7, it read {seen}",
+                    seen = held_seconds.to_string()
+                );
+                cleanup_scratch(&dir);
+                assert!(false);
+            }
         }
     }
     // 3. THE `[core]` TABLE SPELLING of the SAME key.
-    write_scratch_config(&dir, "[core]\naddress = \"127.0.0.1:47011\"\nidle_timeout = 11\n".to_string());
+    write_scratch_config(
+        &dir,
+        "[core]\naddress = \"127.0.0.1:47011\"\nidle_timeout = 11\n".to_string(),
+    );
     match crate::technical::transport_cfg::idle_timeout_or_default(&dir) {
         (held_seconds, held_issues) => {
-            if held_seconds != 11 || held_issues.len() != 0 { println!("the [core] table spelling did not APPLY idle_timeout = 11, it read {seen}", seen = held_seconds.to_string()); cleanup_scratch(&dir); assert!(false); }
+            if held_seconds != 11 || held_issues.len() != 0 {
+                println!(
+                    "the [core] table spelling did not APPLY idle_timeout = 11, it read {seen}",
+                    seen = held_seconds.to_string()
+                );
+                cleanup_scratch(&dir);
+                assert!(false);
+            }
         }
     }
     cleanup_scratch(&dir);
@@ -4034,24 +5202,63 @@ fn an_idle_timeout_key_of_the_wrong_type_zero_or_negative_is_a_typed_issue_never
     // window: the daemon would exit before any interface reached it) or a
     // NEGATIVE value is refused with a typed complaint NAMING the key, and
     // NEVER quietly defaulted.
-    let dir = scratch_dir("an_idle_timeout_key_of_the_wrong_type_zero_or_negative_is_a_typed_issue_never_a_default".to_string());
+    let dir = scratch_dir(
+        "an_idle_timeout_key_of_the_wrong_type_zero_or_negative_is_a_typed_issue_never_a_default"
+            .to_string(),
+    );
     let mut refused: i64 = 0;
-    for held in ["core.idle_timeout = \"900\"\n".to_string(), "core.idle_timeout = 0\n".to_string(), "core.idle_timeout = -5\n".to_string()].to_vec() {
+    for held in [
+        "core.idle_timeout = \"900\"\n".to_string(),
+        "core.idle_timeout = 0\n".to_string(),
+        "core.idle_timeout = -5\n".to_string(),
+    ]
+    .to_vec()
+    {
         write_scratch_config(&dir, held.to_string());
         match crate::technical::transport_cfg::idle_timeout_or_default(&dir) {
             (held_seconds, held_issues) => {
-                if held_issues.len() != 1 { println!("the idle timeout key [{text}] was NOT refused: it read {seen} with {count} complaint(s)", text = held, seen = held_seconds.to_string(), count = held_issues.len().to_string()); cleanup_scratch(&dir); assert!(false); }
+                if held_issues.len() != 1 {
+                    println!(
+                        "the idle timeout key [{text}] was NOT refused: it read {seen} with {count} complaint(s)",
+                        text = held,
+                        seen = held_seconds.to_string(),
+                        count = held_issues.len().to_string()
+                    );
+                    cleanup_scratch(&dir);
+                    assert!(false);
+                }
                 match &held_issues[0] {
                     ConfigIssue::WrongType(text) => {
-                        if !text.contains("idle_timeout") { println!("the typed complaint [{said}] does not NAME the key", said = text); cleanup_scratch(&dir); assert!(false); }
+                        if !text.contains("idle_timeout") {
+                            println!(
+                                "the typed complaint [{said}] does not NAME the key",
+                                said = text
+                            );
+                            cleanup_scratch(&dir);
+                            assert!(false);
+                        }
                         refused = refused + 1;
                     }
-                    _ => { println!("the refusal of [{text}] is not the WrongType that names the key", text = held); cleanup_scratch(&dir); assert!(false); }
+                    _ => {
+                        println!(
+                            "the refusal of [{text}] is not the WrongType that names the key",
+                            text = held
+                        );
+                        cleanup_scratch(&dir);
+                        assert!(false);
+                    }
                 }
             }
         }
     }
-    if refused != 3 { println!("only {count} of the three bad idle_timeout spellings were refused", count = refused.to_string()); cleanup_scratch(&dir); assert!(false); }
+    if refused != 3 {
+        println!(
+            "only {count} of the three bad idle_timeout spellings were refused",
+            count = refused.to_string()
+        );
+        cleanup_scratch(&dir);
+        assert!(false);
+    }
     cleanup_scratch(&dir);
 }
 
@@ -4065,43 +5272,146 @@ fn the_idle_timeout_flag_of_the_daemon_argv_beats_the_configuration_key() {
     // NEVER a silent default — but an EXPLICIT flag still wins over a REFUSED
     // key, exactly as an explicit `--address=` still wins over a refused
     // `core.address`.
-    let dir = scratch_dir("the_idle_timeout_flag_of_the_daemon_argv_beats_the_configuration_key".to_string());
-    write_scratch_config(&dir, "core.address = \"127.0.0.1:47013\"\ncore.idle_timeout = 3\n".to_string());
+    let dir = scratch_dir(
+        "the_idle_timeout_flag_of_the_daemon_argv_beats_the_configuration_key".to_string(),
+    );
+    write_scratch_config(
+        &dir,
+        "core.address = \"127.0.0.1:47013\"\ncore.idle_timeout = 3\n".to_string(),
+    );
     let dir_text = dir.display().to_string();
     // 1. NO flag: THE KEY, not the default.
-    match daemon_settings([DAEMON_FLAG.to_string(), format!("{flag}{value}", flag = DATA_DIR_FLAG, value = dir_text)].to_vec()) {
+    match daemon_settings(
+        [
+            DAEMON_FLAG.to_string(),
+            format!("{flag}{value}", flag = DATA_DIR_FLAG, value = dir_text),
+        ]
+        .to_vec(),
+    ) {
         (Some(settings), held_issues) => {
-            if settings.idle_seconds != 3 || held_issues.len() != 0 { println!("the --serve branch resolved {seen} idle seconds while the key says 3: the key is NOT read", seen = settings.idle_seconds.to_string()); cleanup_scratch(&dir); assert!(false); }
-        }
-        (None, held_issues) => { println!("a VALID core.idle_timeout refused the daemon settings with {count} issue(s)", count = held_issues.len().to_string()); cleanup_scratch(&dir); assert!(false); }
-    }
-    // 2. THE FLAG WINS over a perfectly GOOD key.
-    match daemon_settings([DAEMON_FLAG.to_string(), format!("{flag}{value}", flag = DATA_DIR_FLAG, value = dir_text).to_string(), format!("{flag}{value}", flag = IDLE_FLAG, value = "7".to_string())].to_vec()) {
-        (Some(settings), held_issues) => {
-            if settings.idle_seconds != 7 || held_issues.len() != 0 { println!("the --idle-timeout= flag did not BEAT the key: resolved {seen}", seen = settings.idle_seconds.to_string()); cleanup_scratch(&dir); assert!(false); }
-        }
-        (None, held_issues) => { println!("the flag against a good key was refused with {count} issue(s)", count = held_issues.len().to_string()); cleanup_scratch(&dir); assert!(false); }
-    }
-    // 3. A REFUSED key with NO flag: typed refusal, NEVER the default.
-    write_scratch_config(&dir, "core.address = \"127.0.0.1:47013\"\ncore.idle_timeout = 0\n".to_string());
-    match daemon_settings([DAEMON_FLAG.to_string(), format!("{flag}{value}", flag = DATA_DIR_FLAG, value = dir_text)].to_vec()) {
-        (None, held_issues) => {
-            if held_issues.len() != 1 { println!("a ZERO core.idle_timeout produced {count} issue(s)", count = held_issues.len().to_string()); cleanup_scratch(&dir); assert!(false); }
-            match &held_issues[0] {
-                DaemonFlagIssue::ConfigRejected(rejected) => {
-                    if rejected.len() != 1 { println!("the refusal of the idle_timeout key is not the typed ConfigIssue list: {count}", count = rejected.len().to_string()); cleanup_scratch(&dir); assert!(false); }
-                }
-                _ => { println!("the refused idle_timeout key was reported as something other than the configuration's typed complaint"); cleanup_scratch(&dir); assert!(false); }
+            if settings.idle_seconds != 3 || held_issues.len() != 0 {
+                println!(
+                    "the --serve branch resolved {seen} idle seconds while the key says 3: the key is NOT read",
+                    seen = settings.idle_seconds.to_string()
+                );
+                cleanup_scratch(&dir);
+                assert!(false);
             }
         }
-        (Some(settings), _) => { println!("a ZERO core.idle_timeout was ACCEPTED as {seen} seconds instead of refused", seen = settings.idle_seconds.to_string()); cleanup_scratch(&dir); assert!(false); }
+        (None, held_issues) => {
+            println!(
+                "a VALID core.idle_timeout refused the daemon settings with {count} issue(s)",
+                count = held_issues.len().to_string()
+            );
+            cleanup_scratch(&dir);
+            assert!(false);
+        }
+    }
+    // 2. THE FLAG WINS over a perfectly GOOD key.
+    match daemon_settings(
+        [
+            DAEMON_FLAG.to_string(),
+            format!("{flag}{value}", flag = DATA_DIR_FLAG, value = dir_text).to_string(),
+            format!("{flag}{value}", flag = IDLE_FLAG, value = "7".to_string()),
+        ]
+        .to_vec(),
+    ) {
+        (Some(settings), held_issues) => {
+            if settings.idle_seconds != 7 || held_issues.len() != 0 {
+                println!(
+                    "the --idle-timeout= flag did not BEAT the key: resolved {seen}",
+                    seen = settings.idle_seconds.to_string()
+                );
+                cleanup_scratch(&dir);
+                assert!(false);
+            }
+        }
+        (None, held_issues) => {
+            println!(
+                "the flag against a good key was refused with {count} issue(s)",
+                count = held_issues.len().to_string()
+            );
+            cleanup_scratch(&dir);
+            assert!(false);
+        }
+    }
+    // 3. A REFUSED key with NO flag: typed refusal, NEVER the default.
+    write_scratch_config(
+        &dir,
+        "core.address = \"127.0.0.1:47013\"\ncore.idle_timeout = 0\n".to_string(),
+    );
+    match daemon_settings(
+        [
+            DAEMON_FLAG.to_string(),
+            format!("{flag}{value}", flag = DATA_DIR_FLAG, value = dir_text),
+        ]
+        .to_vec(),
+    ) {
+        (None, held_issues) => {
+            if held_issues.len() != 1 {
+                println!(
+                    "a ZERO core.idle_timeout produced {count} issue(s)",
+                    count = held_issues.len().to_string()
+                );
+                cleanup_scratch(&dir);
+                assert!(false);
+            }
+            match &held_issues[0] {
+                DaemonFlagIssue::ConfigRejected(rejected) => {
+                    if rejected.len() != 1 {
+                        println!(
+                            "the refusal of the idle_timeout key is not the typed ConfigIssue list: {count}",
+                            count = rejected.len().to_string()
+                        );
+                        cleanup_scratch(&dir);
+                        assert!(false);
+                    }
+                }
+                _ => {
+                    println!(
+                        "the refused idle_timeout key was reported as something other than the configuration's typed complaint"
+                    );
+                    cleanup_scratch(&dir);
+                    assert!(false);
+                }
+            }
+        }
+        (Some(settings), _) => {
+            println!(
+                "a ZERO core.idle_timeout was ACCEPTED as {seen} seconds instead of refused",
+                seen = settings.idle_seconds.to_string()
+            );
+            cleanup_scratch(&dir);
+            assert!(false);
+        }
     }
     // 4. An EXPLICIT flag still resolves against the SAME REFUSED key.
-    match daemon_settings([DAEMON_FLAG.to_string(), format!("{flag}{value}", flag = DATA_DIR_FLAG, value = dir_text).to_string(), format!("{flag}{value}", flag = IDLE_FLAG, value = "7".to_string())].to_vec()) {
+    match daemon_settings(
+        [
+            DAEMON_FLAG.to_string(),
+            format!("{flag}{value}", flag = DATA_DIR_FLAG, value = dir_text).to_string(),
+            format!("{flag}{value}", flag = IDLE_FLAG, value = "7".to_string()),
+        ]
+        .to_vec(),
+    ) {
         (Some(settings), held_issues) => {
-            if settings.idle_seconds != 7 || held_issues.len() != 0 { println!("the flag lost to a key the configuration REFUSES: {seen}", seen = settings.idle_seconds.to_string()); cleanup_scratch(&dir); assert!(false); }
+            if settings.idle_seconds != 7 || held_issues.len() != 0 {
+                println!(
+                    "the flag lost to a key the configuration REFUSES: {seen}",
+                    seen = settings.idle_seconds.to_string()
+                );
+                cleanup_scratch(&dir);
+                assert!(false);
+            }
         }
-        (None, held_issues) => { println!("an EXPLICIT --idle-timeout= was refused because the key is bad: {count} issue(s)", count = held_issues.len().to_string()); cleanup_scratch(&dir); assert!(false); }
+        (None, held_issues) => {
+            println!(
+                "an EXPLICIT --idle-timeout= was refused because the key is bad: {count} issue(s)",
+                count = held_issues.len().to_string()
+            );
+            cleanup_scratch(&dir);
+            assert!(false);
+        }
     }
     cleanup_scratch(&dir);
 }
@@ -4118,8 +5428,12 @@ fn the_idle_timeout_flag_of_the_daemon_argv_beats_the_configuration_key() {
 #[cfg(test)]
 fn inbound_frame(command: proto::command::Command) -> String {
     match proto::codec::encode_frame(&proto::codec::Message::Inbound(command)) {
-        Err(_) => { return String::new(); }
-        Ok(held) => { return held; }
+        Err(_) => {
+            return String::new();
+        }
+        Ok(held) => {
+            return held;
+        }
     }
 }
 
@@ -4132,38 +5446,52 @@ fn inbound_frame(command: proto::command::Command) -> String {
 /// connection: the read ends at the EOF the refusal (or the end of the script)
 /// forces, and its deadline keeps the read BOUNDED.
 #[cfg(test)]
-fn served_over_gate(listener: &TcpListener, window_seconds: i64, session: String, frames: Vec::<String>, closes_write: bool) -> (SessionEnd, SessionSilence, String) {
+fn served_over_gate(
+    listener: &TcpListener,
+    window_seconds: i64,
+    session: String,
+    frames: Vec<String>,
+    closes_write: bool,
+) -> (SessionEnd, SessionSilence, String) {
     let address = match listener.local_addr() {
-        Err(_) => { panic!("the listener of the gate tests named no address to connect to"); }
-        Ok(held) => { held }
+        Err(_) => {
+            panic!("the listener of the gate tests named no address to connect to");
+        }
+        Ok(held) => held,
     };
     let client = match TcpStream::connect(address) {
-        Err(_) => { panic!("the gate-test peer could not be connected at [{address}]"); }
-        Ok(held) => { held }
+        Err(_) => {
+            panic!("the gate-test peer could not be connected at [{address}]");
+        }
+        Ok(held) => held,
     };
     let mut reader = match client.try_clone() {
-        Err(_) => { panic!("the gate-test peer has no read side"); }
-        Ok(held) => { held }
+        Err(_) => {
+            panic!("the gate-test peer has no read side");
+        }
+        Ok(held) => held,
     };
     let mut writer = client;
     for frame in frames {
         match writer.write_all(frame.as_bytes()) {
-            Err(_) => { }
-            Ok(_) => { }
+            Err(_) => {}
+            Ok(_) => {}
         }
     }
     match writer.flush() {
-        Err(_) => { }
-        Ok(_) => { }
+        Err(_) => {}
+        Ok(_) => {}
     }
     if closes_write {
         match writer.shutdown(std::net::Shutdown::Write) {
-            Err(_) => { }
-            Ok(_) => { }
+            Err(_) => {}
+            Ok(_) => {}
         }
     }
     match listener.accept() {
-        Err(_) => { panic!("the listener of the gate tests accepted nothing"); }
+        Err(_) => {
+            panic!("the listener of the gate tests accepted nothing");
+        }
         Ok(pair) => {
             let mut nowhere = interpret::wired_nowhere();
             let served = serve_one_connection(pair.0, window_seconds, &session, &mut nowhere);
@@ -4171,13 +5499,13 @@ fn served_over_gate(listener: &TcpListener, window_seconds: i64, session: String
             // wrote is read to the end, deadline bounded in case a refusal ever
             // failed to close the socket.
             match reader.set_read_timeout(Some(Duration::from_secs(5))) {
-                Err(_) => { }
-                Ok(_) => { }
+                Err(_) => {}
+                Ok(_) => {}
             }
             let mut answer = String::new();
             match reader.read_to_string(&mut answer) {
-                Err(_) => { }
-                Ok(_) => { }
+                Err(_) => {}
+                Ok(_) => {}
             }
             return (served.0, served.1, answer);
         }
@@ -4191,22 +5519,38 @@ fn served_over_gate(listener: &TcpListener, window_seconds: i64, session: String
 fn assert_one_refusal(answer: &String) {
     let (lines, tail) = proto::codec::split_lines(answer);
     if lines.len() != 1 || tail.len() > 0 {
-        println!("a refused connection was answered [{}] as {} line(s) plus a tail [{}]", answer, lines.len().to_string(), tail);
+        println!(
+            "a refused connection was answered [{}] as {} line(s) plus a tail [{}]",
+            answer,
+            lines.len().to_string(),
+            tail
+        );
         assert!(false);
     }
     let decoded = match proto::codec::decode_line(&lines[0]) {
-        Err(_) => { panic!("the refusal of a gated connection is not a line this build can decode: [{}]", lines[0]); }
-        Ok(held) => { held }
+        Err(_) => {
+            panic!(
+                "the refusal of a gated connection is not a line this build can decode: [{}]",
+                lines[0]
+            );
+        }
+        Ok(held) => held,
     };
     match decoded {
         proto::codec::Message::Outbound(proto::event::Event::Error(cmd, reason, text)) => {
             if cmd.is_some() {
-                println!("the refusal of a connection that ran NOTHING names a command: [{:?}]", cmd);
+                println!(
+                    "the refusal of a connection that ran NOTHING names a command: [{:?}]",
+                    cmd
+                );
                 assert!(false);
             }
             let code = proto::event::reason_name(&reason);
             if code != HANDSHAKE_REQUIRED.to_string() {
-                println!("the refusal code is [{code}], not [{handshake}]", handshake = HANDSHAKE_REQUIRED.to_string());
+                println!(
+                    "the refusal code is [{code}], not [{handshake}]",
+                    handshake = HANDSHAKE_REQUIRED.to_string()
+                );
                 assert!(false);
             }
             if text != HANDSHAKE_REQUIRED_TEXT.to_string() {
@@ -4215,7 +5559,9 @@ fn assert_one_refusal(answer: &String) {
             }
         }
         _ => {
-            println!("a refused connection was answered something other than the refusal error: [{answer}]");
+            println!(
+                "a refused connection was answered something other than the refusal error: [{answer}]"
+            );
             assert!(false);
         }
     }
@@ -4230,13 +5576,25 @@ fn a_first_frame_that_is_not_a_version_handshake_is_refused_and_closed() {
     // then the connection closes.
     let port = free_port(58101);
     match TcpListener::bind(("127.0.0.1", port.try_into().unwrap_or(0))) {
-        Err(_) => { println!("the listener of the gate tests could not be bound at [{at}]", at = port.to_string()); assert!(false); }
+        Err(_) => {
+            println!(
+                "the listener of the gate tests could not be bound at [{at}]",
+                at = port.to_string()
+            );
+            assert!(false);
+        }
         Ok(listener) => {
             let frames = [inbound_frame(proto::command::Command::Cancel)].to_vec();
             let served = served_over_gate(&listener, 5, "core-6f2c".to_string(), frames, true);
             match served.0 {
-                SessionEnd::HandshakeRefused => { }
-                _ => { println!("a connection whose first frame is not the handshake ended as {end:?}", end = served.0); assert!(false); }
+                SessionEnd::HandshakeRefused => {}
+                _ => {
+                    println!(
+                        "a connection whose first frame is not the handshake ended as {end:?}",
+                        end = served.0
+                    );
+                    assert!(false);
+                }
             }
             // A refusal READ a command line, so it leaves the daemon's ONE shared
             // window the way any command line read leaves it: RESTARTED from that
@@ -4244,8 +5602,14 @@ fn a_first_frame_that_is_not_a_version_handshake_is_refused_and_closed() {
             // keeps the daemon standing for the next interface (the refusal is
             // NEITHER of the doc's two exits).
             match served.1 {
-                SessionSilence::Restarted(_) => { }
-                _ => { println!("a refused connection reported the silence of a session that read NOTHING AT ALL: {left:?}", left = served.1); assert!(false); }
+                SessionSilence::Restarted(_) => {}
+                _ => {
+                    println!(
+                        "a refused connection reported the silence of a session that read NOTHING AT ALL: {left:?}",
+                        left = served.1
+                    );
+                    assert!(false);
+                }
             }
             assert_one_refusal(&served.2);
         }
@@ -4260,13 +5624,25 @@ fn an_unparseable_first_frame_is_refused() {
     // an un-handshaked connection never got one.
     let port = free_port(58211);
     match TcpListener::bind(("127.0.0.1", port.try_into().unwrap_or(0))) {
-        Err(_) => { println!("the listener of the gate tests could not be bound at [{at}]", at = port.to_string()); assert!(false); }
+        Err(_) => {
+            println!(
+                "the listener of the gate tests could not be bound at [{at}]",
+                at = port.to_string()
+            );
+            assert!(false);
+        }
         Ok(listener) => {
             let frames = ["this is not a frame of the table\n".to_string()].to_vec();
             let served = served_over_gate(&listener, 5, "core-6f2c".to_string(), frames, true);
             match served.0 {
-                SessionEnd::HandshakeRefused => { }
-                _ => { println!("a connection whose first frame cannot be decoded ended as {end:?}", end = served.0); assert!(false); }
+                SessionEnd::HandshakeRefused => {}
+                _ => {
+                    println!(
+                        "a connection whose first frame cannot be decoded ended as {end:?}",
+                        end = served.0
+                    );
+                    assert!(false);
+                }
             }
             assert_one_refusal(&served.2);
         }
@@ -4282,13 +5658,25 @@ fn a_version_first_frame_with_a_malformed_nonce_is_refused() {
     // test below.
     let port = free_port(58311);
     match TcpListener::bind(("127.0.0.1", port.try_into().unwrap_or(0))) {
-        Err(_) => { println!("the listener of the gate tests could not be bound at [{at}]", at = port.to_string()); assert!(false); }
+        Err(_) => {
+            println!(
+                "the listener of the gate tests could not be bound at [{at}]",
+                at = port.to_string()
+            );
+            assert!(false);
+        }
         Ok(listener) => {
             let frames = [version_request_frame("6F2C1A48E0B7D9C3")].to_vec();
             let served = served_over_gate(&listener, 5, "core-6f2c".to_string(), frames, true);
             match served.0 {
-                SessionEnd::HandshakeRefused => { }
-                _ => { println!("a `version` first frame with a malformed nonce ended as {end:?}", end = served.0); assert!(false); }
+                SessionEnd::HandshakeRefused => {}
+                _ => {
+                    println!(
+                        "a `version` first frame with a malformed nonce ended as {end:?}",
+                        end = served.0
+                    );
+                    assert!(false);
+                }
             }
             assert_one_refusal(&served.2);
         }
@@ -4306,31 +5694,83 @@ fn a_version_first_frame_is_answered_with_hello_normally() {
     let port = free_port(58411);
     let nonce = "6f2c1a48e0b7d9c3".to_string();
     match TcpListener::bind(("127.0.0.1", port.try_into().unwrap_or(0))) {
-        Err(_) => { println!("the listener of the gate tests could not be bound at [{at}]", at = port.to_string()); assert!(false); }
+        Err(_) => {
+            println!(
+                "the listener of the gate tests could not be bound at [{at}]",
+                at = port.to_string()
+            );
+            assert!(false);
+        }
         Ok(listener) => {
-            let frames = [version_request_frame(&nonce.to_string()), inbound_frame(proto::command::Command::Shutdown)].to_vec();
+            let frames = [
+                version_request_frame(&nonce.to_string()),
+                inbound_frame(proto::command::Command::Shutdown),
+            ]
+            .to_vec();
             let served = served_over_gate(&listener, 5, "core-6f2c".to_string(), frames, true);
             match served.0 {
-                SessionEnd::ShutDown => { }
-                _ => { println!("a handshaked connection that went on to `shutdown` ended as {end:?}", end = served.0); assert!(false); }
+                SessionEnd::ShutDown => {}
+                _ => {
+                    println!(
+                        "a handshaked connection that went on to `shutdown` ended as {end:?}",
+                        end = served.0
+                    );
+                    assert!(false);
+                }
             }
             let (lines, tail) = proto::codec::split_lines(&served.2);
             if lines.len() != 1 || tail.len() > 0 {
-                println!("a handshaked connection was answered [{}] as {} line(s) plus a tail [{}]", served.2, lines.len().to_string(), tail);
+                println!(
+                    "a handshaked connection was answered [{}] as {} line(s) plus a tail [{}]",
+                    served.2,
+                    lines.len().to_string(),
+                    tail
+                );
                 assert!(false);
             }
             match proto::codec::decode_line(&lines[0]) {
-                Err(_) => { println!("the answer to the handshake [{line}] does not decode", line = lines[0]); assert!(false); }
-                Ok(message) => {
-                    match message {
-                        proto::codec::Message::Outbound(proto::event::Event::Hello(echoed, session_text, version)) => {
-                            if echoed != nonce { println!("the `hello` line echoes [{echoed}], not the nonce this connection announced [{asked}]", asked = nonce); assert!(false); }
-                            if session_text != "core-6f2c".to_string() { println!("the `hello` line names the session [{session_text}], not the session of this connection"); assert!(false); }
-                            if version != PROTOCOL_VERSION { println!("the `hello` line claims version {claimed}, not the version this build speaks", claimed = version); assert!(false); }
-                        }
-                        _ => { println!("the first answer of a handshaked connection is not the `hello` line: [{line}]", line = lines[0]); assert!(false); }
-                    }
+                Err(_) => {
+                    println!(
+                        "the answer to the handshake [{line}] does not decode",
+                        line = lines[0]
+                    );
+                    assert!(false);
                 }
+                Ok(message) => match message {
+                    proto::codec::Message::Outbound(proto::event::Event::Hello(
+                        echoed,
+                        session_text,
+                        version,
+                    )) => {
+                        if echoed != nonce {
+                            println!(
+                                "the `hello` line echoes [{echoed}], not the nonce this connection announced [{asked}]",
+                                asked = nonce
+                            );
+                            assert!(false);
+                        }
+                        if session_text != "core-6f2c".to_string() {
+                            println!(
+                                "the `hello` line names the session [{session_text}], not the session of this connection"
+                            );
+                            assert!(false);
+                        }
+                        if version != PROTOCOL_VERSION {
+                            println!(
+                                "the `hello` line claims version {claimed}, not the version this build speaks",
+                                claimed = version
+                            );
+                            assert!(false);
+                        }
+                    }
+                    _ => {
+                        println!(
+                            "the first answer of a handshaked connection is not the `hello` line: [{line}]",
+                            line = lines[0]
+                        );
+                        assert!(false);
+                    }
+                },
             }
         }
     }

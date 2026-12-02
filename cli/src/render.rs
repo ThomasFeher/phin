@@ -55,18 +55,30 @@ pub fn render_event(event: &Event) -> String {
     match event {
         // The nonce of a `hello` is not shown: it is the proof the listener is
         // our daemon, checked by the interface that read it from the lock file.
-        Event::Hello(_nonce, session, version) => { return format!("hello {session} protocol {version}"); }
-        Event::Progress(cmd, done, total, file) => { return render_progress(cmd, *done, *total, file); }
-        Event::Log(level, text) => { return render_log(level, text); }
-        Event::Error(_cmd, reason, text) => { return render_error(reason, text); }
-        Event::Cancelled(cmd) => { return render_cancelled(cmd); }
-        Event::Result(cmd, payload) => { return render_result(cmd, payload); }
+        Event::Hello(_nonce, session, version) => {
+            return format!("hello {session} protocol {version}");
+        }
+        Event::Progress(cmd, done, total, file) => {
+            return render_progress(cmd, *done, *total, file);
+        }
+        Event::Log(level, text) => {
+            return render_log(level, text);
+        }
+        Event::Error(_cmd, reason, text) => {
+            return render_error(reason, text);
+        }
+        Event::Cancelled(cmd) => {
+            return render_cancelled(cmd);
+        }
+        Event::Result(cmd, payload) => {
+            return render_result(cmd, payload);
+        }
     }
 }
 
 /// `progress [<cmd> ]<done>/<total>[ <file>]`: the command running, how many
 /// items are done of the promised total, and the file in hand when there is one.
-fn render_progress(cmd: &str, done: i64, total: i64, file: &Option::<String>) -> String {
+fn render_progress(cmd: &str, done: i64, total: i64, file: &Option<String>) -> String {
     let mut line = String::from("progress ");
     if cmd.len() != 0 {
         line.push_str(cmd);
@@ -101,10 +113,14 @@ fn render_error(reason: &ErrorReason, text: &str) -> String {
 }
 
 /// `cancelled [<cmd>]`: the command whose partial result was discarded.
-fn render_cancelled(cmd: &Option::<String>) -> String {
+fn render_cancelled(cmd: &Option<String>) -> String {
     match cmd {
-        None => { return "cancelled".to_string(); }
-        Some(name) => { return format!("cancelled {name}"); }
+        None => {
+            return "cancelled".to_string();
+        }
+        Some(name) => {
+            return format!("cancelled {name}");
+        }
     }
 }
 
@@ -115,13 +131,13 @@ fn render_cancelled(cmd: &Option::<String>) -> String {
 /// `analyze` result are the exception, decoded and rendered as markdown blocks.
 /// A payload key that is not a scalar (a nested object or array) is written as
 /// its JSON text rather than being flattened or dropped.
-fn render_result(cmd: &str, payload: &Map::<String, Value>) -> String {
+fn render_result(cmd: &str, payload: &Map<String, Value>) -> String {
     // The nested `tables` array is decoded for `analyze` ONLY, as the plan
     // pins it: under another command the same key is an unknown payload key and
     // is written as a pair, and never rendered twice.
     let decoded = match cmd == "analyze" {
-        false => { None }
-        true => { tables_of(payload) }
+        false => None,
+        true => tables_of(payload),
     };
     let mut pairs = Vec::<String>::new();
     for (key, value) in payload.iter() {
@@ -139,8 +155,8 @@ fn render_result(cmd: &str, payload: &Map::<String, Value>) -> String {
         line.push_str(&pairs.join("; "));
     }
     let tables = match decoded {
-        None => { Vec::<Table>::new() }
-        Some(tables) => { tables }
+        None => Vec::<Table>::new(),
+        Some(tables) => tables,
     };
     for table in tables.iter() {
         // One blank-line-separated block per table, every line of it indented
@@ -170,20 +186,28 @@ fn render_result(cmd: &str, payload: &Map::<String, Value>) -> String {
 /// inverse codec, [`None`] when the payload does not hold an array of tables
 /// that all decode — in which case the payload is rendered generically instead
 /// of guessing at a half-decoded table.
-fn tables_of(payload: &Map::<String, Value>) -> Option::<Vec::<Table>> {
+fn tables_of(payload: &Map<String, Value>) -> Option<Vec<Table>> {
     let held = match payload.get("tables") {
-        None => { return None; }
-        Some(value) => { value }
+        None => {
+            return None;
+        }
+        Some(value) => value,
     };
     let rows = match held {
-        Value::Array(rows) => { rows }
-        _other => { return None; }
+        Value::Array(rows) => rows,
+        _other => {
+            return None;
+        }
     };
     let mut decoded = Vec::<Table>::new();
     for one in rows.iter() {
         match analysis_host::table_of_json(one) {
-            Err(_reason) => { return None; }
-            Ok(table) => { decoded.push(table); }
+            Err(_reason) => {
+                return None;
+            }
+            Ok(table) => {
+                decoded.push(table);
+            }
         }
     }
     return Some(decoded);
@@ -193,8 +217,12 @@ fn tables_of(payload: &Map::<String, Value>) -> Option::<Vec::<Table>> {
 /// value as its compact text.
 fn value_text(value: &Value) -> String {
     match value {
-        Value::String(text) => { return text.to_string(); }
-        other => { return other.to_string(); }
+        Value::String(text) => {
+            return text.to_string();
+        }
+        other => {
+            return other.to_string();
+        }
     }
 }
 
@@ -211,13 +239,19 @@ mod tests {
     /// the workspace root, whichever of the two it is started from.
     fn read_doc() -> String {
         match std::fs::read_to_string("doc/architecture/core-protocol.md") {
-            Ok(text) => { return text; }
-            Err(_reason) => {
-                match std::fs::read_to_string("../doc/architecture/core-protocol.md") {
-                    Ok(text) => { return text; }
-                    Err(_other) => { panic!("cannot open doc/architecture/core-protocol.md from the cli package directory or from the workspace root"); }
-                }
+            Ok(text) => {
+                return text;
             }
+            Err(_reason) => match std::fs::read_to_string("../doc/architecture/core-protocol.md") {
+                Ok(text) => {
+                    return text;
+                }
+                Err(_other) => {
+                    panic!(
+                        "cannot open doc/architecture/core-protocol.md from the cli package directory or from the workspace root"
+                    );
+                }
+            },
         }
     }
 
@@ -255,52 +289,85 @@ mod tests {
     fn render_doc_example(id: &str) -> String {
         let line = doc_example(id);
         match proto::codec::decode_line(&line) {
-            Err(reason) => { panic!("the doc example of {id} must decode: {}", proto::codec::error_text(&reason)); }
-            Ok(proto::codec::Message::Inbound(command)) => { panic!("the example of {id} is a command, not an event: {command:?}"); }
-            Ok(proto::codec::Message::Outbound(event)) => { return render_event(&event); }
+            Err(reason) => {
+                panic!(
+                    "the doc example of {id} must decode: {}",
+                    proto::codec::error_text(&reason)
+                );
+            }
+            Ok(proto::codec::Message::Inbound(command)) => {
+                panic!("the example of {id} is a command, not an event: {command:?}");
+            }
+            Ok(proto::codec::Message::Outbound(event)) => {
+                return render_event(&event);
+            }
         }
     }
 
     #[test]
     fn t1_render_hello_is_the_doc_shape() {
-        assert_eq!(render_doc_example("core-handshake-response"), "hello core-1 protocol 1");
+        assert_eq!(
+            render_doc_example("core-handshake-response"),
+            "hello core-1 protocol 1"
+        );
     }
 
     #[test]
     fn t1_render_progress_is_the_doc_shape() {
         // The pinned line of the plan: `progress 12/30 bank_a.pdf`, with the
         // `cmd` of the event in front of the count.
-        assert_eq!(render_doc_example("core-event-progress"), "progress import 12/30 bank_a.pdf");
+        assert_eq!(
+            render_doc_example("core-event-progress"),
+            "progress import 12/30 bank_a.pdf"
+        );
     }
 
     #[test]
     fn t1_render_log_is_the_doc_shape() {
-        assert_eq!(render_doc_example("core-event-log"), "log info probe: bank_a importer supported");
+        assert_eq!(
+            render_doc_example("core-event-log"),
+            "log info probe: bank_a importer supported"
+        );
     }
 
     #[test]
     fn t1_render_error_is_the_doc_shape() {
-        assert_eq!(render_doc_example("core-event-error"), "error [unknown-command] unknown command: frob");
+        assert_eq!(
+            render_doc_example("core-event-error"),
+            "error [unknown-command] unknown command: frob"
+        );
     }
 
     #[test]
     fn t1_render_cancelled_is_the_doc_shape() {
-        assert_eq!(render_doc_example("core-event-cancelled"), "cancelled import");
+        assert_eq!(
+            render_doc_example("core-event-cancelled"),
+            "cancelled import"
+        );
     }
 
     #[test]
     fn t1_render_result_import_is_pairs() {
-        assert_eq!(render_doc_example("core-event-result-import"), "import: added=12; annotations=3; linked=2");
+        assert_eq!(
+            render_doc_example("core-event-result-import"),
+            "import: added=12; annotations=3; linked=2"
+        );
     }
 
     #[test]
     fn t1_render_result_set_category_is_pairs() {
-        assert_eq!(render_doc_example("core-event-result-affected"), "set-category: affected=183");
+        assert_eq!(
+            render_doc_example("core-event-result-affected"),
+            "set-category: affected=183"
+        );
     }
 
     #[test]
     fn t1_render_result_report_is_pairs() {
-        assert_eq!(render_doc_example("core-event-result-report"), "report: format=html; path=report/2024.html; year=2024");
+        assert_eq!(
+            render_doc_example("core-event-result-report"),
+            "report: format=html; path=report/2024.html; year=2024"
+        );
     }
 
     #[test]
@@ -313,50 +380,96 @@ mod tests {
                          | date | description | amount |\n  |---|---|---|\n  \
                          | 2024-01-24 | MEGA MART 04 | -1.234,56 € |";
         assert_eq!(rendered, expected);
-        assert!(rendered.contains("-1.234,56 €"), "the amount is formatted, not raw minor units: {rendered}");
-        assert!(!rendered.contains("-123456"), "the wire digits are gone: {rendered}");
+        assert!(
+            rendered.contains("-1.234,56 €"),
+            "the amount is formatted, not raw minor units: {rendered}"
+        );
+        assert!(
+            !rendered.contains("-123456"),
+            "the wire digits are gone: {rendered}"
+        );
     }
 
     #[test]
     fn t1_render_optional_parts_stay_optional() {
         // A progress event with no file at all, and an error with no `cmd`.
-        assert_eq!(render_event(&Event::Progress("import".to_string(), 3, 10, None)), "progress import 3/10");
-        assert_eq!(render_event(&Event::Error(None, ErrorReason::Io, "disk full".to_string())), "error [io] disk full");
+        assert_eq!(
+            render_event(&Event::Progress("import".to_string(), 3, 10, None)),
+            "progress import 3/10"
+        );
+        assert_eq!(
+            render_event(&Event::Error(
+                None,
+                ErrorReason::Io,
+                "disk full".to_string()
+            )),
+            "error [io] disk full"
+        );
         assert_eq!(render_event(&Event::Cancelled(None)), "cancelled");
-        assert_eq!(render_event(&Event::Log("warn".to_string(), "the tree is empty".to_string())), "log warn the tree is empty");
+        assert_eq!(
+            render_event(&Event::Log(
+                "warn".to_string(),
+                "the tree is empty".to_string()
+            )),
+            "log warn the tree is empty"
+        );
         // A code the doc does not name reaches the user verbatim.
-        assert_eq!(render_event(&Event::Error(None, ErrorReason::Other("handshake-required".to_string()), "no".to_string())),
-                   "error [handshake-required] no");
+        assert_eq!(
+            render_event(&Event::Error(
+                None,
+                ErrorReason::Other("handshake-required".to_string()),
+                "no".to_string()
+            )),
+            "error [handshake-required] no"
+        );
     }
 
     #[test]
     fn t1_render_unknown_payload_shapes_never_panic() {
         // D13/T4 shapes do not exist yet, and a payload the interface does not
         // know is still rendered: pairs for everything, tables only for analyze.
-        let payload = match serde_json::from_str::<Map::<String, Value>>(
-            "{\"pending\":3,\"ids\":[\"a\",\"b\"],\"nested\":{\"x\":1},\"flag\":true,\"nothing\":null}") {
-            Err(reason) => { panic!("the test's own payload must parse: {reason}"); }
-            Ok(held) => { held }
+        let payload = match serde_json::from_str::<Map<String, Value>>(
+            "{\"pending\":3,\"ids\":[\"a\",\"b\"],\"nested\":{\"x\":1},\"flag\":true,\"nothing\":null}",
+        ) {
+            Err(reason) => {
+                panic!("the test's own payload must parse: {reason}");
+            }
+            Ok(held) => held,
         };
-        assert_eq!(render_event(&Event::Result("list-pending".to_string(), payload)),
-                   "list-pending: flag=true; ids=[\"a\",\"b\"]; nested={\"x\":1}; nothing=null; pending=3");
+        assert_eq!(
+            render_event(&Event::Result("list-pending".to_string(), payload)),
+            "list-pending: flag=true; ids=[\"a\",\"b\"]; nested={\"x\":1}; nothing=null; pending=3"
+        );
 
         // The analyze payload with NO tables is the header line only.
-        let none = match serde_json::from_str::<Map::<String, Value>>("{\"name\":\"biggest\",\"tables\":[]}") {
-            Err(reason) => { panic!("the test's own payload must parse: {reason}"); }
-            Ok(held) => { held }
+        let none = match serde_json::from_str::<Map<String, Value>>(
+            "{\"name\":\"biggest\",\"tables\":[]}",
+        ) {
+            Err(reason) => {
+                panic!("the test's own payload must parse: {reason}");
+            }
+            Ok(held) => held,
         };
         // Zero tables: the HEADER LINE only — the `tables` key of an analyze
         // result never renders as a pair, empty or not.
-        assert_eq!(render_event(&Event::Result("analyze".to_string(), none)), "analyze: name=biggest");
+        assert_eq!(
+            render_event(&Event::Result("analyze".to_string(), none)),
+            "analyze: name=biggest"
+        );
 
         // A malformed tables array is handed through as text, not guessed at.
-        let broken = match serde_json::from_str::<Map::<String, Value>>("{\"name\":\"x\",\"tables\":[{\"nope\":1}]}") {
-            Err(reason) => { panic!("the test's own payload must parse: {reason}"); }
-            Ok(held) => { held }
+        let broken = match serde_json::from_str::<Map<String, Value>>(
+            "{\"name\":\"x\",\"tables\":[{\"nope\":1}]}",
+        ) {
+            Err(reason) => {
+                panic!("the test's own payload must parse: {reason}");
+            }
+            Ok(held) => held,
         };
-        assert_eq!(render_event(&Event::Result("analyze".to_string(), broken)),
-                   "analyze: name=x; tables=[{\"nope\":1}]");
+        assert_eq!(
+            render_event(&Event::Result("analyze".to_string(), broken)),
+            "analyze: name=x; tables=[{\"nope\":1}]"
+        );
     }
 
     #[test]
@@ -365,64 +478,122 @@ mod tests {
         // is handled for `analyze` ONLY. A `tables` key under another command is
         // an unknown payload key, so it is written as a pair and NOTHING else —
         // it must not be rendered twice, once as a pair and once as a block.
-        let payload = match serde_json::from_str::<Map::<String, Value>>(
-            "{\"added\":12,\"tables\":[{\"name\":\"one\",\"columns\":[\"count\"],\"column_types\":[\"count\"],\"rows\":[[1]]}]}") {
-            Err(reason) => { panic!("the test's own payload must parse: {reason}"); }
-            Ok(held) => { held }
+        let payload = match serde_json::from_str::<Map<String, Value>>(
+            "{\"added\":12,\"tables\":[{\"name\":\"one\",\"columns\":[\"count\"],\"column_types\":[\"count\"],\"rows\":[[1]]}]}",
+        ) {
+            Err(reason) => {
+                panic!("the test's own payload must parse: {reason}");
+            }
+            Ok(held) => held,
         };
         let rendered = render_event(&Event::Result("import".to_string(), payload));
-        assert_eq!(rendered, "import: added=12; tables=[{\"column_types\":[\"count\"],\"columns\":[\"count\"],\"name\":\"one\",\"rows\":[[1]]}]");
+        assert_eq!(
+            rendered,
+            "import: added=12; tables=[{\"column_types\":[\"count\"],\"columns\":[\"count\"],\"name\":\"one\",\"rows\":[[1]]}]"
+        );
         // The markdown of a table never appears under a command that did not ask
         // for an analysis, and the payload key is not rendered twice.
-        assert!(!rendered.contains("| count |"), "no table block for an import result: {rendered:?}");
-        assert!(!rendered.contains("|---|"), "no table separator for an import result: {rendered:?}");
-        assert_eq!(rendered.matches("tables=").count(), 1, "the tables key renders exactly once: {rendered:?}");
+        assert!(
+            !rendered.contains("| count |"),
+            "no table block for an import result: {rendered:?}"
+        );
+        assert!(
+            !rendered.contains("|---|"),
+            "no table separator for an import result: {rendered:?}"
+        );
+        assert_eq!(
+            rendered.matches("tables=").count(),
+            1,
+            "the tables key renders exactly once: {rendered:?}"
+        );
     }
 
     #[test]
     fn t1_render_progress_with_an_empty_file_has_no_trailing_space() {
         // Cycle-2 review finding 3: an empty name shows nothing, and so adds no
         // separator either — the line never ends in an invisible space.
-        assert_eq!(render_event(&Event::Progress("import".to_string(), 0, 0, Some(String::new()))),
-                   "progress import 0/0");
-        assert_eq!(render_event(&Event::Progress("".to_string(), 1, 2, Some(String::new()))),
-                   "progress 1/2");
+        assert_eq!(
+            render_event(&Event::Progress(
+                "import".to_string(),
+                0,
+                0,
+                Some(String::new())
+            )),
+            "progress import 0/0"
+        );
+        assert_eq!(
+            render_event(&Event::Progress("".to_string(), 1, 2, Some(String::new()))),
+            "progress 1/2"
+        );
         // A non-empty name still shows, and the absent name stays absent.
-        assert_eq!(render_event(&Event::Progress("import".to_string(), 1, 2, Some("a.pdf".to_string()))),
-                   "progress import 1/2 a.pdf");
+        assert_eq!(
+            render_event(&Event::Progress(
+                "import".to_string(),
+                1,
+                2,
+                Some("a.pdf".to_string())
+            )),
+            "progress import 1/2 a.pdf"
+        );
     }
 
     #[test]
     fn t1_render_two_tables_are_two_blocks() {
         // Several tables from one analysis: one blank-line-separated block each,
         // and the empty result payload is the bare header.
-        let held = match serde_json::from_str::<Map::<String, Value>>(
+        let held = match serde_json::from_str::<Map<String, Value>>(
             "{\"name\":\"two\",\"tables\":[\
               {\"name\":\"one\",\"columns\":[\"count\"],\"column_types\":[\"count\"],\"rows\":[[1]]},\
-              {\"name\":\"two\",\"columns\":[\"text\"],\"column_types\":[\"text\"],\"rows\":[]}]}") {
-            Err(reason) => { panic!("the test's own payload must parse: {reason}"); }
-            Ok(held) => { held }
+              {\"name\":\"two\",\"columns\":[\"text\"],\"column_types\":[\"text\"],\"rows\":[]}]}",
+        ) {
+            Err(reason) => {
+                panic!("the test's own payload must parse: {reason}");
+            }
+            Ok(held) => held,
         };
         let rendered = render_event(&Event::Result("analyze".to_string(), held));
         // The second table has no rows, so it renders its header only (5.1).
-        assert_eq!(rendered, "analyze: name=two\n\n  | count |\n  |---|\n  | 1 |\n\n  | text |\n  |---|");
+        assert_eq!(
+            rendered,
+            "analyze: name=two\n\n  | count |\n  |---|\n  | 1 |\n\n  | text |\n  |---|"
+        );
     }
 
     #[test]
     fn t1_render_result_without_payload_is_the_bare_header() {
-        let empty = match serde_json::from_str::<Map::<String, Value>>("{}") {
-            Err(reason) => { panic!("the test's own payload must parse: {reason}"); }
-            Ok(held) => { held }
+        let empty = match serde_json::from_str::<Map<String, Value>>("{}") {
+            Err(reason) => {
+                panic!("the test's own payload must parse: {reason}");
+            }
+            Ok(held) => held,
         };
-        assert_eq!(render_event(&Event::Result("shutdown".to_string(), empty)), "shutdown:");
+        assert_eq!(
+            render_event(&Event::Result("shutdown".to_string(), empty)),
+            "shutdown:"
+        );
     }
 
     #[test]
     fn t1_render_never_leaves_a_trailing_newline() {
-        for id in ["core-handshake-response", "core-event-progress", "core-event-log", "core-event-error", "core-event-cancelled", "core-event-result-import", "core-event-result-analyze"] {
+        for id in [
+            "core-handshake-response",
+            "core-event-progress",
+            "core-event-log",
+            "core-event-error",
+            "core-event-cancelled",
+            "core-event-result-import",
+            "core-event-result-analyze",
+        ] {
             let rendered = render_doc_example(id);
-            assert!(!rendered.ends_with('\n'), "no trailing newline in the rendering of {id}: {rendered:?}");
-            assert_eq!(rendered, rendered.trim_end(), "the rendering of {id} is trimmed: {rendered:?}");
+            assert!(
+                !rendered.ends_with('\n'),
+                "no trailing newline in the rendering of {id}: {rendered:?}"
+            );
+            assert_eq!(
+                rendered,
+                rendered.trim_end(),
+                "the rendering of {id} is trimmed: {rendered:?}"
+            );
         }
     }
 }

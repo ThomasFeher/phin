@@ -117,8 +117,10 @@ pub struct AnnotatedMail {
 /// code) is the caller's job, and no annotation is a partial annotation.
 pub fn annotate_mbox(path: &Path, source: &str, from_offset: usize) -> Vec<AnnotatedMail> {
     let text = match std::fs::read_to_string(path) {
-        Err(_) => { return Vec::new(); }
-        Ok(text) => { text }
+        Err(_) => {
+            return Vec::new();
+        }
+        Ok(text) => text,
     };
     return annotate_from(&text, source, from_offset);
 }
@@ -151,8 +153,10 @@ pub fn annotate_mbox_text(text: &str, source: &str) -> Vec<AnnotatedMail> {
 /// attachment's file name in production); it never reaches the item strings.
 pub fn items_from_invoice_bytes(bytes: &[u8], source_note: &str) -> Vec<String> {
     let rows = match invoice_rows(bytes, source_note) {
-        None => { return Vec::new(); }
-        Some(rows) => { rows }
+        None => {
+            return Vec::new();
+        }
+        Some(rows) => rows,
     };
     let mut items: Vec<String> = Vec::new();
     for row in rows {
@@ -178,13 +182,15 @@ fn annotate_from(text: &str, source: &str, from_offset: usize) -> Vec<AnnotatedM
         // is a notification (its html part is no attachment either way), any
         // other message only counts through what it carries attached.
         let subject = match mbox::header(message, "Subject") {
-            None => { "" }
-            Some(value) => { value }
+            None => "",
+            Some(value) => value,
         };
         if subject == PAYPAL_SUBJECT {
             match paypal_fact(message, &source_name) {
-                None => { }
-                Some(fact) => { annotated.push(fact); }
+                None => {}
+                Some(fact) => {
+                    annotated.push(fact);
+                }
             }
             continue;
         }
@@ -205,19 +211,23 @@ fn annotate_from(text: &str, source: &str, from_offset: usize) -> Vec<AnnotatedM
 /// without a `Grund:` line still yields the fact, with an empty hint.
 fn paypal_fact(message: &Message, source: &str) -> Option<AnnotatedMail> {
     let betrag = match body_value(message, BETRAG_PREFIX) {
-        None => { return None; }
-        Some(value) => { value }
+        None => {
+            return None;
+        }
+        Some(value) => value,
     };
     // Amendment A5 (supersedes planning decision 9): the amount keeps the
     // PRINTED sign — money::parse reads "-19,99 EUR" as -1999 and "25,99" as
     // 2599; no negation, no absolute value anywhere.
     let amount = match money::parse(&betrag) {
-        Err(_) => { return None; }
-        Ok(minor_units) => { minor_units }
+        Err(_) => {
+            return None;
+        }
+        Ok(minor_units) => minor_units,
     };
     let grund = match body_value(message, GRUND_PREFIX) {
-        None => { String::new() }
-        Some(value) => { value }
+        None => String::new(),
+        Some(value) => value,
     };
     let text = format!("PayPal payment to {grund}");
     return Some(AnnotatedMail {
@@ -237,8 +247,8 @@ fn paypal_fact(message: &Message, source: &str) -> Option<AnnotatedMail> {
 /// (the task pins that).
 fn invoice_fact(message: &Message, attachment: &Attachment, source: &str) -> AnnotatedMail {
     let rows = match invoice_rows(&attachment.bytes, &attachment.file_name) {
-        None => { Vec::new() }
-        Some(rows) => { rows }
+        None => Vec::new(),
+        Some(rows) => rows,
     };
     let mut items: Vec<String> = Vec::new();
     // The sum saturates at the i64 bounds rather than panicking; real
@@ -275,7 +285,12 @@ struct InvoiceRow {
 /// amount>"` — the DISPLAY form from [`crate::domain::money::print`] (e.g.
 /// `2024-02-24 REWE MARKT 12 -34,56 €`), never a minor-unit integer.
 fn item_text(row: &InvoiceRow) -> String {
-    return format!("{} {} {}", row.date, row.description, money::print(row.amount));
+    return format!(
+        "{} {} {}",
+        row.date,
+        row.description,
+        money::print(row.amount)
+    );
 }
 
 /// The statement rows behind `bytes`: write them to the content-hash temp
@@ -297,14 +312,14 @@ fn invoice_rows(bytes: &[u8], source_note: &str) -> Option<Vec<InvoiceRow>> {
             remove_temp(&path);
             return None;
         }
-        Ok(()) => { }
+        Ok(()) => {}
     }
     let text = match extract_text(&path) {
         Err(_) => {
             remove_temp(&path);
             return None;
         }
-        Ok(text) => { text }
+        Ok(text) => text,
     };
     // The converter has read the file by now; nothing else needs it on disk.
     remove_temp(&path);
@@ -326,7 +341,10 @@ fn invoice_rows(bytes: &[u8], source_note: &str) -> Option<Vec<InvoiceRow>> {
 /// `&str`), so concurrent or repeated runs of the same attachment name the
 /// same file and a different attachment never collides with it.
 fn temp_invoice_name(bytes: &[u8]) -> String {
-    return format!("phin-invoice-{}.pdf", id::first_chars(&sha256_hex_of(bytes), TEMP_HASH_CHARS));
+    return format!(
+        "phin-invoice-{}.pdf",
+        id::first_chars(&sha256_hex_of(bytes), TEMP_HASH_CHARS)
+    );
 }
 
 /// The lowercase hex SHA-256 of these BYTES — `id::sha256_hex` takes a `&str`
@@ -348,8 +366,8 @@ fn sha256_hex_of(bytes: &[u8]) -> String {
 /// worth a complaint.
 fn remove_temp(path: &Path) {
     match std::fs::remove_file(path) {
-        Ok(()) => { }
-        Err(_) => { }
+        Ok(()) => {}
+        Err(_) => {}
     }
 }
 
@@ -364,8 +382,10 @@ fn body_value(message: &Message, prefix: &str) -> Option<String> {
     for line in message.body.lines() {
         let line = line.trim();
         match line.strip_prefix(prefix) {
-            None => { }
-            Some(rest) => { return Some(rest.trim().to_string()); }
+            None => {}
+            Some(rest) => {
+                return Some(rest.trim().to_string());
+            }
         }
     }
     return None;
@@ -377,8 +397,8 @@ fn body_value(message: &Message, prefix: &str) -> Option<String> {
 /// for plan item 4.7).
 fn fact_date(message: &Message) -> String {
     return match mbox::header(message, "Date") {
-        None => { String::new() }
-        Some(value) => { mbox::parse_rfc822_date(value).unwrap_or_else(String::new) }
+        None => String::new(),
+        Some(value) => mbox::parse_rfc822_date(value).unwrap_or_else(String::new),
     };
 }
 
@@ -388,13 +408,11 @@ fn fact_date(message: &Message) -> String {
 /// itself). No `From:` header means no hint, not a guess.
 fn from_display_name(message: &Message) -> String {
     return match mbox::header(message, "From") {
-        None => { String::new() }
-        Some(value) => {
-            match value.find('<') {
-                None => { value.trim().to_string() }
-                Some(at) => { value[..at].trim().to_string() }
-            }
-        }
+        None => String::new(),
+        Some(value) => match value.find('<') {
+            None => value.trim().to_string(),
+            Some(at) => value[..at].trim().to_string(),
+        },
     };
 }
 
@@ -432,11 +450,11 @@ fn build_annotation(source: &str, text: &str, items: Vec<String>) -> Annotation 
 
 #[cfg(test)]
 mod tests {
+    use super::AnnotatedMail;
+    use super::CONF_EXTRACT;
     use super::annotate_mbox;
     use super::annotate_mbox_text;
     use super::items_from_invoice_bytes;
-    use super::AnnotatedMail;
-    use super::CONF_EXTRACT;
     use crate::domain::annotation::Annotation;
     use crate::domain::annotation::items_to_text;
     use crate::technical::id;
@@ -449,15 +467,15 @@ mod tests {
     /// an unserialized cleanup assertion could watch another thread's file
     /// appear mid-test. No test may hold the lock while asserting absence, so
     /// each locks for its whole body.
-    static TEMP_FILE_LOCK: std::sync::Mutex::<()> = std::sync::Mutex::<()>::new(());
+    static TEMP_FILE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::<()>::new(());
 
     /// Lock the extraction sequence for this test; a poisoned lock only ever
     /// means an earlier test panicked mid-extraction, and this module's tests
     /// touch no shared state, so carrying on is correct.
     fn lock_invoice_extraction() -> std::sync::MutexGuard<'static, ()> {
         return match TEMP_FILE_LOCK.lock() {
-            Ok(guard) => { guard }
-            Err(poisoned) => { poisoned.into_inner() }
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
         };
     }
 
@@ -474,10 +492,18 @@ mod tests {
         let mut dir = start;
         loop {
             let candidate = dir.join("testdata");
-            if candidate.is_dir() { return candidate; }
+            if candidate.is_dir() {
+                return candidate;
+            }
             match dir.parent() {
-                None => { panic!("mail_annotate tests cannot find testdata relative to the test's working directory"); }
-                Some(parent) => { dir = parent.to_path_buf(); }
+                None => {
+                    panic!(
+                        "mail_annotate tests cannot find testdata relative to the test's working directory"
+                    );
+                }
+                Some(parent) => {
+                    dir = parent.to_path_buf();
+                }
             }
         }
     }
@@ -487,8 +513,10 @@ mod tests {
     fn fixture_text(name: &str) -> String {
         let path = find_testdata_dir().join(name);
         return match std::fs::read_to_string(&path) {
-            Err(reason) => { panic!("cannot read fixture {}: {reason}", path.display()); }
-            Ok(text) => { text }
+            Err(reason) => {
+                panic!("cannot read fixture {}: {reason}", path.display());
+            }
+            Ok(text) => text,
         };
     }
 
@@ -496,8 +524,10 @@ mod tests {
     fn fixture_bytes(name: &str) -> Vec<u8> {
         let path = find_testdata_dir().join(name);
         return match std::fs::read(&path) {
-            Err(reason) => { panic!("cannot read fixture {}: {reason}", path.display()); }
-            Ok(bytes) => { bytes }
+            Err(reason) => {
+                panic!("cannot read fixture {}: {reason}", path.display());
+            }
+            Ok(bytes) => bytes,
         };
     }
 
@@ -581,41 +611,100 @@ just a note, no money involved
         let facts = annotate_mbox_text(&fixture_text("mail_paypal.mbox"), "mail_paypal.mbox");
         // Nine annotations since GitHub issue #9: the January receipt joins
         // the eight April ones, in message order, as the NINTH.
-        assert!(facts.len() == 9, "mail_paypal.mbox must yield 9 annotations, got {}", facts.len());
+        assert!(
+            facts.len() == 9,
+            "mail_paypal.mbox must yield 9 annotations, got {}",
+            facts.len()
+        );
 
         // The first fact, exactly as amendment A5 pins it: the PRINTED sign of
         // `Betrag: 25,99` is KEPT, so +2599 (the plan's -2599 is retired).
         let first = &facts[0];
         assert!(first.date == "2024-04-02", "date: {}", first.date);
-        assert!(first.amount == 2599, "amount (A5: printed sign kept): {}", first.amount);
-        assert!(first.counterparty_hint == "LEGO STORE DE", "hint: {}", first.counterparty_hint);
-        assert!(first.annotation.confidence == CONF_EXTRACT, "confidence: {}", first.annotation.confidence);
+        assert!(
+            first.amount == 2599,
+            "amount (A5: printed sign kept): {}",
+            first.amount
+        );
+        assert!(
+            first.counterparty_hint == "LEGO STORE DE",
+            "hint: {}",
+            first.counterparty_hint
+        );
+        assert!(
+            first.annotation.confidence == CONF_EXTRACT,
+            "confidence: {}",
+            first.annotation.confidence
+        );
 
         // All nine amounts in message order: every `Betrag:` as printed (the
         // ninth is the issue #9 receipt, printed "-39,99 EUR").
         let amounts: Vec<i64> = facts.iter().map(|fact| fact.amount).collect();
-        assert!(amounts == [2599, -1999, 899, -4500, 12000, -799, 3450, -2999, -3999], "amounts: {amounts:?}");
+        assert!(
+            amounts == [2599, -1999, 899, -4500, 12000, -799, 3450, -2999, -3999],
+            "amounts: {amounts:?}"
+        );
         // The issue #9 fact: the January date of its Date header, canonical.
-        assert!(facts[8].date == "2024-01-05", "issue #9 fact date: {}", facts[8].date);
-        assert!(facts[8].counterparty_hint == "REWE MARKT 12", "issue #9 hint: {}", facts[8].counterparty_hint);
+        assert!(
+            facts[8].date == "2024-01-05",
+            "issue #9 fact date: {}",
+            facts[8].date
+        );
+        assert!(
+            facts[8].counterparty_hint == "REWE MARKT 12",
+            "issue #9 hint: {}",
+            facts[8].counterparty_hint
+        );
 
         // The `;` of the SUPERMARKET hint survives verbatim (the task's edge
         // case), and the annotation text names the Grund.
-        let semicolon = facts.iter().find(|fact| fact.counterparty_hint == "SUPERMARKET; DELICATES");
+        let semicolon = facts
+            .iter()
+            .find(|fact| fact.counterparty_hint == "SUPERMARKET; DELICATES");
         match semicolon {
-            None => { panic!("the Grund with a ; must survive verbatim as the hint: {:?}", facts.iter().map(|f| f.counterparty_hint.clone()).collect::<Vec<String>>()); }
-            Some(fact) => { assert!(fact.annotation.text == "PayPal payment to SUPERMARKET; DELICATES", "text: {}", fact.annotation.text); }
+            None => {
+                panic!(
+                    "the Grund with a ; must survive verbatim as the hint: {:?}",
+                    facts
+                        .iter()
+                        .map(|f| f.counterparty_hint.clone())
+                        .collect::<Vec<String>>()
+                );
+            }
+            Some(fact) => {
+                assert!(
+                    fact.annotation.text == "PayPal payment to SUPERMARKET; DELICATES",
+                    "text: {}",
+                    fact.annotation.text
+                );
+            }
         }
 
         // PayPal annotations carry NO items (the receipt names no line items),
         // an empty ref (linking is plan item 4.7), and the mbox basename
         // provenance.
         for fact in &facts {
-            assert!(fact.annotation.items.is_empty(), "a receipt carries no items: {:?}", fact.annotation);
+            assert!(
+                fact.annotation.items.is_empty(),
+                "a receipt carries no items: {:?}",
+                fact.annotation
+            );
             assert!(fact.annotation.r#ref == *"", "ref: {:?}", fact.annotation);
-            assert!(fact.annotation.source == "mail_paypal.mbox", "source: {}", fact.annotation.source);
-            assert!(fact.annotation.id.chars().count() == 10, "id: {}", fact.annotation.id);
-            assert!(fact.annotation.text.starts_with("PayPal payment to "), "text: {:?}", fact.annotation.text);
+            assert!(
+                fact.annotation.source == "mail_paypal.mbox",
+                "source: {}",
+                fact.annotation.source
+            );
+            assert!(
+                fact.annotation.id.chars().count() == 10,
+                "id: {}",
+                fact.annotation.id
+            );
+            assert!(
+                fact.annotation.text.starts_with("PayPal payment to "),
+                "text: {:?}",
+                fact.annotation.text
+            );
         }
     }
 
@@ -623,36 +712,81 @@ just a note, no money involved
     fn invoice_attachment_yields_items() {
         let _locked = lock_invoice_extraction();
         let facts = annotate_mbox_text(&fixture_text("mail_with_pdf.mbox"), "mail_with_pdf.mbox");
-        assert!(facts.len() == 1, "exactly one AnnotatedMail across the 12 messages, got {}", facts.len());
+        assert!(
+            facts.len() == 1,
+            "exactly one AnnotatedMail across the 12 messages, got {}",
+            facts.len()
+        );
         let fact = &facts[0];
 
         // The four bank B rows of the attached bank_b1.pdf, flattened.
-        assert!(fact.annotation.items.len() == 4, "items: {:?}", fact.annotation.items);
-        assert!(fact.annotation.items.iter().any(|item| item.contains("REWE MARKT 12")), "an item must name REWE MARKT 12: {:?}", fact.annotation.items);
+        assert!(
+            fact.annotation.items.len() == 4,
+            "items: {:?}",
+            fact.annotation.items
+        );
+        assert!(
+            fact.annotation
+                .items
+                .iter()
+                .any(|item| item.contains("REWE MARKT 12")),
+            "an item must name REWE MARKT 12: {:?}",
+            fact.annotation.items
+        );
         // The DISPLAY form, not a minor-unit integer (notes item 5).
-        assert!(fact.annotation.items[0] == "2024-02-03 ALDI 4711 -89,90 €", "items carry the money::print form: {:?}", fact.annotation.items);
+        assert!(
+            fact.annotation.items[0] == "2024-02-03 ALDI 4711 -89,90 €",
+            "items carry the money::print form: {:?}",
+            fact.annotation.items
+        );
         for item in &fact.annotation.items {
-            assert!(!item.contains("-8990") && !item.contains("85000"), "no minor-unit integer may leak into an item: {item}");
+            assert!(
+                !item.contains("-8990") && !item.contains("85000"),
+                "no minor-unit integer may leak into an item: {item}"
+            );
         }
 
         // The fact side: date = message Date header, amount = SUM of the
         // attachment rows (the statement's own sums: -8990 - 2500 + 85000 - 3456),
         // hint = the From display name.
         assert!(fact.date == "2024-03-31", "date: {}", fact.date);
-        assert!(fact.amount == 70054, "amount (sum of the b1 rows): {}", fact.amount);
-        assert!(fact.counterparty_hint == "Tobias", "hint: {}", fact.counterparty_hint);
-        assert!(fact.annotation.text == "Invoice items from attached bank_b1.pdf", "text: {}", fact.annotation.text);
-        assert!(fact.annotation.source == "mail_with_pdf.mbox", "source: {}", fact.annotation.source);
+        assert!(
+            fact.amount == 70054,
+            "amount (sum of the b1 rows): {}",
+            fact.amount
+        );
+        assert!(
+            fact.counterparty_hint == "Tobias",
+            "hint: {}",
+            fact.counterparty_hint
+        );
+        assert!(
+            fact.annotation.text == "Invoice items from attached bank_b1.pdf",
+            "text: {}",
+            fact.annotation.text
+        );
+        assert!(
+            fact.annotation.source == "mail_with_pdf.mbox",
+            "source: {}",
+            fact.annotation.source
+        );
     }
 
     #[test]
     fn annotation_carries_confidence() {
         let _locked = lock_invoice_extraction();
         let mut facts = annotate_mbox_text(&fixture_text("mail_paypal.mbox"), "mail_paypal.mbox");
-        facts.extend(annotate_mbox_text(&fixture_text("mail_with_pdf.mbox"), "mail_with_pdf.mbox"));
+        facts.extend(annotate_mbox_text(
+            &fixture_text("mail_with_pdf.mbox"),
+            "mail_with_pdf.mbox",
+        ));
         assert!(facts.len() == 10);
         for fact in &facts {
-            assert!(fact.annotation.confidence == 0.9, "extraction confidence 0.9 until 4.7: {:?}", fact.annotation);
+            assert!(
+                fact.annotation.confidence == 0.9,
+                "extraction confidence 0.9 until 4.7: {:?}",
+                fact.annotation
+            );
         }
     }
 
@@ -673,7 +807,11 @@ just a note, no money involved
 
         // And the invoice fact amount: sum(-8990, -2500, 85000, -3456).
         let facts = annotate_mbox_text(&fixture_text("mail_with_pdf.mbox"), "mail_with_pdf.mbox");
-        assert!(facts[0].amount == 70054, "invoice totals are the statement's own sums: {}", facts[0].amount);
+        assert!(
+            facts[0].amount == 70054,
+            "invoice totals are the statement's own sums: {}",
+            facts[0].amount
+        );
     }
 
     #[test]
@@ -684,7 +822,11 @@ just a note, no money involved
         // un-escaped `From the internet: hello` line in the body is neither a
         // Betrag/Grund receipt nor an attachment.
         let facts = annotate_mbox_text(&fixture_text("mail_with_pdf.mbox"), "mail_with_pdf.mbox");
-        assert!(facts.len() == 1, "the escaped From line must not create or lose an annotation, got {}", facts.len());
+        assert!(
+            facts.len() == 1,
+            "the escaped From line must not create or lose an annotation, got {}",
+            facts.len()
+        );
     }
 
     #[test]
@@ -694,15 +836,38 @@ just a note, no money involved
         // fails, and the annotation is produced anyway with EMPTY items and
         // the amount 0 the empty sum makes.
         let facts = annotate_mbox_text(BROKEN_PDF_MBOX, "broken.mbox");
-        assert!(facts.len() == 1, "a broken attachment still yields the annotation, got {:?}", facts);
+        assert!(
+            facts.len() == 1,
+            "a broken attachment still yields the annotation, got {:?}",
+            facts
+        );
         let fact = &facts[0];
-        assert!(fact.annotation.items.is_empty(), "items: {:?}", fact.annotation.items);
-        assert!(fact.amount == 0, "an unextractable attachment sums to 0: {}", fact.amount);
+        assert!(
+            fact.annotation.items.is_empty(),
+            "items: {:?}",
+            fact.annotation.items
+        );
+        assert!(
+            fact.amount == 0,
+            "an unextractable attachment sums to 0: {}",
+            fact.amount
+        );
         assert!(fact.date == "2024-04-01", "date: {}", fact.date);
-        assert!(fact.counterparty_hint == "Anna", "hint: {}", fact.counterparty_hint);
-        assert!(fact.annotation.text == "Invoice items from attached broken.pdf", "text: {}", fact.annotation.text);
+        assert!(
+            fact.counterparty_hint == "Anna",
+            "hint: {}",
+            fact.counterparty_hint
+        );
+        assert!(
+            fact.annotation.text == "Invoice items from attached broken.pdf",
+            "text: {}",
+            fact.annotation.text
+        );
         // The temp file of the FAILING path is cleaned up too (decision 20).
-        assert!(!temp_invoice_path(BROKEN_ATTACHMENT_BYTES).exists(), "the invoice temp file must not survive a failed extraction");
+        assert!(
+            !temp_invoice_path(BROKEN_ATTACHMENT_BYTES).exists(),
+            "the invoice temp file must not survive a failed extraction"
+        );
     }
 
     #[test]
@@ -712,10 +877,20 @@ just a note, no money involved
         // temp file, and it is gone again afterwards.
         let pdf = fixture_bytes("bank_b1.pdf");
         let items = items_from_invoice_bytes(&pdf, "bank_b1.pdf");
-        assert!(items.len() == 4, "the public entry parses the fixture rows: {items:?}");
-        assert!(items[2] == "2024-02-17 CLIENT PAYMENT 850,00 €", "display form: {items:?}");
+        assert!(
+            items.len() == 4,
+            "the public entry parses the fixture rows: {items:?}"
+        );
+        assert!(
+            items[2] == "2024-02-17 CLIENT PAYMENT 850,00 €",
+            "display form: {items:?}"
+        );
         let path = temp_invoice_path(&pdf);
-        assert!(!path.exists(), "the content-hash temp file must be deleted after use: {}", path.display());
+        assert!(
+            !path.exists(),
+            "the content-hash temp file must be deleted after use: {}",
+            path.display()
+        );
         // And the same bytes always name the same (removable, idempotent) path.
         assert!(temp_invoice_path(&pdf) == temp_invoice_path(&fixture_bytes("bank_b1.pdf")));
     }
@@ -747,8 +922,17 @@ just a note, no money involved
         // ref or confidence (4.7 relinking the annotation) keeps the id.
         let facts = annotate_mbox_text(&fixture_text("mail_paypal.mbox"), "mail_paypal.mbox");
         let annotation = &facts[0].annotation;
-        let payload = format!("{}|{}|{}", annotation.source, annotation.text, items_to_text(annotation.items.clone()));
-        assert!(annotation.id == id::first_chars(&id::sha256_hex(&payload), 10), "the id must be sha256(source|text|items)[0..10]: {}", annotation.id);
+        let payload = format!(
+            "{}|{}|{}",
+            annotation.source,
+            annotation.text,
+            items_to_text(annotation.items.clone())
+        );
+        assert!(
+            annotation.id == id::first_chars(&id::sha256_hex(&payload), 10),
+            "the id must be sha256(source|text|items)[0..10]: {}",
+            annotation.id
+        );
 
         // An identical annotation with a DIFFERENT ref and confidence hashes
         // to the same id: relinking cannot change it.
@@ -760,9 +944,17 @@ just a note, no money involved
             source: annotation.source.clone(),
             confidence: 0.0,
         };
-        let payload = format!("{}|{}|{}", relinked.source, relinked.text, items_to_text(relinked.items.clone()));
+        let payload = format!(
+            "{}|{}|{}",
+            relinked.source,
+            relinked.text,
+            items_to_text(relinked.items.clone())
+        );
         assert!(relinked.r#ref != annotation.r#ref && relinked.confidence != annotation.confidence);
-        assert!(id::first_chars(&id::sha256_hex(&payload), 10) == annotation.id, "the id is stable across ref/confidence changes");
+        assert!(
+            id::first_chars(&id::sha256_hex(&payload), 10) == annotation.id,
+            "the id is stable across ref/confidence changes"
+        );
     }
 
     #[test]
@@ -774,21 +966,59 @@ just a note, no money involved
         let text = fixture_text("mail_paypal.mbox");
         let bare = annotate_mbox_text(&text, "mail_paypal.mbox");
         let via_path = annotate_mbox_text(&text, "/data/mail/mail_paypal.mbox");
-        assert!(bare.len() == 9 && via_path.len() == bare.len(), "same number of annotations: {} vs {}", via_path.len(), bare.len());
+        assert!(
+            bare.len() == 9 && via_path.len() == bare.len(),
+            "same number of annotations: {} vs {}",
+            via_path.len(),
+            bare.len()
+        );
         // one = the basename run, other = the path-like run: every field of an
         // annotation and of the fact must be identical, the id included.
         for (one, other) in bare.iter().zip(via_path.iter()) {
-            assert!(other.annotation.id == one.annotation.id, "the id must not depend on the path read through: {} vs {}", other.annotation.id, one.annotation.id);
-            assert!(other.annotation.source == one.annotation.source && other.annotation.source == "mail_paypal.mbox", "source: {}", other.annotation.source);
-            assert!(other.annotation.text == one.annotation.text, "text: {}", other.annotation.text);
-            assert!(other.annotation.items == one.annotation.items, "items: {:?}", other.annotation.items);
-            assert!(other.annotation.r#ref == one.annotation.r#ref, "ref: {:?}", other.annotation.r#ref);
-            assert!(other.annotation.confidence == one.annotation.confidence, "confidence: {}", other.annotation.confidence);
+            assert!(
+                other.annotation.id == one.annotation.id,
+                "the id must not depend on the path read through: {} vs {}",
+                other.annotation.id,
+                one.annotation.id
+            );
+            assert!(
+                other.annotation.source == one.annotation.source
+                    && other.annotation.source == "mail_paypal.mbox",
+                "source: {}",
+                other.annotation.source
+            );
+            assert!(
+                other.annotation.text == one.annotation.text,
+                "text: {}",
+                other.annotation.text
+            );
+            assert!(
+                other.annotation.items == one.annotation.items,
+                "items: {:?}",
+                other.annotation.items
+            );
+            assert!(
+                other.annotation.r#ref == one.annotation.r#ref,
+                "ref: {:?}",
+                other.annotation.r#ref
+            );
+            assert!(
+                other.annotation.confidence == one.annotation.confidence,
+                "confidence: {}",
+                other.annotation.confidence
+            );
             assert!(other.date == one.date, "date: {}", other.date);
             assert!(other.amount == one.amount, "amount: {}", other.amount);
-            assert!(other.counterparty_hint == one.counterparty_hint, "hint: {}", other.counterparty_hint);
+            assert!(
+                other.counterparty_hint == one.counterparty_hint,
+                "hint: {}",
+                other.counterparty_hint
+            );
         }
-        assert!(format!("{via_path:?}") == format!("{bare:?}"), "the whole result is identical to the basename run");
+        assert!(
+            format!("{via_path:?}") == format!("{bare:?}"),
+            "the whole result is identical to the basename run"
+        );
     }
 
     #[test]
@@ -799,14 +1029,31 @@ just a note, no money involved
         let text = fixture_text("mail_paypal.mbox");
         let first = annotate_mbox_text(&text, "mail_paypal.mbox");
         let second = annotate_mbox_text(&text, "mail_paypal.mbox");
-        assert!(format!("{first:?}") == format!("{second:?}"), "the pure entry point is deterministic");
+        assert!(
+            format!("{first:?}") == format!("{second:?}"),
+            "the pure entry point is deterministic"
+        );
 
-        let from_file = annotate_mbox(&find_testdata_dir().join("mail_paypal.mbox"), "mail_paypal.mbox", 0);
-        assert!(format!("{from_file:?}") == format!("{first:?}"), "the file entry point yields the same annotations");
+        let from_file = annotate_mbox(
+            &find_testdata_dir().join("mail_paypal.mbox"),
+            "mail_paypal.mbox",
+            0,
+        );
+        assert!(
+            format!("{from_file:?}") == format!("{first:?}"),
+            "the file entry point yields the same annotations"
+        );
         // The resume offset of plan item 4.8: resuming at the last message's
         // end yields nothing new, and the byte offsets are mbox's exact ones.
         let messages = split_messages(&text);
-        let resume = annotate_mbox(&find_testdata_dir().join("mail_paypal.mbox"), "mail_paypal.mbox", messages[messages.len() - 1].end);
-        assert!(resume.is_empty(), "resume at the end of the last message annotates nothing new");
+        let resume = annotate_mbox(
+            &find_testdata_dir().join("mail_paypal.mbox"),
+            "mail_paypal.mbox",
+            messages[messages.len() - 1].end,
+        );
+        assert!(
+            resume.is_empty(),
+            "resume at the end of the last message annotates nothing new"
+        );
     }
 }

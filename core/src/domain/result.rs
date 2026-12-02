@@ -47,10 +47,10 @@ pub enum Kind {
 /// the `analyze` payload spell a column type.
 pub fn kind_name(kind: Kind) -> &'static str {
     return match kind {
-        Kind::Money => { "money" }
-        Kind::Count => { "count" }
-        Kind::Date => { "date" }
-        Kind::Text => { "text" }
+        Kind::Money => "money",
+        Kind::Count => "count",
+        Kind::Date => "date",
+        Kind::Text => "text",
     };
 }
 
@@ -60,10 +60,10 @@ pub fn kind_name(kind: Kind) -> &'static str {
 /// reading of a column whose type was not named.
 pub fn kind_of_name(name: &str) -> Kind {
     return match name {
-        "money" => { Kind::Money }
-        "count" => { Kind::Count }
-        "date" => { Kind::Date }
-        _ => { Kind::Text }
+        "money" => Kind::Money,
+        "count" => Kind::Count,
+        "date" => Kind::Date,
+        _ => Kind::Text,
     };
 }
 
@@ -108,9 +108,9 @@ pub struct Table {
     /// category 2024"`; a document uses it as the heading over the table.
     pub name: String,
     /// The columns, left to right. An empty header is allowed but degenerate.
-    pub columns: Vec::<Column>,
+    pub columns: Vec<Column>,
     /// The rows, each holding exactly one [`Cell`] per column, in column order.
-    pub rows: Vec::<Vec::<Cell>>,
+    pub rows: Vec<Vec<Cell>>,
 }
 
 /// Reason a row did not fit the table it was added to.
@@ -144,11 +144,18 @@ pub enum SumError {
 /// `(display name, kind)` pairs left to right. The caller adds every row with
 /// [`add_row`].
 pub fn table(name: &str, columns: &[(&str, Kind)]) -> Table {
-    let mut built: Vec::<Column> = Vec::new();
+    let mut built: Vec<Column> = Vec::new();
     for (column_name, kind) in columns {
-        built.push(Column { name: column_name.to_string(), kind: *kind });
+        built.push(Column {
+            name: column_name.to_string(),
+            kind: *kind,
+        });
     }
-    return Table { name: name.to_string(), columns: built, rows: Vec::<Vec::<Cell>>::new() };
+    return Table {
+        name: name.to_string(),
+        columns: built,
+        rows: Vec::<Vec<Cell>>::new(),
+    };
 }
 
 /// Add one row, checking it against the columns first.
@@ -159,7 +166,7 @@ pub fn table(name: &str, columns: &[(&str, Kind)]) -> Table {
 /// against its column's kind; the first mismatch fails with
 /// [`AddError::KindMismatch`]. Only when both checks pass is the row pushed, so
 /// a rejected row never leaves a half-added row behind.
-pub fn add_row(table: &mut Table, row: Vec::<Cell>) -> Result::<(), AddError> {
+pub fn add_row(table: &mut Table, row: Vec<Cell>) -> Result<(), AddError> {
     if row.len() != table.columns.len() {
         return Err(AddError::ColumnCount(row.len(), table.columns.len()));
     }
@@ -178,8 +185,12 @@ pub fn add_row(table: &mut Table, row: Vec::<Cell>) -> Result::<(), AddError> {
 
 /// The display names of the columns, left to right — the header of a rendered
 /// table.
-pub fn header(table: &Table) -> Vec::<String> {
-    return table.columns.iter().map(|column| column.name.clone()).collect();
+pub fn header(table: &Table) -> Vec<String> {
+    return table
+        .columns
+        .iter()
+        .map(|column| column.name.clone())
+        .collect();
 }
 
 /// True when the table has no rows. A header-only table is empty, not broken.
@@ -188,7 +199,7 @@ pub fn is_empty(table: &Table) -> bool {
 }
 
 /// The index of the first column with that display name, if there is one.
-pub fn column_of(table: &Table, name: &str) -> Option::<usize> {
+pub fn column_of(table: &Table, name: &str) -> Option<usize> {
     for (index, column) in table.columns.iter().enumerate() {
         if column.name == name {
             return Some(index);
@@ -212,7 +223,7 @@ pub fn column_of(table: &Table, name: &str) -> Option::<usize> {
 /// are what such a table meets, never a skipped cell and never an assumption: a
 /// row too short for the columns is `NoSuchColumn`, a cell of the wrong kind is
 /// `NotMoney(column, kind_of_that_cell)`.
-pub fn money_sum(table: &Table, column: usize) -> Result::<i64, SumError> {
+pub fn money_sum(table: &Table, column: usize) -> Result<i64, SumError> {
     if column >= table.columns.len() {
         return Err(SumError::NoSuchColumn(column));
     }
@@ -223,16 +234,24 @@ pub fn money_sum(table: &Table, column: usize) -> Result::<i64, SumError> {
     let mut total: i64 = 0;
     for row in table.rows.iter() {
         let cell = match row.get(column) {
-            Some(cell) => { cell }
-            None => { return Err(SumError::NoSuchColumn(column)); }
+            Some(cell) => cell,
+            None => {
+                return Err(SumError::NoSuchColumn(column));
+            }
         };
         let amount = match cell {
-            Cell::Money(amount) => { *amount }
-            other => { return Err(SumError::NotMoney(column, kind_of_cell(other))); }
+            Cell::Money(amount) => *amount,
+            other => {
+                return Err(SumError::NotMoney(column, kind_of_cell(other)));
+            }
         };
         match total.checked_add(amount) {
-            None => { return Err(SumError::Overflow(column)); }
-            Some(sum) => { total = sum; }
+            None => {
+                return Err(SumError::Overflow(column));
+            }
+            Some(sum) => {
+                total = sum;
+            }
         }
     }
     return Ok(total);
@@ -241,10 +260,10 @@ pub fn money_sum(table: &Table, column: usize) -> Result::<i64, SumError> {
 /// The [`Kind`] a [`Cell`] carries; the mirror image of the cell's variant.
 fn kind_of_cell(cell: &Cell) -> Kind {
     return match cell {
-        Cell::Money(_) => { Kind::Money }
-        Cell::Count(_) => { Kind::Count }
-        Cell::Date(_) => { Kind::Date }
-        Cell::Text(_) => { Kind::Text }
+        Cell::Money(_) => Kind::Money,
+        Cell::Count(_) => Kind::Count,
+        Cell::Date(_) => Kind::Date,
+        Cell::Text(_) => Kind::Text,
     };
 }
 
@@ -256,10 +275,12 @@ mod tests {
     /// Add one row, and say so rather than assert-barely if the row does not
     /// fit: these tests want a table with rows, so a failure here is a bug in
     /// the test, not the value being checked.
-    fn fill(table: &mut Table, row: Vec::<Cell>) {
+    fn fill(table: &mut Table, row: Vec<Cell>) {
         match add_row(table, row) {
             Ok(()) => {}
-            Err(error) => { panic!("ADD_ROW FAILED A TEST ROW THAT MUST FIT: {error:?}") }
+            Err(error) => {
+                panic!("ADD_ROW FAILED A TEST ROW THAT MUST FIT: {error:?}")
+            }
         }
     }
 
@@ -298,18 +319,24 @@ mod tests {
     fn money_sum_refuses_a_count_column() {
         let built = count_then_money_table();
         assert_eq!(money_sum(&built, 1), Ok(-40015));
-        assert_eq!(money_sum(&built, 0), Err(SumError::NotMoney(0, Kind::Count)));
+        assert_eq!(
+            money_sum(&built, 0),
+            Err(SumError::NotMoney(0, Kind::Count))
+        );
         assert_eq!(money_sum(&built, 7), Err(SumError::NoSuchColumn(7)));
     }
 
     #[test]
     fn add_row_rejects_wrong_column_count() {
-        let mut built = table("four", &[
-            ("a", Kind::Text),
-            ("b", Kind::Text),
-            ("c", Kind::Text),
-            ("d", Kind::Text),
-        ]);
+        let mut built = table(
+            "four",
+            &[
+                ("a", Kind::Text),
+                ("b", Kind::Text),
+                ("c", Kind::Text),
+                ("d", Kind::Text),
+            ],
+        );
         let given = vec![
             Cell::Text("x".to_string()),
             Cell::Text("y".to_string()),
@@ -321,17 +348,23 @@ mod tests {
 
     #[test]
     fn add_row_rejects_wrong_cell_kind_and_keeps_the_row_out() {
-        let mut built = table("mixed", &[
-            ("category", Kind::Text),
-            ("transactions", Kind::Count),
-            ("net", Kind::Money),
-        ]);
+        let mut built = table(
+            "mixed",
+            &[
+                ("category", Kind::Text),
+                ("transactions", Kind::Count),
+                ("net", Kind::Money),
+            ],
+        );
         let given = vec![
             Cell::Text("food".to_string()),
             Cell::Count(2),
             Cell::Count(2),
         ];
-        assert_eq!(add_row(&mut built, given), Err(AddError::KindMismatch(2, Kind::Money, Kind::Count)));
+        assert_eq!(
+            add_row(&mut built, given),
+            Err(AddError::KindMismatch(2, Kind::Money, Kind::Count))
+        );
         assert!(built.rows.is_empty());
     }
 
@@ -366,8 +399,14 @@ mod tests {
     fn table_is_comparable_and_stores_minor_units() {
         let mut left = table("net", &[("net", Kind::Money), ("day", Kind::Date)]);
         let mut right = table("net", &[("net", Kind::Money), ("day", Kind::Date)]);
-        fill(&mut left, vec![Cell::Money(-123456), Cell::Date("2024-01-24".to_string())]);
-        fill(&mut right, vec![Cell::Money(-123456), Cell::Date("2024-01-24".to_string())]);
+        fill(
+            &mut left,
+            vec![Cell::Money(-123456), Cell::Date("2024-01-24".to_string())],
+        );
+        fill(
+            &mut right,
+            vec![Cell::Money(-123456), Cell::Date("2024-01-24".to_string())],
+        );
         assert_eq!(left, right);
         // Stored verbatim: nothing here scales, rounds or formats an amount.
         assert_eq!(left.rows[0][0], Cell::Money(-123456));
@@ -382,14 +421,23 @@ mod tests {
         // neither is summed and neither is skipped over.
         let built = Table {
             name: "handbuilt".to_string(),
-            columns: vec![Column { name: "net".to_string(), kind: Kind::Money }],
+            columns: vec![Column {
+                name: "net".to_string(),
+                kind: Kind::Money,
+            }],
             rows: vec![vec![Cell::Money(100)], vec![Cell::Count(1)]],
         };
-        assert_eq!(money_sum(&built, 0), Err(SumError::NotMoney(0, Kind::Count)));
+        assert_eq!(
+            money_sum(&built, 0),
+            Err(SumError::NotMoney(0, Kind::Count))
+        );
 
         let short_rows = Table {
             name: "short".to_string(),
-            columns: vec![Column { name: "net".to_string(), kind: Kind::Money }],
+            columns: vec![Column {
+                name: "net".to_string(),
+                kind: Kind::Money,
+            }],
             rows: vec![vec![]],
         };
         assert_eq!(money_sum(&short_rows, 0), Err(SumError::NoSuchColumn(0)));
@@ -397,22 +445,31 @@ mod tests {
 
     #[test]
     fn header_and_table_name_are_independent_of_the_rows() {
-        let mut built = table("biggest spendings 2024", &[
-            ("date", Kind::Date),
-            ("description", Kind::Text),
-            ("amount", Kind::Money),
-        ]);
-        fill(&mut built, vec![
-            Cell::Date("2024-01-24".to_string()),
-            Cell::Text("MEGA MART 04".to_string()),
-            Cell::Money(-123456),
-        ]);
+        let mut built = table(
+            "biggest spendings 2024",
+            &[
+                ("date", Kind::Date),
+                ("description", Kind::Text),
+                ("amount", Kind::Money),
+            ],
+        );
+        fill(
+            &mut built,
+            vec![
+                Cell::Date("2024-01-24".to_string()),
+                Cell::Text("MEGA MART 04".to_string()),
+                Cell::Money(-123456),
+            ],
+        );
         assert_eq!(built.name, "biggest spendings 2024");
-        assert_eq!(header(&built), vec![
-            "date".to_string(),
-            "description".to_string(),
-            "amount".to_string(),
-        ]);
+        assert_eq!(
+            header(&built),
+            vec![
+                "date".to_string(),
+                "description".to_string(),
+                "amount".to_string(),
+            ]
+        );
         assert_eq!(column_of(&built, "amount"), Some(2));
         assert_eq!(money_sum(&built, 2), Ok(-123456));
         assert_eq!(money_sum(&built, 1), Err(SumError::NotMoney(1, Kind::Text)));

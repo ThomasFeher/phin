@@ -38,12 +38,12 @@ use std::process::ExitStatus;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::mpsc::channel;
-use std::sync::mpsc::sync_channel;
 use std::sync::mpsc::Receiver;
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::mpsc::Sender;
 use std::sync::mpsc::SyncSender;
+use std::sync::mpsc::channel;
+use std::sync::mpsc::sync_channel;
 use std::thread::JoinHandle;
 use std::time::Duration;
 use std::time::Instant;
@@ -215,31 +215,50 @@ pub struct Summary {
 ///
 /// A spawn failure is the typed [`StartError`]; NOTHING is ever started
 /// twice, and no half-wired child is ever handed back.
-pub fn start(argv: &[String], name: &str, timeout_secs: u64) -> Result::<ProcessHandle, StartError> {
+pub fn start(argv: &[String], name: &str, timeout_secs: u64) -> Result<ProcessHandle, StartError> {
     let program = match argv.first() {
-        None => { return Err(StartError::EmptyArgv); }
-        Some(program) => { program }
+        None => {
+            return Err(StartError::EmptyArgv);
+        }
+        Some(program) => program,
     };
     let mut command = std::process::Command::new(program);
     for argument in argv.iter().skip(1) {
         command.arg(argument);
     }
-    command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     let mut child = match command.spawn() {
-        Err(reason) => { return Err(StartError::Spawn(reason.to_string())); }
-        Ok(child) => { child }
+        Err(reason) => {
+            return Err(StartError::Spawn(reason.to_string()));
+        }
+        Ok(child) => child,
     };
     let stdin = match child.stdin.take() {
-        None => { return Err(StartError::Spawn("the plugin child has no stdin pipe".to_string())); }
-        Some(stdin) => { stdin }
+        None => {
+            return Err(StartError::Spawn(
+                "the plugin child has no stdin pipe".to_string(),
+            ));
+        }
+        Some(stdin) => stdin,
     };
     let stdout = match child.stdout.take() {
-        None => { return Err(StartError::Spawn("the plugin child has no stdout pipe".to_string())); }
-        Some(stdout) => { stdout }
+        None => {
+            return Err(StartError::Spawn(
+                "the plugin child has no stdout pipe".to_string(),
+            ));
+        }
+        Some(stdout) => stdout,
     };
     let stderr = match child.stderr.take() {
-        None => { return Err(StartError::Spawn("the plugin child has no stderr pipe".to_string())); }
-        Some(stderr) => { stderr }
+        None => {
+            return Err(StartError::Spawn(
+                "the plugin child has no stderr pipe".to_string(),
+            ));
+        }
+        Some(stderr) => stderr,
     };
     // The ONE window of the whole conversation, measured from the spawn. A
     // `timeout_secs` past `MAX_WINDOW_SECS` (an absurd window — the configured
@@ -255,7 +274,9 @@ pub fn start(argv: &[String], name: &str, timeout_secs: u64) -> Result::<Process
     // write of a larger request could wait on a child that is itself waiting
     // on the core (issue #3), see [`write_plugin_stdin`].
     let (stdin_tx, stdin_requests) = sync_channel::<String>(1);
-    std::thread::spawn(move || { write_plugin_stdin(stdin, stdin_requests); });
+    std::thread::spawn(move || {
+        write_plugin_stdin(stdin, stdin_requests);
+    });
     return Ok(ProcessHandle {
         child: Some(child),
         stdin_tx: Some(stdin_tx),
@@ -298,13 +319,17 @@ impl ProcessHandle {
     /// of window and `send` reports `Io` instead. (`SyncSender::send_timeout`
     /// is not available on this toolchain, hence the bounded `try_send`
     /// retry loop against the existing deadline.)
-    pub fn send(&mut self, line: &str) -> Result::<(), RunError> {
+    pub fn send(&mut self, line: &str) -> Result<(), RunError> {
         let handed = match self.stdin_tx.as_ref() {
-            None => { return Err(RunError::Closed); }
+            None => {
+                return Err(RunError::Closed);
+            }
             Some(sender) => {
                 loop {
                     match sender.try_send(line.to_string()) {
-                        Ok(()) => { break Ok(()); }
+                        Ok(()) => {
+                            break Ok(());
+                        }
                         Err(std::sync::mpsc::TrySendError::Full(_refused)) => {
                             // One-deep queue is busy: wait only inside the
                             // conversation's own window, never past it.
@@ -321,20 +346,27 @@ impl ProcessHandle {
             }
         };
         match handed {
-            Ok(()) => { return Ok(()); }
+            Ok(()) => {
+                return Ok(());
+            }
             Err(()) => {
                 if Instant::now() >= self.deadline {
                     // The queue stayed full for the whole remaining window:
                     // the writer is still busy and the child is done for, so
                     // this conversation ends here. The sender stays put — the
                     // writer thread is alive.
-                    return Err(RunError::Io("the plugin's request window expired before the request was taken".to_string()));
+                    return Err(RunError::Io(
+                        "the plugin's request window expired before the request was taken"
+                            .to_string(),
+                    ));
                 }
                 // The writer thread is gone: an earlier write to this child
                 // failed (the child died), so the request pipe has no reader
                 // side to hand over to any more.
                 self.stdin_tx = None;
-                return Err(RunError::Io("the plugin's request pipe is gone (its writer ended)".to_string()));
+                return Err(RunError::Io(
+                    "the plugin's request pipe is gone (its writer ended)".to_string(),
+                ));
             }
         }
     }
@@ -385,8 +417,8 @@ impl ProcessHandle {
     /// buffer gave up.
     pub fn stderr_text(&self) -> String {
         return match self.stderr_buffer.lock() {
-            Ok(held) => { held.text() }
-            Err(poisoned) => { poisoned.into_inner().text() }
+            Ok(held) => held.text(),
+            Err(poisoned) => poisoned.into_inner().text(),
         };
     }
 
@@ -406,10 +438,18 @@ impl ProcessHandle {
             return LineRead::TimedOut;
         }
         match self.lines.recv_timeout(window) {
-            Ok(Ok(line)) => { return LineRead::Text(line); }
-            Ok(Err(reason)) => { return LineRead::Io(reason.to_string()); }
-            Err(RecvTimeoutError::Timeout) => { return LineRead::TimedOut; }
-            Err(RecvTimeoutError::Disconnected) => { return LineRead::Closed; }
+            Ok(Ok(line)) => {
+                return LineRead::Text(line);
+            }
+            Ok(Err(reason)) => {
+                return LineRead::Io(reason.to_string());
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                return LineRead::TimedOut;
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                return LineRead::Closed;
+            }
         }
     }
 
@@ -449,58 +489,68 @@ impl ProcessHandle {
             // The run was already ended (or never started): nothing left to
             // collect, an empty Summary. This is the idempotence backstop,
             // not a path any host takes.
-            None => { return Summary { stderr_text: String::new(), status: None }; }
-            Some(child) => { child }
+            None => {
+                return Summary {
+                    stderr_text: String::new(),
+                    status: None,
+                };
+            }
+            Some(child) => child,
         };
         let _ = child.kill();
         let status = match child.wait() {
-            Err(_) => { None }
-            Ok(status) => { Some(status) }
+            Err(_) => None,
+            Ok(status) => Some(status),
         };
-        let reader_finished = match self.reader_done.recv_timeout(Duration::from_secs(REAPER_GRACE_SECS)) {
+        let reader_finished = match self
+            .reader_done
+            .recv_timeout(Duration::from_secs(REAPER_GRACE_SECS))
+        {
             // No completion signal: the reader is still blocked in a read the
             // grandchild's open pipe never ends. Detach it.
-            Err(RecvTimeoutError::Timeout) => { false }
+            Err(RecvTimeoutError::Timeout) => false,
             // `Ok(())` = the reader ended; a DISCONNECTED channel means its
             // sender went out of scope with the thread (a panicking reader),
             // so joining it cannot block either.
-            Ok(_) | Err(RecvTimeoutError::Disconnected) => { true }
+            Ok(_) | Err(RecvTimeoutError::Disconnected) => true,
         };
         if reader_finished {
             match self.reader.take() {
-                None => { }
-                Some(reader) => {
-                    match reader.join() {
-                        Ok(_) => { }
-                        Err(_) => { }
-                    }
-                }
+                None => {}
+                Some(reader) => match reader.join() {
+                    Ok(_) => {}
+                    Err(_) => {}
+                },
             }
         }
         // Same bounded pattern for the stderr pump: after the reaping its
         // read returns (the dead child's write side closed), and the only
         // case that never ends is a grandchild holding stderr open — then
         // the pump is detached with the buffer already in hand.
-        let pump_finished = match self.stderr_done.recv_timeout(Duration::from_secs(REAPER_GRACE_SECS)) {
-            Err(RecvTimeoutError::Timeout) => { false }
-            Ok(_) | Err(RecvTimeoutError::Disconnected) => { true }
+        let pump_finished = match self
+            .stderr_done
+            .recv_timeout(Duration::from_secs(REAPER_GRACE_SECS))
+        {
+            Err(RecvTimeoutError::Timeout) => false,
+            Ok(_) | Err(RecvTimeoutError::Disconnected) => true,
         };
         if pump_finished {
             match self.stderr_pump.take() {
-                None => { }
-                Some(pump) => {
-                    match pump.join() {
-                        Ok(_) => { }
-                        Err(_) => { }
-                    }
-                }
+                None => {}
+                Some(pump) => match pump.join() {
+                    Ok(_) => {}
+                    Err(_) => {}
+                },
             }
         }
         let stderr_text = match self.stderr_buffer.lock() {
-            Ok(held) => { held.text() }
-            Err(poisoned) => { poisoned.into_inner().text() }
+            Ok(held) => held.text(),
+            Err(poisoned) => poisoned.into_inner().text(),
         };
-        return Summary { stderr_text: stderr_text.trim().to_string(), status };
+        return Summary {
+            stderr_text: stderr_text.trim().to_string(),
+            status,
+        };
     }
 }
 
@@ -513,7 +563,7 @@ impl Drop for ProcessHandle {
         // ends with the dropped sender (its stdin write fails once the child
         // dies), the stdout reader and stderr pump with the child's pipes.
         match self.child.as_mut() {
-            None => { }
+            None => {}
             Some(child) => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -533,7 +583,13 @@ impl Drop for ProcessHandle {
 /// [`ProcessHandle::finish`] bound even the join of a child whose stdout a
 /// grandchild keeps open (otherwise the join below would be the last
 /// unbounded wait of the run).
-fn spawn_line_reader(stdout: ChildStdout) -> (Receiver<Result<String, std::io::Error>>, JoinHandle<()>, Receiver<()>) {
+fn spawn_line_reader(
+    stdout: ChildStdout,
+) -> (
+    Receiver<Result<String, std::io::Error>>,
+    JoinHandle<()>,
+    Receiver<()>,
+) {
     let (sender, receiver) = channel::<Result<String, std::io::Error>>();
     let (done_sender, done) = channel::<()>();
     let reader = std::thread::spawn(move || {
@@ -559,11 +615,13 @@ fn read_plugin_lines(stdout: ChildStdout, sender: Sender<Result<String, std::io:
     loop {
         line.clear();
         match pipe.read_line(&mut line) {
-            Ok(0) => { return; }
+            Ok(0) => {
+                return;
+            }
             Ok(_) => {
                 let cut = match line.strip_suffix('\n') {
-                    None => { line.as_str() }
-                    Some(cut) => { cut }
+                    None => line.as_str(),
+                    Some(cut) => cut,
                 };
                 if sender.send(Ok(cut.to_string())).is_err() {
                     // The core stopped listening; end the run's plugin.
@@ -614,7 +672,10 @@ impl StderrBuffer {
         if self.dropped == 0 {
             return kept;
         }
-        return format!("\u{2026} {} bytes of stderr dropped\n{}", self.dropped, kept);
+        return format!(
+            "\u{2026} {} bytes of stderr dropped\n{}",
+            self.dropped, kept
+        );
     }
 }
 
@@ -628,13 +689,17 @@ fn pump_stderr(mut stderr: ChildStderr, buffer: Arc<Mutex<StderrBuffer>>) {
     let mut chunk = [0u8; 4096];
     loop {
         let read = match stderr.read(&mut chunk) {
-            Ok(0) => { return; }
-            Ok(read) => { read }
-            Err(_reason) => { return; }
+            Ok(0) => {
+                return;
+            }
+            Ok(read) => read,
+            Err(_reason) => {
+                return;
+            }
         };
         let mut held = match buffer.lock() {
-            Ok(held) => { held }
-            Err(poisoned) => { poisoned.into_inner() }
+            Ok(held) => held,
+            Err(poisoned) => poisoned.into_inner(),
         };
         held.append(&chunk[..read]);
     }
@@ -645,8 +710,13 @@ fn pump_stderr(mut stderr: ChildStderr, buffer: Arc<Mutex<StderrBuffer>>) {
 /// the same bounded-join pattern [`spawn_line_reader`], so a grandchild
 /// that keeps stderr open can never make `finish` wait on an unbounded
 /// join.
-fn spawn_stderr_pump(stderr: ChildStderr) -> (Arc<Mutex<StderrBuffer>>, JoinHandle<()>, Receiver<()>) {
-    let buffer = Arc::new(Mutex::new(StderrBuffer { kept: Vec::new(), dropped: 0 }));
+fn spawn_stderr_pump(
+    stderr: ChildStderr,
+) -> (Arc<Mutex<StderrBuffer>>, JoinHandle<()>, Receiver<()>) {
+    let buffer = Arc::new(Mutex::new(StderrBuffer {
+        kept: Vec::new(),
+        dropped: 0,
+    }));
     let (done_sender, done) = channel::<()>();
     let shared = buffer.clone();
     let pump = std::thread::spawn(move || {
@@ -676,24 +746,26 @@ fn spawn_stderr_pump(stderr: ChildStderr) -> (Arc<Mutex<StderrBuffer>>, JoinHand
 fn write_plugin_stdin(mut stdin: ChildStdin, requests: Receiver<String>) {
     loop {
         let line = match requests.recv() {
-            Err(_disconnected) => { return; }
-            Ok(line) => { line }
+            Err(_disconnected) => {
+                return;
+            }
+            Ok(line) => line,
         };
         // Edition 2024: the pipe is written THROUGH a borrow (`Write for
         // &mut ChildStdin`), not by value.
         let sink: &mut ChildStdin = &mut stdin;
         let wrote = match sink.write_all(line.as_bytes()) {
-            Err(reason) => { Err(reason) }
-            Ok(_) => {
-                match sink.write_all(b"\n") {
-                    Err(reason) => { Err(reason) }
-                    Ok(_) => { sink.flush() }
-                }
-            }
+            Err(reason) => Err(reason),
+            Ok(_) => match sink.write_all(b"\n") {
+                Err(reason) => Err(reason),
+                Ok(_) => sink.flush(),
+            },
         };
         match wrote {
-            Ok(_) => { }
-            Err(_reason) => { return; }
+            Ok(_) => {}
+            Err(_reason) => {
+                return;
+            }
         }
     }
 }
@@ -707,8 +779,13 @@ mod tests {
         // The `argv[0]` that is not there cannot be guessed around: typed,
         // never a panic, never a half-spawned child.
         match start(&Vec::<String>::new(), "empty-argv", 5) {
-            Err(StartError::EmptyArgv) => { }
-            _ => { assert!(false, "an empty argv must be the typed EmptyArgv, never anything else"); }
+            Err(StartError::EmptyArgv) => {}
+            _ => {
+                assert!(
+                    false,
+                    "an empty argv must be the typed EmptyArgv, never anything else"
+                );
+            }
         }
     }
 
@@ -716,10 +793,23 @@ mod tests {
     fn start_of_a_missing_program_is_a_typed_spawn_failure() {
         // Same program name the importer host's own spawn test uses: the OS
         // refuses, the refusal stays typed, and nothing panics.
-        match start(&["definitely-not-a-plugin-xyz".to_string()], "missing-plugin", 5) {
-            Err(StartError::Spawn(reason)) => { assert!(reason.len() > 0, "the OS names the refusal: [{reason}]"); }
-            Err(other) => { assert!(false, "a missing program is the typed Spawn failure, got {other:?}"); }
-            Ok(_) => { assert!(false, "a program that cannot exist must not start"); }
+        match start(
+            &["definitely-not-a-plugin-xyz".to_string()],
+            "missing-plugin",
+            5,
+        ) {
+            Err(StartError::Spawn(reason)) => {
+                assert!(reason.len() > 0, "the OS names the refusal: [{reason}]");
+            }
+            Err(other) => {
+                assert!(
+                    false,
+                    "a missing program is the typed Spawn failure, got {other:?}"
+                );
+            }
+            Ok(_) => {
+                assert!(false, "a program that cannot exist must not start");
+            }
         }
     }
 
@@ -728,23 +818,47 @@ mod tests {
         // A plugin that exits at once without printing: the reader thread
         // sees EOF, the line channel disconnects, and the read answers
         // `Closed` — then the exit status rides the Summary.
-        let mut handle = match start(&["python3".to_string(), "-c".to_string(), "pass".to_string()], "silent-exit", 10) {
-            Err(reason) => { assert!(false, "python3 -c pass must start, got {reason:?}"); return; }
-            Ok(handle) => { handle }
+        let mut handle = match start(
+            &["python3".to_string(), "-c".to_string(), "pass".to_string()],
+            "silent-exit",
+            10,
+        ) {
+            Err(reason) => {
+                assert!(false, "python3 -c pass must start, got {reason:?}");
+                return;
+            }
+            Ok(handle) => handle,
         };
         let first = handle.read_line();
-        assert!(first == LineRead::Closed, "a child that exits without printing is Closed, got {first:?}");
+        assert!(
+            first == LineRead::Closed,
+            "a child that exits without printing is Closed, got {first:?}"
+        );
         let summary = handle.finish();
-        assert!(summary.stderr_text == "", "the silent child wrote nothing on stderr: [{text}]", text = summary.stderr_text);
+        assert!(
+            summary.stderr_text == "",
+            "the silent child wrote nothing on stderr: [{text}]",
+            text = summary.stderr_text
+        );
         match summary.status {
-            None => { assert!(false, "the child exited, so the OS has a status"); }
-            Some(status) => { assert!(status.success(), "python3 -c pass exits 0, got {status}"); }
+            None => {
+                assert!(false, "the child exited, so the OS has a status");
+            }
+            Some(status) => {
+                assert!(status.success(), "python3 -c pass exits 0, got {status}");
+            }
         }
         // The idempotence backstop: a second `finish` collects nothing more
         // (no host takes it; the handle must simply stay harmless).
         let again = handle.finish();
-        assert!(again.status.is_none(), "a second finish must report no exit status");
-        assert!(again.stderr_text == "", "the drained stderr was already taken");
+        assert!(
+            again.status.is_none(),
+            "a second finish must report no exit status"
+        );
+        assert!(
+            again.stderr_text == "",
+            "the drained stderr was already taken"
+        );
     }
 
     #[test]
@@ -752,16 +866,37 @@ mod tests {
         // Issue #4's boundary: with the window already spent there is no
         // per-read window to start — the read answers `TimedOut` at once and
         // `remaining` says zero, so no read can lengthen a dead conversation.
-        let mut handle = match start(&["python3".to_string(), "-c".to_string(), "import time; time.sleep(30)".to_string()], "zero-window", 0) {
-            Err(reason) => { assert!(false, "python3 must start, got {reason:?}"); return; }
-            Ok(handle) => { handle }
+        let mut handle = match start(
+            &[
+                "python3".to_string(),
+                "-c".to_string(),
+                "import time; time.sleep(30)".to_string(),
+            ],
+            "zero-window",
+            0,
+        ) {
+            Err(reason) => {
+                assert!(false, "python3 must start, got {reason:?}");
+                return;
+            }
+            Ok(handle) => handle,
         };
-        assert!(handle.remaining().is_zero(), "a spent window shows no remainder");
+        assert!(
+            handle.remaining().is_zero(),
+            "a spent window shows no remainder"
+        );
         let started = Instant::now();
         let first = handle.read_line();
         let elapsed = started.elapsed();
-        assert!(first == LineRead::TimedOut, "an expired window means TimedOut, got {first:?}");
-        assert!(elapsed.as_millis() < 1000, "the read did not wait on a zero-length window, it took {milli} ms", milli = elapsed.as_millis().to_string());
+        assert!(
+            first == LineRead::TimedOut,
+            "an expired window means TimedOut, got {first:?}"
+        );
+        assert!(
+            elapsed.as_millis() < 1000,
+            "the read did not wait on a zero-length window, it took {milli} ms",
+            milli = elapsed.as_millis().to_string()
+        );
         // The child still dies: `finish` is the one exit path of every child.
         let summary = handle.finish();
         assert!(summary.status.is_some(), "the slept-at child is reaped");
@@ -777,16 +912,21 @@ mod tests {
         // reports — while the core stays free to pump the other pipes.
         let argv = fake_plugin_argv("never-reads-stdin", &Vec::new());
         let mut handle = match start(&argv, "never-reads-stdin-plugin", 30) {
-            Err(reason) => { assert!(false, "the fake plugin must start, got {reason:?}"); return; }
-            Ok(handle) => { handle }
+            Err(reason) => {
+                assert!(false, "the fake plugin must start, got {reason:?}");
+                return;
+            }
+            Ok(handle) => handle,
         };
         let big = "x".repeat(1024 * 1024);
         match handle.send(&big) {
             // Handed over (or already lost to a fast-exiting child): either
             // way the call returns, never blocked on the child's reading.
-            Ok(_) => { }
-            Err(RunError::Io(_)) => { }
-            Err(RunError::Closed) => { assert!(false, "a live handle's request pipe is not Closed yet"); }
+            Ok(_) => {}
+            Err(RunError::Io(_)) => {}
+            Err(RunError::Closed) => {
+                assert!(false, "a live handle's request pipe is not Closed yet");
+            }
         }
         // The child never consumes the request, so the blocked write fails
         // when the child dies and the writer thread ends with it. The core
@@ -800,21 +940,49 @@ mod tests {
         while attempts < 64 && refused.is_none() {
             attempts += 1;
             match handle.send("small") {
-                Ok(_) => { }
-                Err(reason) => { refused = Some(reason); }
+                Ok(_) => {}
+                Err(reason) => {
+                    refused = Some(reason);
+                }
             }
-            assert!(started.elapsed().as_secs() < 20, "the hand-off never hung the core, it took {seconds} s", seconds = started.elapsed().as_secs_f64().to_string());
+            assert!(
+                started.elapsed().as_secs() < 20,
+                "the hand-off never hung the core, it took {seconds} s",
+                seconds = started.elapsed().as_secs_f64().to_string()
+            );
         }
         match refused {
-            None => { assert!(false, "{attempts} hand-offs to a child that never reads its stdin stayed accepted, so the loss of that writer is never reported"); }
-            Some(RunError::Io(reason)) => { assert!(reason.len() > 0, "the loss is named: [{reason}]"); }
-            Some(RunError::Closed) => { assert!(false, "the host has not ended the run, so Closed is the wrong report"); }
+            None => {
+                assert!(
+                    false,
+                    "{attempts} hand-offs to a child that never reads its stdin stayed accepted, so the loss of that writer is never reported"
+                );
+            }
+            Some(RunError::Io(reason)) => {
+                assert!(reason.len() > 0, "the loss is named: [{reason}]");
+            }
+            Some(RunError::Closed) => {
+                assert!(
+                    false,
+                    "the host has not ended the run, so Closed is the wrong report"
+                );
+            }
         }
         // And the child is reaped, however far its unread request got.
         let summary = handle.finish();
         match summary.status {
-            None => { assert!(false, "the fake plugin exits on its own, so the OS has a status"); }
-            Some(status) => { assert!(status.success(), "the fake plugin exits 0 after 2 s, got {status}"); }
+            None => {
+                assert!(
+                    false,
+                    "the fake plugin exits on its own, so the OS has a status"
+                );
+            }
+            Some(status) => {
+                assert!(
+                    status.success(),
+                    "the fake plugin exits 0 after 2 s, got {status}"
+                );
+            }
         }
     }
 
@@ -825,20 +993,33 @@ mod tests {
         let mut dir = start;
         loop {
             let candidate = dir.join("tests").join("fixtures");
-            if candidate.is_dir() { return candidate; }
+            if candidate.is_dir() {
+                return candidate;
+            }
             match dir.parent() {
-                None => { panic!("plugin_proc tests cannot find tests/fixtures relative to the test's working directory"); }
-                Some(parent) => { dir = parent.to_path_buf(); }
+                None => {
+                    panic!(
+                        "plugin_proc tests cannot find tests/fixtures relative to the test's working directory"
+                    );
+                }
+                Some(parent) => {
+                    dir = parent.to_path_buf();
+                }
             }
         }
     }
 
     /// The argv of the fake plugin fixture in one behavior mode: `python3
     /// core/tests/fixtures/fake_importer.py <mode> [extra…]`.
-    fn fake_plugin_argv(mode: &str, extra: &Vec::<String>) -> Vec::<String> {
-        let mut argv: Vec::<String> = Vec::new();
+    fn fake_plugin_argv(mode: &str, extra: &Vec<String>) -> Vec<String> {
+        let mut argv: Vec<String> = Vec::new();
         argv.push("python3".to_string());
-        argv.push(fake_plugin_dir().join("fake_importer.py").to_string_lossy().to_string());
+        argv.push(
+            fake_plugin_dir()
+                .join("fake_importer.py")
+                .to_string_lossy()
+                .to_string(),
+        );
         argv.push(mode.to_string());
         for one in extra {
             argv.push(one.to_string());

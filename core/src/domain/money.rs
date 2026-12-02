@@ -30,7 +30,7 @@ pub enum ParseError {
 /// valid groups of three; otherwise the last dot is the decimal separator,
 /// which is how layout B's `-1234.56 EUR` is read as `-123456`. `"1.000"`
 /// therefore means one thousand euros, not one euro.
-pub fn parse(text: &str) -> Result::<i64, ParseError> {
+pub fn parse(text: &str) -> Result<i64, ParseError> {
     let stripped = strip_currency(text.trim());
     let body = stripped.as_str();
     if body.len() == 0 {
@@ -45,20 +45,30 @@ pub fn parse(text: &str) -> Result::<i64, ParseError> {
     let comma_at = digits_part.rfind(',');
     let dot_at = digits_part.rfind('.');
     let split_at = match comma_at {
-        Some(at) => { Some(at) }
-        None => {
-            match dot_at {
-                Some(at) => { if groups_are_valid(digits_part) { None } else { Some(at) } }
-                None => { None }
+        Some(at) => Some(at),
+        None => match dot_at {
+            Some(at) => {
+                if groups_are_valid(digits_part) {
+                    None
+                } else {
+                    Some(at)
+                }
             }
-        }
+            None => None,
+        },
     };
 
     let whole: &str;
     let frac: &str;
     match split_at {
-        None => { whole = digits_part; frac = ""; }
-        Some(at) => { whole = &digits_part[..at]; frac = &digits_part[(at + 1)..]; }
+        None => {
+            whole = digits_part;
+            frac = "";
+        }
+        Some(at) => {
+            whole = &digits_part[..at];
+            frac = &digits_part[(at + 1)..];
+        }
     }
 
     if !all_digits(whole, true) || !all_digits(frac, false) || frac.len() > 2 {
@@ -70,12 +80,18 @@ pub fn parse(text: &str) -> Result::<i64, ParseError> {
 
     let units = to_minor(whole, frac);
     match units {
-        None => { return Err(ParseError::Overflow); }
+        None => {
+            return Err(ParseError::Overflow);
+        }
         Some(value) => {
             if negative {
                 match value.checked_neg() {
-                    None => { return Err(ParseError::Overflow); }
-                    Some(negated) => { return Ok(negated); }
+                    None => {
+                        return Err(ParseError::Overflow);
+                    }
+                    Some(negated) => {
+                        return Ok(negated);
+                    }
                 }
             }
             return Ok(value);
@@ -87,7 +103,11 @@ pub fn parse(text: &str) -> Result::<i64, ParseError> {
 /// `"-1.234,56 €"`. Printing then parsing is the identity on canonical strings.
 pub fn print(amount: i64) -> String {
     let negative = amount < 0;
-    let magnitude = if negative { 0u64.wrapping_sub(amount as u64) } else { amount as u64 };
+    let magnitude = if negative {
+        0u64.wrapping_sub(amount as u64)
+    } else {
+        amount as u64
+    };
     let whole = magnitude / 100;
     let cents = magnitude % 100;
     let grouped = group_thousands(whole);
@@ -158,7 +178,7 @@ fn groups_are_valid(text: &str) -> bool {
 
 /// Combine the euro digits and the (at most two) decimal digits into minor
 /// units, or `None` when the value does not fit an `i64`.
-fn to_minor(whole: &str, frac: &str) -> Option::<i64> {
+fn to_minor(whole: &str, frac: &str) -> Option<i64> {
     let plain = whole.replace(".", "").to_string();
     if plain.len() == 0 {
         return None;
@@ -175,12 +195,18 @@ fn to_minor(whole: &str, frac: &str) -> Option::<i64> {
     for byte in combined.bytes() {
         let digit = (byte - b'0') as i64;
         let shifted = match value.checked_mul(10) {
-            None => { return None; }
-            Some(moved) => { moved.checked_add(digit) }
+            None => {
+                return None;
+            }
+            Some(moved) => moved.checked_add(digit),
         };
         match shifted {
-            None => { return None; }
-            Some(total) => { value = total; }
+            None => {
+                return None;
+            }
+            Some(total) => {
+                value = total;
+            }
         }
     }
     return Some(value);

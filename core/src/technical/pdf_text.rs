@@ -78,14 +78,19 @@ pub fn extract_text(path: &Path) -> Result<String, PdfTextError> {
 /// yields [`PdfTextError::ToolMissing`]; every other spawn/IO error yields
 /// [`PdfTextError::Io`].
 pub fn extract_text_with(program: &str, path: &Path) -> Result<String, PdfTextError> {
-    let output = match Command::new(program).arg("-layout").arg(path).arg("-").output() {
+    let output = match Command::new(program)
+        .arg("-layout")
+        .arg(path)
+        .arg("-")
+        .output()
+    {
         Err(reason) => {
             if reason.kind() == std::io::ErrorKind::NotFound {
                 return Err(PdfTextError::ToolMissing);
             }
             return Err(PdfTextError::Io(reason.to_string()));
         }
-        Ok(output) => { output }
+        Ok(output) => output,
     };
 
     if !output.status.success() {
@@ -110,10 +115,18 @@ fn find_testdata_dir() -> std::path::PathBuf {
     let mut dir = start;
     loop {
         let candidate = dir.join("testdata");
-        if candidate.is_dir() { return candidate; }
+        if candidate.is_dir() {
+            return candidate;
+        }
         match dir.parent() {
-            None => { panic!("pdf_text tests cannot find testdata relative to the test's working directory"); }
-            Some(parent) => { dir = parent.to_path_buf(); }
+            None => {
+                panic!(
+                    "pdf_text tests cannot find testdata relative to the test's working directory"
+                );
+            }
+            Some(parent) => {
+                dir = parent.to_path_buf();
+            }
         }
     }
 }
@@ -155,8 +168,14 @@ fn fixture_bank_a_text_in_reading_order() {
         }
     }
     let row = mega_line.expect("the fixture bank_a.pdf must carry a MEGA MART row");
-    assert!(row.contains("-1.234,56"), "the amount must stay attached to its row: {row}");
-    assert!(row.contains("24.01.2024"), "the date of that row must be on the same line: {row}");
+    assert!(
+        row.contains("-1.234,56"),
+        "the amount must stay attached to its row: {row}"
+    );
+    assert!(
+        row.contains("24.01.2024"),
+        "the date of that row must be on the same line: {row}"
+    );
     // The form feed / summary structure of the fixture is untouched: the text is
     // returned verbatim, so the total line of the statement is still there.
     assert!(text.contains("Total: -1.062,82 EUR"));
@@ -177,24 +196,39 @@ fn empty_pdf_yields_empty_result() {
     // empty text (a form feed would be allowed, hence trim, not equality).
     let dir = std::path::PathBuf::from(SCRATCH_PARENT).join("pdf_text");
     match std::fs::create_dir_all(&dir) {
-        Err(reason) => { panic!("cannot create the pdf_text scratch directory: {reason}"); }
-        Ok(_) => { }
+        Err(reason) => {
+            panic!("cannot create the pdf_text scratch directory: {reason}");
+        }
+        Ok(_) => {}
     }
     let path = dir.join("blank.pdf");
     match std::fs::write(&path, BLANK_PDF_BYTES) {
-        Err(reason) => { panic!("cannot write the blank PDF fixture: {reason}"); }
-        Ok(_) => { }
+        Err(reason) => {
+            panic!("cannot write the blank PDF fixture: {reason}");
+        }
+        Ok(_) => {}
     }
 
     let text = match extract_text(&path) {
-        Err(reason) => { panic!("a blank PDF must extract to empty text, got {reason:?}"); }
-        Ok(text) => { text }
+        Err(reason) => {
+            panic!("a blank PDF must extract to empty text, got {reason:?}");
+        }
+        Ok(text) => text,
     };
     assert!(text.trim().is_empty(), "expected empty text, got {text:?}");
 
-    match std::fs::remove_file(&path) { Err(_) => { } Ok(_) => { } }
-    match std::fs::remove_dir(&dir) { Err(_) => { } Ok(_) => { } }
-    match std::fs::remove_dir(std::path::PathBuf::from(SCRATCH_PARENT)) { Err(_) => { } Ok(_) => { } }
+    match std::fs::remove_file(&path) {
+        Err(_) => {}
+        Ok(_) => {}
+    }
+    match std::fs::remove_dir(&dir) {
+        Err(_) => {}
+        Ok(_) => {}
+    }
+    match std::fs::remove_dir(std::path::PathBuf::from(SCRATCH_PARENT)) {
+        Err(_) => {}
+        Ok(_) => {}
+    }
 }
 
 #[test]
@@ -205,7 +239,9 @@ fn nonexistent_file_is_failed() {
     let path = find_testdata_dir().join("does-not-exist-at-all.pdf");
     let outcome = extract_text(&path);
     match &outcome {
-        Err(PdfTextError::Failed(_)) => { }
-        other => { panic!("a missing PDF file must be a typed Failed error, got {other:?}"); }
+        Err(PdfTextError::Failed(_)) => {}
+        other => {
+            panic!("a missing PDF file must be a typed Failed error, got {other:?}");
+        }
     }
 }

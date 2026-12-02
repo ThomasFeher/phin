@@ -58,7 +58,7 @@ struct StdinText {
     /// [`interpret::TextRead.Unreadable`], so an I/O error on this stream is
     /// never mistaken for a clean end of input (see [`exit_code`] for what the
     /// difference is worth at the exit).
-    pub ended: bool
+    pub ended: bool,
 }
 
 impl interpret::TextInput for StdinText {
@@ -107,7 +107,7 @@ struct LatchLines<W: Write> {
     /// because plan 3.3's writer has already counted the frame and marks the
     /// command terminal WITHOUT observing the sink, so it cannot know that the
     /// interface never saw the line.
-    pub broken: bool
+    pub broken: bool,
 }
 
 impl<W: Write> EventSink for LatchLines<W> {
@@ -130,13 +130,15 @@ impl<W: Write> EventSink for LatchLines<W> {
             // plan 3.3's writer will not stop it (see the field above).
         } else {
             match self.out.write_all(line.as_bytes()) {
-                Err(_) => { self.broken = true; }
-                Ok(_) => {
-                    match self.out.flush() {
-                        Err(_) => { self.broken = true; }
-                        Ok(_) => { }
-                    }
+                Err(_) => {
+                    self.broken = true;
                 }
+                Ok(_) => match self.out.flush() {
+                    Err(_) => {
+                        self.broken = true;
+                    }
+                    Ok(_) => {}
+                },
             }
         }
     }
@@ -161,10 +163,12 @@ impl<W: Write> EventSink for LatchLines<W> {
 /// a process that has to be started; [`main`] passes it the values it observed.
 fn exit_code(stop: interpret::Stop, sink_broken: bool) -> i32 {
     match stop {
-        interpret::Stop::EndOfInput => { }
-        interpret::Stop::HalfLineAtEnd(_) => { }
-        interpret::Stop::ShutdownRequested => { }
-        interpret::Stop::StreamBroken(_) => { return 1; }
+        interpret::Stop::EndOfInput => {}
+        interpret::Stop::HalfLineAtEnd(_) => {}
+        interpret::Stop::ShutdownRequested => {}
+        interpret::Stop::StreamBroken(_) => {
+            return 1;
+        }
     }
     if sink_broken {
         return 1;
@@ -182,7 +186,7 @@ fn exit_code(stop: interpret::Stop, sink_broken: bool) -> i32 {
 /// The pipe session of plan items 3.4/3.5 reads NONE of this: `--serve`
 /// SELECTS the daemon branch below and the default branch is byte-identical to
 /// what item 3.5 left, so its 158 lib + 4 bin tests are UNCHANGED.
-fn argv() -> Vec::<String> {
+fn argv() -> Vec<String> {
     let mut collected = Vec::<String>::new();
     for held in std::env::args() {
         collected.push(held.to_string());
@@ -195,13 +199,42 @@ fn argv() -> Vec::<String> {
 /// transport module): rendered here because THIS is where a user sees it.
 fn config_refusal_text(issue: &transport_cfg::ConfigIssue) -> String {
     match issue {
-        transport_cfg::ConfigIssue::NotReadable(text) => { return format!("the configuration file could not be read: {text}", text = text); }
-        transport_cfg::ConfigIssue::NotTOML(text) => { return format!("the configuration file is not TOML: {text}", text = text); }
-        transport_cfg::ConfigIssue::WrongType(text) => { return format!("a configuration key holds the wrong type: {text}", text = text); }
-        transport_cfg::ConfigIssue::PortOutOfRange(value) => { return format!("the configured port {value} cannot be bound", value = value); }
-        transport_cfg::ConfigIssue::PluginsNotStrings(text) => { return format!("the configured plugin list is malformed: {text}", text = text); }
-        transport_cfg::ConfigIssue::PluginNotFound(text) => { return format!("the configured plugin [{text}] cannot be found in the data directory", text = text); }
-        transport_cfg::ConfigIssue::PluginNotExecutable(text) => { return format!("the configured plugin [{text}] is not executable", text = text); }
+        transport_cfg::ConfigIssue::NotReadable(text) => {
+            return format!(
+                "the configuration file could not be read: {text}",
+                text = text
+            );
+        }
+        transport_cfg::ConfigIssue::NotTOML(text) => {
+            return format!("the configuration file is not TOML: {text}", text = text);
+        }
+        transport_cfg::ConfigIssue::WrongType(text) => {
+            return format!(
+                "a configuration key holds the wrong type: {text}",
+                text = text
+            );
+        }
+        transport_cfg::ConfigIssue::PortOutOfRange(value) => {
+            return format!("the configured port {value} cannot be bound", value = value);
+        }
+        transport_cfg::ConfigIssue::PluginsNotStrings(text) => {
+            return format!(
+                "the configured plugin list is malformed: {text}",
+                text = text
+            );
+        }
+        transport_cfg::ConfigIssue::PluginNotFound(text) => {
+            return format!(
+                "the configured plugin [{text}] cannot be found in the data directory",
+                text = text
+            );
+        }
+        transport_cfg::ConfigIssue::PluginNotExecutable(text) => {
+            return format!(
+                "the configured plugin [{text}] is not executable",
+                text = text
+            );
+        }
     }
 }
 
@@ -214,13 +247,11 @@ fn config_refusal_text(issue: &transport_cfg::ConfigIssue) -> String {
 /// IS NOT REPORTED: stderr is the channel being complained about.
 fn report_stderr(text: String) {
     match std::io::stderr().write_all(text.as_bytes()) {
-        Err(_) => { }
-        Ok(_) => {
-            match std::io::stderr().flush() {
-                Err(_) => { }
-                Ok(_) => { }
-            }
-        }
+        Err(_) => {}
+        Ok(_) => match std::io::stderr().flush() {
+            Err(_) => {}
+            Ok(_) => {}
+        },
     }
 }
 
@@ -230,10 +261,18 @@ fn report_stderr(text: String) {
 /// WHICH is why the exit below is then NOT clean either.
 fn report_removal(removal: transport_cfg::Removal) -> bool {
     match removal {
-        transport_cfg::Removal::Removed => { return true; }
-        transport_cfg::Removal::WasAbsent => { return true; }
+        transport_cfg::Removal::Removed => {
+            return true;
+        }
+        transport_cfg::Removal::WasAbsent => {
+            return true;
+        }
         transport_cfg::Removal::Failed(kind, text) => {
-            report_stderr(format!("the lock file of the exiting daemon could not be removed ({why}): {seen}", why = kind.to_string(), seen = text));
+            report_stderr(format!(
+                "the lock file of the exiting daemon could not be removed ({why}): {seen}",
+                why = kind.to_string(),
+                seen = text
+            ));
             return false;
         }
     }
@@ -247,14 +286,26 @@ fn report_removal(removal: transport_cfg::Removal) -> bool {
 /// path. Status: 0 for the two documented clean exits, 1 for a refused
 /// start-up (an occupied address is NAMED by the CONFIGURED ADDRESS,
 /// `architecture.md:250`), a broken listener, or a lock that stays behind.
-fn daemon_status(args: Vec::<String>) -> i32 {
+fn daemon_status(args: Vec<String>) -> i32 {
     match transport::daemon_settings(args) {
         (None, issues) => {
             for held in issues {
                 match held {
-                    transport::DaemonFlagIssue::NotANumber(flag, seen) => { report_stderr(format!("the daemon flag {name} needs an integer, saw [{value}]", name = flag, value = seen)); }
-                    transport::DaemonFlagIssue::PortOutOfRange(value) => { report_stderr(format!("the daemon port {value} cannot be bound")); }
-                    transport::DaemonFlagIssue::IdleTooSmall(value) => { report_stderr(format!("the daemon idle timeout {value} must be a POSITIVE number of seconds")); }
+                    transport::DaemonFlagIssue::NotANumber(flag, seen) => {
+                        report_stderr(format!(
+                            "the daemon flag {name} needs an integer, saw [{value}]",
+                            name = flag,
+                            value = seen
+                        ));
+                    }
+                    transport::DaemonFlagIssue::PortOutOfRange(value) => {
+                        report_stderr(format!("the daemon port {value} cannot be bound"));
+                    }
+                    transport::DaemonFlagIssue::IdleTooSmall(value) => {
+                        report_stderr(format!(
+                            "the daemon idle timeout {value} must be a POSITIVE number of seconds"
+                        ));
+                    }
                     transport::DaemonFlagIssue::ConfigRejected(rejected) => {
                         for bad in rejected {
                             report_stderr(config_refusal_text(&bad));
@@ -265,14 +316,25 @@ fn daemon_status(args: Vec::<String>) -> i32 {
             return 1;
         }
         (Some(settings), _) => {
-            let endpoint = transport_cfg::Endpoint { host: settings.host, port: settings.port };
+            let endpoint = transport_cfg::Endpoint {
+                host: settings.host,
+                port: settings.port,
+            };
             match transport::daemon_start(&endpoint, &settings.data_dir) {
                 transport::DaemonStart::AddressTaken(address, message) => {
-                    report_stderr(format!("nothing listens at the configured address [{at}] and this daemon could not bind it either: {why}", at = address, why = message));
+                    report_stderr(format!(
+                        "nothing listens at the configured address [{at}] and this daemon could not bind it either: {why}",
+                        at = address,
+                        why = message
+                    ));
                     return 1;
                 }
                 transport::DaemonStart::LockUnwritten(address, complaint) => {
-                    report_stderr(format!("the daemon could not write its lock file for the configured address [{at}]: {why}", at = address, why = complaint));
+                    report_stderr(format!(
+                        "the daemon could not write its lock file for the configured address [{at}]: {why}",
+                        at = address,
+                        why = complaint
+                    ));
                     return 1;
                 }
                 transport::DaemonStart::Ready(handle) => {
@@ -292,8 +354,20 @@ fn daemon_status(args: Vec::<String>) -> i32 {
                     // plan item 6.2; under it sits the annotation work of plan
                     // item 6.3, wrapping the analysis work exactly as the
                     // analysis work wraps the import work.
-                    let mut refine_work = refine_work::RefineWork::new(settings.data_dir.clone(), AnnotationWork::new(settings.data_dir.clone(), AnalysisWork::new(settings.data_dir.clone())));
-                    let exit = transport::serve_daemon(&handle.listener, &settings.data_dir, settings.idle_seconds, &mut refine_work, handle.session);
+                    let mut refine_work = refine_work::RefineWork::new(
+                        settings.data_dir.clone(),
+                        AnnotationWork::new(
+                            settings.data_dir.clone(),
+                            AnalysisWork::new(settings.data_dir.clone()),
+                        ),
+                    );
+                    let exit = transport::serve_daemon(
+                        &handle.listener,
+                        &settings.data_dir,
+                        settings.idle_seconds,
+                        &mut refine_work,
+                        handle.session,
+                    );
                     match exit {
                         // The two DOCUMENTED clean exits; a lock left BEHIND
                         // (`Removal::Failed`) breaks `data-files.md:143`
@@ -311,7 +385,10 @@ fn daemon_status(args: Vec::<String>) -> i32 {
                             return 0;
                         }
                         transport::DaemonExit::ListenerBroken(complaint, removal) => {
-                            report_stderr(format!("the listener of the daemon broke: {why}", why = complaint));
+                            report_stderr(format!(
+                                "the listener of the daemon broke: {why}",
+                                why = complaint
+                            ));
                             if !report_removal(removal) {
                                 return 1;
                             }
@@ -334,10 +411,10 @@ fn daemon_status(args: Vec::<String>) -> i32 {
 /// `data-files.md:152` ("data directory (default: current directory)"). A
 /// current directory that cannot be read is the plain `"."` the same default
 /// means, never a panic and never a guess of a different directory.
-fn pipe_data_dir(args: &Vec::<String>) -> std::path::PathBuf {
+fn pipe_data_dir(args: &Vec<String>) -> std::path::PathBuf {
     for held in args.iter() {
         match held.strip_prefix(transport::DATA_DIR_FLAG) {
-            None => { }
+            None => {}
             Some(given) => {
                 if given.len() > 0 {
                     return std::path::PathBuf::from(given.to_string());
@@ -346,8 +423,12 @@ fn pipe_data_dir(args: &Vec::<String>) -> std::path::PathBuf {
         }
     }
     match std::env::current_dir() {
-        Err(_) => { return std::path::PathBuf::from("."); }
-        Ok(held) => { return held; }
+        Err(_) => {
+            return std::path::PathBuf::from(".");
+        }
+        Ok(held) => {
+            return held;
+        }
     }
 }
 
@@ -366,7 +447,10 @@ fn main() {
         std::process::exit(daemon_status(args));
     }
     let mut input = StdinText { ended: false };
-    let mut sink: LatchLines<std::io::Stdout> = LatchLines { out: std::io::stdout(), broken: false };
+    let mut sink: LatchLines<std::io::Stdout> = LatchLines {
+        out: std::io::stdout(),
+        broken: false,
+    };
     // Plan items 4.8, 5.8b and 6.2 inject the refine work HERE too, and this
     // time the `--serve` branch above is not the only production call site:
     // this pipe session of plan item 3.4 is the other one. Every verb but
@@ -375,7 +459,10 @@ fn main() {
     // identically: one new outermost layer, the rest of the chain untouched —
     // the annotation work of plan item 6.3 under the refine work here too.
     let pipe_dir = pipe_data_dir(&args);
-    let mut refine_work = refine_work::RefineWork::new(pipe_dir.clone(), AnnotationWork::new(pipe_dir.clone(), AnalysisWork::new(pipe_dir.clone())));
+    let mut refine_work = refine_work::RefineWork::new(
+        pipe_dir.clone(),
+        AnnotationWork::new(pipe_dir.clone(), AnalysisWork::new(pipe_dir.clone())),
+    );
     let how = interpret::run(&mut input, &mut sink, &mut refine_work);
     std::process::exit(exit_code(how, sink.broken));
 }
@@ -391,10 +478,20 @@ fn a_broken_stream_exits_one_and_a_clean_end_exits_zero() {
     // `shutdown` stays clean while an I/O failure is not is what plan items
     // 3.5 and 3.6 build the handshake and the transport on.
     assert!(exit_code(interpret::Stop::EndOfInput, false) == 0);
-    assert!(exit_code(interpret::Stop::HalfLineAtEnd("{\"v\":1,\"cmd\":\"sh".to_string()), false) == 0);
+    assert!(
+        exit_code(
+            interpret::Stop::HalfLineAtEnd("{\"v\":1,\"cmd\":\"sh".to_string()),
+            false
+        ) == 0
+    );
     assert!(exit_code(interpret::Stop::ShutdownRequested, false) == 0);
     // Input side: a read of stdin that FAILED, not one that ended.
-    assert!(exit_code(interpret::Stop::StreamBroken("stream read error".to_string()), false) == 1);
+    assert!(
+        exit_code(
+            interpret::Stop::StreamBroken("stream read error".to_string()),
+            false
+        ) == 1
+    );
     // Output side: the loop stopped for a reason of its own, and the sink latched.
     assert!(exit_code(interpret::Stop::EndOfInput, true) == 1);
     assert!(exit_code(interpret::Stop::StreamBroken("nope".to_string()), true) == 1);
@@ -412,7 +509,7 @@ struct Refusing {
     /// it was asked. A refused write is RECORDED too — that is the point — and
     /// the three lines of the test differ in length, so the recorded length says
     /// WHICH line got through.
-    pub refused: Vec::<usize>
+    pub refused: Vec<usize>,
 }
 
 #[cfg(test)]
@@ -420,12 +517,15 @@ impl Write for Refusing {
     /// The one method [`std::io::Write`] requires: every write is recorded and
     /// refused, and [`std::io::Write.write_all`] — what the sink of
     /// [`LatchLines`] calls — takes the failure straight from it.
-    fn write(&mut self, input: &[u8]) -> Result::<usize, std::io::Error> {
+    fn write(&mut self, input: &[u8]) -> Result<usize, std::io::Error> {
         self.refused.push(input.len());
-        return Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "the stream behind this sink is closed"));
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::BrokenPipe,
+            "the stream behind this sink is closed",
+        ));
     }
 
-    fn flush(&mut self) -> Result::<(), std::io::Error> {
+    fn flush(&mut self) -> Result<(), std::io::Error> {
         return Ok(());
     }
 }
@@ -438,7 +538,12 @@ fn the_sink_latches_at_the_first_line_it_cannot_write() {
     // plan 3.3's writer has already counted that command as finished. Dropping
     // the latch therefore HAS to fail this test, which is what makes the
     // contract of the PRODUCTION sink observable.
-    let mut sink: LatchLines<Refusing> = LatchLines { out: Refusing { refused: Vec::<usize>::new() }, broken: false };
+    let mut sink: LatchLines<Refusing> = LatchLines {
+        out: Refusing {
+            refused: Vec::<usize>::new(),
+        },
+        broken: false,
+    };
     sink.write_line("one\n".to_string());
     sink.write_line("twotwo\n".to_string());
     sink.write_line("threethreethree\n".to_string());
@@ -462,7 +567,7 @@ struct FlushRefusing {
     /// The byte length of each write this stream was asked to take and took, in
     /// the order it was asked. A line DROPPED by the latch of [`LatchLines`] is
     /// NOT recorded, so the recorded lengths say how far the session got.
-    pub accepted: Vec::<usize>
+    pub accepted: Vec<usize>,
 }
 
 #[cfg(test)]
@@ -470,15 +575,18 @@ impl Write for FlushRefusing {
     /// Every write is accepted and recorded; [`std::io::Write.write_all`] of the
     /// sink of [`LatchLines`] therefore reaches its flush call — as it does for
     /// a real buffered stdout — instead of failing at the write.
-    fn write(&mut self, input: &[u8]) -> Result::<usize, std::io::Error> {
+    fn write(&mut self, input: &[u8]) -> Result<usize, std::io::Error> {
         self.accepted.push(input.len());
         return Ok(input.len());
     }
 
     /// Every flush is refused, which is where the EPIPE of a closed pipe shows
     /// up once the line sits in the buffer.
-    fn flush(&mut self) -> Result::<(), std::io::Error> {
-        return Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "the pipe behind this stream was closed while the line was buffered"));
+    fn flush(&mut self) -> Result<(), std::io::Error> {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::BrokenPipe,
+            "the pipe behind this stream was closed while the line was buffered",
+        ));
     }
 }
 
@@ -490,7 +598,12 @@ fn the_sink_latches_at_a_flush_that_fails_on_an_already_written_line() {
     // the doc of [`LatchLines`] holding that "a failure of EITHER the write or
     // the flush latches" is checked at both ends rather than at one. Dropping
     // the latch from the flush arm therefore HAS to fail this test.
-    let mut sink: LatchLines<FlushRefusing> = LatchLines { out: FlushRefusing { accepted: Vec::<usize>::new() }, broken: false };
+    let mut sink: LatchLines<FlushRefusing> = LatchLines {
+        out: FlushRefusing {
+            accepted: Vec::<usize>::new(),
+        },
+        broken: false,
+    };
     sink.write_line("one\n".to_string());
     sink.write_line("twotwo\n".to_string());
     sink.write_line("threethreethree\n".to_string());

@@ -41,8 +41,8 @@ use serde_json::Value;
 
 use crate::codec::CodecError;
 use crate::commands::CommandSpec;
-use crate::commands::command_rows;
 use crate::commands::ValueKind;
+use crate::commands::command_rows;
 use crate::commands::optional_int_value;
 use crate::commands::optional_number;
 use crate::commands::position_of;
@@ -62,11 +62,11 @@ pub enum Command {
     Import(String),
     /// `report` — `format` (`markdown`, `html`, `pdf`, `ods`) and the optional
     /// `year` the report covers.
-    Report(String, Option::<i64>),
+    Report(String, Option<i64>),
     /// `analyze` — `name` of the analysis to run and the optional `year` it
     /// covers; the result payload of the command carries the tables the analysis
     /// produced (`doc/architecture/core-protocol.md`, "Commands").
-    Analyze(String, Option::<i64>),
+    Analyze(String, Option<i64>),
     /// `set-category` — `id` of the transaction, the `category` it belongs to
     /// and the `reason` the user gives.
     SetCategory(String, String, String),
@@ -124,10 +124,15 @@ pub fn command_name(command: &Command) -> String {
 /// Optional parameters are written only when they carry a value, so a `report`
 /// or an `analyze` without `year` simply has no `year` field, and the reject
 /// form of `confirm-annotation` is the boolean `true` (see [`ConfirmTarget`]).
-pub fn command_fields(command: &Command) -> Map::<String, Value> {
+pub fn command_fields(command: &Command) -> Map<String, Value> {
     let mut fields = Map::<String, Value>::new();
     let parameters = command_parameters(command);
-    put_fields(&mut fields, &command_rows(), row_name(&command_rows(), parameters.0), &parameters.1);
+    put_fields(
+        &mut fields,
+        &command_rows(),
+        row_name(&command_rows(), parameters.0),
+        &parameters.1,
+    );
     return fields;
 }
 
@@ -145,22 +150,70 @@ pub fn command_fields(command: &Command) -> Map::<String, Value> {
 /// table on the way out; the way in is [`read_typed_command`], which is keyed
 /// by the same positions and reads each value through the read side of the
 /// table.
-fn command_parameters(command: &Command) -> (usize, Vec::<Value>) {
+fn command_parameters(command: &Command) -> (usize, Vec<Value>) {
     match command {
-        Command::Version(nonce) => { return (0, [Value::String(nonce.to_string())].to_vec()); }
-        Command::Import(path) => { return (1, [Value::String(path.to_string())].to_vec()); }
-        Command::Report(format, year) => { return (2, [Value::String(format.to_string()), optional_number(*year)].to_vec()); }
-        Command::Analyze(name, year) => { return (3, [Value::String(name.to_string()), optional_number(*year)].to_vec()); }
-        Command::SetCategory(id, category, reason) => { return (4, [Value::String(id.to_string()), Value::String(category.to_string()), Value::String(reason.to_string())].to_vec()); }
-        Command::ConfirmAnnotation(annotation, target) => {
-            match target {
-                ConfirmTarget::Id(id) => { return (5, [Value::String(annotation.to_string()), Value::String(id.to_string()), Value::Null].to_vec()); }
-                ConfirmTarget::Reject => { return (5, [Value::String(annotation.to_string()), Value::Null, Value::Bool(true)].to_vec()); }
-            }
+        Command::Version(nonce) => {
+            return (0, [Value::String(nonce.to_string())].to_vec());
         }
-        Command::ListPending => { return (6, Vec::<Value>::new()); }
-        Command::Cancel => { return (7, Vec::<Value>::new()); }
-        Command::Shutdown => { return (8, Vec::<Value>::new()); }
+        Command::Import(path) => {
+            return (1, [Value::String(path.to_string())].to_vec());
+        }
+        Command::Report(format, year) => {
+            return (
+                2,
+                [Value::String(format.to_string()), optional_number(*year)].to_vec(),
+            );
+        }
+        Command::Analyze(name, year) => {
+            return (
+                3,
+                [Value::String(name.to_string()), optional_number(*year)].to_vec(),
+            );
+        }
+        Command::SetCategory(id, category, reason) => {
+            return (
+                4,
+                [
+                    Value::String(id.to_string()),
+                    Value::String(category.to_string()),
+                    Value::String(reason.to_string()),
+                ]
+                .to_vec(),
+            );
+        }
+        Command::ConfirmAnnotation(annotation, target) => match target {
+            ConfirmTarget::Id(id) => {
+                return (
+                    5,
+                    [
+                        Value::String(annotation.to_string()),
+                        Value::String(id.to_string()),
+                        Value::Null,
+                    ]
+                    .to_vec(),
+                );
+            }
+            ConfirmTarget::Reject => {
+                return (
+                    5,
+                    [
+                        Value::String(annotation.to_string()),
+                        Value::Null,
+                        Value::Bool(true),
+                    ]
+                    .to_vec(),
+                );
+            }
+        },
+        Command::ListPending => {
+            return (6, Vec::<Value>::new());
+        }
+        Command::Cancel => {
+            return (7, Vec::<Value>::new());
+        }
+        Command::Shutdown => {
+            return (8, Vec::<Value>::new());
+        }
     }
 }
 
@@ -177,7 +230,10 @@ fn command_parameters(command: &Command) -> (usize, Vec::<Value>) {
 /// Fields the row does not name are ignored, so the caller does not have to
 /// know every parameter of a newer interface. The typed command is then built
 /// from the row's values in the order of the row.
-pub fn command_from_fields(name: &str, fields: &mut Map::<String, Value>) -> Result::<Command, CodecError> {
+pub fn command_from_fields(
+    name: &str,
+    fields: &mut Map<String, Value>,
+) -> Result<Command, CodecError> {
     let read_name = name.to_string();
     let taken = take_fields(&command_rows(), fields, read_name.to_string())?;
     return read_typed_command(&command_rows(), read_name, &taken);
@@ -195,23 +251,57 @@ pub fn command_from_fields(name: &str, fields: &mut Map::<String, Value>) -> Res
 /// position; this module names none of them. A row of the table this build has
 /// no typed view of is answered with the typed error an unknown command name is
 /// answered with, because this build cannot carry such a command out.
-fn read_typed_command(rows: &Vec::<CommandSpec>, name: String, taken: &Vec::<Value>) -> Result::<Command, CodecError> {
+fn read_typed_command(
+    rows: &Vec<CommandSpec>,
+    name: String,
+    taken: &Vec<Value>,
+) -> Result<Command, CodecError> {
     match position_of(&rows, name.clone()) {
-        None => { return Err(CodecError::UnknownCommand(name.to_string())); }
-        Some(position) => {
-            match position {
-                0 => { return Ok(Command::Version(text_value(&rows, name, taken, 0)?)); }
-                1 => { return Ok(Command::Import(text_value(&rows, name, taken, 0)?)); }
-                2 => { return Ok(Command::Report(text_value(&rows, name.clone(), taken, 0)?, optional_int_value(&rows, name, taken, 1)?)); }
-                3 => { return Ok(Command::Analyze(text_value(&rows, name.clone(), taken, 0)?, optional_int_value(&rows, name, taken, 1)?)); }
-                4 => { return Ok(Command::SetCategory(text_value(&rows, name.clone(), taken, 0)?, text_value(&rows, name.clone(), taken, 1)?, text_value(&rows, name, taken, 2)?)); }
-                5 => { return confirm_annotation(&rows, name, taken); }
-                6 => { return Ok(Command::ListPending); }
-                7 => { return Ok(Command::Cancel); }
-                8 => { return Ok(Command::Shutdown); }
-                _ => { return Err(CodecError::UnknownCommand(name.to_string())); }
-            }
+        None => {
+            return Err(CodecError::UnknownCommand(name.to_string()));
         }
+        Some(position) => match position {
+            0 => {
+                return Ok(Command::Version(text_value(&rows, name, taken, 0)?));
+            }
+            1 => {
+                return Ok(Command::Import(text_value(&rows, name, taken, 0)?));
+            }
+            2 => {
+                return Ok(Command::Report(
+                    text_value(&rows, name.clone(), taken, 0)?,
+                    optional_int_value(&rows, name, taken, 1)?,
+                ));
+            }
+            3 => {
+                return Ok(Command::Analyze(
+                    text_value(&rows, name.clone(), taken, 0)?,
+                    optional_int_value(&rows, name, taken, 1)?,
+                ));
+            }
+            4 => {
+                return Ok(Command::SetCategory(
+                    text_value(&rows, name.clone(), taken, 0)?,
+                    text_value(&rows, name.clone(), taken, 1)?,
+                    text_value(&rows, name, taken, 2)?,
+                ));
+            }
+            5 => {
+                return confirm_annotation(&rows, name, taken);
+            }
+            6 => {
+                return Ok(Command::ListPending);
+            }
+            7 => {
+                return Ok(Command::Cancel);
+            }
+            8 => {
+                return Ok(Command::Shutdown);
+            }
+            _ => {
+                return Err(CodecError::UnknownCommand(name.to_string()));
+            }
+        },
     }
 }
 
@@ -229,14 +319,29 @@ fn read_typed_command(rows: &Vec::<CommandSpec>, name: String, taken: &Vec::<Val
 /// first, which is the error [`crate::commands::take_alternative`] answers with
 /// here too), and a value that is neither the marker nor a text is the typed
 /// error naming the parameter the line carried it under.
-fn confirm_annotation(rows: &Vec::<CommandSpec>, name: String, taken: &Vec::<Value>) -> Result::<Command, CodecError> {
+fn confirm_annotation(
+    rows: &Vec<CommandSpec>,
+    name: String,
+    taken: &Vec<Value>,
+) -> Result<Command, CodecError> {
     let annotation = text_value(&rows, name.clone(), taken, 0)?;
     let carried = take_alternative(&rows, taken, name)?;
     match carried.2 {
-        ValueKind::RejectMarker => { return Ok(Command::ConfirmAnnotation(annotation, ConfirmTarget::Reject)); }
+        ValueKind::RejectMarker => {
+            return Ok(Command::ConfirmAnnotation(
+                annotation,
+                ConfirmTarget::Reject,
+            ));
+        }
         _ => {
-            let link = carried.1.as_str().ok_or(CodecError::WrongType(carried.0.to_string()))?;
-            return Ok(Command::ConfirmAnnotation(annotation, ConfirmTarget::Id(link.to_string())));
+            let link = carried
+                .1
+                .as_str()
+                .ok_or(CodecError::WrongType(carried.0.to_string()))?;
+            return Ok(Command::ConfirmAnnotation(
+                annotation,
+                ConfirmTarget::Id(link.to_string()),
+            ));
         }
     }
 }

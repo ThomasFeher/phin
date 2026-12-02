@@ -57,8 +57,8 @@
 //! free payload and therefore always frames.
 
 use proto::codec::CodecError;
-use proto::codec::encode_frame;
 use proto::codec::Message;
+use proto::codec::encode_frame;
 use proto::event::ErrorReason;
 use proto::event::Event;
 use serde_json::Map;
@@ -122,7 +122,7 @@ pub enum ItemOutcome {
     /// The item was done. The text names the file it worked on for the `file`
     /// field of the `progress` event ("Events": the field is present only when the
     /// command processes files), [`None`] when it did not work on a file.
-    Done(Option::<String>),
+    Done(Option<String>),
     /// The command cannot finish: [`run`] ends the stream with the `error` event
     /// of the draft code of `doc/architecture/core-protocol.md` ("Error") and the
     /// message, and no further item is started.
@@ -232,7 +232,13 @@ pub struct CommandStream {
 /// [`WriteError.TotalPassed`], and [`progress`] refuses the same mistake when a
 /// caller drives the loop of a command itself.
 pub fn start(cmd: String, total: i64) -> CommandStream {
-    return CommandStream { cmd: cmd.to_string(), total: total, done: 0, cancel_requested: false, terminal: Terminal::Open };
+    return CommandStream {
+        cmd: cmd.to_string(),
+        total: total,
+        done: 0,
+        cancel_requested: false,
+        terminal: Terminal::Open,
+    };
 }
 
 /// Request the cancellation of this command ("Cancellation").
@@ -265,7 +271,11 @@ pub fn cancel_requested(stream: &CommandStream) -> bool {
 /// rather than writing a `done` number greater than the `total` of the line. `file`
 /// is the optional `file` field of the doc's progress example; the `cmd` field names
 /// this command.
-pub fn progress(stream: &mut CommandStream, sink: &mut dyn EventSink, file: Option::<String>) -> Result::<i64, WriteError> {
+pub fn progress(
+    stream: &mut CommandStream,
+    sink: &mut dyn EventSink,
+    file: Option<String>,
+) -> Result<i64, WriteError> {
     let done_now = stream.done + 1;
     // The state of the stream is judged by [`refused`] inside [`frame_of`], and it
     // comes first here too: an ended command or a seen `cancel` is reported as
@@ -278,8 +288,13 @@ pub fn progress(stream: &mut CommandStream, sink: &mut dyn EventSink, file: Opti
     }
     let event = Event::Progress(stream.cmd.to_string(), done_now, stream.total, file);
     match frame_of(stream, event, sink) {
-        Err(reason) => { return Err(reason); }
-        Ok(()) => { stream.done = done_now; return Ok(done_now); }
+        Err(reason) => {
+            return Err(reason);
+        }
+        Ok(()) => {
+            stream.done = done_now;
+            return Ok(done_now);
+        }
     }
 }
 
@@ -288,8 +303,17 @@ pub fn progress(stream: &mut CommandStream, sink: &mut dyn EventSink, file: Opti
 /// `level` is the doc's `level` field (`info` in the doc's example) and `text` what
 /// the user is shown; the text of one log can never forge a second line, because
 /// [`proto::codec::encode_frame`] writes exactly one JSON object per line.
-pub fn log(stream: &mut CommandStream, sink: &mut dyn EventSink, level: String, text: String) -> Result::<(), WriteError> {
-    return frame_of(stream, Event::Log(level.to_string(), text.to_string()), sink);
+pub fn log(
+    stream: &mut CommandStream,
+    sink: &mut dyn EventSink,
+    level: String,
+    text: String,
+) -> Result<(), WriteError> {
+    return frame_of(
+        stream,
+        Event::Log(level.to_string(), text.to_string()),
+        sink,
+    );
 }
 
 /// End the command with its `result` event: the terminal event of a command that
@@ -302,8 +326,16 @@ pub fn log(stream: &mut CommandStream, sink: &mut dyn EventSink, level: String, 
 /// framing of a line also writes for itself is refused by `proto` with
 /// [`WriteError.Codec`] and leaves the command open, so the terminal event can
 /// still be written once the payload is fixed.
-pub fn succeed(stream: &mut CommandStream, sink: &mut dyn EventSink, payload: &Map::<String, Value>) -> Result::<(), WriteError> {
-    return frame_of(stream, Event::Result(stream.cmd.to_string(), payload.clone()), sink);
+pub fn succeed(
+    stream: &mut CommandStream,
+    sink: &mut dyn EventSink,
+    payload: &Map<String, Value>,
+) -> Result<(), WriteError> {
+    return frame_of(
+        stream,
+        Event::Result(stream.cmd.to_string(), payload.clone()),
+        sink,
+    );
 }
 
 /// End the command with its `error` event.
@@ -314,8 +346,17 @@ pub fn succeed(stream: &mut CommandStream, sink: &mut dyn EventSink, payload: &M
 /// `doc/architecture/core-protocol.md` ("Error": `unknown-command`,
 /// `plugin-failed`, `converter-missing`, `io`, `busy`) and the `text` shown to the
 /// user, both of which the work of [`CommandWork`] decides.
-pub fn fail(stream: &mut CommandStream, sink: &mut dyn EventSink, reason: ErrorReason, text: String) -> Result::<(), WriteError> {
-    return frame_of(stream, Event::Error(Some(stream.cmd.to_string()), reason, text.to_string()), sink);
+pub fn fail(
+    stream: &mut CommandStream,
+    sink: &mut dyn EventSink,
+    reason: ErrorReason,
+    text: String,
+) -> Result<(), WriteError> {
+    return frame_of(
+        stream,
+        Event::Error(Some(stream.cmd.to_string()), reason, text.to_string()),
+        sink,
+    );
 }
 
 /// End the command with its `cancelled` event.
@@ -324,7 +365,7 @@ pub fn fail(stream: &mut CommandStream, sink: &mut dyn EventSink, reason: ErrorR
 /// `cmd` field names the command whose partial result was discarded. The command
 /// name is always known here, so the event always carries it, unlike an `error`
 /// event for a line whose command was never resolved.
-pub fn cancel(stream: &mut CommandStream, sink: &mut dyn EventSink) -> Result::<(), WriteError> {
+pub fn cancel(stream: &mut CommandStream, sink: &mut dyn EventSink) -> Result<(), WriteError> {
     return frame_of(stream, Event::Cancelled(Some(stream.cmd.to_string())), sink);
 }
 
@@ -351,7 +392,12 @@ pub trait CommandWork {
     /// `result` summarizes its items out of [`run`] until plan item 3.4 widens this
     /// method (or drives the loop through [`start`], [`progress`], [`log`] and
     /// [`succeed`] itself).
-    fn do_item(&mut self, stream: &mut CommandStream, sink: &mut dyn EventSink, item: String) -> ItemOutcome;
+    fn do_item(
+        &mut self,
+        stream: &mut CommandStream,
+        sink: &mut dyn EventSink,
+        item: String,
+    ) -> ItemOutcome;
 }
 
 /// Run the item loop of one command, ending its event stream.
@@ -378,7 +424,13 @@ pub trait CommandWork {
 /// hand back per-item data, or drive such a command through [`start`],
 /// [`progress`], [`log`] and [`succeed`] with [`cancel_requested`] checked between
 /// the items, which is why those remain public.
-pub fn run(stream: &mut CommandStream, sink: &mut dyn EventSink, items: &Vec::<String>, payload: &Map::<String, Value>, work: &mut dyn CommandWork) -> Result::<RunOutcome, WriteError> {
+pub fn run(
+    stream: &mut CommandStream,
+    sink: &mut dyn EventSink,
+    items: &Vec<String>,
+    payload: &Map<String, Value>,
+    work: &mut dyn CommandWork,
+) -> Result<RunOutcome, WriteError> {
     // `total` was set at [`start`] and `items` arrives here, so this is the only
     // place both are known, and nothing else keeps them consistent. A `total`
     // smaller than the item list would otherwise let the counter of the stream
@@ -388,7 +440,10 @@ pub fn run(stream: &mut CommandStream, sink: &mut dyn EventSink, items: &Vec::<S
     // module turns no length into a protocol number and no number into a length.
     let mut promised = stream.total;
     let mut left = items.len();
-    while promised > 0 && left > 0 { promised = promised - 1; left = left - 1; }
+    while promised > 0 && left > 0 {
+        promised = promised - 1;
+        left = left - 1;
+    }
     if left > 0 {
         return Err(WriteError::TotalPassed(stream.total));
     }
@@ -407,8 +462,10 @@ pub fn run(stream: &mut CommandStream, sink: &mut dyn EventSink, items: &Vec::<S
                     break;
                 }
                 match progress(stream, sink, file) {
-                    Err(why) => { return Err(why); }
-                    Ok(_) => { }
+                    Err(why) => {
+                        return Err(why);
+                    }
+                    Ok(_) => {}
                 }
             }
             ItemOutcome::Cancelled => {
@@ -428,20 +485,30 @@ pub fn run(stream: &mut CommandStream, sink: &mut dyn EventSink, items: &Vec::<S
                         }
                         return Err(why);
                     }
-                    Ok(()) => { return Ok(RunOutcome::Failed); }
+                    Ok(()) => {
+                        return Ok(RunOutcome::Failed);
+                    }
                 }
             }
         }
     }
     if cancel_requested(stream) {
         match cancel(stream, sink) {
-            Err(why) => { return Err(why); }
-            Ok(()) => { return Ok(RunOutcome::Cancelled(stream.done)); }
+            Err(why) => {
+                return Err(why);
+            }
+            Ok(()) => {
+                return Ok(RunOutcome::Cancelled(stream.done));
+            }
         }
     }
     match succeed(stream, sink, payload) {
-        Err(why) => { return Err(why); }
-        Ok(()) => { return Ok(RunOutcome::Completed(stream.done)); }
+        Err(why) => {
+            return Err(why);
+        }
+        Ok(()) => {
+            return Ok(RunOutcome::Completed(stream.done));
+        }
     }
 }
 
@@ -454,7 +521,7 @@ pub fn run(stream: &mut CommandStream, sink: &mut dyn EventSink, items: &Vec::<S
 /// [`WriteError.CancelRequested`] once a `cancel` was seen AND the event asked for
 /// is not the `cancelled` event itself, because "Cancellation" allows only that one
 /// then.
-fn refused(stream: &CommandStream, event: &Event) -> Option::<WriteError> {
+fn refused(stream: &CommandStream, event: &Event) -> Option<WriteError> {
     if stream.terminal != Terminal::Open {
         return Some(WriteError::AlreadyFinished(stream.terminal));
     }
@@ -470,10 +537,18 @@ fn refused(stream: &CommandStream, event: &Event) -> Option::<WriteError> {
 /// that every caller has to remember on top of writing the event.
 fn terminal_of(event: &Event) -> Terminal {
     match event {
-        Event::Result(_, _) => { return Terminal::Result; }
-        Event::Error(_, _, _) => { return Terminal::Error; }
-        Event::Cancelled(_) => { return Terminal::Cancelled; }
-        _ => { return Terminal::Open; }
+        Event::Result(_, _) => {
+            return Terminal::Result;
+        }
+        Event::Error(_, _, _) => {
+            return Terminal::Error;
+        }
+        Event::Cancelled(_) => {
+            return Terminal::Cancelled;
+        }
+        _ => {
+            return Terminal::Open;
+        }
     }
 }
 
@@ -485,16 +560,28 @@ fn terminal_of(event: &Event) -> Terminal {
 /// [`WriteError.Codec`], never swallowed and never half written to the stream: `encode_frame`
 /// builds the whole line BEFORE anything is handed over, so a refused event leaves the
 /// stream unchanged and the command can still be ended properly.
-fn frame_of(stream: &mut CommandStream, event: Event, sink: &mut dyn EventSink) -> Result::<(), WriteError> {
+fn frame_of(
+    stream: &mut CommandStream,
+    event: Event,
+    sink: &mut dyn EventSink,
+) -> Result<(), WriteError> {
     match refused(stream, &event) {
-        Some(blocked) => { return Err(blocked); }
-        None => { }
+        Some(blocked) => {
+            return Err(blocked);
+        }
+        None => {}
     }
     let ended = terminal_of(&event);
     let message = Message::Outbound(event);
     match encode_frame(&message) {
-        Err(reason) => { return Err(WriteError::Codec(reason)); }
-        Ok(line) => { sink.write_line(line); stream.terminal = ended; return Ok(()); }
+        Err(reason) => {
+            return Err(WriteError::Codec(reason));
+        }
+        Ok(line) => {
+            sink.write_line(line);
+            stream.terminal = ended;
+            return Ok(());
+        }
     }
 }
 
@@ -518,7 +605,7 @@ use proto::event::event_kind;
 /// tests of plan item 3.4 rather than a third copy of that marker-scanning helper).
 #[cfg(test)]
 struct Collected {
-    frames: Vec::<String>,
+    frames: Vec<String>,
 }
 
 #[cfg(test)]
@@ -531,7 +618,9 @@ impl EventSink for Collected {
 
 #[cfg(test)]
 fn collector() -> Collected {
-    return Collected { frames: Vec::<String>::new() };
+    return Collected {
+        frames: Vec::<String>::new(),
+    };
 }
 
 /// The payload fields of one test's `result` event, written as the remaining top-level
@@ -539,7 +628,7 @@ fn collector() -> Collected {
 /// EMPTY payload, which writes the command name only, and any other number writes
 /// the `affected` field of the doc's `set-category` example.
 #[cfg(test)]
-fn payload_of(affected: i64) -> Map::<String, Value> {
+fn payload_of(affected: i64) -> Map<String, Value> {
     let mut payload = Map::<String, Value>::new();
     if affected >= 0 {
         payload.insert("affected".to_string(), number_of(affected));
@@ -554,7 +643,7 @@ fn number_of(value: i64) -> Value {
 
 /// The `file` items of a command, named as the doc's progress example names them.
 #[cfg(test)]
-fn items_named(count: i64) -> Vec::<String> {
+fn items_named(count: i64) -> Vec<String> {
     let mut items = Vec::<String>::new();
     for index in 1..count + 1 {
         items.push(format!("file{index}.pdf"));
@@ -569,13 +658,15 @@ fn items_named(count: i64) -> Vec::<String> {
 /// module, and a `log` text that forged a second line would show up here as one
 /// event short of the collected frames.
 #[cfg(test)]
-fn events_of(collected: &Collected) -> Vec::<Event> {
+fn events_of(collected: &Collected) -> Vec<Event> {
     let mut events = Vec::<Event>::new();
     for index in 0..collected.frames.len() {
         let read = decode_line(&collected.frames[index]);
         match read {
-            Ok(Message::Outbound(event)) => { events.push(event); }
-            _ => { }
+            Ok(Message::Outbound(event)) => {
+                events.push(event);
+            }
+            _ => {}
         }
     }
     assert!(events.len() == collected.frames.len());
@@ -584,7 +675,7 @@ fn events_of(collected: &Collected) -> Vec::<Event> {
 
 /// The `event` name of every collected event, in the order they were written.
 #[cfg(test)]
-fn kind_names(events: &Vec::<Event>) -> Vec::<String> {
+fn kind_names(events: &Vec<Event>) -> Vec<String> {
     let mut names = Vec::<String>::new();
     for index in 0..events.len() {
         names.push(event_kind(&events[index]).to_string());
@@ -594,7 +685,7 @@ fn kind_names(events: &Vec::<Event>) -> Vec::<String> {
 
 /// How many of the event names are the one asked for.
 #[cfg(test)]
-fn counted(names: &Vec::<String>, wanted: &str) -> i64 {
+fn counted(names: &Vec<String>, wanted: &str) -> i64 {
     let mut found = 0;
     for name in names.iter() {
         if name.to_string() == wanted.to_string() {
@@ -607,14 +698,20 @@ fn counted(names: &Vec::<String>, wanted: &str) -> i64 {
 /// How many events of the stream are terminal events ("Events": `result`, `error`,
 /// `cancelled`), which is what the "exactly one" rule is checked by.
 #[cfg(test)]
-fn counted_terminals(events: &Vec::<Event>) -> i64 {
+fn counted_terminals(events: &Vec<Event>) -> i64 {
     let mut found = 0;
     for index in 0..events.len() {
         match events[index] {
-            Event::Result(_, _) => { found = found + 1; }
-            Event::Error(_, _, _) => { found = found + 1; }
-            Event::Cancelled(_) => { found = found + 1; }
-            _ => { }
+            Event::Result(_, _) => {
+                found = found + 1;
+            }
+            Event::Error(_, _, _) => {
+                found = found + 1;
+            }
+            Event::Cancelled(_) => {
+                found = found + 1;
+            }
+            _ => {}
         }
     }
     return found;
@@ -623,14 +720,20 @@ fn counted_terminals(events: &Vec::<Event>) -> i64 {
 /// The position of the first terminal event of the stream, `-1` when it has none,
 /// which is how a test says that a command was NOT ended before its loop ended.
 #[cfg(test)]
-fn first_terminal(events: &Vec::<Event>) -> i64 {
+fn first_terminal(events: &Vec<Event>) -> i64 {
     let mut position = 0;
     for event in events.iter() {
         match event {
-            Event::Result(_, _) => { return position; }
-            Event::Error(_, _, _) => { return position; }
-            Event::Cancelled(_) => { return position; }
-            _ => { }
+            Event::Result(_, _) => {
+                return position;
+            }
+            Event::Error(_, _, _) => {
+                return position;
+            }
+            Event::Cancelled(_) => {
+                return position;
+            }
+            _ => {}
         }
         position = position + 1;
     }
@@ -641,7 +744,7 @@ fn first_terminal(events: &Vec::<Event>) -> i64 {
 /// in the order they were written, which is what the monotonicity of a command is
 /// checked on.
 #[cfg(test)]
-fn progress_numbers(events: &Vec::<Event>) -> (Vec::<i64>, Vec::<i64>) {
+fn progress_numbers(events: &Vec<Event>) -> (Vec<i64>, Vec<i64>) {
     let mut done = Vec::<i64>::new();
     let mut total = Vec::<i64>::new();
     for event in events.iter() {
@@ -650,7 +753,7 @@ fn progress_numbers(events: &Vec::<Event>) -> (Vec::<i64>, Vec::<i64>) {
                 done.push(*item_done);
                 total.push(*item_total);
             }
-            _ => { }
+            _ => {}
         }
     }
     return (done, total);
@@ -659,7 +762,7 @@ fn progress_numbers(events: &Vec::<Event>) -> (Vec::<i64>, Vec::<i64>) {
 /// How many lines one event stream wrote, counted in the same type the positions
 /// of this file's tests are counted in.
 #[cfg(test)]
-fn line_count(names: &Vec::<String>) -> i64 {
+fn line_count(names: &Vec<String>) -> i64 {
     let mut count = 0;
     for _name in names.iter() {
         count = count + 1;
@@ -707,19 +810,33 @@ struct Worker {
 #[cfg(test)]
 impl CommandWork for Worker {
     /// Do one item of the command, as [`Job`] says.
-    fn do_item(&mut self, stream: &mut CommandStream, sink: &mut dyn EventSink, item: String) -> ItemOutcome {
+    fn do_item(
+        &mut self,
+        stream: &mut CommandStream,
+        sink: &mut dyn EventSink,
+        item: String,
+    ) -> ItemOutcome {
         self.started = self.started + 1;
         match self.job {
-            Job::JustDone => { return ItemOutcome::Done(None); }
-            Job::DoneOfItem => { return ItemOutcome::Done(Some(item)); }
+            Job::JustDone => {
+                return ItemOutcome::Done(None);
+            }
+            Job::DoneOfItem => {
+                return ItemOutcome::Done(Some(item));
+            }
             Job::DoneWithLog => {
                 let message = format!("probe: {item}");
                 match log(stream, sink, "info".to_string(), message) {
                     Err(why) => {
                         let refused = what_it_says(why);
-                        return ItemOutcome::Failed(ErrorReason::Io, format!("the work of this command could not report anything: {refused}"));
+                        return ItemOutcome::Failed(
+                            ErrorReason::Io,
+                            format!(
+                                "the work of this command could not report anything: {refused}"
+                            ),
+                        );
                     }
-                    Ok(()) => { }
+                    Ok(()) => {}
                 }
                 self.logged = self.logged + 1;
                 return ItemOutcome::Done(Some(item));
@@ -739,13 +856,19 @@ impl CommandWork for Worker {
             Job::CancelFlaggedAndFailsByFourth => {
                 if self.started == 4 {
                     request_cancel(stream);
-                    return ItemOutcome::Failed(ErrorReason::Io, "the file was half read".to_string());
+                    return ItemOutcome::Failed(
+                        ErrorReason::Io,
+                        "the file was half read".to_string(),
+                    );
                 }
                 return ItemOutcome::Done(Some(item));
             }
             Job::FailsAtSecond => {
                 if self.started == 2 {
-                    return ItemOutcome::Failed(ErrorReason::PluginFailed, "the importer died".to_string());
+                    return ItemOutcome::Failed(
+                        ErrorReason::PluginFailed,
+                        "the importer died".to_string(),
+                    );
                 }
                 return ItemOutcome::Done(Some(item));
             }
@@ -758,10 +881,18 @@ impl CommandWork for Worker {
 #[cfg(test)]
 fn what_it_says(why: WriteError) -> String {
     match why {
-        WriteError::Codec(reason) => { return proto::codec::error_text(&reason); }
-        WriteError::AlreadyFinished(ended_with) => { return format!("already ended with {ended_with:?}"); }
-        WriteError::CancelRequested => { return "cancellation already requested".to_string(); }
-        WriteError::TotalPassed(promised) => { return format!("the stream promised {promised} items").to_string(); }
+        WriteError::Codec(reason) => {
+            return proto::codec::error_text(&reason);
+        }
+        WriteError::AlreadyFinished(ended_with) => {
+            return format!("already ended with {ended_with:?}");
+        }
+        WriteError::CancelRequested => {
+            return "cancellation already requested".to_string();
+        }
+        WriteError::TotalPassed(promised) => {
+            return format!("the stream promised {promised} items").to_string();
+        }
     }
 }
 
@@ -778,11 +909,25 @@ fn cancel_requested_after_three_of_ten_items_writes_exactly_one_cancelled_event_
     // pin as "finished off, not counted" rather than "never started".
     let mut collected = collector();
     let mut stream = start("import".to_string(), 10);
-    let mut worker = Worker { job: Job::CancelFlaggedByFourth, started: 0, logged: 0 };
-    let read = run(&mut stream, &mut collected, &items_named(10), &payload_of(-1), &mut worker);
+    let mut worker = Worker {
+        job: Job::CancelFlaggedByFourth,
+        started: 0,
+        logged: 0,
+    };
+    let read = run(
+        &mut stream,
+        &mut collected,
+        &items_named(10),
+        &payload_of(-1),
+        &mut worker,
+    );
     match read {
-        Ok(RunOutcome::Cancelled(done)) => { assert!(done == 3); }
-        _ => { assert!(false); }
+        Ok(RunOutcome::Cancelled(done)) => {
+            assert!(done == 3);
+        }
+        _ => {
+            assert!(false);
+        }
     }
     // The work of the FOURTH item is what flagged the cancel, so item four was
     // started and finished off and no FIFTH item was: it is not counted and gets
@@ -819,11 +964,25 @@ fn cancel_noticed_by_the_work_of_an_item_ends_the_stream_without_a_result() {
     // `cancelled` event and no `result`.
     let mut collected = collector();
     let mut stream = start("import".to_string(), 10);
-    let mut worker = Worker { job: Job::CancelNoticedByFourth, started: 0, logged: 0 };
-    let read = run(&mut stream, &mut collected, &items_named(10), &payload_of(-1), &mut worker);
+    let mut worker = Worker {
+        job: Job::CancelNoticedByFourth,
+        started: 0,
+        logged: 0,
+    };
+    let read = run(
+        &mut stream,
+        &mut collected,
+        &items_named(10),
+        &payload_of(-1),
+        &mut worker,
+    );
     match read {
-        Ok(RunOutcome::Cancelled(done)) => { assert!(done == 3); }
-        _ => { assert!(false); }
+        Ok(RunOutcome::Cancelled(done)) => {
+            assert!(done == 3);
+        }
+        _ => {
+            assert!(false);
+        }
     }
     let events = events_of(&collected);
     let names = kind_names(&events);
@@ -841,8 +1000,18 @@ fn progress_numbers_of_a_full_run_are_strictly_monotonic_and_never_pass_total() 
     // cannot repeat, go backwards or overshoot the number of items promised.
     let mut collected = collector();
     let mut stream = start("import".to_string(), 10);
-    let mut worker = Worker { job: Job::DoneOfItem, started: 0, logged: 0 };
-    let read = run(&mut stream, &mut collected, &items_named(10), &payload_of(183), &mut worker);
+    let mut worker = Worker {
+        job: Job::DoneOfItem,
+        started: 0,
+        logged: 0,
+    };
+    let read = run(
+        &mut stream,
+        &mut collected,
+        &items_named(10),
+        &payload_of(183),
+        &mut worker,
+    );
     assert!(read.is_ok());
     let events = events_of(&collected);
     let names = kind_names(&events);
@@ -877,12 +1046,38 @@ fn an_item_list_longer_than_the_promised_total_is_refused_before_any_item_starts
     // than `total`.
     let mut collected = collector();
     let mut stream = start("import".to_string(), 2);
-    let mut worker = Worker { job: Job::DoneOfItem, started: 0, logged: 0 };
-    assert!(run(&mut stream, &mut collected, &items_named(5), &payload_of(-1), &mut worker) == Err(WriteError::TotalPassed(2)));
+    let mut worker = Worker {
+        job: Job::DoneOfItem,
+        started: 0,
+        logged: 0,
+    };
+    assert!(
+        run(
+            &mut stream,
+            &mut collected,
+            &items_named(5),
+            &payload_of(-1),
+            &mut worker
+        ) == Err(WriteError::TotalPassed(2))
+    );
     assert!(worker.started == 0);
     assert!(collected.frames.len() == 0);
-    assert!(log(&mut stream, &mut collected, "info".to_string(), "nothing was promised to the interface".to_string()) == Ok(()));
-    assert!(fail(&mut stream, &mut collected, ErrorReason::Io, "the command was given more items than it promised".to_string()) == Ok(()));
+    assert!(
+        log(
+            &mut stream,
+            &mut collected,
+            "info".to_string(),
+            "nothing was promised to the interface".to_string()
+        ) == Ok(())
+    );
+    assert!(
+        fail(
+            &mut stream,
+            &mut collected,
+            ErrorReason::Io,
+            "the command was given more items than it promised".to_string()
+        ) == Ok(())
+    );
     assert!(counted_terminals(&events_of(&collected)) == 1);
 
     let mut direct = collector();
@@ -904,11 +1099,23 @@ fn error_event_carries_the_name_of_the_command_that_failed() {
     // comparing the typed event, not by matching text inside a hand-built string.
     let mut collected = collector();
     let mut stream = start("import".to_string(), 10);
-    let mut worker = Worker { job: Job::FailsAtSecond, started: 0, logged: 0 };
-    let read = run(&mut stream, &mut collected, &items_named(10), &payload_of(-1), &mut worker);
+    let mut worker = Worker {
+        job: Job::FailsAtSecond,
+        started: 0,
+        logged: 0,
+    };
+    let read = run(
+        &mut stream,
+        &mut collected,
+        &items_named(10),
+        &payload_of(-1),
+        &mut worker,
+    );
     match read {
-        Ok(RunOutcome::Failed) => { }
-        _ => { assert!(false); }
+        Ok(RunOutcome::Failed) => {}
+        _ => {
+            assert!(false);
+        }
     }
     let events = events_of(&collected);
     let names = kind_names(&events);
@@ -918,7 +1125,14 @@ fn error_event_carries_the_name_of_the_command_that_failed() {
     assert!(counted(&names, "progress") == 1);
     assert!(counted_terminals(&events) == 1);
     // The failed item stopped the loop: the third of the ten items was never started.
-    assert!(events[1] == Event::Error(Some("import".to_string()), ErrorReason::PluginFailed, "the importer died".to_string()));
+    assert!(
+        events[1]
+            == Event::Error(
+                Some("import".to_string()),
+                ErrorReason::PluginFailed,
+                "the importer died".to_string()
+            )
+    );
     assert!(first_terminal(&events) == line_count(&names) - 1);
 }
 
@@ -931,9 +1145,21 @@ fn a_second_terminal_event_of_one_command_is_a_typed_error_that_writes_no_line()
     let mut collected = collector();
     let mut stream = start("set-category".to_string(), 0);
     assert!(succeed(&mut stream, &mut collected, &payload_of(183)) == Ok(()));
-    assert!(succeed(&mut stream, &mut collected, &payload_of(183)) == Err(WriteError::AlreadyFinished(Terminal::Result)));
-    assert!(fail(&mut stream, &mut collected, ErrorReason::Busy, "another command holds the daemon".to_string()) == Err(WriteError::AlreadyFinished(Terminal::Result)));
-    assert!(cancel(&mut stream, &mut collected) == Err(WriteError::AlreadyFinished(Terminal::Result)));
+    assert!(
+        succeed(&mut stream, &mut collected, &payload_of(183))
+            == Err(WriteError::AlreadyFinished(Terminal::Result))
+    );
+    assert!(
+        fail(
+            &mut stream,
+            &mut collected,
+            ErrorReason::Busy,
+            "another command holds the daemon".to_string()
+        ) == Err(WriteError::AlreadyFinished(Terminal::Result))
+    );
+    assert!(
+        cancel(&mut stream, &mut collected) == Err(WriteError::AlreadyFinished(Terminal::Result))
+    );
     assert!(collected.frames.len() == 1);
 }
 
@@ -944,13 +1170,37 @@ fn no_event_of_any_kind_is_written_after_the_command_ended() {
     // one line of the command is the error event of the code the work chose.
     let mut collected = collector();
     let mut stream = start("shutdown".to_string(), 0);
-    assert!(fail(&mut stream, &mut collected, ErrorReason::Busy, "another command holds the daemon".to_string()) == Ok(()));
-    assert!(progress(&mut stream, &mut collected, None) == Err(WriteError::AlreadyFinished(Terminal::Error)));
-    assert!(log(&mut stream, &mut collected, "info".to_string(), "late".to_string()) == Err(WriteError::AlreadyFinished(Terminal::Error)));
+    assert!(
+        fail(
+            &mut stream,
+            &mut collected,
+            ErrorReason::Busy,
+            "another command holds the daemon".to_string()
+        ) == Ok(())
+    );
+    assert!(
+        progress(&mut stream, &mut collected, None)
+            == Err(WriteError::AlreadyFinished(Terminal::Error))
+    );
+    assert!(
+        log(
+            &mut stream,
+            &mut collected,
+            "info".to_string(),
+            "late".to_string()
+        ) == Err(WriteError::AlreadyFinished(Terminal::Error))
+    );
     let events = events_of(&collected);
     assert!(collected.frames.len() == 1);
     assert!(counted_terminals(&events) == 1);
-    assert!(events[0] == Event::Error(Some("shutdown".to_string()), ErrorReason::Busy, "another command holds the daemon".to_string()));
+    assert!(
+        events[0]
+            == Event::Error(
+                Some("shutdown".to_string()),
+                ErrorReason::Busy,
+                "another command holds the daemon".to_string()
+            )
+    );
 }
 
 #[test]
@@ -963,13 +1213,35 @@ fn only_the_cancelled_event_may_follow_a_cancel_request() {
     let mut collected = collector();
     let mut stream = start("import".to_string(), 10);
     request_cancel(&mut stream);
-    assert!(progress(&mut stream, &mut collected, Some("bank_a.pdf".to_string())) == Err(WriteError::CancelRequested));
-    assert!(log(&mut stream, &mut collected, "info".to_string(), "still reading".to_string()) == Err(WriteError::CancelRequested));
-    assert!(succeed(&mut stream, &mut collected, &payload_of(-1)) == Err(WriteError::CancelRequested));
-    assert!(fail(&mut stream, &mut collected, ErrorReason::Io, "half read".to_string()) == Err(WriteError::CancelRequested));
+    assert!(
+        progress(&mut stream, &mut collected, Some("bank_a.pdf".to_string()))
+            == Err(WriteError::CancelRequested)
+    );
+    assert!(
+        log(
+            &mut stream,
+            &mut collected,
+            "info".to_string(),
+            "still reading".to_string()
+        ) == Err(WriteError::CancelRequested)
+    );
+    assert!(
+        succeed(&mut stream, &mut collected, &payload_of(-1)) == Err(WriteError::CancelRequested)
+    );
+    assert!(
+        fail(
+            &mut stream,
+            &mut collected,
+            ErrorReason::Io,
+            "half read".to_string()
+        ) == Err(WriteError::CancelRequested)
+    );
     assert!(collected.frames.len() == 0);
     assert!(cancel(&mut stream, &mut collected) == Ok(()));
-    assert!(cancel(&mut stream, &mut collected) == Err(WriteError::AlreadyFinished(Terminal::Cancelled)));
+    assert!(
+        cancel(&mut stream, &mut collected)
+            == Err(WriteError::AlreadyFinished(Terminal::Cancelled))
+    );
     let events = events_of(&collected);
     assert!(collected.frames.len() == 1);
     assert!(events[0] == Event::Cancelled(Some("import".to_string())));
@@ -983,8 +1255,18 @@ fn a_cancel_requested_before_the_items_ends_the_command_without_starting_any_wor
     let mut collected = collector();
     let mut stream = start("import".to_string(), 10);
     request_cancel(&mut stream);
-    let mut worker = Worker { job: Job::DoneOfItem, started: 0, logged: 0 };
-    let read = run(&mut stream, &mut collected, &items_named(10), &payload_of(-1), &mut worker);
+    let mut worker = Worker {
+        job: Job::DoneOfItem,
+        started: 0,
+        logged: 0,
+    };
+    let read = run(
+        &mut stream,
+        &mut collected,
+        &items_named(10),
+        &payload_of(-1),
+        &mut worker,
+    );
     assert!(read == Ok(RunOutcome::Cancelled(0)));
     assert!(worker.started == 0);
     assert!(kind_names(&events_of(&collected)) == ["cancelled".to_string()].to_vec());
@@ -999,16 +1281,57 @@ fn log_and_progress_lines_may_appear_any_number_of_times_in_between() {
     // log twice without any item, and end with a `result` of no payload.
     let mut collected = collector();
     let mut stream = start("import".to_string(), 3);
-    let mut worker = Worker { job: Job::DoneWithLog, started: 0, logged: 0 };
-    assert!(run(&mut stream, &mut collected, &items_named(3), &payload_of(183), &mut worker) == Ok(RunOutcome::Completed(3)));
+    let mut worker = Worker {
+        job: Job::DoneWithLog,
+        started: 0,
+        logged: 0,
+    };
+    assert!(
+        run(
+            &mut stream,
+            &mut collected,
+            &items_named(3),
+            &payload_of(183),
+            &mut worker
+        ) == Ok(RunOutcome::Completed(3))
+    );
     assert!(worker.logged == 3);
-    assert!(kind_names(&events_of(&collected)) == ["log".to_string(), "progress".to_string(), "log".to_string(), "progress".to_string(), "log".to_string(), "progress".to_string(), "result".to_string()].to_vec());
+    assert!(
+        kind_names(&events_of(&collected))
+            == [
+                "log".to_string(),
+                "progress".to_string(),
+                "log".to_string(),
+                "progress".to_string(),
+                "log".to_string(),
+                "progress".to_string(),
+                "result".to_string()
+            ]
+            .to_vec()
+    );
     let mut plain = collector();
     let mut idle = start("report".to_string(), 0);
-    assert!(log(&mut idle, &mut plain, "warn".to_string(), "no converter found".to_string()) == Ok(()));
-    assert!(log(&mut idle, &mut plain, "info".to_string(), "trying the fallback".to_string()) == Ok(()));
+    assert!(
+        log(
+            &mut idle,
+            &mut plain,
+            "warn".to_string(),
+            "no converter found".to_string()
+        ) == Ok(())
+    );
+    assert!(
+        log(
+            &mut idle,
+            &mut plain,
+            "info".to_string(),
+            "trying the fallback".to_string()
+        ) == Ok(())
+    );
     assert!(succeed(&mut idle, &mut plain, &payload_of(-1)) == Ok(()));
-    assert!(kind_names(&events_of(&plain)) == ["log".to_string(), "log".to_string(), "result".to_string()].to_vec());
+    assert!(
+        kind_names(&events_of(&plain))
+            == ["log".to_string(), "log".to_string(), "result".to_string()].to_vec()
+    );
     assert!(counted_terminals(&events_of(&plain)) == 1);
 }
 
@@ -1020,9 +1343,28 @@ fn every_frame_is_exactly_one_line_ending_in_a_line_feed_and_no_text_forges_a_se
     let mut collected = collector();
     let mut stream = start("import".to_string(), 2);
     let nasty = "a line break\nand a quote \" and braces {} and a tab\t".to_string();
-    assert!(log(&mut stream, &mut collected, "warn".to_string(), nasty.to_string()) == Ok(()));
-    let mut worker = Worker { job: Job::DoneOfItem, started: 0, logged: 0 };
-    assert!(run(&mut stream, &mut collected, &items_named(2), &payload_of(183), &mut worker) == Ok(RunOutcome::Completed(2)));
+    assert!(
+        log(
+            &mut stream,
+            &mut collected,
+            "warn".to_string(),
+            nasty.to_string()
+        ) == Ok(())
+    );
+    let mut worker = Worker {
+        job: Job::DoneOfItem,
+        started: 0,
+        logged: 0,
+    };
+    assert!(
+        run(
+            &mut stream,
+            &mut collected,
+            &items_named(2),
+            &payload_of(183),
+            &mut worker
+        ) == Ok(RunOutcome::Completed(2))
+    );
     assert!(collected.frames.len() == 4);
     for index in 0..collected.frames.len() {
         let frame = collected.frames[index].to_string();
@@ -1047,8 +1389,20 @@ fn a_command_with_no_items_ends_with_one_result_event_and_no_progress_line() {
     // carrying the payload fields the command hands out.
     let mut collected = collector();
     let mut stream = start("shutdown".to_string(), 0);
-    let mut worker = Worker { job: Job::JustDone, started: 0, logged: 0 };
-    assert!(run(&mut stream, &mut collected, &Vec::<String>::new(), &payload_of(183), &mut worker) == Ok(RunOutcome::Completed(0)));
+    let mut worker = Worker {
+        job: Job::JustDone,
+        started: 0,
+        logged: 0,
+    };
+    assert!(
+        run(
+            &mut stream,
+            &mut collected,
+            &Vec::<String>::new(),
+            &payload_of(183),
+            &mut worker
+        ) == Ok(RunOutcome::Completed(0))
+    );
     assert!(worker.started == 0);
     assert!(kind_names(&events_of(&collected)) == ["result".to_string()].to_vec());
     assert!(events_of(&collected)[0] == Event::Result("shutdown".to_string(), payload_of(183)));
@@ -1063,11 +1417,18 @@ fn a_payload_key_the_framing_writes_for_itself_is_the_codecs_own_typed_error() {
     // writing a proper payload afterwards still works.
     let mut collected = collector();
     let mut stream = start("report".to_string(), 0);
-    assert!(succeed(&mut stream, &mut collected, &reserved_payload()) == Err(WriteError::Codec(CodecError::ReservedField("cmd".to_string()))));
+    assert!(
+        succeed(&mut stream, &mut collected, &reserved_payload())
+            == Err(WriteError::Codec(CodecError::ReservedField(
+                "cmd".to_string()
+            )))
+    );
     assert!(collected.frames.len() == 0);
     assert!(succeed(&mut stream, &mut collected, &payload_of(183)) == Ok(()));
     assert!(collected.frames.len() == 1);
-    assert!(cancel(&mut stream, &mut collected) == Err(WriteError::AlreadyFinished(Terminal::Result)));
+    assert!(
+        cancel(&mut stream, &mut collected) == Err(WriteError::AlreadyFinished(Terminal::Result))
+    );
 }
 
 #[test]
@@ -1078,8 +1439,18 @@ fn a_failure_reported_after_a_cancel_is_answered_with_the_cancelled_event_only()
     // loop stops.
     let mut collected = collector();
     let mut stream = start("import".to_string(), 10);
-    let mut worker = Worker { job: Job::CancelFlaggedAndFailsByFourth, started: 0, logged: 0 };
-    let read = run(&mut stream, &mut collected, &items_named(10), &payload_of(-1), &mut worker);
+    let mut worker = Worker {
+        job: Job::CancelFlaggedAndFailsByFourth,
+        started: 0,
+        logged: 0,
+    };
+    let read = run(
+        &mut stream,
+        &mut collected,
+        &items_named(10),
+        &payload_of(-1),
+        &mut worker,
+    );
     assert!(read == Ok(RunOutcome::Cancelled(3)));
     let events = events_of(&collected);
     let names = kind_names(&events);
@@ -1092,7 +1463,7 @@ fn a_failure_reported_after_a_cancel_is_answered_with_the_cancelled_event_only()
 }
 
 #[cfg(test)]
-fn reserved_payload() -> Map::<String, Value> {
+fn reserved_payload() -> Map<String, Value> {
     let mut payload = Map::<String, Value>::new();
     payload.insert("cmd".to_string(), Value::String("report".to_string()));
     return payload;

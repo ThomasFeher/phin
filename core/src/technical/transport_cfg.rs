@@ -76,8 +76,8 @@
 
 use crate::technical::fs_atomic;
 use crate::technical::id;
-use proto::handshake::LockRecord;
 use proto::handshake::LockIssue;
+use proto::handshake::LockRecord;
 use proto::handshake::parse_lock;
 use proto::handshake::render_lock;
 use serde_json::Map;
@@ -156,7 +156,7 @@ pub fn endpoint_text(host: String, port: i64) -> String {
 #[derive(Debug, Eq, PartialEq)]
 pub struct Endpoint {
     pub host: String,
-    pub port: i64
+    pub port: i64,
 }
 
 /// Why a host/port pair is not a usable endpoint. The port is read as an
@@ -169,11 +169,11 @@ pub enum EndpointIssue {
     /// The port text holds no digits, or nothing at all.
     PortNotANumber(String),
     /// The port is outside the TCP range a listener can bind.
-    PortOutOfRange(i64)
+    PortOutOfRange(i64),
 }
 
 /// Check a host/port pair.
-pub fn parse_endpoint(host: String, port: i64) -> (Option::<Endpoint>, Vec::<EndpointIssue>) {
+pub fn parse_endpoint(host: String, port: i64) -> (Option<Endpoint>, Vec<EndpointIssue>) {
     let mut issues = Vec::<EndpointIssue>::new();
     if host.len() == 0 {
         issues.push(EndpointIssue::EmptyHost);
@@ -184,7 +184,13 @@ pub fn parse_endpoint(host: String, port: i64) -> (Option::<Endpoint>, Vec::<End
     if issues.len() > 0 {
         return (None, issues);
     }
-    return (Some(Endpoint { host: host.to_string(), port: port }), issues);
+    return (
+        Some(Endpoint {
+            host: host.to_string(),
+            port: port,
+        }),
+        issues,
+    );
 }
 
 /// Read the `host:port` text of a configured `core.address`.
@@ -193,7 +199,7 @@ pub fn parse_endpoint(host: String, port: i64) -> (Option::<Endpoint>, Vec::<End
 /// keys, and the lock file of `core-protocol.md:26` writes the address as
 /// `host:port`; so the address text may carry the port, and an explicit
 /// `core.port` overrides it. RECORDED precedence decision.
-pub fn read_address(text: &str) -> (String, Option::<i64>, Vec::<EndpointIssue>) {
+pub fn read_address(text: &str) -> (String, Option<i64>, Vec<EndpointIssue>) {
     let mut issues = Vec::<EndpointIssue>::new();
     match text.find(":") {
         None => {
@@ -206,7 +212,7 @@ pub fn read_address(text: &str) -> (String, Option::<i64>, Vec::<EndpointIssue>)
         }
         Some(index) => {
             let host = text[..index].trim().to_string();
-            let port_text = text[index + 1 ..].trim().to_string();
+            let port_text = text[index + 1..].trim().to_string();
             if host.len() == 0 {
                 issues.push(EndpointIssue::EmptyHost);
             }
@@ -229,7 +235,6 @@ pub fn read_address(text: &str) -> (String, Option::<i64>, Vec::<EndpointIssue>)
         }
     }
 }
-
 
 // ----------------------------------------------------------------------------
 // The configuration: where the endpoint comes from
@@ -278,7 +283,7 @@ pub enum ConfigIssue {
     //  INVISIBLE forever. The bit check is UNIX-ONLY (planning decision 29):
     //  on a NON-UNIX target the discovery check stays existence-only and this
     //  variant is NEVER produced — documented, not silently skipped.
-    PluginNotExecutable(String)
+    PluginNotExecutable(String),
 }
 
 /// The idle timeout the CONFIGURATION fixes, in SECONDS (user decision 40:
@@ -303,43 +308,68 @@ pub enum ConfigIssue {
 /// THIS only for what the flag left unset), and
 /// `transport::spawn_arguments` hands that resolved value down as the flag
 /// either way, so a parent and the child it starts NEVER disagree.
-pub fn idle_timeout_or_default(data_dir: &std::path::Path) -> (i64, Vec::<ConfigIssue>) {
+pub fn idle_timeout_or_default(data_dir: &std::path::Path) -> (i64, Vec<ConfigIssue>) {
     let path = data_dir.join(CONFIG_FILE_NAME.to_string());
     match std::fs::read_to_string(path) {
         Err(reason) => {
             if reason.kind() == std::io::ErrorKind::NotFound {
-                return (crate::technical::transport::DEFAULT_IDLE_SECONDS, Vec::<ConfigIssue>::new());
+                return (
+                    crate::technical::transport::DEFAULT_IDLE_SECONDS,
+                    Vec::<ConfigIssue>::new(),
+                );
             }
             let message = format!("{reason}");
-            return (crate::technical::transport::DEFAULT_IDLE_SECONDS, [ConfigIssue::NotReadable(message)].to_vec());
+            return (
+                crate::technical::transport::DEFAULT_IDLE_SECONDS,
+                [ConfigIssue::NotReadable(message)].to_vec(),
+            );
         }
         Ok(text) => {
             match basic_toml::from_str::<Value>(&text) {
                 Err(reason) => {
                     let mut where_text = String::new();
                     match reason.line_col() {
-                        None => { }
-                        Some((line, column)) => { where_text = format!(" at line {line} column {column}"); }
+                        None => {}
+                        Some((line, column)) => {
+                            where_text = format!(" at line {line} column {column}");
+                        }
                     }
                     let message = format!("{reason}");
-                    return (crate::technical::transport::DEFAULT_IDLE_SECONDS, [ConfigIssue::NotTOML(format!("{message}{where_text}"))].to_vec());
+                    return (
+                        crate::technical::transport::DEFAULT_IDLE_SECONDS,
+                        [ConfigIssue::NotTOML(format!("{message}{where_text}"))].to_vec(),
+                    );
                 }
                 Ok(held) => {
                     match held.as_object() {
                         None => {
-                            return (crate::technical::transport::DEFAULT_IDLE_SECONDS, [ConfigIssue::WrongType(CONFIG_FILE_NAME.to_string())].to_vec());
+                            return (
+                                crate::technical::transport::DEFAULT_IDLE_SECONDS,
+                                [ConfigIssue::WrongType(CONFIG_FILE_NAME.to_string())].to_vec(),
+                            );
                         }
                         Some(root) => {
                             match root.get("core") {
-                                None => { return (crate::technical::transport::DEFAULT_IDLE_SECONDS, Vec::<ConfigIssue>::new()); }
+                                None => {
+                                    return (
+                                        crate::technical::transport::DEFAULT_IDLE_SECONDS,
+                                        Vec::<ConfigIssue>::new(),
+                                    );
+                                }
                                 Some(held_section) => {
                                     match held_section.as_object() {
                                         None => {
-                                            return (crate::technical::transport::DEFAULT_IDLE_SECONDS, [ConfigIssue::WrongType("core".to_string())].to_vec());
+                                            return (
+                                                crate::technical::transport::DEFAULT_IDLE_SECONDS,
+                                                [ConfigIssue::WrongType("core".to_string())]
+                                                    .to_vec(),
+                                            );
                                         }
                                         Some(section) => {
                                             match section.get(IDLE_TABLE_KEY) {
-                                                None => { return (crate::technical::transport::DEFAULT_IDLE_SECONDS, Vec::<ConfigIssue>::new()); }
+                                                None => {
+                                                    return (crate::technical::transport::DEFAULT_IDLE_SECONDS, Vec::<ConfigIssue>::new());
+                                                }
                                                 Some(held_value) => {
                                                     match held_value.as_i64() {
                                                         None => {
@@ -353,7 +383,10 @@ pub fn idle_timeout_or_default(data_dir: &std::path::Path) -> (i64, Vec::<Config
                                                                 // ZERO or NEGATIVE: typed, never defaulted.
                                                                 return (crate::technical::transport::DEFAULT_IDLE_SECONDS, [ConfigIssue::WrongType(format!("{name} must be a POSITIVE number of seconds, saw {seen}", name = IDLE_KEY, seen = value.to_string()))].to_vec());
                                                             }
-                                                            return (value, Vec::<ConfigIssue>::new());
+                                                            return (
+                                                                value,
+                                                                Vec::<ConfigIssue>::new(),
+                                                            );
                                                         }
                                                     }
                                                 }
@@ -373,42 +406,54 @@ pub fn idle_timeout_or_default(data_dir: &std::path::Path) -> (i64, Vec::<Config
 /// The text a configuration key holds, [`None`] when the key is absent; a key
 /// present with the wrong JSON type pushes [`ConfigIssue.WrongType`] naming
 /// `complaint` onto the caller's list.
-fn text_of(fields: &Map::<String, Value>, key: &str, complaint: &str, issues: &mut Vec::<ConfigIssue>) -> Option::<String> {
+fn text_of(
+    fields: &Map<String, Value>,
+    key: &str,
+    complaint: &str,
+    issues: &mut Vec<ConfigIssue>,
+) -> Option<String> {
     match fields.get(key) {
-        None => { return None; }
-        Some(held) => {
-            match held.as_str() {
-                None => {
-                    issues.push(ConfigIssue::WrongType(complaint.to_string()));
-                    return None;
-                }
-                Some(value) => { return Some(value.to_string()); }
-            }
+        None => {
+            return None;
         }
+        Some(held) => match held.as_str() {
+            None => {
+                issues.push(ConfigIssue::WrongType(complaint.to_string()));
+                return None;
+            }
+            Some(value) => {
+                return Some(value.to_string());
+            }
+        },
     }
 }
 
 /// The integer a configuration key holds, [`None`] when the key is absent; a
 /// present-but-wrong type pushes [`ConfigIssue.WrongType`] and an unbindable
 /// port pushes [`ConfigIssue.PortOutOfRange`] onto the caller's list.
-fn int_of(fields: &Map::<String, Value>, key: &str, complaint: &str, issues: &mut Vec::<ConfigIssue>) -> Option::<i64> {
+fn int_of(
+    fields: &Map<String, Value>,
+    key: &str,
+    complaint: &str,
+    issues: &mut Vec<ConfigIssue>,
+) -> Option<i64> {
     match fields.get(key) {
-        None => { return None; }
-        Some(held) => {
-            match held.as_i64() {
-                None => {
-                    issues.push(ConfigIssue::WrongType(complaint.to_string()));
+        None => {
+            return None;
+        }
+        Some(held) => match held.as_i64() {
+            None => {
+                issues.push(ConfigIssue::WrongType(complaint.to_string()));
+                return None;
+            }
+            Some(value) => {
+                if value < 0 || value > 65_535 {
+                    issues.push(ConfigIssue::PortOutOfRange(value));
                     return None;
                 }
-                Some(value) => {
-                    if value < 0 || value > 65_535 {
-                        issues.push(ConfigIssue::PortOutOfRange(value));
-                        return None;
-                    }
-                    return Some(value);
-                }
+                return Some(value);
             }
-        }
+        },
     }
 }
 
@@ -431,7 +476,7 @@ fn int_of(fields: &Map::<String, Value>, key: &str, complaint: &str, issues: &mu
 ///   produces); only `NotFound` defaults. An unreadable configuration is
 ///   NEVER guessed back into a default endpoint — the caller gets the typed
 ///   complaint list and no endpoint.
-pub fn endpoint_from_config(data_dir: &std::path::Path) -> (Option::<Endpoint>, Vec::<ConfigIssue>) {
+pub fn endpoint_from_config(data_dir: &std::path::Path) -> (Option<Endpoint>, Vec<ConfigIssue>) {
     let path = data_dir.join(CONFIG_FILE_NAME.to_string());
     match std::fs::read_to_string(path) {
         Err(reason) => {
@@ -440,7 +485,13 @@ pub fn endpoint_from_config(data_dir: &std::path::Path) -> (Option::<Endpoint>, 
             // typed [`ConfigIssue.NotReadable`] naming ITS OWN message,
             // never a guess.
             if reason.kind() == std::io::ErrorKind::NotFound {
-                return (Some(Endpoint { host: DEFAULT_ADDRESS.to_string(), port: DEFAULT_PORT }), Vec::<ConfigIssue>::new());
+                return (
+                    Some(Endpoint {
+                        host: DEFAULT_ADDRESS.to_string(),
+                        port: DEFAULT_PORT,
+                    }),
+                    Vec::<ConfigIssue>::new(),
+                );
             }
             let message = format!("{reason}");
             return (None, [ConfigIssue::NotReadable(message)].to_vec());
@@ -450,8 +501,10 @@ pub fn endpoint_from_config(data_dir: &std::path::Path) -> (Option::<Endpoint>, 
                 Err(reason) => {
                     let mut where_text = String::new();
                     match reason.line_col() {
-                        None => { }
-                        Some((line, column)) => { where_text = format!(" at line {line} column {column}"); }
+                        None => {}
+                        Some((line, column)) => {
+                            where_text = format!(" at line {line} column {column}");
+                        }
                     }
                     let message = format!("{reason}");
                     let mut not_toml = Vec::<ConfigIssue>::new();
@@ -467,7 +520,15 @@ pub fn endpoint_from_config(data_dir: &std::path::Path) -> (Option::<Endpoint>, 
                         }
                         Some(root) => {
                             match root.get("core") {
-                                None => { return (Some(Endpoint { host: DEFAULT_ADDRESS.to_string(), port: DEFAULT_PORT }), Vec::<ConfigIssue>::new()); }
+                                None => {
+                                    return (
+                                        Some(Endpoint {
+                                            host: DEFAULT_ADDRESS.to_string(),
+                                            port: DEFAULT_PORT,
+                                        }),
+                                        Vec::<ConfigIssue>::new(),
+                                    );
+                                }
                                 Some(held_section) => {
                                     match held_section.as_object() {
                                         None => {
@@ -483,18 +544,26 @@ pub fn endpoint_from_config(data_dir: &std::path::Path) -> (Option::<Endpoint>, 
                                             // then OVERRIDES it, because `core-protocol.md:14`
                                             // names ONE address while `data-files.md:149`
                                             // names TWO keys.
-                                            match text_of(section, ADDRESS_TABLE_KEY, ADDRESS_KEY, &mut issues) {
-                                                None => { }
+                                            match text_of(
+                                                section,
+                                                ADDRESS_TABLE_KEY,
+                                                ADDRESS_KEY,
+                                                &mut issues,
+                                            ) {
+                                                None => {}
                                                 Some(address_text) => {
                                                     // `core.address` may carry the port
                                                     // (`core-protocol.md:26` writes the address
                                                     // as `host:port`); an explicit `core.port`
                                                     // below OVERRIDES it.
-                                                    let parsed_address = read_address(&address_text);
+                                                    let parsed_address =
+                                                        read_address(&address_text);
                                                     host = parsed_address.0;
                                                     match parsed_address.1 {
-                                                        Some(held_port) => { port = held_port; }
-                                                        None => { }
+                                                        Some(held_port) => {
+                                                            port = held_port;
+                                                        }
+                                                        None => {}
                                                     }
                                                     for issue in &parsed_address.2 {
                                                         match issue {
@@ -505,22 +574,49 @@ pub fn endpoint_from_config(data_dir: &std::path::Path) -> (Option::<Endpoint>, 
                                                             // mapping it to `WrongType` bypassed
                                                             // that rendering); the OTHER endpoint
                                                             // complaints keep the typed `WrongType`
-            // naming the KEY, which is the honest reading of a TEXT key
-            // holding a bad port.
-                                                            EndpointIssue::PortOutOfRange(value) => { issues.push(ConfigIssue::PortOutOfRange(*value)); }
-                                                            _ => { issues.push(ConfigIssue::WrongType(endpoint_complaint(issue))); }
+                                                            // naming the KEY, which is the honest reading of a TEXT key
+                                                            // holding a bad port.
+                                                            EndpointIssue::PortOutOfRange(
+                                                                value,
+                                                            ) => {
+                                                                issues.push(
+                                                                    ConfigIssue::PortOutOfRange(
+                                                                        *value,
+                                                                    ),
+                                                                );
+                                                            }
+                                                            _ => {
+                                                                issues.push(
+                                                                    ConfigIssue::WrongType(
+                                                                        endpoint_complaint(issue),
+                                                                    ),
+                                                                );
+                                                            }
                                                         }
                                                     }
                                                 }
                                             }
-                                            match int_of(section, PORT_TABLE_KEY, PORT_KEY, &mut issues) {
-                                                None => { }
-                                                Some(value) => { port = value; }
+                                            match int_of(
+                                                section,
+                                                PORT_TABLE_KEY,
+                                                PORT_KEY,
+                                                &mut issues,
+                                            ) {
+                                                None => {}
+                                                Some(value) => {
+                                                    port = value;
+                                                }
                                             }
                                             if issues.len() > 0 {
                                                 return (None, issues);
                                             }
-                                            return (Some(Endpoint { host: host, port: port }), Vec::<ConfigIssue>::new());
+                                            return (
+                                                Some(Endpoint {
+                                                    host: host,
+                                                    port: port,
+                                                }),
+                                                Vec::<ConfigIssue>::new(),
+                                            );
                                         }
                                     }
                                 }
@@ -539,9 +635,15 @@ pub fn endpoint_from_config(data_dir: &std::path::Path) -> (Option::<Endpoint>, 
 /// ANY SOCKET IS OPENED (why this is `pub`).
 pub fn endpoint_complaint(issue: &EndpointIssue) -> String {
     match issue {
-        EndpointIssue::EmptyHost => { return "core.address has an empty host".to_string(); }
-        EndpointIssue::PortNotANumber(text) => { return format!("core.address has a port that is not a number: [{text}]"); }
-        EndpointIssue::PortOutOfRange(port) => { return format!("core.address carries a port that cannot be bound: {port}"); }
+        EndpointIssue::EmptyHost => {
+            return "core.address has an empty host".to_string();
+        }
+        EndpointIssue::PortNotANumber(text) => {
+            return format!("core.address has a port that is not a number: [{text}]");
+        }
+        EndpointIssue::PortOutOfRange(port) => {
+            return format!("core.address carries a port that cannot be bound: {port}");
+        }
     }
 }
 
@@ -565,7 +667,7 @@ pub fn endpoint_complaint(issue: &EndpointIssue) -> String {
 ///   resolving them against the data directory is the CONSUMER's job,
 ///   `crate::technical::importer_host::exec_importers`, because that is the
 ///   place that knows it is starting a process.
-pub fn plugins_from_config(data_dir: &std::path::Path) -> (Vec::<String>, Vec::<ConfigIssue>) {
+pub fn plugins_from_config(data_dir: &std::path::Path) -> (Vec<String>, Vec<ConfigIssue>) {
     let path = data_dir.join(CONFIG_FILE_NAME.to_string());
     match std::fs::read_to_string(path) {
         Err(reason) => {
@@ -574,48 +676,59 @@ pub fn plugins_from_config(data_dir: &std::path::Path) -> (Vec::<String>, Vec::<
                 return (Vec::<String>::new(), Vec::<ConfigIssue>::new());
             }
             let message = format!("{reason}");
-            return (Vec::<String>::new(), [ConfigIssue::NotReadable(message)].to_vec());
+            return (
+                Vec::<String>::new(),
+                [ConfigIssue::NotReadable(message)].to_vec(),
+            );
         }
         Ok(text) => {
             match basic_toml::from_str::<Value>(&text) {
                 Err(reason) => {
                     let mut where_text = String::new();
                     match reason.line_col() {
-                        None => { }
-                        Some((line, column)) => { where_text = format!(" at line {line} column {column}"); }
+                        None => {}
+                        Some((line, column)) => {
+                            where_text = format!(" at line {line} column {column}");
+                        }
                     }
                     let message = format!("{reason}");
-                    return (Vec::<String>::new(), [ConfigIssue::NotTOML(format!("{message}{where_text}"))].to_vec());
+                    return (
+                        Vec::<String>::new(),
+                        [ConfigIssue::NotTOML(format!("{message}{where_text}"))].to_vec(),
+                    );
                 }
                 Ok(held) => {
                     match held.as_object() {
                         None => {
-                            return (Vec::<String>::new(), [ConfigIssue::WrongType(CONFIG_FILE_NAME.to_string())].to_vec());
+                            return (
+                                Vec::<String>::new(),
+                                [ConfigIssue::WrongType(CONFIG_FILE_NAME.to_string())].to_vec(),
+                            );
                         }
-                        Some(root) => {
-                            match root.get(PLUGINS_KEY) {
-                                None => { return (Vec::<String>::new(), Vec::<ConfigIssue>::new()); }
-                                Some(held_list) => {
-                                    match held_list.as_array() {
-                                        None => {
-                                            return (Vec::<String>::new(), [ConfigIssue::PluginsNotStrings(format!("{PLUGINS_KEY} is not an array of executable path strings"))].to_vec());
-                                        }
-                                        Some(entries) => {
-                                            let mut plugins = Vec::<String>::new();
-                                            for index in 0..entries.len() {
-                                                match entries[index].as_str() {
-                                                    None => {
-                                                        return (Vec::<String>::new(), [ConfigIssue::PluginsNotStrings(format!("{PLUGINS_KEY} entry {index} is not a string"))].to_vec());
-                                                    }
-                                                    Some(one) => { plugins.push(one.to_string()); }
-                                                }
+                        Some(root) => match root.get(PLUGINS_KEY) {
+                            None => {
+                                return (Vec::<String>::new(), Vec::<ConfigIssue>::new());
+                            }
+                            Some(held_list) => match held_list.as_array() {
+                                None => {
+                                    return (Vec::<String>::new(), [ConfigIssue::PluginsNotStrings(format!("{PLUGINS_KEY} is not an array of executable path strings"))].to_vec());
+                                }
+                                Some(entries) => {
+                                    let mut plugins = Vec::<String>::new();
+                                    for index in 0..entries.len() {
+                                        match entries[index].as_str() {
+                                            None => {
+                                                return (Vec::<String>::new(), [ConfigIssue::PluginsNotStrings(format!("{PLUGINS_KEY} entry {index} is not a string"))].to_vec());
                                             }
-                                            return (plugins, Vec::<ConfigIssue>::new());
+                                            Some(one) => {
+                                                plugins.push(one.to_string());
+                                            }
                                         }
                                     }
+                                    return (plugins, Vec::<ConfigIssue>::new());
                                 }
-                            }
-                        }
+                            },
+                        },
                     }
                 }
             }
@@ -638,7 +751,7 @@ pub fn plugins_from_config(data_dir: &std::path::Path) -> (Vec::<String>, Vec::<
 /// (`crate::technical::analysis_host::analysis_plugins_from_config`, through
 /// the shared [`plugin_program_path`] and [`plugin_program_issue`] checks of
 /// planning decision 29).
-pub fn analysis_plugins_from_config(data_dir: &std::path::Path) -> (Vec::<String>, Vec::<ConfigIssue>) {
+pub fn analysis_plugins_from_config(data_dir: &std::path::Path) -> (Vec<String>, Vec<ConfigIssue>) {
     let path = data_dir.join(CONFIG_FILE_NAME.to_string());
     match std::fs::read_to_string(path) {
         Err(reason) => {
@@ -648,52 +761,59 @@ pub fn analysis_plugins_from_config(data_dir: &std::path::Path) -> (Vec::<String
                 return (Vec::<String>::new(), Vec::<ConfigIssue>::new());
             }
             let message = format!("{reason}");
-            return (Vec::<String>::new(), [ConfigIssue::NotReadable(message)].to_vec());
+            return (
+                Vec::<String>::new(),
+                [ConfigIssue::NotReadable(message)].to_vec(),
+            );
         }
-        Ok(text) => {
-            match basic_toml::from_str::<Value>(&text) {
-                Err(reason) => {
-                    let mut where_text = String::new();
-                    match reason.line_col() {
-                        None => { }
-                        Some((line, column)) => { where_text = format!(" at line {line} column {column}"); }
+        Ok(text) => match basic_toml::from_str::<Value>(&text) {
+            Err(reason) => {
+                let mut where_text = String::new();
+                match reason.line_col() {
+                    None => {}
+                    Some((line, column)) => {
+                        where_text = format!(" at line {line} column {column}");
                     }
-                    let message = format!("{reason}");
-                    return (Vec::<String>::new(), [ConfigIssue::NotTOML(format!("{message}{where_text}"))].to_vec());
                 }
-                Ok(held) => {
-                    match held.as_object() {
+                let message = format!("{reason}");
+                return (
+                    Vec::<String>::new(),
+                    [ConfigIssue::NotTOML(format!("{message}{where_text}"))].to_vec(),
+                );
+            }
+            Ok(held) => match held.as_object() {
+                None => {
+                    return (
+                        Vec::<String>::new(),
+                        [ConfigIssue::WrongType(CONFIG_FILE_NAME.to_string())].to_vec(),
+                    );
+                }
+                Some(root) => match root.get(ANALYSIS_PLUGINS_KEY) {
+                    None => {
+                        return (Vec::<String>::new(), Vec::<ConfigIssue>::new());
+                    }
+                    Some(held_list) => match held_list.as_array() {
                         None => {
-                            return (Vec::<String>::new(), [ConfigIssue::WrongType(CONFIG_FILE_NAME.to_string())].to_vec());
+                            return (Vec::<String>::new(), [ConfigIssue::PluginsNotStrings(format!("{ANALYSIS_PLUGINS_KEY} is not an array of executable path strings"))].to_vec());
                         }
-                        Some(root) => {
-                            match root.get(ANALYSIS_PLUGINS_KEY) {
-                                None => { return (Vec::<String>::new(), Vec::<ConfigIssue>::new()); }
-                                Some(held_list) => {
-                                    match held_list.as_array() {
-                                        None => {
-                                            return (Vec::<String>::new(), [ConfigIssue::PluginsNotStrings(format!("{ANALYSIS_PLUGINS_KEY} is not an array of executable path strings"))].to_vec());
-                                        }
-                                        Some(entries) => {
-                                            let mut plugins = Vec::<String>::new();
-                                            for index in 0..entries.len() {
-                                                match entries[index].as_str() {
-                                                    None => {
-                                                        return (Vec::<String>::new(), [ConfigIssue::PluginsNotStrings(format!("{ANALYSIS_PLUGINS_KEY} entry {index} is not a string"))].to_vec());
-                                                    }
-                                                    Some(one) => { plugins.push(one.to_string()); }
-                                                }
-                                            }
-                                            return (plugins, Vec::<ConfigIssue>::new());
-                                        }
+                        Some(entries) => {
+                            let mut plugins = Vec::<String>::new();
+                            for index in 0..entries.len() {
+                                match entries[index].as_str() {
+                                    None => {
+                                        return (Vec::<String>::new(), [ConfigIssue::PluginsNotStrings(format!("{ANALYSIS_PLUGINS_KEY} entry {index} is not a string"))].to_vec());
+                                    }
+                                    Some(one) => {
+                                        plugins.push(one.to_string());
                                     }
                                 }
                             }
+                            return (plugins, Vec::<ConfigIssue>::new());
                         }
-                    }
-                }
-            }
-        }
+                    },
+                },
+            },
+        },
     }
 }
 
@@ -732,11 +852,13 @@ pub fn plugin_program_path(configured: &str, data_dir: &std::path::Path) -> Stri
 /// * On a NON-UNIX target the check stays EXISTENCE-ONLY — there is no
 ///   executable bit to read, so this is DOCUMENTED behaviour of the
 ///   `#[cfg(not(unix))]` path, not a silent skip.
-pub fn plugin_program_issue(configured: &str, data_dir: &std::path::Path) -> Option::<ConfigIssue> {
+pub fn plugin_program_issue(configured: &str, data_dir: &std::path::Path) -> Option<ConfigIssue> {
     let program = plugin_program_path(configured, data_dir);
     let seen = match std::fs::metadata(&program) {
-        Err(_reason) => { return Some(ConfigIssue::PluginNotFound(configured.to_string())); }
-        Ok(seen) => { seen }
+        Err(_reason) => {
+            return Some(ConfigIssue::PluginNotFound(configured.to_string()));
+        }
+        Ok(seen) => seen,
     };
     if !seen.is_file() {
         // Pinned: the DIRECTORY (and every other non-file) reads as the
@@ -766,7 +888,10 @@ pub fn plugin_program_issue(configured: &str, data_dir: &std::path::Path) -> Opt
 
 /// The path of `state/core.lock` inside the data directory (`data-files.md:143`).
 pub fn lock_path(data_dir: &std::path::Path) -> std::path::PathBuf {
-    return data_dir.join(STATE_DIR_NAME).join(LOCK_FILE_NAME).to_path_buf();
+    return data_dir
+        .join(STATE_DIR_NAME)
+        .join(LOCK_FILE_NAME)
+        .to_path_buf();
 }
 
 /// What reading the lock file came down to — THREE DISTINCT readings the
@@ -803,7 +928,7 @@ pub enum LockReading {
     //  what the GOOD lines carried — `transport.rs` handshakes through it
     //  when it holds a wellformed nonce, and otherwise takes the SPAWN
     //  path of a stale lock.
-    Malformed(Option::<LockRecord>, Vec::<LockIssue>)
+    Malformed(Option<LockRecord>, Vec<LockIssue>),
 }
 
 pub fn read_lock(data_dir: &std::path::Path) -> LockReading {
@@ -815,23 +940,26 @@ pub fn read_lock(data_dir: &std::path::Path) -> LockReading {
             let message = format!("{reason}", reason = reason);
             return LockReading::Unreadable(reason.kind(), message);
         }
-        Ok(text) => {
-            match parse_lock(&text) {
-                (None, issues) => { return LockReading::Malformed(None, issues); }
-                (Some(record), issues) => {
-                    if issues.len() == 0 {
-                        return LockReading::Read(record);
-                    }
-                    return LockReading::Malformed(Some(record), issues);
-                }
+        Ok(text) => match parse_lock(&text) {
+            (None, issues) => {
+                return LockReading::Malformed(None, issues);
             }
-        }
+            (Some(record), issues) => {
+                if issues.len() == 0 {
+                    return LockReading::Read(record);
+                }
+                return LockReading::Malformed(Some(record), issues);
+            }
+        },
     }
 }
 
 /// Write the lock file, atomically through plan 2.5's helper of `fs_atomic.rs`
 /// (temporary file plus rename), with the text of `proto`'s lock writer.
-pub fn write_lock(data_dir: &std::path::Path, record: &LockRecord) -> Result::<fs_atomic::BackupOutcome, fs_atomic::WriteError> {
+pub fn write_lock(
+    data_dir: &std::path::Path,
+    record: &LockRecord,
+) -> Result<fs_atomic::BackupOutcome, fs_atomic::WriteError> {
     return fs_atomic::write_atomic(&lock_path(data_dir), &render_lock(record));
 }
 
@@ -846,12 +974,14 @@ pub fn write_lock(data_dir: &std::path::Path, record: &LockRecord) -> Result::<f
 pub enum Removal {
     Removed,
     WasAbsent,
-    Failed(std::io::ErrorKind, String)
+    Failed(std::io::ErrorKind, String),
 }
 
 pub fn remove_lock(data_dir: &std::path::Path) -> Removal {
     match std::fs::remove_file(&lock_path(data_dir)) {
-        Ok(_) => { return Removal::Removed; }
+        Ok(_) => {
+            return Removal::Removed;
+        }
         Err(reason) => {
             if reason.kind() == std::io::ErrorKind::NotFound {
                 return Removal::WasAbsent;
@@ -885,7 +1015,6 @@ pub fn mint_nonce(seed: &str) -> String {
     return id::first_chars(&id::sha256_hex(&seed), NONCE_HEX_CHARS);
 }
 
-
 // ============================================================================
 // Tests
 // ============================================================================
@@ -904,16 +1033,16 @@ pub fn mint_nonce(seed: &str) -> String {
 /// (and DISTINCT FREE PORTS, see [`free_port`]) make the tests unable to collide.
 #[cfg(test)]
 fn scratch_dir(name: String) -> std::path::PathBuf {
-    let dir = std::path::PathBuf::from("test-scratch-transport-cfg").join(name).to_path_buf();
+    let dir = std::path::PathBuf::from("test-scratch-transport-cfg")
+        .join(name)
+        .to_path_buf();
     match std::fs::exists(&dir) {
-        Ok(true) => {
-            match std::fs::remove_dir_all(&dir) {
-                Err(_) => { }
-                Ok(_) => { }
-            }
-        }
-        Ok(false) => { }
-        Err(_) => { }
+        Ok(true) => match std::fs::remove_dir_all(&dir) {
+            Err(_) => {}
+            Ok(_) => {}
+        },
+        Ok(false) => {}
+        Err(_) => {}
     }
     // BOUNDED RETRY of the creation: the race documented by the review of
     // plan item 3.6b — a SIBLING test's cleanup removes the shared scratch
@@ -924,8 +1053,10 @@ fn scratch_dir(name: String) -> std::path::PathBuf {
     let mut tries: i64 = 0;
     while tries < 5 {
         match std::fs::create_dir_all(&dir) {
-            Ok(_) => { break; }
-            Err(_) => { }
+            Ok(_) => {
+                break;
+            }
+            Err(_) => {}
         }
         tries += 1;
     }
@@ -935,14 +1066,14 @@ fn scratch_dir(name: String) -> std::path::PathBuf {
 #[cfg(test)]
 fn cleanup_scratch(dir: &std::path::PathBuf) {
     match std::fs::remove_dir_all(dir) {
-        Err(_) => { }
-        Ok(_) => { }
+        Err(_) => {}
+        Ok(_) => {}
     }
     // The EMPTY parent goes too, best effort: a sibling test still RUNNING
     // keeps the directory non-empty and this removal is simply REFUSED.
     match std::fs::remove_dir(std::path::PathBuf::from("test-scratch-transport-cfg")) {
-        Err(_) => { }
-        Ok(_) => { }
+        Err(_) => {}
+        Ok(_) => {}
     }
 }
 
@@ -958,8 +1089,10 @@ fn free_port(base: i64) -> i64 {
     while candidate < base + 50 {
         let short: u16 = candidate.try_into().unwrap_or(0);
         match std::net::TcpListener::bind(("127.0.0.1", short)) {
-            Err(_) => { }
-            Ok(_) => { return candidate; }
+            Err(_) => {}
+            Ok(_) => {
+                return candidate;
+            }
         }
         candidate += 1;
     }
@@ -1016,11 +1149,18 @@ fn the_configuration_names_the_endpoint_and_a_core_port_key_overrides_it() {
     // The FIRST assertion is the cycle 3 production bug pinned: the port
     // PARSED OUT of `core.address` is APPLIED, not dropped on the floor
     // while the endpoint falls back to the documented 47623.
-    let dir = scratch_dir("the_configuration_names_the_endpoint_and_a_core_port_key_overrides_it".to_string());
+    let dir = scratch_dir(
+        "the_configuration_names_the_endpoint_and_a_core_port_key_overrides_it".to_string(),
+    );
     let port = free_port(40101);
-    match std::fs::write(&dir.join(CONFIG_FILE_NAME.to_string()), format!("core.address = \"127.0.0.1:{at}\"\n", at = port.to_string())) {
-        Err(_) => { assert!(false); }
-        Ok(_) => { }
+    match std::fs::write(
+        &dir.join(CONFIG_FILE_NAME.to_string()),
+        format!("core.address = \"127.0.0.1:{at}\"\n", at = port.to_string()),
+    ) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
     }
     match endpoint_from_config(&dir) {
         (Some(endpoint), issues) => {
@@ -1031,23 +1171,36 @@ fn the_configuration_names_the_endpoint_and_a_core_port_key_overrides_it() {
         (None, issues) => {
             for held in issues {
                 match held {
-                    ConfigIssue::NotTOML(text) => { assert!(text.len() > 0); }
-                    _ => { }
+                    ConfigIssue::NotTOML(text) => {
+                        assert!(text.len() > 0);
+                    }
+                    _ => {}
                 }
             }
             assert!(false);
         }
     }
-    match std::fs::write(&dir.join(CONFIG_FILE_NAME.to_string()), format!("core.address = \"127.0.0.1:{at}\"\ncore.port = {other}\n", at = port.to_string(), other = (port + 1).to_string())) {
-        Err(_) => { assert!(false); }
-        Ok(_) => { }
+    match std::fs::write(
+        &dir.join(CONFIG_FILE_NAME.to_string()),
+        format!(
+            "core.address = \"127.0.0.1:{at}\"\ncore.port = {other}\n",
+            at = port.to_string(),
+            other = (port + 1).to_string()
+        ),
+    ) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
     }
     match endpoint_from_config(&dir) {
         (Some(endpoint), issues) => {
             assert!(issues.len() == 0);
             assert!(endpoint.port == port + 1);
         }
-        (None, _) => { assert!(false); }
+        (None, _) => {
+            assert!(false);
+        }
     }
     cleanup_scratch(&dir);
 }
@@ -1057,17 +1210,28 @@ fn a_configuration_that_is_not_toml_refuses_the_endpoint_rather_than_defaulting(
     // A file that IS THERE and CANNOT BE PARSED must not read as absent and
     // fall back to the documented default (`ConfigIssue`'s own doc): the
     // endpoint comes back [`None`] with `basic_toml`'s typed complaint.
-    let dir = scratch_dir("a_configuration_that_is_not_toml_refuses_the_endpoint_rather_than_defaulting".to_string());
-    match std::fs::write(&dir.join(CONFIG_FILE_NAME.to_string()), "core.address = [\n".to_string()) {
-        Err(_) => { assert!(false); }
-        Ok(_) => { }
+    let dir = scratch_dir(
+        "a_configuration_that_is_not_toml_refuses_the_endpoint_rather_than_defaulting".to_string(),
+    );
+    match std::fs::write(
+        &dir.join(CONFIG_FILE_NAME.to_string()),
+        "core.address = [\n".to_string(),
+    ) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
     }
     let held = endpoint_from_config(&dir);
     assert!(held.0 == None);
     assert!(held.1.len() > 0);
     match &held.1[0] {
-        ConfigIssue::NotTOML(text) => { assert!(text.len() > 0); }
-        _ => { assert!(false); }
+        ConfigIssue::NotTOML(text) => {
+            assert!(text.len() > 0);
+        }
+        _ => {
+            assert!(false);
+        }
     }
     cleanup_scratch(&dir);
 }
@@ -1081,25 +1245,36 @@ fn only_an_absent_configuration_defaults_and_an_unreadable_one_is_a_typed_compla
     // and NEVER a guessed endpoint. The unreadable form used here is a
     // `phin.toml` that is a DIRECTORY: `read_to_string` then fails with an
     // OS error that is not `NotFound`.
-    let dir = scratch_dir("only_an_absent_configuration_defaults_and_an_unreadable_one_is_a_typed_complaint".to_string());
+    let dir = scratch_dir(
+        "only_an_absent_configuration_defaults_and_an_unreadable_one_is_a_typed_complaint"
+            .to_string(),
+    );
     match endpoint_from_config(&dir) {
         (Some(endpoint), issues) => {
             assert!(issues.len() == 0);
             assert!(endpoint.host == DEFAULT_ADDRESS);
             assert!(endpoint.port == DEFAULT_PORT);
         }
-        (None, _) => { assert!(false); }
+        (None, _) => {
+            assert!(false);
+        }
     }
     match std::fs::create_dir(&dir.join(CONFIG_FILE_NAME.to_string())) {
-        Err(_) => { assert!(false); }
-        Ok(_) => { }
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
     }
     let held = endpoint_from_config(&dir);
     assert!(held.0 == None);
     assert!(held.1.len() == 1);
     match &held.1[0] {
-        ConfigIssue::NotReadable(text) => { assert!(text.len() > 0); }
-        _ => { assert!(false); }
+        ConfigIssue::NotReadable(text) => {
+            assert!(text.len() > 0);
+        }
+        _ => {
+            assert!(false);
+        }
     }
     cleanup_scratch(&dir);
 }
@@ -1110,34 +1285,55 @@ fn a_configuration_key_holding_the_wrong_type_is_a_typed_issue_never_a_default()
     // must not read as absent. `core.address = 42` (an INTEGER where TEXT
     // is named) and `core.port = "47623"` (TEXT where an INTEGER is named)
     // both refuse the endpoint with the KEY NAMED, never a default.
-    let dir = scratch_dir("a_configuration_key_holding_the_wrong_type_is_a_typed_issue_never_a_default".to_string());
-    match std::fs::write(&dir.join(CONFIG_FILE_NAME.to_string()), "core.address = 42\n".to_string()) {
-        Err(_) => { assert!(false); }
-        Ok(_) => { }
+    let dir = scratch_dir(
+        "a_configuration_key_holding_the_wrong_type_is_a_typed_issue_never_a_default".to_string(),
+    );
+    match std::fs::write(
+        &dir.join(CONFIG_FILE_NAME.to_string()),
+        "core.address = 42\n".to_string(),
+    ) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
     }
     let held = endpoint_from_config(&dir);
     assert!(held.0 == None);
     assert!(held.1.len() == 1);
     match &held.1[0] {
-        ConfigIssue::WrongType(text) => { assert!(text == &ADDRESS_KEY.to_string()); }
-        _ => { assert!(false); }
+        ConfigIssue::WrongType(text) => {
+            assert!(text == &ADDRESS_KEY.to_string());
+        }
+        _ => {
+            assert!(false);
+        }
     }
-    match std::fs::write(&dir.join(CONFIG_FILE_NAME.to_string()), "core.port = \"47623\"\n".to_string()) {
-        Err(_) => { assert!(false); }
-        Ok(_) => { }
+    match std::fs::write(
+        &dir.join(CONFIG_FILE_NAME.to_string()),
+        "core.port = \"47623\"\n".to_string(),
+    ) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
     }
     let held2 = endpoint_from_config(&dir);
     assert!(held2.0 == None);
     assert!(held2.1.len() == 1);
     match &held2.1[0] {
-        ConfigIssue::WrongType(text) => { assert!(text == &PORT_KEY.to_string()); }
-        _ => { assert!(false); }
+        ConfigIssue::WrongType(text) => {
+            assert!(text == &PORT_KEY.to_string());
+        }
+        _ => {
+            assert!(false);
+        }
     }
     cleanup_scratch(&dir);
 }
 
 #[test]
-fn the_lock_file_lands_at_state_core_lock_in_the_data_dir_and_round_trips_through_the_atomic_writer() {
+fn the_lock_file_lands_at_state_core_lock_in_the_data_dir_and_round_trips_through_the_atomic_writer()
+ {
     // `data-files.md:143`: `state/core.lock` INSIDE the data directory —
     // [`lock_path`]'s composition IS the assertion — and EVERY write goes
     // through plan 2.5's [`fs_atomic.write_atomic`] (temporary file plus
@@ -1148,21 +1344,37 @@ fn the_lock_file_lands_at_state_core_lock_in_the_data_dir_and_round_trips_throug
     // `std::fs::write`.
     let dir = scratch_dir("the_lock_file_lands_at_state_core_lock_in_the_data_dir_and_round_trips_through_the_atomic_writer".to_string());
     let port = free_port(40151);
-    let record = LockRecord { address: endpoint_text(DEFAULT_ADDRESS.to_string(), port), nonce: "6f2c1a48e0b7d9c3".to_string() };
+    let record = LockRecord {
+        address: endpoint_text(DEFAULT_ADDRESS.to_string(), port),
+        nonce: "6f2c1a48e0b7d9c3".to_string(),
+    };
     match write_lock(&dir, &record) {
-        Err(_) => { assert!(false); }
-        Ok(outcome) => { assert!(outcome == fs_atomic::BackupOutcome::NothingToKeep); }
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(outcome) => {
+            assert!(outcome == fs_atomic::BackupOutcome::NothingToKeep);
+        }
     }
-    let expected = dir.join(STATE_DIR_NAME.to_string()).join(LOCK_FILE_NAME.to_string()).to_path_buf();
+    let expected = dir
+        .join(STATE_DIR_NAME.to_string())
+        .join(LOCK_FILE_NAME.to_string())
+        .to_path_buf();
     assert!(lock_path(&dir) == expected);
     match std::fs::exists(&expected) {
-        Ok(true) => { }
-        _ => { assert!(false); }
+        Ok(true) => {}
+        _ => {
+            assert!(false);
+        }
     }
     // The RAW TEXT of the file is `proto`'s rendering of the record:
     match std::fs::read_to_string(&expected) {
-        Err(_) => { assert!(false); }
-        Ok(text) => { assert!(text == render_lock(&record)); }
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(text) => {
+            assert!(text == render_lock(&record));
+        }
     }
     // And [`read_lock`] hands the SAME record back:
     match read_lock(&dir) {
@@ -1170,27 +1382,46 @@ fn the_lock_file_lands_at_state_core_lock_in_the_data_dir_and_round_trips_throug
             assert!(held.address == record.address);
             assert!(held.nonce == record.nonce);
         }
-        _ => { assert!(false); }
+        _ => {
+            assert!(false);
+        }
     }
     // The SECOND write of a fresh nonce keeps the PREVIOUS text as the
     // `.bak` sibling and the file NOW holds the NEW text:
-    let fresh = LockRecord { address: record.address.to_string(), nonce: "bbbbbbbbbbbbbbbb".to_string() };
+    let fresh = LockRecord {
+        address: record.address.to_string(),
+        nonce: "bbbbbbbbbbbbbbbb".to_string(),
+    };
     match write_lock(&dir, &fresh) {
-        Err(_) => { assert!(false); }
-        Ok(outcome) => { assert!(outcome == fs_atomic::BackupOutcome::PreviousKept); }
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(outcome) => {
+            assert!(outcome == fs_atomic::BackupOutcome::PreviousKept);
+        }
     }
     match read_lock(&dir) {
-        LockReading::Read(now) => { assert!(now.nonce == fresh.nonce); }
-        _ => { assert!(false); }
+        LockReading::Read(now) => {
+            assert!(now.nonce == fresh.nonce);
+        }
+        _ => {
+            assert!(false);
+        }
     }
     let bak = std::path::PathBuf::from(lock_path(&dir).display().to_string() + ".bak");
     match std::fs::exists(&bak) {
-        Ok(true) => { }
-        _ => { assert!(false); }
+        Ok(true) => {}
+        _ => {
+            assert!(false);
+        }
     }
     match std::fs::read_to_string(&bak) {
-        Err(_) => { assert!(false); }
-        Ok(text) => { assert!(text == render_lock(&record)); }
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(text) => {
+            assert!(text == render_lock(&record));
+        }
     }
     cleanup_scratch(&dir);
 }
@@ -1207,43 +1438,61 @@ fn lock_removal_reports_absent_then_present_then_failed() {
     // is `Failed` and never a false "was absent".
     let dir = scratch_dir("lock_removal_reports_absent_then_present_then_failed".to_string());
     match remove_lock(&dir) {
-        Removal::WasAbsent => { }
-        _ => { assert!(false); }
+        Removal::WasAbsent => {}
+        _ => {
+            assert!(false);
+        }
     }
-    let record = LockRecord { address: endpoint_text(DEFAULT_ADDRESS.to_string(), 40161), nonce: "6f2c1a48e0b7d9c3".to_string() };
+    let record = LockRecord {
+        address: endpoint_text(DEFAULT_ADDRESS.to_string(), 40161),
+        nonce: "6f2c1a48e0b7d9c3".to_string(),
+    };
     match write_lock(&dir, &record) {
-        Err(_) => { assert!(false); }
-        Ok(_) => { }
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
     }
     match remove_lock(&dir) {
-        Removal::Removed => { }
-        _ => { assert!(false); }
+        Removal::Removed => {}
+        _ => {
+            assert!(false);
+        }
     }
     assert!(remove_lock(&dir) == Removal::WasAbsent);
     // The `state` DIRECTORY the writer created is still THERE (empty):
     // replacing it with a FILE makes `state/core.lock` a path THROUGH a
     // NON-DIRECTORY, which the OS refuses with `NotADirectory`:
     match std::fs::remove_dir(&dir.join(STATE_DIR_NAME.to_string())) {
-        Err(_) => { assert!(false); }
-        Ok(_) => { }
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
     }
-    match std::fs::write(&dir.join(STATE_DIR_NAME.to_string()), "not a directory".to_string()) {
-        Err(_) => { assert!(false); }
-        Ok(_) => { }
+    match std::fs::write(
+        &dir.join(STATE_DIR_NAME.to_string()),
+        "not a directory".to_string(),
+    ) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
     }
     match remove_lock(&dir) {
         Removal::Failed(kind, text) => {
             assert!(kind == std::io::ErrorKind::NotADirectory);
             assert!(text.len() > 0);
         }
-        _ => { assert!(false); }
+        _ => {
+            assert!(false);
+        }
     }
     cleanup_scratch(&dir);
 }
 
-
 #[test]
-fn a_core_table_configuration_names_the_same_endpoint_as_the_dotted_key_and_a_non_default_host_is_applied() {
+fn a_core_table_configuration_names_the_same_endpoint_as_the_dotted_key_and_a_non_default_host_is_applied()
+ {
     // TWO FINDINGS OF THE REVIEW OF PLAN ITEM 3.6b PINNED AT ONCE:
     // * the `[core]` TABLE spelling of the configuration had NO test at
     //   all (`grep -rn '"\[core\]' core/` was EMPTY then) although the
@@ -1262,9 +1511,17 @@ fn a_core_table_configuration_names_the_same_endpoint_as_the_dotted_key_and_a_no
     //   host too, so a dropped host now fails HERE.
     let dir = scratch_dir("a_core_table_configuration_names_the_same_endpoint_as_the_dotted_key_and_a_non_default_host_is_APPLIED".to_string());
     let port = free_port(40121);
-    match std::fs::write(&dir.join(CONFIG_FILE_NAME.to_string()), format!("[core]\naddress = \"localhost:{at}\"\n", at = port.to_string())) {
-        Err(_) => { assert!(false); }
-        Ok(_) => { }
+    match std::fs::write(
+        &dir.join(CONFIG_FILE_NAME.to_string()),
+        format!(
+            "[core]\naddress = \"localhost:{at}\"\n",
+            at = port.to_string()
+        ),
+    ) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
     }
     match endpoint_from_config(&dir) {
         (Some(endpoint), issues) => {
@@ -1275,17 +1532,28 @@ fn a_core_table_configuration_names_the_same_endpoint_as_the_dotted_key_and_a_no
         (None, issues) => {
             for held in issues {
                 match held {
-                    ConfigIssue::NotTOML(text) => { assert!(text.len() > 0); }
-                    _ => { }
+                    ConfigIssue::NotTOML(text) => {
+                        assert!(text.len() > 0);
+                    }
+                    _ => {}
                 }
             }
             assert!(false);
         }
     }
     // THE TABLE + explicit `port` OVERRIDE (the recorded precedence):
-    match std::fs::write(&dir.join(CONFIG_FILE_NAME.to_string()), format!("[core]\naddress = \"localhost:{at}\"\nport = {other}\n", at = port.to_string(), other = (port + 1).to_string())) {
-        Err(_) => { assert!(false); }
-        Ok(_) => { }
+    match std::fs::write(
+        &dir.join(CONFIG_FILE_NAME.to_string()),
+        format!(
+            "[core]\naddress = \"localhost:{at}\"\nport = {other}\n",
+            at = port.to_string(),
+            other = (port + 1).to_string()
+        ),
+    ) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
     }
     match endpoint_from_config(&dir) {
         (Some(endpoint), issues) => {
@@ -1293,14 +1561,21 @@ fn a_core_table_configuration_names_the_same_endpoint_as_the_dotted_key_and_a_no
             assert!(endpoint.port == port + 1);
             assert!(endpoint.host == "localhost".to_string());
         }
-        (None, _) => { assert!(false); }
+        (None, _) => {
+            assert!(false);
+        }
     }
     // THE DOTTED spelling, NON-DEFAULT HOST too — SAME nested table,
     // SAME result, which is what "ONE lookup path serves both spellings"
     // means observable:
-    match std::fs::write(&dir.join(CONFIG_FILE_NAME.to_string()), format!("core.address = \"localhost:{at}\"\n", at = port.to_string())) {
-        Err(_) => { assert!(false); }
-        Ok(_) => { }
+    match std::fs::write(
+        &dir.join(CONFIG_FILE_NAME.to_string()),
+        format!("core.address = \"localhost:{at}\"\n", at = port.to_string()),
+    ) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
     }
     match endpoint_from_config(&dir) {
         (Some(endpoint), issues) => {
@@ -1308,7 +1583,9 @@ fn a_core_table_configuration_names_the_same_endpoint_as_the_dotted_key_and_a_no
             assert!(endpoint.host == "localhost".to_string());
             assert!(endpoint.port == port);
         }
-        (None, _) => { assert!(false); }
+        (None, _) => {
+            assert!(false);
+        }
     }
     cleanup_scratch(&dir);
 }
@@ -1324,31 +1601,53 @@ fn an_unbindable_configuration_port_is_the_typed_port_issue_carrying_the_port_no
     // THE PORT ITSELF; the wrong-TYPE reading keeps naming the KEY
     // (asserted below on the OTHER edge, a non-numeric port text).
     let dir = scratch_dir("an_unbindable_configuration_port_is_the_typed_port_issue_carrying_the_port_not_a_wrong_type".to_string());
-    match std::fs::write(&dir.join(CONFIG_FILE_NAME.to_string()), "core.address = \"127.0.0.1:70000\"\n".to_string()) {
-        Err(_) => { assert!(false); }
-        Ok(_) => { }
+    match std::fs::write(
+        &dir.join(CONFIG_FILE_NAME.to_string()),
+        "core.address = \"127.0.0.1:70000\"\n".to_string(),
+    ) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
     }
     match endpoint_from_config(&dir) {
-        (Some(_), _) => { assert!(false); }
+        (Some(_), _) => {
+            assert!(false);
+        }
         (None, issues) => {
             assert!(issues.len() == 1);
             match &issues[0] {
-                ConfigIssue::PortOutOfRange(value) => { assert!(*value == 70_000); }
-                _ => { assert!(false); }
+                ConfigIssue::PortOutOfRange(value) => {
+                    assert!(*value == 70_000);
+                }
+                _ => {
+                    assert!(false);
+                }
             }
         }
     }
-    match std::fs::write(&dir.join(CONFIG_FILE_NAME.to_string()), "core.port = 99999\n".to_string()) {
-        Err(_) => { assert!(false); }
-        Ok(_) => { }
+    match std::fs::write(
+        &dir.join(CONFIG_FILE_NAME.to_string()),
+        "core.port = 99999\n".to_string(),
+    ) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
     }
     match endpoint_from_config(&dir) {
-        (Some(_), _) => { assert!(false); }
+        (Some(_), _) => {
+            assert!(false);
+        }
         (None, issues) => {
             assert!(issues.len() == 1);
             match &issues[0] {
-                ConfigIssue::PortOutOfRange(value) => { assert!(*value == 99_999); }
-                _ => { assert!(false); }
+                ConfigIssue::PortOutOfRange(value) => {
+                    assert!(*value == 99_999);
+                }
+                _ => {
+                    assert!(false);
+                }
             }
         }
     }
@@ -1370,19 +1669,31 @@ fn the_lock_reading_is_typed_absent_unreadable_or_malformed_and_never_a_bare_non
     // [`LockReading.Malformed`], and a refusal that still carried the
     // NONCE keeps the PARTIAL record (the sibling gate handshakes through
     // it), while a missing value holds NO record at all.
-    let dir = scratch_dir("the_lock_reading_is_typed_absent_unreadable_or_malformed_and_never_a_bare_none".to_string());
+    let dir = scratch_dir(
+        "the_lock_reading_is_typed_absent_unreadable_or_malformed_and_never_a_bare_none"
+            .to_string(),
+    );
     match read_lock(&dir) {
-        LockReading::Absent => { }
-        _ => { assert!(false); }
+        LockReading::Absent => {}
+        _ => {
+            assert!(false);
+        }
     }
     // The file EXISTS and CANNOT BE READ: `state/core.lock` as a DIRECTORY.
     match std::fs::create_dir(&dir.join(STATE_DIR_NAME.to_string())) {
-        Err(_) => { assert!(false); }
-        Ok(_) => { }
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
     }
-    match std::fs::create_dir(&dir.join(STATE_DIR_NAME.to_string()).join(LOCK_FILE_NAME.to_string())) {
-        Err(_) => { assert!(false); }
-        Ok(_) => { }
+    match std::fs::create_dir(
+        &dir.join(STATE_DIR_NAME.to_string())
+            .join(LOCK_FILE_NAME.to_string()),
+    ) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
     }
     match read_lock(&dir) {
         LockReading::Unreadable(kind, text) => {
@@ -1394,46 +1705,79 @@ fn the_lock_reading_is_typed_absent_unreadable_or_malformed_and_never_a_bare_non
             // as ABSENT. It must not happen NOW.
             assert!(false);
         }
-        _ => { assert!(false); }
+        _ => {
+            assert!(false);
+        }
     }
     // GONE again for the MALFORMED rounds:
-    match std::fs::remove_dir(&dir.join(STATE_DIR_NAME.to_string()).join(LOCK_FILE_NAME.to_string())) {
-        Err(_) => { assert!(false); }
-        Ok(_) => { }
+    match std::fs::remove_dir(
+        &dir.join(STATE_DIR_NAME.to_string())
+            .join(LOCK_FILE_NAME.to_string()),
+    ) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
     }
     // A readable lock with NO nonce VALUE: refused, NO record.
-    match std::fs::write(&dir.join(STATE_DIR_NAME.to_string()).join(LOCK_FILE_NAME.to_string()), "address=127.0.0.1:47623\n".to_string()) {
-        Err(_) => { assert!(false); }
-        Ok(_) => { }
+    match std::fs::write(
+        &dir.join(STATE_DIR_NAME.to_string())
+            .join(LOCK_FILE_NAME.to_string()),
+        "address=127.0.0.1:47623\n".to_string(),
+    ) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
     }
     match read_lock(&dir) {
         LockReading::Malformed(partial, issues) => {
             assert!(issues.len() > 0);
             match partial {
-                Some(_) => { assert!(false); }
-                None => { }
+                Some(_) => {
+                    assert!(false);
+                }
+                None => {}
             }
         }
-        LockReading::Read(_) => { assert!(false); }
-        _ => { assert!(false); }
+        LockReading::Read(_) => {
+            assert!(false);
+        }
+        _ => {
+            assert!(false);
+        }
     }
     // A readable lock whose NONCE is fine but which carries an UNKNOWN KEY:
     // REFUSED WITH A PARTIAL RECORD — the sibling gate HANDSHAKES through
     // that nonce (`architecture.md:247`: a lock EXISTS, so CONNECT).
-    match std::fs::write(&dir.join(STATE_DIR_NAME.to_string()).join(LOCK_FILE_NAME.to_string()), "address=127.0.0.1:47623\nnonce=6f2c1a48e0b7d9c3\nghost=1\n".to_string()) {
-        Err(_) => { assert!(false); }
-        Ok(_) => { }
+    match std::fs::write(
+        &dir.join(STATE_DIR_NAME.to_string())
+            .join(LOCK_FILE_NAME.to_string()),
+        "address=127.0.0.1:47623\nnonce=6f2c1a48e0b7d9c3\nghost=1\n".to_string(),
+    ) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
     }
     match read_lock(&dir) {
         LockReading::Malformed(partial, issues) => {
             assert!(issues.len() > 0);
             match partial {
-                Some(held) => { assert!(held.nonce == "6f2c1a48e0b7d9c3".to_string()); }
-                None => { assert!(false); }
+                Some(held) => {
+                    assert!(held.nonce == "6f2c1a48e0b7d9c3".to_string());
+                }
+                None => {
+                    assert!(false);
+                }
             }
         }
-        LockReading::Read(_) => { assert!(false); }
-        _ => { assert!(false); }
+        LockReading::Read(_) => {
+            assert!(false);
+        }
+        _ => {
+            assert!(false);
+        }
     }
     cleanup_scratch(&dir);
 }
@@ -1447,7 +1791,11 @@ fn plugins_from_config_missing_file() {
     let dir = scratch_dir("plugins_from_config_missing_file".to_string());
     let held = plugins_from_config(&dir);
     assert!(held.0.len() == 0, "no file means no plugins: {:?}", held.0);
-    assert!(held.1.len() == 0, "no file means no complaint: {:?}", held.1);
+    assert!(
+        held.1.len() == 0,
+        "no file means no complaint: {:?}",
+        held.1
+    );
     cleanup_scratch(&dir);
 }
 
@@ -1462,14 +1810,28 @@ fn plugins_from_config_reads_array() {
         &dir.join(CONFIG_FILE_NAME.to_string()),
         "plugins = [\"./importers/bank-x\", \"/opt/phin/importers/bank-y\"]\n".to_string(),
     ) {
-        Err(_) => { assert!(false); }
-        Ok(_) => { }
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
     }
     let held = plugins_from_config(&dir);
-    assert!(held.1.len() == 0, "a well-shaped list is clean: {:?}", held.1);
+    assert!(
+        held.1.len() == 0,
+        "a well-shaped list is clean: {:?}",
+        held.1
+    );
     assert!(held.0.len() == 2, "both entries survive: {:?}", held.0);
-    assert!(held.0[0] == "./importers/bank-x".to_string(), "the configured text is carried verbatim: {:?}", held.0);
-    assert!(held.0[1] == "/opt/phin/importers/bank-y".to_string(), "absolute paths are kept: {:?}", held.0);
+    assert!(
+        held.0[0] == "./importers/bank-x".to_string(),
+        "the configured text is carried verbatim: {:?}",
+        held.0
+    );
+    assert!(
+        held.0[1] == "/opt/phin/importers/bank-y".to_string(),
+        "absolute paths are kept: {:?}",
+        held.0
+    );
     cleanup_scratch(&dir);
 }
 
@@ -1482,27 +1844,69 @@ fn plugins_from_config_non_string_entry_is_typed_issue() {
     // non-array value (`plugins = 3`) and the non-string entry
     // (`plugins = [3]`) take this route.
     let dir = scratch_dir("plugins_from_config_non_string_entry_is_typed_issue".to_string());
-    match std::fs::write(&dir.join(CONFIG_FILE_NAME.to_string()), "plugins = 3\n".to_string()) {
-        Err(_) => { assert!(false); }
-        Ok(_) => { }
+    match std::fs::write(
+        &dir.join(CONFIG_FILE_NAME.to_string()),
+        "plugins = 3\n".to_string(),
+    ) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
     }
     let held = plugins_from_config(&dir);
-    assert!(held.0.len() == 0, "a malformed list reads as NOTHING, not a default: {:?}", held.0);
-    assert!(held.1.len() == 1, "exactly one typed complaint: {:?}", held.1);
+    assert!(
+        held.0.len() == 0,
+        "a malformed list reads as NOTHING, not a default: {:?}",
+        held.0
+    );
+    assert!(
+        held.1.len() == 1,
+        "exactly one typed complaint: {:?}",
+        held.1
+    );
     match &held.1[0] {
-        ConfigIssue::PluginsNotStrings(text) => { assert!(text.len() > 0, "the complaint carries text: {text}"); }
-        _ => { assert!(false, "the complaint must be PluginsNotStrings, got {:?}", held.1); }
+        ConfigIssue::PluginsNotStrings(text) => {
+            assert!(text.len() > 0, "the complaint carries text: {text}");
+        }
+        _ => {
+            assert!(
+                false,
+                "the complaint must be PluginsNotStrings, got {:?}",
+                held.1
+            );
+        }
     }
-    match std::fs::write(&dir.join(CONFIG_FILE_NAME.to_string()), "plugins = [\"./imp\", 3]\n".to_string()) {
-        Err(_) => { assert!(false); }
-        Ok(_) => { }
+    match std::fs::write(
+        &dir.join(CONFIG_FILE_NAME.to_string()),
+        "plugins = [\"./imp\", 3]\n".to_string(),
+    ) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
     }
     let held = plugins_from_config(&dir);
-    assert!(held.0.len() == 0, "the good entry is NOT handed out from a malformed list: {:?}", held.0);
-    assert!(held.1.len() == 1, "exactly one typed complaint: {:?}", held.1);
+    assert!(
+        held.0.len() == 0,
+        "the good entry is NOT handed out from a malformed list: {:?}",
+        held.0
+    );
+    assert!(
+        held.1.len() == 1,
+        "exactly one typed complaint: {:?}",
+        held.1
+    );
     match &held.1[0] {
-        ConfigIssue::PluginsNotStrings(text) => { assert!(text.len() > 0, "the complaint carries text: {text}"); }
-        _ => { assert!(false, "the complaint must be PluginsNotStrings, got {:?}", held.1); }
+        ConfigIssue::PluginsNotStrings(text) => {
+            assert!(text.len() > 0, "the complaint carries text: {text}");
+        }
+        _ => {
+            assert!(
+                false,
+                "the complaint must be PluginsNotStrings, got {:?}",
+                held.1
+            );
+        }
     }
     cleanup_scratch(&dir);
 }
@@ -1517,12 +1921,24 @@ fn plugin_program_issue_reports_a_directory_as_missing() {
     // `PluginNotExecutable` and NEVER `None`.
     let dir = scratch_dir("plugin_program_issue_reports_a_directory_as_missing".to_string());
     match std::fs::create_dir(&dir.join("subdir")) {
-        Err(_) => { assert!(false); }
-        Ok(_) => { }
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
     }
     match plugin_program_issue("./subdir", &dir) {
-        Some(ConfigIssue::PluginNotFound(configured)) => { assert!(configured == "./subdir", "the complaint names the CONFIGURED path, got {configured}"); }
-        other => { assert!(false, "a directory is not an executable program, so it reads as missing, got {other:?}"); }
+        Some(ConfigIssue::PluginNotFound(configured)) => {
+            assert!(
+                configured == "./subdir",
+                "the complaint names the CONFIGURED path, got {configured}"
+            );
+        }
+        other => {
+            assert!(
+                false,
+                "a directory is not an executable program, so it reads as missing, got {other:?}"
+            );
+        }
     }
     cleanup_scratch(&dir);
 }
@@ -1536,16 +1952,39 @@ fn plugin_program_path_rule_is_shared() {
     // [`plugin_program_issue`] checks EXACTLY this path — it never re-joins
     // an absolute entry under the data directory.
     let dir = scratch_dir("plugin_program_path_rule_is_shared".to_string());
-    assert!(plugin_program_path("./x", &dir) == dir.join("./x").to_string_lossy().to_string(), "a RELATIVE entry resolves against the data directory");
+    assert!(
+        plugin_program_path("./x", &dir) == dir.join("./x").to_string_lossy().to_string(),
+        "a RELATIVE entry resolves against the data directory"
+    );
     match plugin_program_issue("./x", &dir) {
-        Some(ConfigIssue::PluginNotFound(configured)) => { assert!(configured == "./x", "the missing relative entry complains with the configured text, got {configured}"); }
-        other => { assert!(false, "a nowhere entry is PluginNotFound, got {other:?}"); }
+        Some(ConfigIssue::PluginNotFound(configured)) => {
+            assert!(
+                configured == "./x",
+                "the missing relative entry complains with the configured text, got {configured}"
+            );
+        }
+        other => {
+            assert!(false, "a nowhere entry is PluginNotFound, got {other:?}");
+        }
     }
     let absolute = "/opt/phin/plugin-x".to_string();
-    assert!(plugin_program_path(&absolute, &dir) == absolute.clone(), "an ABSOLUTE entry is kept as given");
+    assert!(
+        plugin_program_path(&absolute, &dir) == absolute.clone(),
+        "an ABSOLUTE entry is kept as given"
+    );
     match plugin_program_issue(&absolute, &dir) {
-        Some(ConfigIssue::PluginNotFound(configured)) => { assert!(configured == absolute, "the check looked at the ABSOLUTE path as given, never a re-join under the data directory"); }
-        other => { assert!(false, "a nowhere absolute entry is PluginNotFound, got {other:?}"); }
+        Some(ConfigIssue::PluginNotFound(configured)) => {
+            assert!(
+                configured == absolute,
+                "the check looked at the ABSOLUTE path as given, never a re-join under the data directory"
+            );
+        }
+        other => {
+            assert!(
+                false,
+                "a nowhere absolute entry is PluginNotFound, got {other:?}"
+            );
+        }
     }
     cleanup_scratch(&dir);
 }

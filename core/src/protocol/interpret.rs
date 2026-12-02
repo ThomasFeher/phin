@@ -92,23 +92,23 @@
 //! the two versions in the `text`, where the version of a `hello` answer also comes from
 //! [`proto::commands::PROTOCOL_VERSION`] instead of a number written here.
 
+use super::writer;
+use super::writer::EventSink;
 use proto::codec::CodecError;
+use proto::codec::Framing;
+use proto::codec::Message;
 use proto::codec::decode_line;
 use proto::codec::encode_frame;
 use proto::codec::error_text;
 use proto::codec::feed;
-use proto::codec::Framing;
-use proto::codec::Message;
 use proto::codec::read_version;
 use proto::command::Command;
 use proto::command::command_name;
+use proto::commands::PROTOCOL_VERSION;
 use proto::event::ErrorReason;
 use proto::event::Event;
 use proto::event::event_kind;
-use proto::commands::PROTOCOL_VERSION;
 use serde_json::Value;
-use super::writer;
-use super::writer::EventSink;
 
 /// One read of the interface's side of the stream.
 #[derive(Debug, Eq, PartialEq)]
@@ -153,14 +153,16 @@ pub struct StringInput {
     /// The chunks still to be handed out, one read per entry. A chunk holds its
     /// own `\n` when it is a whole line of the stream; the last entry of a script
     /// may deliberately leave a partial line pending (see the test of that).
-    pub lines: Vec::<String>
+    pub lines: Vec<String>,
 }
 
 /// The harness holding the scripted chunks `lines` — public for the same reason
 /// as [`StringInput`]: the transport tests of plan item 3.6 and the handshake
 /// tests of item 3.5 build their sessions with it.
-pub fn scripted(lines: Vec::<String>) -> StringInput {
-    return StringInput { lines: lines.to_vec() };
+pub fn scripted(lines: Vec<String>) -> StringInput {
+    return StringInput {
+        lines: lines.to_vec(),
+    };
 }
 
 impl TextInput for StringInput {
@@ -300,12 +302,21 @@ pub fn run(input: &mut dyn TextInput, sink: &mut dyn EventSink, work: &mut dyn W
 /// which is what "the daemon stays alive" means. The `session` parameter is the
 /// id the handshake answers with, which is what [`answer_version`] needs from the
 /// caller.
-pub fn run_session(input: &mut dyn TextInput, sink: &mut dyn EventSink, work: &mut dyn Work, session: String) -> Stop {
-    let mut framing = Framing { partial: String::new() };
+pub fn run_session(
+    input: &mut dyn TextInput,
+    sink: &mut dyn EventSink,
+    work: &mut dyn Work,
+    session: String,
+) -> Stop {
+    let mut framing = Framing {
+        partial: String::new(),
+    };
     let mut most_recent = String::new();
     loop {
         match input.read_text() {
-            TextRead::Unreadable(why) => { return Stop::StreamBroken(why); }
+            TextRead::Unreadable(why) => {
+                return Stop::StreamBroken(why);
+            }
             TextRead::Done => {
                 if framing.partial.len() > 0 {
                     return Stop::HalfLineAtEnd(framing.partial);
@@ -315,10 +326,22 @@ pub fn run_session(input: &mut dyn TextInput, sink: &mut dyn EventSink, work: &m
             TextRead::Text(chunk) => {
                 let lines = feed(&mut framing, &chunk);
                 for index in 0..lines.len() {
-                    match handle_line(lines[index].to_string(), sink, work, most_recent.to_string(), session.to_string()) {
-                        Step::CarriedOn(name) => { most_recent = name; }
-                        Step::StoppedShutdown => { return Stop::ShutdownRequested; }
-                        Step::StoppedBroken(why) => { return Stop::StreamBroken(why); }
+                    match handle_line(
+                        lines[index].to_string(),
+                        sink,
+                        work,
+                        most_recent.to_string(),
+                        session.to_string(),
+                    ) {
+                        Step::CarriedOn(name) => {
+                            most_recent = name;
+                        }
+                        Step::StoppedShutdown => {
+                            return Stop::ShutdownRequested;
+                        }
+                        Step::StoppedBroken(why) => {
+                            return Stop::StreamBroken(why);
+                        }
                     }
                 }
             }
@@ -330,7 +353,13 @@ pub fn run_session(input: &mut dyn TextInput, sink: &mut dyn EventSink, work: &m
 /// it, `most_recent` the command this stream most recently ran, `session` the
 /// id of the daemon instance answering, which [`answer_version`] puts into the
 /// `hello` line of the handshake.
-fn handle_line(line: String, sink: &mut dyn EventSink, work: &mut dyn Work, most_recent: String, session: String) -> Step {
+fn handle_line(
+    line: String,
+    sink: &mut dyn EventSink,
+    work: &mut dyn Work,
+    most_recent: String,
+    session: String,
+) -> Step {
     match decode_line(&line) {
         Err(reason) => {
             // "Unknown input": an unknown command, an unparseable or truncated line,
@@ -338,14 +367,25 @@ fn handle_line(line: String, sink: &mut dyn EventSink, work: &mut dyn Work, most
             // come out of the codec as one typed refusal, all are answered with the
             // ONE `error` event of `unknown-command` and the codec's own message,
             // and the loop carries on.
-            match answer_line(sink, blame_of(&reason), ErrorReason::UnknownCommand, error_text(&reason)) {
-                Some(why) => { return Step::StoppedBroken(why); }
-                None => { return Step::CarriedOn(most_recent); }
+            match answer_line(
+                sink,
+                blame_of(&reason),
+                ErrorReason::UnknownCommand,
+                error_text(&reason),
+            ) {
+                Some(why) => {
+                    return Step::StoppedBroken(why);
+                }
+                None => {
+                    return Step::CarriedOn(most_recent);
+                }
             }
         }
         Ok(held) => {
             match held {
-                Message::Inbound(command) => { return serve(command, sink, work, most_recent, line, session); }
+                Message::Inbound(command) => {
+                    return serve(command, sink, work, most_recent, line, session);
+                }
                 Message::Outbound(event) => {
                     // An event line is what the daemon writes, never what the
                     // interface sends, and it is NOT a command the interpreter can
@@ -353,10 +393,17 @@ fn handle_line(line: String, sink: &mut dyn EventSink, work: &mut dyn Work, most
                     // line, and the loop carries on. `proto` read the line fine, so
                     // the event name is put in the message through
                     // [`proto::event::event_kind`] rather than refused.
-                    let complaint = format!("the line is an event, which the interface does not send: {kind}", kind = event_kind(&event));
+                    let complaint = format!(
+                        "the line is an event, which the interface does not send: {kind}",
+                        kind = event_kind(&event)
+                    );
                     match answer_line(sink, None, ErrorReason::UnknownCommand, complaint) {
-                        Some(why) => { return Step::StoppedBroken(why); }
-                        None => { return Step::CarriedOn(most_recent); }
+                        Some(why) => {
+                            return Step::StoppedBroken(why);
+                        }
+                        None => {
+                            return Step::CarriedOn(most_recent);
+                        }
                     }
                 }
             }
@@ -373,7 +420,14 @@ fn handle_line(line: String, sink: &mut dyn EventSink, work: &mut dyn Work, most
 /// comes from the vocabulary and is never spelled here; the name is what
 /// `doc/architecture/core-protocol.md` ("Cancellation") lets a `cancel` line of the
 /// same connection refer to, which is why it is remembered for the whole stream.
-fn serve(command: Command, sink: &mut dyn EventSink, work: &mut dyn Work, most_recent: String, line: String, session: String) -> Step {
+fn serve(
+    command: Command,
+    sink: &mut dyn EventSink,
+    work: &mut dyn Work,
+    most_recent: String,
+    line: String,
+    session: String,
+) -> Step {
     // The name is read out of the table BEFORE the dispatch below, because the
     // arm that answers the handshake needs it for the `cmd` field of the event
     // it writes when the version of the line does not match (see
@@ -389,20 +443,32 @@ fn serve(command: Command, sink: &mut dyn EventSink, work: &mut dyn Work, most_r
     // and removing the lock file belong to plan item 3.6. There is no `ping` and no
     // `quit` anywhere in this build.
     match command {
-        Command::Shutdown => { return Step::StoppedShutdown; }
-        Command::Cancel => { return cancel_last(sink, most_recent); }
-        Command::Version(nonce) => { return answer_version(line, nonce, session, verb, sink); }
-        _ => { }
+        Command::Shutdown => {
+            return Step::StoppedShutdown;
+        }
+        Command::Cancel => {
+            return cancel_last(sink, most_recent);
+        }
+        Command::Version(nonce) => {
+            return answer_version(line, nonce, session, verb, sink);
+        }
+        _ => {}
     }
     match work.do_command(command, sink) {
         // The phase that wired this verb wrote its own event stream, terminal event
         // included; nothing more is owed to the command, and nothing here can check
         // that claim, which is why the claim is the seam's, not a caller's guess.
-        Answered::EndedWith => { return Step::CarriedOn(verb); }
+        Answered::EndedWith => {
+            return Step::CarriedOn(verb);
+        }
         Answered::AnswerWith(reason, text) => {
             match answer_line(sink, Some(verb.to_string()), reason, text) {
-                Some(why) => { return Step::StoppedBroken(why); }
-                None => { return Step::CarriedOn(verb); }
+                Some(why) => {
+                    return Step::StoppedBroken(why);
+                }
+                None => {
+                    return Step::CarriedOn(verb);
+                }
             }
         }
     }
@@ -452,7 +518,13 @@ fn serve(command: Command, sink: &mut dyn EventSink, work: &mut dyn Work, most_r
 /// no other line: the doc's example answers the handshake with that ONE line,
 /// so the "exactly one terminal event per command" rule is kept by the version
 /// command being the documented exception, not by an event this module adds.
-fn answer_version(line: String, nonce: String, session: String, verb: String, sink: &mut dyn EventSink) -> Step {
+fn answer_version(
+    line: String,
+    nonce: String,
+    session: String,
+    verb: String,
+    sink: &mut dyn EventSink,
+) -> Step {
     match line_version(&line) {
         Err(reason) => {
             // Unreachable through [`handle_line`], which accepted this very line
@@ -461,21 +533,53 @@ fn answer_version(line: String, nonce: String, session: String, verb: String, si
             // handshake anyway, carrying the codec's own message, because a
             // handshake whose version cannot be read must never be answered with
             // a `hello`, and never with a panic.
-            match answer_line(sink, Some(verb.to_string()), ErrorReason::UnknownCommand, format!("the handshake compares versions and this one could not be read: {complaint}", complaint = error_text(&reason))) {
-                Some(why) => { return Step::StoppedBroken(why); }
-                None => { return Step::CarriedOn(verb.to_string()); }
+            match answer_line(
+                sink,
+                Some(verb.to_string()),
+                ErrorReason::UnknownCommand,
+                format!(
+                    "the handshake compares versions and this one could not be read: {complaint}",
+                    complaint = error_text(&reason)
+                ),
+            ) {
+                Some(why) => {
+                    return Step::StoppedBroken(why);
+                }
+                None => {
+                    return Step::CarriedOn(verb.to_string());
+                }
             }
         }
         Ok(spoken) => {
             if spoken != PROTOCOL_VERSION {
-                match answer_line(sink, Some(verb.to_string()), ErrorReason::UnknownCommand, format!("unsupported protocol version for the handshake: the line carries {asked}, this daemon speaks protocol version {speaks}", asked = spoken, speaks = PROTOCOL_VERSION)) {
-                    Some(why) => { return Step::StoppedBroken(why); }
-                    None => { return Step::CarriedOn(verb.to_string()); }
+                match answer_line(
+                    sink,
+                    Some(verb.to_string()),
+                    ErrorReason::UnknownCommand,
+                    format!(
+                        "unsupported protocol version for the handshake: the line carries {asked}, this daemon speaks protocol version {speaks}",
+                        asked = spoken,
+                        speaks = PROTOCOL_VERSION
+                    ),
+                ) {
+                    Some(why) => {
+                        return Step::StoppedBroken(why);
+                    }
+                    None => {
+                        return Step::CarriedOn(verb.to_string());
+                    }
                 }
             }
-            match write_event(sink, Event::Hello(nonce.to_string(), session.to_string(), PROTOCOL_VERSION)) {
-                Some(why) => { return Step::StoppedBroken(why); }
-                None => { return Step::CarriedOn(verb.to_string()); }
+            match write_event(
+                sink,
+                Event::Hello(nonce.to_string(), session.to_string(), PROTOCOL_VERSION),
+            ) {
+                Some(why) => {
+                    return Step::StoppedBroken(why);
+                }
+                None => {
+                    return Step::CarriedOn(verb.to_string());
+                }
             }
         }
     }
@@ -495,9 +599,12 @@ fn answer_version(line: String, nonce: String, session: String, verb: String, si
 /// A line that is not one JSON object and a line whose `v` cannot be read are
 /// the two typed refusals [`answer_version`] answers without a panic — and both
 /// are the shape of a line [`decode_line`] has already refused on the way in.
-fn line_version(line: &String) -> Result::<i64, CodecError> {
-    let mut read_line = serde_json::from_str::<Value>(&line).map_err(|_| CodecError::UnparseableLine)?;
-    let fields = read_line.as_object_mut().ok_or(CodecError::UnparseableLine)?;
+fn line_version(line: &String) -> Result<i64, CodecError> {
+    let mut read_line =
+        serde_json::from_str::<Value>(&line).map_err(|_| CodecError::UnparseableLine)?;
+    let fields = read_line
+        .as_object_mut()
+        .ok_or(CodecError::UnparseableLine)?;
     return read_version(fields);
 }
 
@@ -526,15 +633,23 @@ fn cancel_last(sink: &mut dyn EventSink, most_recent: String) -> Step {
         // sink, which is the only case in this module where an event line does not
         // go through plan 3.3's writer.
         match write_event(sink, Event::Cancelled(None)) {
-            Some(why) => { return Step::StoppedBroken(why); }
-            None => { return Step::CarriedOn(most_recent); }
+            Some(why) => {
+                return Step::StoppedBroken(why);
+            }
+            None => {
+                return Step::CarriedOn(most_recent);
+            }
         }
     }
     let mut stream = writer::start(most_recent.to_string(), 0);
     writer::request_cancel(&mut stream);
     match writer::cancel(&mut stream, sink) {
-        Err(why) => { return Step::StoppedBroken(refusal_text(why)); }
-        Ok(_) => { return Step::CarriedOn(most_recent.to_string()); }
+        Err(why) => {
+            return Step::StoppedBroken(refusal_text(why));
+        }
+        Ok(_) => {
+            return Step::CarriedOn(most_recent.to_string());
+        }
     }
 }
 
@@ -548,7 +663,12 @@ fn cancel_last(sink: &mut dyn EventSink, most_recent: String) -> Step {
 /// through plan 3.3's writer and the rule of "exactly one terminal event per
 /// command" holds of it too, while a line whose command was never resolved has no
 /// stream, and its line comes from [`proto::codec::encode_frame`] alone.
-fn answer_line(sink: &mut dyn EventSink, cmd: Option::<String>, reason: ErrorReason, text: String) -> Option::<String> {
+fn answer_line(
+    sink: &mut dyn EventSink,
+    cmd: Option<String>,
+    reason: ErrorReason,
+    text: String,
+) -> Option<String> {
     match cmd {
         // A command of the table HAS a command stream, so its terminal event
         // goes through plan 3.3's [`writer::fail`], which is how the doc's
@@ -557,14 +677,20 @@ fn answer_line(sink: &mut dyn EventSink, cmd: Option::<String>, reason: ErrorRea
         Some(verb) => {
             let mut stream = writer::start(verb, 0);
             match writer::fail(&mut stream, sink, reason, text.to_string()) {
-                Err(why) => { return Some(refusal_text(why)); }
-                Ok(_) => { return None; }
+                Err(why) => {
+                    return Some(refusal_text(why));
+                }
+                Ok(_) => {
+                    return None;
+                }
             }
         }
         // A line whose command was never resolved has no stream at all, so the
         // optional `cmd` of the doc's `error` event is left out and the line is
         // framed by `proto` alone (see [`write_event`]).
-        None => { return write_event(sink, Event::Error(None, reason, text.to_string())); }
+        None => {
+            return write_event(sink, Event::Error(None, reason, text.to_string()));
+        }
     }
 }
 
@@ -573,11 +699,16 @@ fn answer_line(sink: &mut dyn EventSink, cmd: Option::<String>, reason: ErrorRea
 /// the lines that belong to NO command stream are written — see [`answer_line`]
 /// and [`cancel_last`] — and it bypasses nothing of the protocol: the framing of
 /// the line is `proto`'s own, and only the state of a command is plan 3.3's.
-fn write_event(sink: &mut dyn EventSink, event: Event) -> Option::<String> {
+fn write_event(sink: &mut dyn EventSink, event: Event) -> Option<String> {
     let message = Message::Outbound(event);
     match encode_frame(&message) {
-        Err(reason) => { return Some(error_text(&reason)); }
-        Ok(frame) => { sink.write_line(frame); return None; }
+        Err(reason) => {
+            return Some(error_text(&reason));
+        }
+        Ok(frame) => {
+            sink.write_line(frame);
+            return None;
+        }
     }
 }
 
@@ -596,11 +727,15 @@ fn write_event(sink: &mut dyn EventSink, event: Event) -> Option::<String> {
 /// | `UnknownEvent(name)` | `unknown-command`, no `cmd`: an event name is not a command, and an event line arriving from the interface is not input this daemon runs |
 /// | `MissingField(name)`, `WrongType(name)`, `ReservedField(name)`, `ConflictingFields(a, b)` | `unknown-command`, no `cmd`: the codec refused the line BEFORE resolving a verb, so the optional `cmd` stays out and the message names the parameter. This is the one mapping the reviewer should challenge: the doc names no code for a malformed parameter of a KNOWN command, and inventing one is forbidden here because `doc/architecture/core-protocol.md` ("Error") is the source of truth and is not this item's to edit |
 /// | `UnsupportedVersion(kept)` | `unknown-command`, no `cmd`, message "unsupported protocol version: {kept}" — the doc ("Versioning") requires the `error` event for a `v` this build does not speak but names no code for it |
-/// 
-fn blame_of(reason: &CodecError) -> Option::<String> {
+///
+fn blame_of(reason: &CodecError) -> Option<String> {
     match reason {
-        CodecError::UnknownCommand(name) => { return Some(name.to_string()); }
-        _ => { return None; }
+        CodecError::UnknownCommand(name) => {
+            return Some(name.to_string());
+        }
+        _ => {
+            return None;
+        }
     }
 }
 
@@ -614,10 +749,18 @@ fn blame_of(reason: &CodecError) -> Option::<String> {
 /// to alias at its `use` lines.
 fn refusal_text(why: writer::WriteError) -> String {
     match why {
-        writer::WriteError::CancelRequested => { return "the command stream was already asked to cancel".to_string(); }
-        writer::WriteError::AlreadyFinished(ended) => { return format!("the command stream already ended with {ended:?}"); }
-        writer::WriteError::Codec(reason) => { return error_text(&reason); }
-        writer::WriteError::TotalPassed(promised) => { return format!("the stream promised {promised} items"); }
+        writer::WriteError::CancelRequested => {
+            return "the command stream was already asked to cancel".to_string();
+        }
+        writer::WriteError::AlreadyFinished(ended) => {
+            return format!("the command stream already ended with {ended:?}");
+        }
+        writer::WriteError::Codec(reason) => {
+            return error_text(&reason);
+        }
+        writer::WriteError::TotalPassed(promised) => {
+            return format!("the stream promised {promised} items");
+        }
     }
 }
 
@@ -652,42 +795,68 @@ fn refusal_text(why: writer::WriteError) -> String {
 /// `cancel`, `shutdown` and `version` are absent from that table because this
 /// interpreter answers them itself, before the seam is ever asked (see [`serve`]).
 #[derive(Debug, Eq, PartialEq)]
-pub struct WiredNowhere { }
+pub struct WiredNowhere {}
 
 /// The work of plan item 3.4: no verb wired, so every command of the table this
 /// interpreter dispatches through the seam is refused with the documented code of
 /// the table above (the handshake is not dispatched through it — see [`serve]).
 pub fn wired_nowhere() -> WiredNowhere {
-    return WiredNowhere { };
+    return WiredNowhere {};
 }
 
 impl Work for WiredNowhere {
     fn do_command(&mut self, command: Command, _sink: &mut dyn EventSink) -> Answered {
         match command {
             Command::Import(path) => {
-                return Answered::AnswerWith(ErrorReason::PluginFailed, format!("no importer is wired for {path} yet: plan item 4.8 connects the importers to the interpreter"));
+                return Answered::AnswerWith(
+                    ErrorReason::PluginFailed,
+                    format!(
+                        "no importer is wired for {path} yet: plan item 4.8 connects the importers to the interpreter"
+                    ),
+                );
             }
             // The optional `year` of the command is deliberately not echoed
             // back: reading it means turning an absent parameter into a text,
             // and the refusal is about the analysis of `format`, not the year.
             Command::Report(format, _) => {
-                return Answered::AnswerWith(ErrorReason::PluginFailed, format!("the analysis of {format} is wired by plan item 5.8 in a running core; this fallback build of the interpreter does not wire anything"));
+                return Answered::AnswerWith(
+                    ErrorReason::PluginFailed,
+                    format!(
+                        "the analysis of {format} is wired by plan item 5.8 in a running core; this fallback build of the interpreter does not wire anything"
+                    ),
+                );
             }
             // The `name` of the analysis IS echoed back: the refusal is about
             // that analysis, and naming it is what tells the interface which
             // analysis to wire. The optional `year` deliberately is not (see
             // the `report` arm above for the same reason).
             Command::Analyze(name, _) => {
-                return Answered::AnswerWith(ErrorReason::PluginFailed, format!("the analysis of {name} is wired by plan item 5.8 in a running core; this fallback build of the interpreter does not wire anything"));
+                return Answered::AnswerWith(
+                    ErrorReason::PluginFailed,
+                    format!(
+                        "the analysis of {name} is wired by plan item 5.8 in a running core; this fallback build of the interpreter does not wire anything"
+                    ),
+                );
             }
             Command::SetCategory(id, category, reason) => {
-                return Answered::AnswerWith(ErrorReason::Io, format!("the override of {id} to {category} (the reason the user gave: {reason}) is written to data files plan item 6.2 wires into the interpreter, and this build can neither read nor write them"));
+                return Answered::AnswerWith(
+                    ErrorReason::Io,
+                    format!(
+                        "the override of {id} to {category} (the reason the user gave: {reason}) is written to data files plan item 6.2 wires into the interpreter, and this build can neither read nor write them"
+                    ),
+                );
             }
             // The `id` | `reject` alternative of the row of the command table
             // is not echoed either: the refusal is about the LINK, which is a
             // data file either way (see [`WiredNowhere`]'s table).
             Command::ConfirmAnnotation(annotation, _) => {
-                return Answered::AnswerWith(ErrorReason::Io, format!("the annotation link {link} is a data file plan item 6.3 wires into the interpreter, and this build can neither read nor write it", link = annotation.to_string()));
+                return Answered::AnswerWith(
+                    ErrorReason::Io,
+                    format!(
+                        "the annotation link {link} is a data file plan item 6.3 wires into the interpreter, and this build can neither read nor write it",
+                        link = annotation.to_string()
+                    ),
+                );
             }
             Command::ListPending => {
                 return Answered::AnswerWith(ErrorReason::Io, "the pending annotation links of plan item 6.3 are read from the store, which this build does not wire into the interpreter".to_string());
@@ -721,12 +890,14 @@ use proto::event::reason_name;
 #[cfg(test)]
 #[derive(Debug, Eq, PartialEq)]
 struct Frames {
-    pub frames: Vec::<String>
+    pub frames: Vec<String>,
 }
 
 #[cfg(test)]
 fn collecting() -> Frames {
-    return Frames { frames: Vec::<String>::new() };
+    return Frames {
+        frames: Vec::<String>::new(),
+    };
 }
 
 #[cfg(test)]
@@ -742,23 +913,34 @@ impl EventSink for Frames {
 /// text field that forged a second line: the count of events would fall short
 /// of the count of frames.
 #[cfg(test)]
-fn events_of(frames: &Vec::<String>) -> Vec::<Event> {
+fn events_of(frames: &Vec<String>) -> Vec<Event> {
     let mut events = Vec::<Event>::new();
     for index in 0..frames.len() {
         match decode_line(&frames[index]) {
-            Ok(Message::Outbound(event)) => { events.push(event); }
-            _ => { panic!("the frame [{frame}] of the interpreter does not read back as one event of the protocol", frame = frames[index].to_string()); }
+            Ok(Message::Outbound(event)) => {
+                events.push(event);
+            }
+            _ => {
+                panic!(
+                    "the frame [{frame}] of the interpreter does not read back as one event of the protocol",
+                    frame = frames[index].to_string()
+                );
+            }
         }
     }
     if events.len() != frames.len() {
-        panic!("{count_events} events were decoded from {count_frames} frames, so one frame of the session was not one event", count_events = events.len(), count_frames = frames.len());
+        panic!(
+            "{count_events} events were decoded from {count_frames} frames, so one frame of the session was not one event",
+            count_events = events.len(),
+            count_frames = frames.len()
+        );
     }
     return events;
 }
 
 /// The `event` name of every event of a session, in the order they were written.
 #[cfg(test)]
-fn kinds_of(events: &Vec::<Event>) -> Vec::<String> {
+fn kinds_of(events: &Vec<Event>) -> Vec<String> {
     let mut names = Vec::<String>::new();
     for index in 0..events.len() {
         names.push(event_kind(&events[index]).to_string());
@@ -769,14 +951,20 @@ fn kinds_of(events: &Vec::<Event>) -> Vec::<String> {
 /// How many events of a session are terminal ("Events": `result`, `error`,
 /// `cancelled`), which is how the "exactly one per command" rule is checked.
 #[cfg(test)]
-fn terminals_of(events: &Vec::<Event>) -> i64 {
+fn terminals_of(events: &Vec<Event>) -> i64 {
     let mut found = 0;
     for event in events.iter() {
         match event {
-            Event::Result(_, _) => { found = found + 1; }
-            Event::Error(_, _, _) => { found = found + 1; }
-            Event::Cancelled(_) => { found = found + 1; }
-            _ => { }
+            Event::Result(_, _) => {
+                found = found + 1;
+            }
+            Event::Error(_, _, _) => {
+                found = found + 1;
+            }
+            Event::Cancelled(_) => {
+                found = found + 1;
+            }
+            _ => {}
         }
     }
     return found;
@@ -787,12 +975,14 @@ fn terminals_of(events: &Vec::<Event>) -> i64 {
 /// the typed code back into that text, which is what lets a test check the
 /// documented code and not an invented one.
 #[cfg(test)]
-fn codes_of(events: &Vec::<Event>) -> Vec::<String> {
+fn codes_of(events: &Vec<Event>) -> Vec<String> {
     let mut codes = Vec::<String>::new();
     for event in events.iter() {
         match event {
-            Event::Error(_, reason, _) => { codes.push(reason_name(&reason)); }
-            _ => { }
+            Event::Error(_, reason, _) => {
+                codes.push(reason_name(&reason));
+            }
+            _ => {}
         }
     }
     return codes;
@@ -801,17 +991,19 @@ fn codes_of(events: &Vec::<Event>) -> Vec::<String> {
 /// The `cmd` field of every `error` event of a session, [`String::new`] where
 /// the line named no command at all.
 #[cfg(test)]
-fn blamed_of(events: &Vec::<Event>) -> Vec::<String> {
+fn blamed_of(events: &Vec<Event>) -> Vec<String> {
     let mut names = Vec::<String>::new();
     for event in events.iter() {
         match event {
-            Event::Error(cmd, _, _) => {
-                match cmd {
-                    Some(name) => { names.push(name.to_string()); }
-                    None => { names.push(String::new()); }
+            Event::Error(cmd, _, _) => match cmd {
+                Some(name) => {
+                    names.push(name.to_string());
                 }
-            }
-            _ => { }
+                None => {
+                    names.push(String::new());
+                }
+            },
+            _ => {}
         }
     }
     return names;
@@ -833,7 +1025,16 @@ fn a_scripted_session_yields_the_asserted_event_sequence() {
     let stopped = run(&mut input, &mut out, &mut worker);
     assert!(stopped == Stop::ShutdownRequested);
     let events = events_of(&out.frames);
-    assert!(kinds_of(&events) == ["error".to_string(), "cancelled".to_string(), "error".to_string(), "error".to_string()].to_vec());
+    assert!(
+        kinds_of(&events)
+            == [
+                "error".to_string(),
+                "cancelled".to_string(),
+                "error".to_string(),
+                "error".to_string()
+            ]
+            .to_vec()
+    );
     // The refused command names itself, the code is the documented `io` of the
     // data files plan 6.2 wires, and the message names the phase (see the table
     // in [`WiredNowhere`]).
@@ -843,11 +1044,41 @@ fn a_scripted_session_yields_the_asserted_event_sequence() {
     assert!(events[1] == Event::Cancelled(Some("set-category".to_string())));
     // "Unknown input": the unknown verb is named back on the `cmd` field, with
     // the codec's own message.
-    assert!(events[2] == Event::Error(Some("frob".to_string()), ErrorReason::UnknownCommand, "unknown command: frob".to_string()));
+    assert!(
+        events[2]
+            == Event::Error(
+                Some("frob".to_string()),
+                ErrorReason::UnknownCommand,
+                "unknown command: frob".to_string()
+            )
+    );
     // ...and a line whose command was never resolved carries no `cmd` at all.
-    assert!(events[3] == Event::Error(None, ErrorReason::UnknownCommand, "line is not one JSON object".to_string()));
-    assert!(codes_of(&events) == ["io".to_string(), "unknown-command".to_string(), "unknown-command".to_string()].to_vec());
-    assert!(blamed_of(&events) == ["set-category".to_string(), "frob".to_string(), String::new()].to_vec());
+    assert!(
+        events[3]
+            == Event::Error(
+                None,
+                ErrorReason::UnknownCommand,
+                "line is not one JSON object".to_string()
+            )
+    );
+    assert!(
+        codes_of(&events)
+            == [
+                "io".to_string(),
+                "unknown-command".to_string(),
+                "unknown-command".to_string()
+            ]
+            .to_vec()
+    );
+    assert!(
+        blamed_of(&events)
+            == [
+                "set-category".to_string(),
+                "frob".to_string(),
+                String::new()
+            ]
+            .to_vec()
+    );
     // Three commands got a terminal event (set-category, frob, the unreadable
     // line); `cancel` is itself a command of the table and its terminal event is
     // the `cancelled` one, and `shutdown`/`list-pending` after it got none.
@@ -864,13 +1095,26 @@ fn an_unknown_command_answers_one_error_event_naming_the_verb_and_the_loop_conti
     // and the line sent AFTER it is still answered: the `cancel` command of the
     // table got its own event, which is what proves the loop carried on.
     let mut out = collecting();
-    let mut input = scripted(["{\"v\":1,\"cmd\":\"frob\",\"path\":\"/x\"}\n".to_string(), "{\"v\":1,\"cmd\":\"cancel\"}\n".to_string()].to_vec());
+    let mut input = scripted(
+        [
+            "{\"v\":1,\"cmd\":\"frob\",\"path\":\"/x\"}\n".to_string(),
+            "{\"v\":1,\"cmd\":\"cancel\"}\n".to_string(),
+        ]
+        .to_vec(),
+    );
     let mut worker = wired_nowhere();
     let stopped = run(&mut input, &mut out, &mut worker);
     assert!(stopped == Stop::EndOfInput);
     let events = events_of(&out.frames);
     assert!(kinds_of(&events) == ["error".to_string(), "cancelled".to_string()].to_vec());
-    assert!(events[0] == Event::Error(Some("frob".to_string()), ErrorReason::UnknownCommand, "unknown command: frob".to_string()));
+    assert!(
+        events[0]
+            == Event::Error(
+                Some("frob".to_string()),
+                ErrorReason::UnknownCommand,
+                "unknown command: frob".to_string()
+            )
+    );
     // The `cancel` line still got its own terminal event, which is what proves
     // the loop carried on — and it carries NO `cmd`: `frob` was never a command
     // of the table, so nothing was ever started on this connection whose partial
@@ -910,7 +1154,8 @@ fn a_half_line_stays_pending_until_the_rest_of_it_arrives() {
     // chunks below are ONE line of the stream, so exactly one event answers it
     // and nothing in between is decoded or skipped.
     let mut out = collecting();
-    let mut input = scripted(["{\"v\":1,\"cmd\":\"".to_string(), "cancel\"}\n".to_string()].to_vec());
+    let mut input =
+        scripted(["{\"v\":1,\"cmd\":\"".to_string(), "cancel\"}\n".to_string()].to_vec());
     let mut worker = wired_nowhere();
     let stopped = run(&mut input, &mut out, &mut worker);
     assert!(stopped == Stop::EndOfInput);
@@ -929,7 +1174,13 @@ fn a_partial_line_left_at_end_of_input_exits_without_an_answer() {
     // carries the tail so the caller and the tests can tell the two clean ends
     // apart, which is the choice this item makes for that case.
     let mut out = collecting();
-    let mut input = scripted(["{\"v\":1,\"cmd\":\"cancel\"}\n".to_string(), "{\"v\":1,\"cmd\":\"sh".to_string()].to_vec());
+    let mut input = scripted(
+        [
+            "{\"v\":1,\"cmd\":\"cancel\"}\n".to_string(),
+            "{\"v\":1,\"cmd\":\"sh".to_string(),
+        ]
+        .to_vec(),
+    );
     let mut worker = wired_nowhere();
     let stopped = run(&mut input, &mut out, &mut worker);
     assert!(stopped == Stop::HalfLineAtEnd("{\"v\":1,\"cmd\":\"sh".to_string()));
@@ -948,12 +1199,14 @@ use serde_json::Map;
 /// which is what lets a test check that the user is told WHICH phase wires the
 /// verb it asked for (see the table in [`WiredNowhere`]).
 #[cfg(test)]
-fn texts_of(events: &Vec::<Event>) -> Vec::<String> {
+fn texts_of(events: &Vec<Event>) -> Vec<String> {
     let mut texts = Vec::<String>::new();
     for event in events.iter() {
         match event {
-            Event::Error(_, _, text) => { texts.push(text.to_string()); }
-            _ => { }
+            Event::Error(_, _, text) => {
+                texts.push(text.to_string());
+            }
+            _ => {}
         }
     }
     return texts;
@@ -967,13 +1220,26 @@ fn a_protocol_version_this_build_does_not_speak_answers_one_error_event_and_the_
     // like every other refusal, and the loop still reads the NEXT line, which
     // answers `cancel` with its own event.
     let mut out = collecting();
-    let mut input = scripted(["{\"v\":9,\"cmd\":\"cancel\"}\n".to_string(), "{\"v\":1,\"cmd\":\"cancel\"}\n".to_string()].to_vec());
+    let mut input = scripted(
+        [
+            "{\"v\":9,\"cmd\":\"cancel\"}\n".to_string(),
+            "{\"v\":1,\"cmd\":\"cancel\"}\n".to_string(),
+        ]
+        .to_vec(),
+    );
     let mut worker = wired_nowhere();
     let stopped = run(&mut input, &mut out, &mut worker);
     assert!(stopped == Stop::EndOfInput);
     let events = events_of(&out.frames);
     assert!(kinds_of(&events) == ["error".to_string(), "cancelled".to_string()].to_vec());
-    assert!(events[0] == Event::Error(None, ErrorReason::UnknownCommand, "unsupported protocol version: 9".to_string()));
+    assert!(
+        events[0]
+            == Event::Error(
+                None,
+                ErrorReason::UnknownCommand,
+                "unsupported protocol version: 9".to_string()
+            )
+    );
     assert!(terminals_of(&events) == 2);
 }
 
@@ -985,13 +1251,27 @@ fn an_event_line_sent_by_the_interface_is_answered_and_never_panics() {
     // event it was given, the command AFTER it is still served, and nothing
     // panicked on the way.
     let mut out = collecting();
-    let mut input = scripted(["{\"v\":1,\"event\":\"log\",\"level\":\"info\",\"text\":\"from the interface\"}\n".to_string(), "{\"v\":1,\"cmd\":\"list-pending\"}\n".to_string()].to_vec());
+    let mut input = scripted(
+        [
+            "{\"v\":1,\"event\":\"log\",\"level\":\"info\",\"text\":\"from the interface\"}\n"
+                .to_string(),
+            "{\"v\":1,\"cmd\":\"list-pending\"}\n".to_string(),
+        ]
+        .to_vec(),
+    );
     let mut worker = wired_nowhere();
     let stopped = run(&mut input, &mut out, &mut worker);
     assert!(stopped == Stop::EndOfInput);
     let events = events_of(&out.frames);
     assert!(kinds_of(&events) == ["error".to_string(), "error".to_string()].to_vec());
-    assert!(events[0] == Event::Error(None, ErrorReason::UnknownCommand, "the line is an event, which the interface does not send: log".to_string()));
+    assert!(
+        events[0]
+            == Event::Error(
+                None,
+                ErrorReason::UnknownCommand,
+                "the line is an event, which the interface does not send: log".to_string()
+            )
+    );
     assert!(events[1] == Event::Error(Some("list-pending".to_string()), ErrorReason::Io, "the pending annotation links of plan item 6.3 are read from the store, which this build does not wire into the interpreter".to_string()));
     assert!(terminals_of(&events) == 2);
 }
@@ -1020,7 +1300,14 @@ fn every_frame_is_one_line_ending_in_a_line_feed_and_no_text_field_forges_anothe
     }
     assert!(breaks == 1);
     let events = events_of(&out.frames);
-    assert!(events[0] == Event::Error(Some("fro\nb\"{}\tquux".to_string()), ErrorReason::UnknownCommand, "unknown command: fro\nb\"{}\tquux".to_string()));
+    assert!(
+        events[0]
+            == Event::Error(
+                Some("fro\nb\"{}\tquux".to_string()),
+                ErrorReason::UnknownCommand,
+                "unknown command: fro\nb\"{}\tquux".to_string()
+            )
+    );
 }
 
 /// The work of a phase that IS wired, which is how plan items 4.8-6.3 plug into
@@ -1031,7 +1318,7 @@ fn every_frame_is_one_line_ending_in_a_line_feed_and_no_text_field_forges_anothe
 /// [`Answered.EndedWith`], so the interpreter writes nothing more for it.
 #[cfg(test)]
 struct Importer {
-    pub started: i64
+    pub started: i64,
 }
 
 #[cfg(test)]
@@ -1042,7 +1329,7 @@ fn importing() -> Importer {
 #[cfg(test)]
 /// The empty payload of a `result` event: the doc's "remaining fields of the
 /// line", none here, so the line carries `cmd` alone.
-fn empty_payload() -> Map::<String, Value> {
+fn empty_payload() -> Map<String, Value> {
     return Map::<String, Value>::new();
 }
 
@@ -1054,20 +1341,31 @@ impl Work for Importer {
             Command::Import(path) => {
                 let mut stream = writer::start("import".to_string(), 2);
                 match writer::progress(&mut stream, sink, Some(path.to_string())) {
-                    Err(why) => { return Answered::AnswerWith(ErrorReason::Io, refusal_text(why)); }
-                    Ok(_) => { }
+                    Err(why) => {
+                        return Answered::AnswerWith(ErrorReason::Io, refusal_text(why));
+                    }
+                    Ok(_) => {}
                 }
                 match writer::progress(&mut stream, sink, Some(path.to_string())) {
-                    Err(why) => { return Answered::AnswerWith(ErrorReason::Io, refusal_text(why)); }
-                    Ok(_) => { }
+                    Err(why) => {
+                        return Answered::AnswerWith(ErrorReason::Io, refusal_text(why));
+                    }
+                    Ok(_) => {}
                 }
                 match writer::succeed(&mut stream, sink, &empty_payload()) {
-                    Err(why) => { return Answered::AnswerWith(ErrorReason::Io, refusal_text(why)); }
-                    Ok(_) => { return Answered::EndedWith; }
+                    Err(why) => {
+                        return Answered::AnswerWith(ErrorReason::Io, refusal_text(why));
+                    }
+                    Ok(_) => {
+                        return Answered::EndedWith;
+                    }
                 }
             }
             _ => {
-                return Answered::AnswerWith(ErrorReason::Busy, "the work of this test answers the import command only".to_string());
+                return Answered::AnswerWith(
+                    ErrorReason::Busy,
+                    "the work of this test answers the import command only".to_string(),
+                );
             }
         }
     }
@@ -1082,13 +1380,32 @@ fn several_commands_in_a_row_each_get_exactly_one_terminal_event() {
     // each one the last event of its own command, while the `progress` lines
     // of the wired work appear any number of times IN BETWEEN.
     let mut out = collecting();
-    let mut input = scripted(["{\"v\":1,\"cmd\":\"import\",\"path\":\"bank_a.pdf\"}\n".to_string(), "{\"v\":1,\"cmd\":\"import\",\"path\":\"bank_b.pdf\"}\n".to_string(), "{\"v\":1,\"cmd\":\"cancel\"}\n".to_string()].to_vec());
+    let mut input = scripted(
+        [
+            "{\"v\":1,\"cmd\":\"import\",\"path\":\"bank_a.pdf\"}\n".to_string(),
+            "{\"v\":1,\"cmd\":\"import\",\"path\":\"bank_b.pdf\"}\n".to_string(),
+            "{\"v\":1,\"cmd\":\"cancel\"}\n".to_string(),
+        ]
+        .to_vec(),
+    );
     let mut worker = importing();
     let stopped = run(&mut input, &mut out, &mut worker);
     assert!(stopped == Stop::EndOfInput);
     assert!(worker.started == 2);
     let events = events_of(&out.frames);
-    assert!(kinds_of(&events) == ["progress".to_string(), "progress".to_string(), "result".to_string(), "progress".to_string(), "progress".to_string(), "result".to_string(), "cancelled".to_string()].to_vec());
+    assert!(
+        kinds_of(&events)
+            == [
+                "progress".to_string(),
+                "progress".to_string(),
+                "result".to_string(),
+                "progress".to_string(),
+                "progress".to_string(),
+                "result".to_string(),
+                "cancelled".to_string()
+            ]
+            .to_vec()
+    );
     assert!(terminals_of(&events) == 3);
     assert!(events[2] == Event::Result("import".to_string(), empty_payload()));
     assert!(events[6] == Event::Cancelled(Some("import".to_string())));
@@ -1121,19 +1438,66 @@ fn every_command_of_the_table_is_refused_with_a_documented_code_naming_its_phase
     let stopped = run(&mut input, &mut out, &mut worker);
     assert!(stopped == Stop::EndOfInput);
     let events = events_of(&out.frames);
-    assert!(kinds_of(&events) == ["error".to_string(), "error".to_string(), "error".to_string(), "error".to_string(), "error".to_string(), "error".to_string(), "error".to_string(), "error".to_string()].to_vec());
+    assert!(
+        kinds_of(&events)
+            == [
+                "error".to_string(),
+                "error".to_string(),
+                "error".to_string(),
+                "error".to_string(),
+                "error".to_string(),
+                "error".to_string(),
+                "error".to_string(),
+                "error".to_string()
+            ]
+            .to_vec()
+    );
     assert!(terminals_of(&events) == 8);
-    assert!(codes_of(&events) == ["plugin-failed".to_string(), "plugin-failed".to_string(), "plugin-failed".to_string(), "plugin-failed".to_string(), "io".to_string(), "io".to_string(), "io".to_string(), "io".to_string()].to_vec());
-    assert!(blamed_of(&events) == ["import".to_string(), "report".to_string(), "report".to_string(), "analyze".to_string(), "set-category".to_string(), "confirm-annotation".to_string(), "confirm-annotation".to_string(), "list-pending".to_string()].to_vec());
+    assert!(
+        codes_of(&events)
+            == [
+                "plugin-failed".to_string(),
+                "plugin-failed".to_string(),
+                "plugin-failed".to_string(),
+                "plugin-failed".to_string(),
+                "io".to_string(),
+                "io".to_string(),
+                "io".to_string(),
+                "io".to_string()
+            ]
+            .to_vec()
+    );
+    assert!(
+        blamed_of(&events)
+            == [
+                "import".to_string(),
+                "report".to_string(),
+                "report".to_string(),
+                "analyze".to_string(),
+                "set-category".to_string(),
+                "confirm-annotation".to_string(),
+                "confirm-annotation".to_string(),
+                "list-pending".to_string()
+            ]
+            .to_vec()
+    );
     let texts = texts_of(&events);
     // Every answer says WHICH plan item wires the verb, so the interface is told
     // what is missing rather than being left without an answer.
     for index in 0..texts.len() {
         let text = texts[index].to_string();
-        if index == 0 { assert!(text.contains("4.8")); }
-        if index == 1 || index == 2 || index == 3 { assert!(text.contains("5.8")); }
-        if index == 4 { assert!(text.contains("6.2")); }
-        if index == 5 || index == 6 || index == 7 { assert!(text.contains("6.3")); }
+        if index == 0 {
+            assert!(text.contains("4.8"));
+        }
+        if index == 1 || index == 2 || index == 3 {
+            assert!(text.contains("5.8"));
+        }
+        if index == 4 {
+            assert!(text.contains("6.2"));
+        }
+        if index == 5 || index == 6 || index == 7 {
+            assert!(text.contains("6.3"));
+        }
     }
     // The `format` the interface asked to report in IS echoed back, and the
     // optional `year` deliberately is not (see [`WiredNowhere`]).
@@ -1152,14 +1516,23 @@ fn analyze_is_refused_until_its_phase_is_wired() {
     // analysis IS echoed back so the interface learns which analysis is
     // missing; the optional `year` is not (see [`WiredNowhere`]).
     let mut out = collecting();
-    let mut input = scripted(["{\"v\":1,\"cmd\":\"analyze\",\"name\":\"biggest-spendings\",\"year\":2024}\n".to_string(), "{\"v\":1,\"cmd\":\"analyze\",\"name\":\"cashflow\"}\n".to_string()].to_vec());
+    let mut input = scripted(
+        [
+            "{\"v\":1,\"cmd\":\"analyze\",\"name\":\"biggest-spendings\",\"year\":2024}\n"
+                .to_string(),
+            "{\"v\":1,\"cmd\":\"analyze\",\"name\":\"cashflow\"}\n".to_string(),
+        ]
+        .to_vec(),
+    );
     let mut worker = wired_nowhere();
     let stopped = run(&mut input, &mut out, &mut worker);
     assert!(stopped == Stop::EndOfInput);
     let events = events_of(&out.frames);
     assert!(kinds_of(&events) == ["error".to_string(), "error".to_string()].to_vec());
     assert!(terminals_of(&events) == 2);
-    assert!(codes_of(&events) == ["plugin-failed".to_string(), "plugin-failed".to_string()].to_vec());
+    assert!(
+        codes_of(&events) == ["plugin-failed".to_string(), "plugin-failed".to_string()].to_vec()
+    );
     assert!(blamed_of(&events) == ["analyze".to_string(), "analyze".to_string()].to_vec());
     let texts = texts_of(&events);
     assert!(texts[0] == "the analysis of biggest-spendings is wired by plan item 5.8 in a running core; this fallback build of the interpreter does not wire anything".to_string());
@@ -1176,16 +1549,22 @@ fn analyze_is_refused_until_its_phase_is_wired() {
 /// observing the sink (see the doc of [`writer::EventSink`]).
 #[cfg(test)]
 struct Breaking {
-    pub frames: Vec::<String>,
+    pub frames: Vec<String>,
     pub attempts: i64,
     pub fails_at: i64,
     pub broken: bool,
-    pub dropped: i64
+    pub dropped: i64,
 }
 
 #[cfg(test)]
 fn breaking(fails_at: i64) -> Breaking {
-    return Breaking { frames: Vec::<String>::new(), attempts: 0, fails_at: fails_at, broken: false, dropped: 0 };
+    return Breaking {
+        frames: Vec::<String>::new(),
+        attempts: 0,
+        fails_at: fails_at,
+        broken: false,
+        dropped: 0,
+    };
 }
 
 #[cfg(test)]
@@ -1213,7 +1592,14 @@ fn a_sink_that_fails_latches_and_drops_every_later_line_of_the_session() {
     // session to the end, because a sink failure is the sink's own to remember
     // and the writer cannot see it.
     let mut out = breaking(2);
-    let mut input = scripted(["{\"v\":1,\"cmd\":\"list-pending\"}\n".to_string(), "{\"v\":1,\"cmd\":\"list-pending\"}\n".to_string(), "{\"v\":1,\"cmd\":\"list-pending\"}\n".to_string()].to_vec());
+    let mut input = scripted(
+        [
+            "{\"v\":1,\"cmd\":\"list-pending\"}\n".to_string(),
+            "{\"v\":1,\"cmd\":\"list-pending\"}\n".to_string(),
+            "{\"v\":1,\"cmd\":\"list-pending\"}\n".to_string(),
+        ]
+        .to_vec(),
+    );
     let mut worker = wired_nowhere();
     let stopped = run(&mut input, &mut out, &mut worker);
     assert!(stopped == Stop::EndOfInput);
@@ -1238,26 +1624,42 @@ fn the_handshake_of_this_builds_version_answers_one_hello_line_the_doc_shows() {
     // one of the three terminal events, and the version command is owed no other
     // line: that ONE line is the answer (see [`answer_version`]).
     let mut out = collecting();
-    let mut input = scripted(["{\"v\":1,\"cmd\":\"version\",\"nonce\":\"6f2c1a48e0b7d9c3\"}\n".to_string()].to_vec());
+    let mut input = scripted(
+        ["{\"v\":1,\"cmd\":\"version\",\"nonce\":\"6f2c1a48e0b7d9c3\"}\n".to_string()].to_vec(),
+    );
     let mut worker = wired_nowhere();
     let stopped = run(&mut input, &mut out, &mut worker);
     assert!(stopped == Stop::EndOfInput);
     assert!(out.frames.len() == 1);
     let events = events_of(&out.frames);
     assert!(kinds_of(&events) == ["hello".to_string()].to_vec());
-    assert!(events[0] == Event::Hello("6f2c1a48e0b7d9c3".to_string(), DEFAULT_SESSION.to_string(), PROTOCOL_VERSION));
+    assert!(
+        events[0]
+            == Event::Hello(
+                "6f2c1a48e0b7d9c3".to_string(),
+                DEFAULT_SESSION.to_string(),
+                PROTOCOL_VERSION
+            )
+    );
     assert!(terminals_of(&events) == 0);
     let written = serde_json::from_str::<Value>(&out.frames[0].to_string());
-    let documented = serde_json::from_str::<Value>("{\"v\":1,\"event\":\"hello\",\"version\":1,\"nonce\":\"6f2c1a48e0b7d9c3\",\"session\":\"core-1\"}");
+    let documented = serde_json::from_str::<Value>(
+        "{\"v\":1,\"event\":\"hello\",\"version\":1,\"nonce\":\"6f2c1a48e0b7d9c3\",\"session\":\"core-1\"}",
+    );
     if !written.is_ok() || !documented.is_ok() {
-        panic!("the handshake answer [{frame}] this build wrote does not parse as one JSON object, so it cannot be compared with the documented example line", frame = out.frames[0].to_string());
+        panic!(
+            "the handshake answer [{frame}] this build wrote does not parse as one JSON object, so it cannot be compared with the documented example line",
+            frame = out.frames[0].to_string()
+        );
     }
     let answer = written.unwrap();
     let example = documented.unwrap();
     if answer != example {
         let got = answer.to_string();
         let expected = example.to_string();
-        panic!("the handshake answer ({got}) is not the documented example ({expected}) as one JSON object, so the interface reads a handshake with different fields or values than the doc shows");
+        panic!(
+            "the handshake answer ({got}) is not the documented example ({expected}) as one JSON object, so the interface reads a handshake with different fields or values than the doc shows"
+        );
     }
 }
 
@@ -1274,13 +1676,22 @@ fn the_hello_answer_names_the_session_the_caller_handed_in_and_echoes_the_nonce_
     // and this item must not touch, so a daemon of this build holds no copy of its
     // own nonce to compare with and can only echo.
     let mut out = collecting();
-    let mut input = scripted(["{\"v\":1,\"cmd\":\"version\",\"nonce\":\"0000deadbeef0000\"}\n".to_string()].to_vec());
+    let mut input = scripted(
+        ["{\"v\":1,\"cmd\":\"version\",\"nonce\":\"0000deadbeef0000\"}\n".to_string()].to_vec(),
+    );
     let mut worker = wired_nowhere();
     let stopped = run_session(&mut input, &mut out, &mut worker, "core-7".to_string());
     assert!(stopped == Stop::EndOfInput);
     let events = events_of(&out.frames);
     assert!(kinds_of(&events) == ["hello".to_string()].to_vec());
-    assert!(events[0] == Event::Hello("0000deadbeef0000".to_string(), "core-7".to_string(), PROTOCOL_VERSION));
+    assert!(
+        events[0]
+            == Event::Hello(
+                "0000deadbeef0000".to_string(),
+                "core-7".to_string(),
+                PROTOCOL_VERSION
+            )
+    );
     assert!(terminals_of(&events) == 0);
     // The version the answer carries is the constant of the vocabulary, and it is
     // the same number the framing of the line writes under `v`: one value, read
@@ -1293,7 +1704,15 @@ fn the_hello_answer_names_the_session_the_caller_handed_in_and_echoes_the_nonce_
     let fields = object.unwrap();
     assert!(fields.get(PROTOCOL_FIELD) == fields.get(HELLO_VERSION_FIELD));
     assert!(fields.get(PROTOCOL_FIELD).is_some());
-    assert!(fields.get(HELLO_VERSION_FIELD).map(|held| -> bool { return held.as_i64().unwrap_or(0) == PROTOCOL_VERSION; }).unwrap_or(false) == true);
+    assert!(
+        fields
+            .get(HELLO_VERSION_FIELD)
+            .map(|held| -> bool {
+                return held.as_i64().unwrap_or(0) == PROTOCOL_VERSION;
+            })
+            .unwrap_or(false)
+            == true
+    );
 }
 
 #[test]
@@ -1310,14 +1729,36 @@ fn a_handshake_asking_a_version_this_build_does_not_speak_answers_one_error_and_
     // carries on: the `cancel` line sent after them gets its own event, which is
     // what proves the session did not end on a refused handshake.
     let mut out = collecting();
-    let mut input = scripted(["{\"v\":0,\"cmd\":\"version\",\"nonce\":\"6f2c1a48e0b7d9c3\"}\n".to_string(), "{\"v\":9,\"cmd\":\"version\",\"nonce\":\"6f2c1a48e0b7d9c3\"}\n".to_string(), "{\"v\":1,\"cmd\":\"cancel\"}\n".to_string()].to_vec());
+    let mut input = scripted(
+        [
+            "{\"v\":0,\"cmd\":\"version\",\"nonce\":\"6f2c1a48e0b7d9c3\"}\n".to_string(),
+            "{\"v\":9,\"cmd\":\"version\",\"nonce\":\"6f2c1a48e0b7d9c3\"}\n".to_string(),
+            "{\"v\":1,\"cmd\":\"cancel\"}\n".to_string(),
+        ]
+        .to_vec(),
+    );
     let mut worker = wired_nowhere();
     let stopped = run(&mut input, &mut out, &mut worker);
     assert!(stopped == Stop::EndOfInput);
     let events = events_of(&out.frames);
-    assert!(kinds_of(&events) == ["error".to_string(), "error".to_string(), "cancelled".to_string()].to_vec());
+    assert!(
+        kinds_of(&events)
+            == [
+                "error".to_string(),
+                "error".to_string(),
+                "cancelled".to_string()
+            ]
+            .to_vec()
+    );
     assert!(events[0] == Event::Error(Some("version".to_string()), ErrorReason::UnknownCommand, "unsupported protocol version for the handshake: the line carries 0, this daemon speaks protocol version 1".to_string()));
-    assert!(events[1] == Event::Error(None, ErrorReason::UnknownCommand, "unsupported protocol version: 9".to_string()));
+    assert!(
+        events[1]
+            == Event::Error(
+                None,
+                ErrorReason::UnknownCommand,
+                "unsupported protocol version: 9".to_string()
+            )
+    );
     // The `cancel` line names the command this connection most recently SENT, and
     // a refused handshake is still a `version` command that was sent and answered
     // (with the `error` event): [`serve`] carries the verb of the command it
@@ -1330,7 +1771,9 @@ fn a_handshake_asking_a_version_this_build_does_not_speak_answers_one_error_and_
     // session, which is what the doc's discovery rules read as "not our daemon".
     let mut hellos = 0;
     for event in events.iter() {
-        if event_kind(event) == "hello" { hellos = hellos + 1; }
+        if event_kind(event) == "hello" {
+            hellos = hellos + 1;
+        }
     }
     assert!(hellos == 0);
 }
@@ -1343,13 +1786,21 @@ fn a_handshake_line_with_no_v_field_answers_hello_because_absent_means_this_vers
     // all is answered and not refused — and the `version` field of the answer
     // says which version this daemon speaks.
     let mut out = collecting();
-    let mut input = scripted(["{\"cmd\":\"version\",\"nonce\":\"6f2c1a48e0b7d9c3\"}\n".to_string()].to_vec());
+    let mut input =
+        scripted(["{\"cmd\":\"version\",\"nonce\":\"6f2c1a48e0b7d9c3\"}\n".to_string()].to_vec());
     let mut worker = wired_nowhere();
     let stopped = run(&mut input, &mut out, &mut worker);
     assert!(stopped == Stop::EndOfInput);
     let events = events_of(&out.frames);
     assert!(kinds_of(&events) == ["hello".to_string()].to_vec());
-    assert!(events[0] == Event::Hello("6f2c1a48e0b7d9c3".to_string(), DEFAULT_SESSION.to_string(), PROTOCOL_VERSION));
+    assert!(
+        events[0]
+            == Event::Hello(
+                "6f2c1a48e0b7d9c3".to_string(),
+                DEFAULT_SESSION.to_string(),
+                PROTOCOL_VERSION
+            )
+    );
 }
 
 #[test]
@@ -1366,7 +1817,14 @@ fn a_version_command_without_the_nonce_is_the_typed_error_naming_that_parameter(
     assert!(stopped == Stop::EndOfInput);
     let events = events_of(&out.frames);
     assert!(kinds_of(&events) == ["error".to_string()].to_vec());
-    assert!(events[0] == Event::Error(None, ErrorReason::UnknownCommand, "missing parameter: nonce".to_string()));
+    assert!(
+        events[0]
+            == Event::Error(
+                None,
+                ErrorReason::UnknownCommand,
+                "missing parameter: nonce".to_string()
+            )
+    );
     assert!(terminals_of(&events) == 1);
 }
 
@@ -1384,13 +1842,21 @@ fn a_hello_line_sent_by_the_interface_is_answered_and_never_run_as_a_command() {
     assert!(stopped == Stop::EndOfInput);
     let events = events_of(&out.frames);
     assert!(kinds_of(&events) == ["error".to_string(), "error".to_string()].to_vec());
-    assert!(events[0] == Event::Error(None, ErrorReason::UnknownCommand, "the line is an event, which the interface does not send: hello".to_string()));
+    assert!(
+        events[0]
+            == Event::Error(
+                None,
+                ErrorReason::UnknownCommand,
+                "the line is an event, which the interface does not send: hello".to_string()
+            )
+    );
     assert!(events[1] == Event::Error(Some("list-pending".to_string()), ErrorReason::Io, "the pending annotation links of plan item 6.3 are read from the store, which this build does not wire into the interpreter".to_string()));
     assert!(terminals_of(&events) == 2);
 }
 
 #[test]
-fn a_version_command_after_the_handshake_answers_another_hello_and_no_command_is_refused_for_its_position() {
+fn a_version_command_after_the_handshake_answers_another_hello_and_no_command_is_refused_for_its_position()
+ {
     // The command table of `doc/architecture/core-protocol.md` marks `version`
     // "Handshake only", and the "Handshake" section says the handshake is
     // "performed **before any other command**" — which is a rule about what the
@@ -1410,13 +1876,35 @@ fn a_version_command_after_the_handshake_answers_another_hello_and_no_command_is
     let stopped = run(&mut input, &mut out, &mut worker);
     assert!(stopped == Stop::EndOfInput);
     let events = events_of(&out.frames);
-    assert!(kinds_of(&events) == ["hello".to_string(), "error".to_string(), "hello".to_string()].to_vec());
+    assert!(
+        kinds_of(&events)
+            == [
+                "hello".to_string(),
+                "error".to_string(),
+                "hello".to_string()
+            ]
+            .to_vec()
+    );
     // The rule of "Events" is intact on the ONE command the doc makes an
     // exception to: exactly the `set-category` line is terminal, and each
     // handshake is the ONE `hello` line of its command.
     assert!(terminals_of(&events) == 1);
-    assert!(events[0] == Event::Hello("6f2c1a48e0b7d9c3".to_string(), DEFAULT_SESSION.to_string(), PROTOCOL_VERSION));
-    assert!(events[2] == Event::Hello("9f8e7d6c5b4a3921".to_string(), DEFAULT_SESSION.to_string(), PROTOCOL_VERSION));
+    assert!(
+        events[0]
+            == Event::Hello(
+                "6f2c1a48e0b7d9c3".to_string(),
+                DEFAULT_SESSION.to_string(),
+                PROTOCOL_VERSION
+            )
+    );
+    assert!(
+        events[2]
+            == Event::Hello(
+                "9f8e7d6c5b4a3921".to_string(),
+                DEFAULT_SESSION.to_string(),
+                PROTOCOL_VERSION
+            )
+    );
     // The mid-session handshake echoes the nonce it was GIVEN, not the first one
     // of the session: it is an echo, not a stored value.
     assert!(events[2] != events[0]);
@@ -1425,7 +1913,13 @@ fn a_version_command_after_the_handshake_answers_another_hello_and_no_command_is
     // `cancel` line below names it — the same shape plan item 3.4 pinned when
     // the handshake was refused through the seam.
     let mut cancel_out = collecting();
-    let mut cancel_input = scripted(["{\"v\":1,\"cmd\":\"version\",\"nonce\":\"6f2c1a48e0b7d9c3\"}\n".to_string(), "{\"v\":1,\"cmd\":\"cancel\"}\n".to_string()].to_vec());
+    let mut cancel_input = scripted(
+        [
+            "{\"v\":1,\"cmd\":\"version\",\"nonce\":\"6f2c1a48e0b7d9c3\"}\n".to_string(),
+            "{\"v\":1,\"cmd\":\"cancel\"}\n".to_string(),
+        ]
+        .to_vec(),
+    );
     let mut cancel_worker = wired_nowhere();
     let cancel_stopped = run(&mut cancel_input, &mut cancel_out, &mut cancel_worker);
     assert!(cancel_stopped == Stop::EndOfInput);
@@ -1447,7 +1941,15 @@ fn shutdown_answers_no_line_at_all_stops_the_loop_and_leaves_the_rest_of_the_ses
     // its own test of [`exit_code`]); removing `state/core.lock` around that end
     // is plan item 3.6's transport, untouched HERE.
     let mut out = collecting();
-    let mut input = scripted(["{\"v\":1,\"cmd\":\"version\",\"nonce\":\"6f2c1a48e0b7d9c3\"}\n".to_string(), "{\"v\":1,\"cmd\":\"shutdown\"}\n".to_string(), "{\"v\":1,\"cmd\":\"cancel\"}\n".to_string(), "{\"v\":1,\"cmd\":\"list-pending\"}\n".to_string()].to_vec());
+    let mut input = scripted(
+        [
+            "{\"v\":1,\"cmd\":\"version\",\"nonce\":\"6f2c1a48e0b7d9c3\"}\n".to_string(),
+            "{\"v\":1,\"cmd\":\"shutdown\"}\n".to_string(),
+            "{\"v\":1,\"cmd\":\"cancel\"}\n".to_string(),
+            "{\"v\":1,\"cmd\":\"list-pending\"}\n".to_string(),
+        ]
+        .to_vec(),
+    );
     let mut worker = wired_nowhere();
     let stopped = run(&mut input, &mut out, &mut worker);
     assert!(stopped == Stop::ShutdownRequested);
@@ -1461,7 +1963,13 @@ fn shutdown_answers_no_line_at_all_stops_the_loop_and_leaves_the_rest_of_the_ses
     // A session that opens with `shutdown` writes no line at all, which is the
     // same rule checked on the smallest possible input.
     let mut silent = collecting();
-    let mut closed = scripted(["{\"v\":1,\"cmd\":\"shutdown\"}\n".to_string(), "{\"v\":1,\"cmd\":\"cancel\"}\n".to_string()].to_vec());
+    let mut closed = scripted(
+        [
+            "{\"v\":1,\"cmd\":\"shutdown\"}\n".to_string(),
+            "{\"v\":1,\"cmd\":\"cancel\"}\n".to_string(),
+        ]
+        .to_vec(),
+    );
     let silent_stopped = run(&mut closed, &mut silent, &mut worker);
     assert!(silent_stopped == Stop::ShutdownRequested);
     assert!(silent.frames.len() == 0);

@@ -60,10 +60,10 @@ use crate::domain::result::Cell;
 /// on top by the renderers, never here.
 fn cell_text(cell: &Cell) -> String {
     return match cell {
-        Cell::Money(amount) => { money::print(*amount) }
-        Cell::Count(count) => { count.to_string() }
-        Cell::Date(text) => { text.clone() }
-        Cell::Text(text) => { text.clone() }
+        Cell::Money(amount) => money::print(*amount),
+        Cell::Count(count) => count.to_string(),
+        Cell::Date(text) => text.clone(),
+        Cell::Text(text) => text.clone(),
     };
 }
 
@@ -78,7 +78,10 @@ fn cell_text(cell: &Cell) -> String {
 /// doubled, then every literal `|` is backslash-escaped. The order matters:
 /// escaping `|` first would double the escaping backslash afterwards.
 fn escape_markdown(text: &str) -> String {
-    let one_line = text.replace("\r\n", " ").replace('\r', " ").replace('\n', " ");
+    let one_line = text
+        .replace("\r\n", " ")
+        .replace('\r', " ")
+        .replace('\n', " ");
     let escaped_backslashes = one_line.replace('\\', "\\\\");
     return escaped_backslashes.replace('|', "\\|");
 }
@@ -170,7 +173,10 @@ pub fn markdown_document(title: &str, tables: &[&result::Table]) -> String {
 /// [`html`] of that table.
 pub fn html_document(title: &str, tables: &[&result::Table]) -> String {
     let mut out = String::from("<!DOCTYPE html>\n<html>\n");
-    out.push_str(&format!("<head><meta charset=\"utf-8\"><title>{}</title></head>\n", escape_html(title)));
+    out.push_str(&format!(
+        "<head><meta charset=\"utf-8\"><title>{}</title></head>\n",
+        escape_html(title)
+    ));
     out.push_str("<body>\n");
     out.push_str(&format!("<h1>{}</h1>\n", escape_html(title)));
     for table in tables {
@@ -196,27 +202,30 @@ mod tests {
     /// cell, because a Markdown escape like `\|` can arrive in pieces.
     #[derive(Debug, Default)]
     struct ParsedTable {
-        header: Vec::<String>,
-        body: Vec::<Vec::<String>>,
+        header: Vec<String>,
+        body: Vec<Vec<String>>,
     }
 
     /// Parse `md` with table support enabled, collecting every heading text
     /// and every pipe table in order. A single-table fragment yields a
     /// one-element `tables` list.
     struct MarkdownParse {
-        headings: Vec::<String>,
-        tables: Vec::<ParsedTable>,
+        headings: Vec<String>,
+        tables: Vec<ParsedTable>,
     }
 
     fn parse_markdown(md: &str) -> MarkdownParse {
         let parser = Parser::new_ext(md, Options::ENABLE_TABLES);
-        let mut parsed = MarkdownParse { headings: Vec::new(), tables: Vec::new() };
+        let mut parsed = MarkdownParse {
+            headings: Vec::new(),
+            tables: Vec::new(),
+        };
         let mut in_heading = false;
         let mut heading = String::new();
-        let mut table: Option::<ParsedTable> = None;
+        let mut table: Option<ParsedTable> = None;
         let mut in_head = false;
         let mut cell = String::new();
-        let mut row: Vec::<String> = Vec::new();
+        let mut row: Vec<String> = Vec::new();
         for event in parser {
             match event {
                 Event::Start(Tag::Heading { .. }) => {
@@ -228,12 +237,17 @@ mod tests {
                     parsed.headings.push(heading.clone());
                 }
                 Event::Start(Tag::Table(_)) => {
-                    table = Some(ParsedTable { header: Vec::new(), body: Vec::new() });
+                    table = Some(ParsedTable {
+                        header: Vec::new(),
+                        body: Vec::new(),
+                    });
                 }
                 Event::End(TagEnd::Table) => {
                     parsed.tables.push(table.take().unwrap());
                 }
-                Event::Start(Tag::TableHead) => { in_head = true; }
+                Event::Start(Tag::TableHead) => {
+                    in_head = true;
+                }
                 Event::End(TagEnd::TableHead) => {
                     // pulldown-cmark 0.13 reports the header cells directly
                     // under TableHead, with no TableRow wrapper, so the head
@@ -243,8 +257,12 @@ mod tests {
                     row.clear();
                     in_head = false;
                 }
-                Event::Start(Tag::TableCell) => { cell.clear(); }
-                Event::End(TagEnd::TableCell) => { row.push(cell.clone()); }
+                Event::Start(Tag::TableCell) => {
+                    cell.clear();
+                }
+                Event::End(TagEnd::TableCell) => {
+                    row.push(cell.clone());
+                }
                 Event::End(TagEnd::TableRow) => {
                     if !in_head {
                         let target = table.as_mut().unwrap();
@@ -281,19 +299,25 @@ mod tests {
                     return text;
                 }
                 XmlEvent::Text(t) => {
-                    text.push_str(&quick_xml::escape::unescape(&t.into_inner().into_owned()).unwrap());
+                    text.push_str(
+                        &quick_xml::escape::unescape(&t.into_inner().into_owned()).unwrap(),
+                    );
                 }
                 XmlEvent::GeneralRef(reference) => {
                     let name = reference.into_inner().into_owned();
                     let decoded = match name.as_str() {
-                        "amp" => { "&" }
-                        "lt" => { "<" }
-                        "gt" => { ">" }
-                        other => { panic!("unexpected entity reference: {other}"); }
+                        "amp" => "&",
+                        "lt" => "<",
+                        "gt" => ">",
+                        other => {
+                            panic!("unexpected entity reference: {other}");
+                        }
                     };
                     text.push_str(decoded);
                 }
-                other => { panic!("expected text inside <td>, got {other:?}"); }
+                other => {
+                    panic!("expected text inside <td>, got {other:?}");
+                }
             }
         }
     }
@@ -303,14 +327,14 @@ mod tests {
     /// `<meta>` is an HTML void element — XML would demand `</meta>`, the one
     /// pinned line of the document shape cannot change — so it is the only
     /// start tag never pushed.
-    fn html_td_texts(document: &str) -> Vec::<String> {
+    fn html_td_texts(document: &str) -> Vec<String> {
         let mut reader = Reader::from_str(document);
         // <meta> is an HTML void element and the pinned document shape writes
         // it XML-incompletely; without this quick-xml itself insists on a
         // </meta> and refuses the document before any event arrives.
         reader.config_mut().check_end_names = false;
-        let mut open: Vec::<String> = Vec::new();
-        let mut cells: Vec::<String> = Vec::new();
+        let mut open: Vec<String> = Vec::new();
+        let mut cells: Vec<String> = Vec::new();
         loop {
             match reader.read_event().unwrap() {
                 XmlEvent::Start(start) => {
@@ -324,10 +348,15 @@ mod tests {
                 XmlEvent::End(end) => {
                     let name = end.local_name().into_inner().to_string();
                     let popped = open.pop();
-                    assert!(popped.is_some(), "end tag </{name}> has no matching start tag");
+                    assert!(
+                        popped.is_some(),
+                        "end tag </{name}> has no matching start tag"
+                    );
                     assert_eq!(popped.unwrap(), name, "tag stack imbalance at </{name}>");
                 }
-                XmlEvent::Eof => { break; }
+                XmlEvent::Eof => {
+                    break;
+                }
                 _ => {}
             }
         }
@@ -358,11 +387,13 @@ mod tests {
         let mut built = result::table("markup", &[("cell", Kind::Text)]);
         built.rows.push(vec![Cell::Text("<b>&x</b>".to_string())]);
         let fragment = html(&built);
-        assert_eq!(fragment,
-                   "<table>\n<thead><tr><th>cell</th></tr></thead>\n<tbody><tr><td>&lt;b&gt;&amp;x&lt;/b&gt;</td></tr></tbody>\n</table>");
+        assert_eq!(
+            fragment,
+            "<table>\n<thead><tr><th>cell</th></tr></thead>\n<tbody><tr><td>&lt;b&gt;&amp;x&lt;/b&gt;</td></tr></tbody>\n</table>"
+        );
 
         let mut reader = Reader::from_str(&fragment);
-        let mut found: Vec::<String> = Vec::new();
+        let mut found: Vec<String> = Vec::new();
         loop {
             match reader.read_event().unwrap() {
                 XmlEvent::Start(start) => {
@@ -370,7 +401,9 @@ mod tests {
                         found.push(read_html_cell(&mut reader));
                     }
                 }
-                XmlEvent::Eof => { break; }
+                XmlEvent::Eof => {
+                    break;
+                }
                 _ => {}
             }
         }
@@ -380,41 +413,56 @@ mod tests {
 
     #[test]
     fn empty_table_renders_header_only_markdown() {
-        let built = result::table("cashflow", &[
-            ("category", Kind::Text),
-            ("income", Kind::Money),
-            ("expense", Kind::Money),
-            ("net", Kind::Money),
-        ]);
+        let built = result::table(
+            "cashflow",
+            &[
+                ("category", Kind::Text),
+                ("income", Kind::Money),
+                ("expense", Kind::Money),
+                ("net", Kind::Money),
+            ],
+        );
         assert!(result::is_empty(&built));
-        assert_eq!(markdown(&built), "| category | income | expense | net |\n|---|---|---|---|\n");
+        assert_eq!(
+            markdown(&built),
+            "| category | income | expense | net |\n|---|---|---|---|\n"
+        );
     }
 
     #[test]
     fn empty_table_omits_the_body_in_html() {
-        let built = result::table("cashflow", &[
-            ("category", Kind::Text),
-            ("income", Kind::Money),
-            ("expense", Kind::Money),
-            ("net", Kind::Money),
-        ]);
+        let built = result::table(
+            "cashflow",
+            &[
+                ("category", Kind::Text),
+                ("income", Kind::Money),
+                ("expense", Kind::Money),
+                ("net", Kind::Money),
+            ],
+        );
         let fragment = html(&built);
         assert!(fragment.contains("<thead>"));
         assert!(!fragment.contains("<tbody>"));
         // The header-only fragment is well-formed XML, header cells intact.
         let mut reader = Reader::from_str(&fragment);
-        let mut headers: Vec::<String> = Vec::new();
+        let mut headers: Vec<String> = Vec::new();
         loop {
             match reader.read_event().unwrap() {
                 XmlEvent::Start(start) => {
                     if start.local_name().as_ref() == "th" {
                         match reader.read_event().unwrap() {
-                            XmlEvent::Text(t) => { headers.push(t.into_inner().into_owned()); }
-                            other => { panic!("expected text in <th>, got {other:?}"); }
+                            XmlEvent::Text(t) => {
+                                headers.push(t.into_inner().into_owned());
+                            }
+                            other => {
+                                panic!("expected text in <th>, got {other:?}");
+                            }
                         }
                     }
                 }
-                XmlEvent::Eof => { break; }
+                XmlEvent::Eof => {
+                    break;
+                }
                 _ => {}
             }
         }
@@ -427,36 +475,46 @@ mod tests {
         built.rows.push(vec![Cell::Money(-123456)]);
         // Hand-pinned canonical layout A of decision 1.1 — the domain's own
         // form, never a renderer's invention.
-        assert_eq!(crate::domain::money::print(-123456), "-1.234,56 €".to_string());
+        assert_eq!(
+            crate::domain::money::print(-123456),
+            "-1.234,56 €".to_string()
+        );
         assert_eq!(markdown(&built), "| net |\n|---|\n| -1.234,56 € |\n");
-        assert_eq!(html(&built),
-                   "<table>\n<thead><tr><th>net</th></tr></thead>\n<tbody><tr><td>-1.234,56 €</td></tr></tbody>\n</table>");
+        assert_eq!(
+            html(&built),
+            "<table>\n<thead><tr><th>net</th></tr></thead>\n<tbody><tr><td>-1.234,56 €</td></tr></tbody>\n</table>"
+        );
     }
 
     #[test]
     fn html_document_is_well_formed_under_quick_xml() {
         let first = result::table("first table", &[("a|b", Kind::Text), ("net", Kind::Money)]);
         let mut second = result::table("second <table>", &[("cell", Kind::Text)]);
-        second.rows.push(vec![Cell::Text("<script>evil & \"x\"".to_string())]);
+        second
+            .rows
+            .push(vec![Cell::Text("<script>evil & \"x\"".to_string())]);
         second.rows.push(vec![Cell::Text("plain".to_string())]);
         let document = html_document("Réport <x>", &[&first, &second]);
 
         // The stack check inside html_td_texts would fire on an imbalance;
         // markup and ampersands survive the trip back as data, not tags.
         let cells = html_td_texts(&document);
-        assert_eq!(cells, vec![
-            "<script>evil & \"x\"".to_string(),
-            "plain".to_string(),
-        ]);
+        assert_eq!(
+            cells,
+            vec!["<script>evil & \"x\"".to_string(), "plain".to_string(),]
+        );
     }
 
     #[test]
     fn markdown_document_parses_back_to_the_same_cells() {
-        let mut big = result::table("biggest <spendings>", &[
-            ("date", Kind::Date),
-            ("amount", Kind::Money),
-            ("note", Kind::Text),
-        ]);
+        let mut big = result::table(
+            "biggest <spendings>",
+            &[
+                ("date", Kind::Date),
+                ("amount", Kind::Money),
+                ("note", Kind::Text),
+            ],
+        );
         big.rows.push(vec![
             Cell::Date("2024-01-24".to_string()),
             Cell::Money(-123456),
@@ -468,19 +526,22 @@ mod tests {
         let parsed = parse_markdown(&document);
         // Headings: the document title first, then ONE heading per table name.
         assert_eq!(parsed.headings[0], "Report <2024>");
-        assert_eq!(parsed.headings[1..], vec![
-            "biggest <spendings>".to_string(),
-            "empty table".to_string(),
-        ]);
+        assert_eq!(
+            parsed.headings[1..],
+            vec!["biggest <spendings>".to_string(), "empty table".to_string(),]
+        );
         assert_eq!(parsed.tables.len(), 2);
         // Table one: header and cells equal the input — money compared after
         // money::print, text after the escaping it must survive.
         assert_eq!(parsed.tables[0].header, vec!["date", "amount", "note"]);
-        assert_eq!(parsed.tables[0].body, vec![vec![
-            "2024-01-24".to_string(),
-            "-1.234,56 €".to_string(),
-            "A|B \\ C".to_string(),
-        ]]);
+        assert_eq!(
+            parsed.tables[0].body,
+            vec![vec![
+                "2024-01-24".to_string(),
+                "-1.234,56 €".to_string(),
+                "A|B \\ C".to_string(),
+            ]]
+        );
         // Table two: header only, and its header's pipe survived.
         assert_eq!(parsed.tables[1].header, vec!["emp|ty".to_string()]);
         assert!(parsed.tables[1].body.is_empty());
@@ -496,11 +557,21 @@ mod tests {
 
     #[test]
     fn count_and_date_cells_render_verbatim() {
-        let mut built = result::table("counts and dates", &[("n", Kind::Count), ("day", Kind::Date)]);
-        built.rows.push(vec![Cell::Count(6), Cell::Date("2024-01-24".to_string())]);
-        assert_eq!(markdown(&built), "| n | day |\n|---|---|\n| 6 | 2024-01-24 |\n");
-        assert_eq!(html(&built),
-                   "<table>\n<thead><tr><th>n</th><th>day</th></tr></thead>\n<tbody><tr><td>6</td><td>2024-01-24</td></tr></tbody>\n</table>");
+        let mut built = result::table(
+            "counts and dates",
+            &[("n", Kind::Count), ("day", Kind::Date)],
+        );
+        built
+            .rows
+            .push(vec![Cell::Count(6), Cell::Date("2024-01-24".to_string())]);
+        assert_eq!(
+            markdown(&built),
+            "| n | day |\n|---|---|\n| 6 | 2024-01-24 |\n"
+        );
+        assert_eq!(
+            html(&built),
+            "<table>\n<thead><tr><th>n</th><th>day</th></tr></thead>\n<tbody><tr><td>6</td><td>2024-01-24</td></tr></tbody>\n</table>"
+        );
     }
 
     #[test]

@@ -29,7 +29,6 @@
 // left behind.
 // ============================================================================
 
-
 use std::io::BufRead;
 use std::io::BufReader;
 use std::io::Write;
@@ -66,7 +65,7 @@ struct Session {
     /// The write side of the SAME socket (`TcpStream::try_clone`).
     pub writer: TcpStream,
     /// Every event read so far, in order.
-    pub events: Vec::<Event>,
+    pub events: Vec<Event>,
 }
 
 #[cfg(test)]
@@ -78,12 +77,12 @@ fn scratch_parent() -> PathBuf {
 fn scratch(name: String) -> PathBuf {
     let dir = scratch_parent().join(name).to_path_buf();
     match std::fs::remove_dir_all(&dir) {
-        Err(_) => { }
-        Ok(_) => { }
+        Err(_) => {}
+        Ok(_) => {}
     }
     match std::fs::create_dir_all(&dir) {
-        Err(_) => { }
-        Ok(_) => { }
+        Err(_) => {}
+        Ok(_) => {}
     }
     return dir;
 }
@@ -91,14 +90,14 @@ fn scratch(name: String) -> PathBuf {
 #[cfg(test)]
 fn cleanup(dir: &PathBuf) {
     match std::fs::remove_dir_all(dir) {
-        Err(_) => { }
-        Ok(_) => { }
+        Err(_) => {}
+        Ok(_) => {}
     }
     // The EMPTY parent goes too, best effort (a sibling test still running
     // keeps it non-empty and this removal is simply REFUSED).
     match std::fs::remove_dir(scratch_parent()) {
-        Err(_) => { }
-        Ok(_) => { }
+        Err(_) => {}
+        Ok(_) => {}
     }
 }
 
@@ -112,8 +111,10 @@ fn free_port(base: i64) -> i64 {
     while candidate < base + 30 {
         let short: u16 = candidate.try_into().unwrap_or(0);
         match std::net::TcpListener::bind(("127.0.0.1", short)) {
-            Err(_) => { }
-            Ok(_) => { return candidate; }
+            Err(_) => {}
+            Ok(_) => {
+                return candidate;
+            }
         }
         candidate += 1;
     }
@@ -126,14 +127,18 @@ fn executable_path() -> String {
     // toolchain has no `std::process::self_exe_path`). A MISSING variable is an
     // empty string here, and every caller asserts on the child IT produces.
     match std::env::var("CARGO_BIN_EXE_core") {
-        Err(_) => { return String::new(); }
-        Ok(held) => { return held.to_string(); }
+        Err(_) => {
+            return String::new();
+        }
+        Ok(held) => {
+            return held.to_string();
+        }
     }
 }
 
 #[cfg(test)]
 struct DaemonChild {
-    pub child: Option::<std::process::Child>,
+    pub child: Option<std::process::Child>,
     pub host: String,
     pub port: i64,
     pub nonce: String,
@@ -148,30 +153,67 @@ struct DaemonChild {
 /// hands back an empty nonce, and every caller asserts on it.
 #[cfg(test)]
 fn start_daemon(dir: &PathBuf, host: String, port: i64, idle_seconds: i64) -> DaemonChild {
-    match std::fs::write(&dir.join("phin.toml"), format!("core.address = \"{at_host}:{at}\"\n", at_host = host.to_string(), at = port.to_string())) {
-        Err(_) => { }
-        Ok(_) => { }
+    match std::fs::write(
+        &dir.join("phin.toml"),
+        format!(
+            "core.address = \"{at_host}:{at}\"\n",
+            at_host = host.to_string(),
+            at = port.to_string()
+        ),
+    ) {
+        Err(_) => {}
+        Ok(_) => {}
     }
-    let endpoint = transport_cfg::Endpoint { host: host.to_string(), port: port };
+    let endpoint = transport_cfg::Endpoint {
+        host: host.to_string(),
+        port: port,
+    };
     let args = transport::spawn_arguments(&endpoint, dir, idle_seconds);
     match args {
-        None => { return DaemonChild { child: None, host: host.to_string(), port: port, nonce: String::new() }; }
+        None => {
+            return DaemonChild {
+                child: None,
+                host: host.to_string(),
+                port: port,
+                nonce: String::new(),
+            };
+        }
         Some(held_args) => {
-            match std::process::Command::new(&executable_path()).args(&held_args).spawn() {
-                Err(_) => { return DaemonChild { child: None, host: host.to_string(), port: port, nonce: String::new() }; }
+            match std::process::Command::new(&executable_path())
+                .args(&held_args)
+                .spawn()
+            {
+                Err(_) => {
+                    return DaemonChild {
+                        child: None,
+                        host: host.to_string(),
+                        port: port,
+                        nonce: String::new(),
+                    };
+                }
                 Ok(child) => {
                     let mut tries: i64 = 0;
                     while tries < 160 {
                         match transport_cfg::read_lock(dir) {
                             transport_cfg::LockReading::Read(record) => {
-                                return DaemonChild { child: Some(child), host: host.to_string(), port: port, nonce: record.nonce.to_string() };
+                                return DaemonChild {
+                                    child: Some(child),
+                                    host: host.to_string(),
+                                    port: port,
+                                    nonce: record.nonce.to_string(),
+                                };
                             }
-                            _ => { }
+                            _ => {}
                         }
                         std::thread::sleep(std::time::Duration::from_millis(50));
                         tries += 1;
                     }
-                    return DaemonChild { child: Some(child), host: host.to_string(), port: port, nonce: String::new() };
+                    return DaemonChild {
+                        child: Some(child),
+                        host: host.to_string(),
+                        port: port,
+                        nonce: String::new(),
+                    };
                 }
             }
         }
@@ -185,12 +227,16 @@ fn daemon_exited(child: &mut std::process::Child) -> bool {
     let mut tries: i64 = 0;
     while tries < 100 {
         match child.try_wait() {
-            Err(_) => { return false; }
+            Err(_) => {
+                return false;
+            }
             Ok(None) => {
                 std::thread::sleep(std::time::Duration::from_millis(100));
                 tries += 1;
             }
-            Ok(Some(_status)) => { return true; }
+            Ok(Some(_status)) => {
+                return true;
+            }
         }
     }
     return false;
@@ -204,43 +250,55 @@ fn daemon_exited(child: &mut std::process::Child) -> bool {
 /// teardown never LOSES it, which is what makes a failing assertion still
 /// clean up.
 #[cfg(test)]
-fn teardown(daemon: &mut DaemonChild, dir: &PathBuf, complaint: Option::<String>, lock_expected_gone: bool) -> Option::<String> {
+fn teardown(
+    daemon: &mut DaemonChild,
+    dir: &PathBuf,
+    complaint: Option<String>,
+    lock_expected_gone: bool,
+) -> Option<String> {
     let mut kept = complaint;
     match &mut daemon.child {
-        None => {
-            match &kept {
-                None => { kept = Some("the daemon child never started (no lock file within the bounded poll)".to_string()); }
-                Some(_) => { }
+        None => match &kept {
+            None => {
+                kept = Some(
+                    "the daemon child never started (no lock file within the bounded poll)"
+                        .to_string(),
+                );
             }
-        }
+            Some(_) => {}
+        },
         Some(child) => {
             if !daemon_exited(child) {
                 // The child is STILL alive: kill it for the other tests' sake
                 // and report the non-exit.
                 match child.kill() {
-                    Err(_) => { }
-                    Ok(_) => { }
+                    Err(_) => {}
+                    Ok(_) => {}
                 }
                 match child.wait() {
-                    Err(_) => { }
-                    Ok(_) => { }
+                    Err(_) => {}
+                    Ok(_) => {}
                 }
                 match &kept {
-                    None => { kept = Some("the daemon child was still running at the end of the test".to_string()); }
-                    Some(_) => { }
+                    None => {
+                        kept = Some(
+                            "the daemon child was still running at the end of the test".to_string(),
+                        );
+                    }
+                    Some(_) => {}
                 }
             }
         }
     }
     if lock_expected_gone {
         match transport_cfg::read_lock(dir) {
-            transport_cfg::LockReading::Absent => { }
-            _ => {
-                match &kept {
-                    None => { kept = Some("the daemon left state/core.lock behind".to_string()); }
-                    Some(_) => { }
+            transport_cfg::LockReading::Absent => {}
+            _ => match &kept {
+                None => {
+                    kept = Some("the daemon left state/core.lock behind".to_string());
                 }
-            }
+                Some(_) => {}
+            },
         }
     }
     cleanup(dir);
@@ -253,21 +311,31 @@ fn teardown(daemon: &mut DaemonChild, dir: &PathBuf, complaint: Option::<String>
 #[cfg(test)]
 fn fixture_dir() -> PathBuf {
     let start = match std::env::current_dir() {
-        Err(_) => { return PathBuf::new(); }
-        Ok(held) => { held }
+        Err(_) => {
+            return PathBuf::new();
+        }
+        Ok(held) => held,
     };
     let mut dir = start.to_path_buf();
     loop {
         let candidate = dir.join("testdata");
         if candidate.is_dir() {
             match std::fs::canonicalize(&candidate) {
-                Err(_) => { return candidate; }
-                Ok(held) => { return held; }
+                Err(_) => {
+                    return candidate;
+                }
+                Ok(held) => {
+                    return held;
+                }
             }
         }
         match dir.parent() {
-            None => { return PathBuf::new(); }
-            Some(parent) => { dir = parent.to_path_buf(); }
+            None => {
+                return PathBuf::new();
+            }
+            Some(parent) => {
+                dir = parent.to_path_buf();
+            }
         }
     }
 }
@@ -280,12 +348,16 @@ fn fixture_dir() -> PathBuf {
 fn copy_store(fixtures: &PathBuf, dir: &PathBuf) -> bool {
     for name in ["transactions.csv", "categories.csv"].iter() {
         let held = match std::fs::read(&fixtures.join(name)) {
-            Err(_) => { return false; }
-            Ok(held) => { held }
+            Err(_) => {
+                return false;
+            }
+            Ok(held) => held,
         };
         match std::fs::write(&dir.join(name), &held) {
-            Err(_) => { return false; }
-            Ok(_) => { }
+            Err(_) => {
+                return false;
+            }
+            Ok(_) => {}
         }
     }
     return true;
@@ -296,8 +368,12 @@ fn copy_store(fixtures: &PathBuf, dir: &PathBuf) -> bool {
 #[cfg(test)]
 fn read_text(path: &PathBuf) -> String {
     match std::fs::read_to_string(path) {
-        Err(_) => { return String::new(); }
-        Ok(held) => { return held; }
+        Err(_) => {
+            return String::new();
+        }
+        Ok(held) => {
+            return held;
+        }
     }
 }
 
@@ -305,16 +381,24 @@ fn read_text(path: &PathBuf) -> String {
 #[cfg(test)]
 fn exists(path: &PathBuf) -> bool {
     match std::fs::metadata(path) {
-        Err(_) => { return false; }
-        Ok(_) => { return true; }
+        Err(_) => {
+            return false;
+        }
+        Ok(_) => {
+            return true;
+        }
     }
 }
 
 #[cfg(test)]
 fn frame_of(command: Command) -> String {
     match encode_frame(&Message::Inbound(command)) {
-        Err(_) => { return String::new(); }
-        Ok(held) => { return held; }
+        Err(_) => {
+            return String::new();
+        }
+        Ok(held) => {
+            return held;
+        }
     }
 }
 
@@ -324,79 +408,114 @@ fn shutdown_command() -> String {
 }
 
 #[cfg(test)]
-fn connect_session(host: &String, port: i64) -> Option::<Session> {
+fn connect_session(host: &String, port: i64) -> Option<Session> {
     let parsed = match format!("{host}:{port}").parse::<std::net::SocketAddr>() {
-        Err(_) => { return None; }
-        Ok(held) => { held }
+        Err(_) => {
+            return None;
+        }
+        Ok(held) => held,
     };
     let connected = match TcpStream::connect(parsed) {
-        Err(_) => { return None; }
-        Ok(held) => { held }
+        Err(_) => {
+            return None;
+        }
+        Ok(held) => held,
     };
     // NO read of this session may block forever: the deadline is what keeps
     // every wait of every test bounded.
     match connected.set_read_timeout(Some(std::time::Duration::from_secs(25))) {
-        Err(_) => { }
-        Ok(_) => { }
+        Err(_) => {}
+        Ok(_) => {}
     }
     let for_reader = match connected.try_clone() {
-        Err(_) => { return None; }
-        Ok(held) => { held }
+        Err(_) => {
+            return None;
+        }
+        Ok(held) => held,
     };
     let writer = match connected.try_clone() {
-        Err(_) => { return None; }
-        Ok(held) => { held }
+        Err(_) => {
+            return None;
+        }
+        Ok(held) => held,
     };
-    return Some(Session { reader: BufReader::new(for_reader), writer: writer, events: Vec::<Event>::new() });
+    return Some(Session {
+        reader: BufReader::new(for_reader),
+        writer: writer,
+        events: Vec::<Event>::new(),
+    });
 }
 
 /// Connect a session and HANDSHAKE it with the daemon's own lock nonce.
 #[cfg(test)]
-fn handshaked_session(host: &String, port: i64, nonce: &String) -> Option::<Session> {
+fn handshaked_session(host: &String, port: i64, nonce: &String) -> Option<Session> {
     let mut session = match connect_session(host, port) {
-        None => { return None; }
-        Some(held) => { held }
+        None => {
+            return None;
+        }
+        Some(held) => held,
     };
-    if !write_frame(&mut session.writer, &frame_of(Command::Version(nonce.to_string()))) {
+    if !write_frame(
+        &mut session.writer,
+        &frame_of(Command::Version(nonce.to_string())),
+    ) {
         return None;
     }
     let answer = match read_line(&mut session.reader) {
-        None => { return None; }
-        Some(held) => { held }
+        None => {
+            return None;
+        }
+        Some(held) => held,
     };
     match decode_line(&answer) {
         Ok(Message::Outbound(Event::Hello(echoed, _, _))) => {
-            if echoed != *nonce { return None; }
+            if echoed != *nonce {
+                return None;
+            }
         }
-        _ => { return None; }
+        _ => {
+            return None;
+        }
     }
     return Some(session);
 }
 
 #[cfg(test)]
 fn write_frame(writer: &mut TcpStream, frame: &String) -> bool {
-    if frame.len() == 0 { return false; }
+    if frame.len() == 0 {
+        return false;
+    }
     match writer.write_all(frame.as_bytes()) {
-        Err(_) => { return false; }
-        Ok(_) => { }
+        Err(_) => {
+            return false;
+        }
+        Ok(_) => {}
     }
     match writer.flush() {
-        Err(_) => { return false; }
-        Ok(_) => { return true; }
+        Err(_) => {
+            return false;
+        }
+        Ok(_) => {
+            return true;
+        }
     }
 }
 
 #[cfg(test)]
-fn read_line(reader: &mut BufReader<TcpStream>) -> Option::<String> {
+fn read_line(reader: &mut BufReader<TcpStream>) -> Option<String> {
     let mut line = String::new();
     match reader.read_line(&mut line) {
-        Err(_) => { return None; }
-        Ok(0) => { return None; }
-        Ok(_) => { }
+        Err(_) => {
+            return None;
+        }
+        Ok(0) => {
+            return None;
+        }
+        Ok(_) => {}
     }
     let cut = match line.strip_suffix('\n') {
-        None => { line.as_str() }
-        Some(short) => { short }
+        None => line.as_str(),
+        Some(short) => short,
     };
     return Some(cut.to_string());
 }
@@ -407,8 +526,10 @@ fn read_line(reader: &mut BufReader<TcpStream>) -> Option::<String> {
 fn read_until_terminal(session: &mut Session) -> bool {
     loop {
         let line = match read_line(&mut session.reader) {
-            None => { return false; }
-            Some(held) => { held }
+            None => {
+                return false;
+            }
+            Some(held) => held,
         };
         match decode_line(&line) {
             Ok(Message::Outbound(event)) => {
@@ -418,14 +539,16 @@ fn read_until_terminal(session: &mut Session) -> bool {
                     return true;
                 }
             }
-            _ => { return false; }
+            _ => {
+                return false;
+            }
         }
     }
 }
 
 /// The `event` names of a session, in order.
 #[cfg(test)]
-fn kinds_of(events: &Vec::<Event>) -> Vec::<String> {
+fn kinds_of(events: &Vec<Event>) -> Vec<String> {
     let mut names = Vec::<String>::new();
     for index in 0..events.len() {
         names.push(event_kind(&events[index]).to_string());
@@ -436,21 +559,19 @@ fn kinds_of(events: &Vec::<Event>) -> Vec::<String> {
 /// The payload counter of a session's `result` event, `-1` when no result
 /// carries that key (a missing key is a failure to find, never a zero).
 #[cfg(test)]
-fn counter_of(events: &Vec::<Event>, key: &str) -> i64 {
+fn counter_of(events: &Vec<Event>, key: &str) -> i64 {
     for event in events.iter() {
         match event {
-            Event::Result(_, payload) => {
-                match payload.get(key) {
-                    None => { }
-                    Some(held) => {
-                        match held.as_i64() {
-                            None => { }
-                            Some(number) => { return number; }
-                        }
+            Event::Result(_, payload) => match payload.get(key) {
+                None => {}
+                Some(held) => match held.as_i64() {
+                    None => {}
+                    Some(number) => {
+                        return number;
                     }
-                }
-            }
-            _ => { }
+                },
+            },
+            _ => {}
         }
     }
     return -1;
@@ -459,11 +580,13 @@ fn counter_of(events: &Vec::<Event>, key: &str) -> i64 {
 /// The `code` of the FIRST `error` event of a session, empty when it wrote
 /// none.
 #[cfg(test)]
-fn error_code_of(events: &Vec::<Event>) -> String {
+fn error_code_of(events: &Vec<Event>) -> String {
     for event in events.iter() {
         match event {
-            Event::Error(_, reason, _) => { return reason_name(reason).to_string(); }
-            _ => { }
+            Event::Error(_, reason, _) => {
+                return reason_name(reason).to_string();
+            }
+            _ => {}
         }
     }
     return String::new();
@@ -472,13 +595,25 @@ fn error_code_of(events: &Vec::<Event>) -> String {
 /// The `cmd` field of the LAST terminal event of a session, empty when it
 /// names none.
 #[cfg(test)]
-fn terminal_cmd(events: &Vec::<Event>) -> String {
+fn terminal_cmd(events: &Vec<Event>) -> String {
     for index in (0..events.len()).rev() {
         match &events[index] {
-            Event::Result(name, _) => { return name.to_string(); }
-            Event::Error(name, _, _) => { return match name { None => { String::new() } Some(held) => { held.to_string() } }; }
-            Event::Cancelled(name) => { return match name { None => { String::new() } Some(held) => { held.to_string() } }; }
-            _ => { }
+            Event::Result(name, _) => {
+                return name.to_string();
+            }
+            Event::Error(name, _, _) => {
+                return match name {
+                    None => String::new(),
+                    Some(held) => held.to_string(),
+                };
+            }
+            Event::Cancelled(name) => {
+                return match name {
+                    None => String::new(),
+                    Some(held) => held.to_string(),
+                };
+            }
+            _ => {}
         }
     }
     return String::new();
@@ -486,10 +621,12 @@ fn terminal_cmd(events: &Vec::<Event>) -> String {
 
 /// The ids of the store's transactions, in `transactions.csv` order.
 #[cfg(test)]
-fn stored_ids(dir: &PathBuf) -> Vec::<String> {
+fn stored_ids(dir: &PathBuf) -> Vec<String> {
     let (rows, _) = store_transactions::read(&read_text(&dir.join("transactions.csv")));
     let mut ids = Vec::<String>::new();
-    for row in rows.iter() { ids.push(row.id.to_string()); }
+    for row in rows.iter() {
+        ids.push(row.id.to_string());
+    }
     return ids;
 }
 
@@ -499,8 +636,12 @@ fn stored_ids(dir: &PathBuf) -> Vec::<String> {
 fn first_stored_id(dir: &PathBuf) -> String {
     let ids = stored_ids(dir);
     match ids.first() {
-        None => { return String::new(); }
-        Some(held) => { return held.to_string(); }
+        None => {
+            return String::new();
+        }
+        Some(held) => {
+            return held.to_string();
+        }
     }
 }
 
@@ -518,7 +659,9 @@ fn first_valid_category(dir: &PathBuf) -> String {
     for root in roots.iter() {
         for child in category::children(&tree, root).iter() {
             let path = format!("{root}:{child}");
-            if category::is_valid(&tree, &path) { return path; }
+            if category::is_valid(&tree, &path) {
+                return path;
+            }
         }
     }
     return String::new();
@@ -532,8 +675,12 @@ fn category_in_view(dir: &PathBuf, id: &str) -> String {
     for entry in read.entries.iter() {
         if entry.transaction.id == id {
             match &entry.category {
-                Classification::Category(path) => { return path.to_string(); }
-                Classification::Unknown => { return String::new(); }
+                Classification::Category(path) => {
+                    return path.to_string();
+                }
+                Classification::Unknown => {
+                    return String::new();
+                }
             }
         }
     }
@@ -550,7 +697,7 @@ fn category_in_view(dir: &PathBuf, id: &str) -> String {
 /// disk, the rule parses, and the merge-on-read view shows the new category for
 /// the seed.
 #[cfg(test)]
-fn scenario_correction_round_trip(dir: &PathBuf, daemon: &mut DaemonChild) -> Option::<String> {
+fn scenario_correction_round_trip(dir: &PathBuf, daemon: &mut DaemonChild) -> Option<String> {
     let fixtures = fixture_dir();
     if fixtures.to_string_lossy().len() == 0 {
         return Some("the read-only testdata/ fixture directory was not findable".to_string());
@@ -573,31 +720,57 @@ fn scenario_correction_round_trip(dir: &PathBuf, daemon: &mut DaemonChild) -> Op
         return Some("the copied categories.csv defines no child category at all".to_string());
     }
     let mut session = match handshaked_session(&host, port, &nonce) {
-        None => { return Some("the handshake of the session did not answer with the nonce echoed".to_string()); }
-        Some(held) => { held }
+        None => {
+            return Some(
+                "the handshake of the session did not answer with the nonce echoed".to_string(),
+            );
+        }
+        Some(held) => held,
     };
     // (1) the correction over the wire.
-    let line = frame_of(Command::SetCategory(id.to_string(), category.to_string(), "user".to_string()));
+    let line = frame_of(Command::SetCategory(
+        id.to_string(),
+        category.to_string(),
+        "user".to_string(),
+    ));
     if !write_frame(&mut session.writer, &line) {
         return Some("the set-category line could not be written".to_string());
     }
     if !read_until_terminal(&mut session) {
-        return Some(format!("the set-category never reached its terminal event, having read {:?}", kinds_of(&session.events)));
+        return Some(format!(
+            "the set-category never reached its terminal event, having read {:?}",
+            kinds_of(&session.events)
+        ));
     }
     let events = &session.events;
     // EXACTLY one terminal event, and it is the `result` of `set-category`.
     let names = kinds_of(events);
-    if names.iter().filter(|name| *name == "result" || *name == "error" || *name == "cancelled").count() != 1 {
-        return Some(format!("the session wrote more than one terminal event: {names:?}"));
+    if names
+        .iter()
+        .filter(|name| *name == "result" || *name == "error" || *name == "cancelled")
+        .count()
+        != 1
+    {
+        return Some(format!(
+            "the session wrote more than one terminal event: {names:?}"
+        ));
     }
     if names.last() != Some(&"result".to_string()) {
-        return Some(format!("the correction did not end with a result: {names:?} (code [{}])", error_code_of(events)));
+        return Some(format!(
+            "the correction did not end with a result: {names:?} (code [{}])",
+            error_code_of(events)
+        ));
     }
     if terminal_cmd(events) != "set-category".to_string() {
-        return Some(format!("the terminal event of the correction did not name set-category: {names:?}"));
+        return Some(format!(
+            "the terminal event of the correction did not name set-category: {names:?}"
+        ));
     }
     if error_code_of(events).len() != 0 {
-        return Some(format!("the correction wrote an error event with code [{}] next to its result", error_code_of(events)));
+        return Some(format!(
+            "the correction wrote an error event with code [{}] next to its result",
+            error_code_of(events)
+        ));
     }
     // `affected` = the transactions the LEARNED rule now covers, seed
     // included. The first fixture row shares its description with three more
@@ -605,24 +778,39 @@ fn scenario_correction_round_trip(dir: &PathBuf, daemon: &mut DaemonChild) -> Op
     // itself; a `0` here means the rule was NOT learned, i.e. R004 failed.
     let affected = counter_of(events, "affected");
     if affected < 1 {
-        return Some(format!("the result of the correction reported affected {affected}, below 1"));
+        return Some(format!(
+            "the result of the correction reported affected {affected}, below 1"
+        ));
     }
 
     // (2) the store side: the override, appended and readable through the
     // store's OWN reader, with the pinned triple.
-    let (rows, orphans, errors) = store_sidefiles::read_overrides(&read_text(&dir.join("overrides.csv")), &stored_ids(dir));
+    let (rows, orphans, errors) =
+        store_sidefiles::read_overrides(&read_text(&dir.join("overrides.csv")), &stored_ids(dir));
     if errors.len() != 0 {
         return Some(format!("overrides.csv does not read clean: {errors:?}"));
     }
     if orphans.len() != 0 {
-        return Some(format!("overrides.csv holds an orphan override naming no stored id: {orphans:?}"));
+        return Some(format!(
+            "overrides.csv holds an orphan override naming no stored id: {orphans:?}"
+        ));
     }
     if rows.len() != 1 {
-        return Some(format!("overrides.csv holds {} rows, expected exactly 1", rows.len()));
+        return Some(format!(
+            "overrides.csv holds {} rows, expected exactly 1",
+            rows.len()
+        ));
     }
-    let expected = Override { id: id.to_string(), category: category.to_string(), reason: "user".to_string() };
+    let expected = Override {
+        id: id.to_string(),
+        category: category.to_string(),
+        reason: "user".to_string(),
+    };
     if rows[rows.len() - 1] != expected {
-        return Some(format!("the LAST override row is {:?}, not {expected:?}", rows[rows.len() - 1]));
+        return Some(format!(
+            "the LAST override row is {:?}, not {expected:?}",
+            rows[rows.len() - 1]
+        ));
     }
 
     // (3) the learned rule: the ONE file the core appends to, read back
@@ -632,14 +820,22 @@ fn scenario_correction_round_trip(dir: &PathBuf, daemon: &mut DaemonChild) -> Op
         return Some("rules/90-learned.txt was not written by the correction".to_string());
     }
     let learned = match parse_rules(&read_text(&learned_path)) {
-        Err(why) => { return Some(format!("rules/90-learned.txt does not parse: {why:?}")); }
-        Ok(held) => { held }
+        Err(why) => {
+            return Some(format!("rules/90-learned.txt does not parse: {why:?}"));
+        }
+        Ok(held) => held,
     };
     if learned.len() != 1 {
-        return Some(format!("rules/90-learned.txt holds {} rules, expected exactly 1", learned.len()));
+        return Some(format!(
+            "rules/90-learned.txt holds {} rules, expected exactly 1",
+            learned.len()
+        ));
     }
     if learned[0].category != category {
-        return Some(format!("the learned rule categorizes [{}], not the correction's [{category}]", learned[0].category));
+        return Some(format!(
+            "the learned rule categorizes [{}], not the correction's [{category}]",
+            learned[0].category
+        ));
     }
 
     // (4) R004's second half and `architecture.md:322`: nothing stores a
@@ -647,7 +843,9 @@ fn scenario_correction_round_trip(dir: &PathBuf, daemon: &mut DaemonChild) -> Op
     // and the rule it just learned.
     let seen = category_in_view(dir, &id);
     if seen != category {
-        return Some(format!("the read view classifies {id} as [{seen}], expected [{category}]"));
+        return Some(format!(
+            "the read view classifies {id} as [{seen}], expected [{category}]"
+        ));
     }
     // The rule reaches BEYOND the seed: every transaction the learned pattern
     // covers now reads with the same category (the `affected` counter the
@@ -656,12 +854,18 @@ fn scenario_correction_round_trip(dir: &PathBuf, daemon: &mut DaemonChild) -> Op
     let read = view::read_view(dir);
     for entry in read.entries.iter() {
         match &entry.category {
-            Classification::Category(path) => { if *path == category { covered += 1; } }
-            Classification::Unknown => { }
+            Classification::Category(path) => {
+                if *path == category {
+                    covered += 1;
+                }
+            }
+            Classification::Unknown => {}
         }
     }
     if covered < affected {
-        return Some(format!("the read view classifies {covered} transactions as [{category}], below the reported affected {affected}"));
+        return Some(format!(
+            "the read view classifies {covered} transactions as [{category}], below the reported affected {affected}"
+        ));
     }
 
     // The documented end of a session: `shutdown`, and the lock goes with it.
@@ -682,12 +886,14 @@ fn a_correction_through_the_daemon_stores_an_override_and_teaches_a_rule() {
     // round trip is no longer refused with the `io` code of
     // `interpret::WiredNowhere` — and the store side of the round trip
     // (overrides.csv, rules/90-learned.txt, the merge-on-read view) holds.
-    let dir = scratch("a_correction_through_the_daemon_stores_an_override_and_teaches_a_rule".to_string());
+    let dir = scratch(
+        "a_correction_through_the_daemon_stores_an_override_and_teaches_a_rule".to_string(),
+    );
     let port = free_port(42001);
     let mut daemon = start_daemon(&dir, "127.0.0.1".to_string(), port, 30);
     let complaint = scenario_correction_round_trip(&dir, &mut daemon);
     match teardown(&mut daemon, &dir, complaint, true) {
-        None => { }
+        None => {}
         Some(why) => {
             println!("{why}");
             assert!(false);

@@ -56,14 +56,18 @@ pub fn source_basename(source: &str) -> String {
     }
     let mut cut = 0;
     match head.rfind("/") {
-        Some(index) => { cut = index + 1; }
-        None => { }
+        Some(index) => {
+            cut = index + 1;
+        }
+        None => {}
     }
     match head.rfind("\\") {
         Some(index) => {
-            if index + 1 > cut { cut = index + 1; }
+            if index + 1 > cut {
+                cut = index + 1;
+            }
         }
-        None => { }
+        None => {}
     }
     return head[cut..].to_string();
 }
@@ -79,7 +83,14 @@ pub fn source_basename(source: &str) -> String {
 /// normalized values is what makes a re-import of the same statement record
 /// land on the same id. The `#N` occurrence suffix is NOT part of this hash
 /// (see [`occurrence_id`]).
-pub fn base_id(date: &str, amount: i64, currency: &str, description: &str, counterparty: &str, source: &str) -> String {
+pub fn base_id(
+    date: &str,
+    amount: i64,
+    currency: &str,
+    description: &str,
+    counterparty: &str,
+    source: &str,
+) -> String {
     let amount_text = amount.to_string();
     let basename = source_basename(source);
     let mut payload = date.to_string();
@@ -100,7 +111,14 @@ pub fn base_id(date: &str, amount: i64, currency: &str, description: &str, count
 /// fields — the wrapper the store modules of plan item 2.3 use when appending.
 /// Delegates to [`base_id`], passing the record's own `currency`.
 pub fn transaction_base_id(tx: &Transaction) -> String {
-    return base_id(&tx.date, tx.amount, &tx.currency, &tx.description, &tx.counterparty, &tx.source);
+    return base_id(
+        &tx.date,
+        tx.amount,
+        &tx.currency,
+        &tx.description,
+        &tx.counterparty,
+        &tx.source,
+    );
 }
 
 /// The id to emit for a base id against the ids already stored, in file order:
@@ -114,7 +132,7 @@ pub fn transaction_base_id(tx: &Transaction) -> String {
 /// the base when it equals it or carries an all-digit `#N` occurrence suffix
 /// (see [`occurrence_number`]), so the highest occurrence number survives
 /// reading the suffixed ids back out of `transactions.csv`.
-pub fn occurrence_id(base: &str, known_ids: &Vec::<String>) -> String {
+pub fn occurrence_id(base: &str, known_ids: &Vec<String>) -> String {
     let mut highest = 0;
     for index in 0..known_ids.len() {
         let number = occurrence_number(&known_ids[index], base);
@@ -179,7 +197,7 @@ pub fn base_id_of_id(id: &str) -> String {
                 return base.to_string();
             }
         }
-        None => { }
+        None => {}
     }
     return id.to_string();
 }
@@ -215,7 +233,9 @@ fn fixture_ids_are_reproduced_from_row_content() {
         let stored_id: &str = &record[0];
         let amount = record[2].parse::<i64>().unwrap();
         assert!(record[3] == "EUR");
-        let base = base_id(&record[1], amount, &record[3], &record[4], &record[5], &record[6]);
+        let base = base_id(
+            &record[1], amount, &record[3], &record[4], &record[5], &record[6],
+        );
         let emitted = occurrence_id(&base, &known_ids);
         assert!(emitted == stored_id);
         known_ids.push(emitted);
@@ -225,7 +245,23 @@ fn fixture_ids_are_reproduced_from_row_content() {
     // occupy lines 1-4): the duplicate REWE row and its `#2` occurrence.
     assert!(records[11][0] == "80c63211a8");
     assert!(records[12][0] == "80c63211a8#2");
-    assert!(base_id(&records[11][1], records[11][2].parse::<i64>().unwrap(), &records[11][3], &records[11][4], &records[11][5], &records[11][6]) == base_id(&records[12][1], records[12][2].parse::<i64>().unwrap(), &records[12][3], &records[12][4], &records[12][5], &records[12][6]));
+    assert!(
+        base_id(
+            &records[11][1],
+            records[11][2].parse::<i64>().unwrap(),
+            &records[11][3],
+            &records[11][4],
+            &records[11][5],
+            &records[11][6]
+        ) == base_id(
+            &records[12][1],
+            records[12][2].parse::<i64>().unwrap(),
+            &records[12][3],
+            &records[12][4],
+            &records[12][5],
+            &records[12][6]
+        )
+    );
 }
 
 /// Locate `testdata/` relative to the test's working directory.
@@ -240,37 +276,100 @@ fn find_testdata_dir() -> std::path::PathBuf {
     let mut dir = start;
     loop {
         let candidate = dir.join("testdata");
-        if candidate.is_dir() { return candidate; }
+        if candidate.is_dir() {
+            return candidate;
+        }
         match dir.parent() {
-            None => { panic!("id tests cannot find testdata relative to the test's working directory"); }
-            Some(parent) => { dir = parent.to_path_buf(); }
+            None => {
+                panic!("id tests cannot find testdata relative to the test's working directory");
+            }
+            Some(parent) => {
+                dir = parent.to_path_buf();
+            }
         }
     }
 }
 
 #[test]
 fn same_transaction_with_different_source_path_keeps_the_id() {
-    let stored_source = base_id("2024-03-05", -1500, "EUR", "REWE MARKT 12", "REWE MARKET", "bank_b2.pdf");
-    let posix_path = base_id("2024-03-05", -1500, "EUR", "REWE MARKT 12", "REWE MARKET", "/srv/statements/bank_b2.pdf");
-    let windows_path = base_id("2024-03-05", -1500, "EUR", "REWE MARKT 12", "REWE MARKET", "C:\\statements\\bank_b2.pdf");
+    let stored_source = base_id(
+        "2024-03-05",
+        -1500,
+        "EUR",
+        "REWE MARKT 12",
+        "REWE MARKET",
+        "bank_b2.pdf",
+    );
+    let posix_path = base_id(
+        "2024-03-05",
+        -1500,
+        "EUR",
+        "REWE MARKT 12",
+        "REWE MARKET",
+        "/srv/statements/bank_b2.pdf",
+    );
+    let windows_path = base_id(
+        "2024-03-05",
+        -1500,
+        "EUR",
+        "REWE MARKT 12",
+        "REWE MARKET",
+        "C:\\statements\\bank_b2.pdf",
+    );
     assert!(stored_source == "80c63211a8");
     assert!(posix_path == stored_source);
     assert!(windows_path == stored_source);
     // A trailing separator is a path separator, not part of the file name.
-    assert!(base_id("2024-03-05", -1500, "EUR", "REWE MARKT 12", "REWE MARKET", "statements/bank_b2.pdf/") == stored_source);
+    assert!(
+        base_id(
+            "2024-03-05",
+            -1500,
+            "EUR",
+            "REWE MARKT 12",
+            "REWE MARKET",
+            "statements/bank_b2.pdf/"
+        ) == stored_source
+    );
 
     // The same through a Transaction: the id depends on the stored fields,
     // not on how the source was addressed.
-    let tx = crate::domain::transaction::from_stored("80c63211a8", "2024-03-05", -1500, "EUR", "REWE MARKT 12", "REWE MARKET", "statements/bank_b2.pdf").unwrap();
+    let tx = crate::domain::transaction::from_stored(
+        "80c63211a8",
+        "2024-03-05",
+        -1500,
+        "EUR",
+        "REWE MARKT 12",
+        "REWE MARKET",
+        "statements/bank_b2.pdf",
+    )
+    .unwrap();
     assert!(transaction_base_id(&tx) == "80c63211a8");
 }
 
 #[test]
 fn id_hash_length_is_stable_at_ten_hex_chars() {
-    let first = base_id("2024-01-03", -3999, "EUR", "REWE MARKT 12", "REWE MARKET", "bank_a.pdf");
+    let first = base_id(
+        "2024-01-03",
+        -3999,
+        "EUR",
+        "REWE MARKT 12",
+        "REWE MARKET",
+        "bank_a.pdf",
+    );
     assert!(first == "39945b2fed");
     assert!(first.len() == ID_HEX_CHARS);
-    let second = transaction_base_id(&crate::domain::transaction::from_stored("", "2024-04-21", 3450, "EUR", "SUPERMARKET; DELICATES", "DELICATES", "mail_paypal.mbox").unwrap());
+    let second = transaction_base_id(
+        &crate::domain::transaction::from_stored(
+            "",
+            "2024-04-21",
+            3450,
+            "EUR",
+            "SUPERMARKET; DELICATES",
+            "DELICATES",
+            "mail_paypal.mbox",
+        )
+        .unwrap(),
+    );
     assert!(second == "06113c369c");
     assert!(second.len() == ID_HEX_CHARS);
     // The suffix is appended after hashing, so stored ids may be longer, but
@@ -289,29 +388,85 @@ fn hand_edited_field_changes_the_id() {
     // The fixture row of file line 5; retyping any hashed field by hand must
     // land on a different id, which is what keeps a hand edit from silently
     // impersonating the original fact.
-    let original = base_id("2024-01-03", -3999, "EUR", "REWE MARKT 12", "REWE MARKET", "bank_a.pdf");
+    let original = base_id(
+        "2024-01-03",
+        -3999,
+        "EUR",
+        "REWE MARKT 12",
+        "REWE MARKET",
+        "bank_a.pdf",
+    );
     assert!(original == "39945b2fed");
-    let edited_description = base_id("2024-01-03", -3999, "EUR", "REWE MARKT 13", "REWE MARKET", "bank_a.pdf");
+    let edited_description = base_id(
+        "2024-01-03",
+        -3999,
+        "EUR",
+        "REWE MARKT 13",
+        "REWE MARKET",
+        "bank_a.pdf",
+    );
     assert!(edited_description != original);
     assert!(edited_description.len() == ID_HEX_CHARS);
-    let edited_amount = base_id("2024-01-03", -3998, "EUR", "REWE MARKT 12", "REWE MARKET", "bank_a.pdf");
+    let edited_amount = base_id(
+        "2024-01-03",
+        -3998,
+        "EUR",
+        "REWE MARKT 12",
+        "REWE MARKET",
+        "bank_a.pdf",
+    );
     assert!(edited_amount != original);
-    let edited_date = base_id("2024-01-04", -3999, "EUR", "REWE MARKT 12", "REWE MARKET", "bank_a.pdf");
+    let edited_date = base_id(
+        "2024-01-04",
+        -3999,
+        "EUR",
+        "REWE MARKT 12",
+        "REWE MARKET",
+        "bank_a.pdf",
+    );
     assert!(edited_date != original);
-    let edited_party = base_id("2024-01-03", -3999, "EUR", "REWE MARKT 12", "REWE MARKETZ", "bank_a.pdf");
+    let edited_party = base_id(
+        "2024-01-03",
+        -3999,
+        "EUR",
+        "REWE MARKT 12",
+        "REWE MARKETZ",
+        "bank_a.pdf",
+    );
     assert!(edited_party != original);
-    let edited_source = base_id("2024-01-03", -3999, "EUR", "REWE MARKT 12", "REWE MARKET", "bank_b.pdf");
+    let edited_source = base_id(
+        "2024-01-03",
+        -3999,
+        "EUR",
+        "REWE MARKT 12",
+        "REWE MARKET",
+        "bank_b.pdf",
+    );
     assert!(edited_source != original);
     // The currency is hashed too, so a hand-edited code cannot impersonate the
     // EUR twin it was retyped from.
-    let edited_currency = base_id("2024-01-03", -3999, "USD", "REWE MARKT 12", "REWE MARKET", "bank_a.pdf");
+    let edited_currency = base_id(
+        "2024-01-03",
+        -3999,
+        "USD",
+        "REWE MARKT 12",
+        "REWE MARKET",
+        "bank_a.pdf",
+    );
     assert!(edited_currency != original);
     assert!(edited_currency != edited_description);
 }
 
 #[test]
 fn repeated_content_gets_increasing_occurrence_suffixes() {
-    let base = base_id("2024-03-05", -1500, "EUR", "REWE MARKT 12", "REWE MARKET", "bank_b2.pdf");
+    let base = base_id(
+        "2024-03-05",
+        -1500,
+        "EUR",
+        "REWE MARKT 12",
+        "REWE MARKET",
+        "bank_b2.pdf",
+    );
     assert!(base == "80c63211a8");
     let mut known_ids = Vec::<String>::new();
     let first = occurrence_id(&base, &known_ids);
@@ -326,7 +481,14 @@ fn repeated_content_gets_increasing_occurrence_suffixes() {
     let fourth = occurrence_id(&base, &known_ids);
     assert!(fourth == "80c63211a8#4");
     // A different transaction is unaffected by these ids.
-    let other = base_id("2024-03-05", -1590, "EUR", "CAFETARIA", "CAFETARIA", "bank_b2.pdf");
+    let other = base_id(
+        "2024-03-05",
+        -1590,
+        "EUR",
+        "CAFETARIA",
+        "CAFETARIA",
+        "bank_b2.pdf",
+    );
     assert!(occurrence_id(&other, &known_ids) == other);
     // A base id that is a textual prefix of a stored id must not count it.
     assert!(occurrence_id("80c63211", &known_ids) == "80c63211");
@@ -352,8 +514,13 @@ fn digest_matches_python_hashlib_on_known_vectors() {
     // Vectors from `hashlib.sha256(...).hexdigest()` (empty string and the
     // canonical abc vector), i.e. the same digest the fixture generator ran.
     assert!(sha256_hex("") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
-    assert!(sha256_hex("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
-    assert!(sha256_hex("2024-01-03|-3999|EUR|REWE MARKT 12|REWE MARKET|bank_a.pdf").starts_with("39945b2fed"));
+    assert!(
+        sha256_hex("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    assert!(
+        sha256_hex("2024-01-03|-3999|EUR|REWE MARKT 12|REWE MARKET|bank_a.pdf")
+            .starts_with("39945b2fed")
+    );
     // Non-ASCII payload: the fixture payload is ASCII, but hashlib encodes
     // UTF-8, so the digest must be over the UTF-8 bytes, not the code points.
     assert!(sha256_hex("ä") == "33e6d73fee82904c8d7afb78de1154d1e8dc2a0edb08120e63df5b9385c2d9cc");

@@ -35,17 +35,17 @@
 //! and a rule file that fails to parse contributes its [`crate::domain::rule::RuleError`]
 //! to [`View.rule_errors`] instead of half its rules.
 
-use super::store_transactions::read as read_transactions;
 use super::store_sidefiles::read_annotations;
 use super::store_sidefiles::read_overrides;
+use super::store_transactions::read as read_transactions;
 
-use crate::domain::transaction::Transaction;
-use crate::domain::rule::Rule;
-use crate::domain::rule::parse_rules;
-use crate::domain::rule::RuleError;
-use crate::domain::classify::classify;
 use crate::domain::classify::Classification;
 use crate::domain::classify::Override;
+use crate::domain::classify::classify;
+use crate::domain::rule::Rule;
+use crate::domain::rule::RuleError;
+use crate::domain::rule::parse_rules;
+use crate::domain::transaction::Transaction;
 
 /// One effective transaction: the stored fact plus the category the view derived
 /// for it. The category is derived on read and never stored.
@@ -68,13 +68,13 @@ pub struct DanglingRef {
 #[derive(Debug, Eq, PartialEq)]
 pub struct View {
     /// The effective transactions, in `transactions.csv` order.
-    pub entries: Vec::<Entry>,
+    pub entries: Vec<Entry>,
     /// Overrides naming an id that is not on file (`doc/architecture/data-files.md:104`).
-    pub orphan_overrides: Vec::<Override>,
+    pub orphan_overrides: Vec<Override>,
     /// Annotations whose `ref` names no transaction.
-    pub dangling_refs: Vec::<DanglingRef>,
+    pub dangling_refs: Vec<DanglingRef>,
     /// Rule files that did not parse, one [`crate::domain::rule::RuleError`] each.
-    pub rule_errors: Vec::<RuleError>,
+    pub rule_errors: Vec<RuleError>,
     /// Lines the three store readers rejected; the detail stays with them.
     pub corrupt_lines: usize,
 }
@@ -83,8 +83,12 @@ pub struct View {
 /// that has not been written yet is an empty store, not an error.
 fn read_optional(path: &std::path::Path) -> String {
     match std::fs::read_to_string(path) {
-        Err(_) => { return String::new(); }
-        Ok(text) => { return text; }
+        Err(_) => {
+            return String::new();
+        }
+        Ok(text) => {
+            return text;
+        }
     }
 }
 
@@ -95,14 +99,16 @@ fn read_optional(path: &std::path::Path) -> String {
 /// contract fixes. A file whose text does not parse yields its
 /// [`crate::domain::rule::RuleError`] and contributes no rules at all, so a
 /// malformed file cannot silently reorder the rules after it.
-fn load_rules(dir: &std::path::Path) -> (Vec::<Rule>, Vec::<RuleError>) {
+fn load_rules(dir: &std::path::Path) -> (Vec<Rule>, Vec<RuleError>) {
     let mut names = Vec::<std::path::PathBuf>::new();
     match std::fs::read_dir(dir) {
-        Err(_) => { }
+        Err(_) => {}
         Ok(entries) => {
             for entry in entries {
                 match entry {
-                    Err(_) => { continue; }
+                    Err(_) => {
+                        continue;
+                    }
                     Ok(handle) => {
                         let path = handle.path();
                         let name = path.to_string_lossy().to_string();
@@ -119,8 +125,14 @@ fn load_rules(dir: &std::path::Path) -> (Vec::<Rule>, Vec::<RuleError>) {
     let mut errors = Vec::<RuleError>::new();
     for name in names.iter() {
         match parse_rules(&read_optional(name)) {
-            Err(reason) => { errors.push(reason); }
-            Ok(parsed) => { for rule in parsed { rules.push(rule); } }
+            Err(reason) => {
+                errors.push(reason);
+            }
+            Ok(parsed) => {
+                for rule in parsed {
+                    rules.push(rule);
+                }
+            }
         }
     }
     return (rules, errors);
@@ -136,23 +148,36 @@ fn load_rules(dir: &std::path::Path) -> (Vec::<Rule>, Vec::<RuleError>) {
 /// overrides on file, so an override beats a rule and a later rule file beats
 /// an earlier one without any store file being rewritten.
 pub fn read_view(dir: &std::path::Path) -> View {
-    let (rows, transaction_errors) = read_transactions(&read_optional(&dir.join("transactions.csv")));
-    let (annotations, annotation_errors) = read_annotations(&read_optional(&dir.join("annotations.csv")));
+    let (rows, transaction_errors) =
+        read_transactions(&read_optional(&dir.join("transactions.csv")));
+    let (annotations, annotation_errors) =
+        read_annotations(&read_optional(&dir.join("annotations.csv")));
     let mut known_ids = Vec::<String>::new();
-    for row in rows.iter() { known_ids.push(row.id.to_string()); }
-    let (overrides, orphans, override_errors) = read_overrides(&read_optional(&dir.join("overrides.csv")), &known_ids);
+    for row in rows.iter() {
+        known_ids.push(row.id.to_string());
+    }
+    let (overrides, orphans, override_errors) =
+        read_overrides(&read_optional(&dir.join("overrides.csv")), &known_ids);
     let (rules, rule_errors) = load_rules(&dir.join("rules"));
     let mut entries = Vec::<Entry>::new();
     for row in rows {
         let category = classify(&row, &rules, &overrides);
-        entries.push(Entry { transaction: row, category: category });
+        entries.push(Entry {
+            transaction: row,
+            category: category,
+        });
     }
     let mut dangling = Vec::<DanglingRef>::new();
     for annotation in annotations.iter() {
-        if annotation.r#ref.len() == 0 { continue; }
+        if annotation.r#ref.len() == 0 {
+            continue;
+        }
         let linked = known_ids.iter().any(|known| *known == annotation.r#ref);
         if !linked {
-            dangling.push(DanglingRef { annotation: annotation.id.to_string(), r#ref: annotation.r#ref.to_string() });
+            dangling.push(DanglingRef {
+                annotation: annotation.id.to_string(),
+                r#ref: annotation.r#ref.to_string(),
+            });
         }
     }
     return View {
@@ -194,8 +219,10 @@ const SCRATCH_PARENT: &str = "test-scratch-view";
 fn make_store(name: &str) -> std::path::PathBuf {
     let store = std::path::PathBuf::from(SCRATCH_PARENT).join(name);
     match std::fs::create_dir_all(&store) {
-        Err(reason) => { panic!("cannot create the scratch store of a view test: {reason}"); }
-        Ok(_) => { }
+        Err(reason) => {
+            panic!("cannot create the scratch store of a view test: {reason}");
+        }
+        Ok(_) => {}
     }
     return store;
 }
@@ -206,17 +233,19 @@ fn make_store(name: &str) -> std::path::PathBuf {
 fn write_fixture(store: &std::path::PathBuf, name: &str, text: &str) {
     let path = store.join(name);
     match path.parent() {
-        None => { }
-        Some(parent) => {
-            match std::fs::create_dir_all(parent) {
-                Err(reason) => { panic!("cannot create a view fixture directory: {reason}"); }
-                Ok(_) => { }
+        None => {}
+        Some(parent) => match std::fs::create_dir_all(parent) {
+            Err(reason) => {
+                panic!("cannot create a view fixture directory: {reason}");
             }
-        }
+            Ok(_) => {}
+        },
     }
     match std::fs::write(&path, text) {
-        Err(reason) => { panic!("cannot write a view fixture: {reason}"); }
-        Ok(_) => { }
+        Err(reason) => {
+            panic!("cannot write a view fixture: {reason}");
+        }
+        Ok(_) => {}
     }
 }
 
@@ -226,12 +255,30 @@ fn write_fixture(store: &std::path::PathBuf, name: &str, text: &str) {
 /// failure is ignored; no OTHER module shares that parent).
 #[cfg(test)]
 fn remove_scratch(store: std::path::PathBuf) {
-    for name in ["transactions.csv", "overrides.csv", "annotations.csv", "rules/10-built-in.rules", "rules/50-user.rules"] {
-        match std::fs::remove_file(&store.join(name)) { Err(_) => { } Ok(_) => { } }
+    for name in [
+        "transactions.csv",
+        "overrides.csv",
+        "annotations.csv",
+        "rules/10-built-in.rules",
+        "rules/50-user.rules",
+    ] {
+        match std::fs::remove_file(&store.join(name)) {
+            Err(_) => {}
+            Ok(_) => {}
+        }
     }
-    match std::fs::remove_dir(&store.join("rules")) { Err(_) => { } Ok(_) => { } }
-    match std::fs::remove_dir(&store) { Err(_) => { } Ok(_) => { } }
-    match std::fs::remove_dir(std::path::PathBuf::from(SCRATCH_PARENT)) { Err(_) => { } Ok(_) => { } }
+    match std::fs::remove_dir(&store.join("rules")) {
+        Err(_) => {}
+        Ok(_) => {}
+    }
+    match std::fs::remove_dir(&store) {
+        Err(_) => {}
+        Ok(_) => {}
+    }
+    match std::fs::remove_dir(std::path::PathBuf::from(SCRATCH_PARENT)) {
+        Err(_) => {}
+        Ok(_) => {}
+    }
 }
 
 #[cfg(test)]
@@ -318,8 +365,10 @@ fn rule_file_swap_changes_categories_and_leaves_transactions_csv_bytes_unchanged
     // below is byte-for-byte, not "same text", so even a line ending or a
     // re-serialised field would show up.
     let bytes_before = match std::fs::read(&store.join("transactions.csv")) {
-        Err(_) => { panic!("cannot snapshot the scratch transactions.csv bytes"); }
-        Ok(bytes) => { bytes }
+        Err(_) => {
+            panic!("cannot snapshot the scratch transactions.csv bytes");
+        }
+        Ok(bytes) => bytes,
     };
     let before = read_view(&store);
     assert!(before.entries.len() == 3);
@@ -343,8 +392,10 @@ fn rule_file_swap_changes_categories_and_leaves_transactions_csv_bytes_unchanged
     // by a single byte: the view is read-only, precedence lives in the read.
     assert!(after.entries[2].category == Classification::Unknown);
     let bytes_after = match std::fs::read(&store.join("transactions.csv")) {
-        Err(_) => { panic!("cannot re-read the scratch transactions.csv bytes"); }
-        Ok(bytes) => { bytes }
+        Err(_) => {
+            panic!("cannot re-read the scratch transactions.csv bytes");
+        }
+        Ok(bytes) => bytes,
     };
     assert!(bytes_after == bytes_before);
     remove_scratch(store.to_path_buf());
@@ -440,24 +491,33 @@ fn fixture_rules_and_categories_drive_classification() {
     assert!(view.entries[1].transaction.id == "f596357483");
     assert!(view.entries[1].category == Classification::Category("food:restaurant".to_string()));
     assert!(view.entries[7].transaction.id == "140ef279a4");
-    assert!(view.entries[7].category == Classification::Category("finance:expense:transport".to_string()));
+    assert!(
+        view.entries[7].category
+            == Classification::Category("finance:expense:transport".to_string())
+    );
     // Rows no sample rule matches stay Unknown — exactly six of the 22.
     assert!(view.entries[4].transaction.id == "2b5a9d2799");
     assert!(view.entries[4].category == Classification::Unknown);
     let mut unknown = 0;
     for entry in view.entries.iter() {
-        if entry.category == Classification::Unknown { unknown = unknown + 1; }
+        if entry.category == Classification::Unknown {
+            unknown = unknown + 1;
+        }
     }
     assert!(unknown == 6);
     // Every derived path is a real path of the categories.csv fixture tree,
     // so the classification is driven by the fixtures, not by a constant here.
     match crate::domain::category::from_csv(&FIXTURE_CATEGORIES_TEXT) {
-        Err(reason) => { panic!("the embedded categories fixture does not build a tree: {reason:?}"); }
+        Err(reason) => {
+            panic!("the embedded categories fixture does not build a tree: {reason:?}");
+        }
         Ok(tree) => {
             for entry in view.entries.iter() {
                 match entry.category {
-                    Classification::Category(ref path) => { assert!(crate::domain::category::is_valid(&tree, path)); }
-                    Classification::Unknown => { }
+                    Classification::Category(ref path) => {
+                        assert!(crate::domain::category::is_valid(&tree, path));
+                    }
+                    Classification::Unknown => {}
                 }
             }
         }

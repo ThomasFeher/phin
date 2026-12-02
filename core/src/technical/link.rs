@@ -115,7 +115,7 @@ pub fn auto_link(mail: &[AnnotatedMail], transactions: &[Transaction]) -> Vec<Li
         // (mail_annotate hands out exactly such an empty date for a message
         // without a usable Date header).
         let candidates: Vec<String> = match civil_days(&fact.date) {
-            None => { Vec::new() }
+            None => Vec::new(),
             Some(fact_days) => {
                 let mut candidates: Vec<String> = Vec::new();
                 for transaction in transactions.iter() {
@@ -163,8 +163,10 @@ pub fn auto_link(mail: &[AnnotatedMail], transactions: &[Transaction]) -> Vec<Li
 /// this function total for any Transaction an unrevised caller hands in.
 fn is_candidate(fact: &AnnotatedMail, transaction: &Transaction, fact_days: i64) -> bool {
     let transaction_days = match civil_days(&transaction.date) {
-        None => { return false; }
-        Some(days) => { days }
+        None => {
+            return false;
+        }
+        Some(days) => days,
     };
     // Both day counts lie in the range civil-days math over years 0001-9999
     // produces (roughly ±3.7 million days), so the difference can never
@@ -245,13 +247,18 @@ fn civil_days(date: &str) -> Option<i64> {
     if bytes[4] != b'-' || bytes[7] != b'-' {
         return None;
     }
-    let digits = [bytes[0], bytes[1], bytes[2], bytes[3], bytes[5], bytes[6], bytes[8], bytes[9]];
+    let digits = [
+        bytes[0], bytes[1], bytes[2], bytes[3], bytes[5], bytes[6], bytes[8], bytes[9],
+    ];
     for digit in digits.iter() {
         if !digit.is_ascii_digit() {
             return None;
         }
     }
-    let year = digit_of(digits[0]) * 1000 + digit_of(digits[1]) * 100 + digit_of(digits[2]) * 10 + digit_of(digits[3]);
+    let year = digit_of(digits[0]) * 1000
+        + digit_of(digits[1]) * 100
+        + digit_of(digits[2]) * 10
+        + digit_of(digits[3]);
     let month = digit_of(digits[4]) * 10 + digit_of(digits[5]);
     let day = digit_of(digits[6]) * 10 + digit_of(digits[7]);
     if year == 0 {
@@ -302,9 +309,9 @@ fn is_leap(year: i64) -> bool {
 /// Number of days in `month` (`1..12`) of `year`.
 fn days_in_month(year: i64, month: i64) -> i64 {
     let common: i64 = match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => { 31 }
-        4 | 6 | 9 | 11 => { 30 }
-        _ => { 28 }
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        _ => 28,
     };
     if month == 2 && is_leap(year) {
         return 29;
@@ -323,13 +330,13 @@ fn days_in_month(year: i64, month: i64) -> i64 {
 
 #[cfg(test)]
 mod tests {
-    use super::auto_link;
     use super::CONF_LINKED;
     use super::CONF_ORPHAN;
     use super::CONF_PENDING;
     use super::DATE_WINDOW_DAYS;
     use super::LinkStatus;
     use super::LinkedMail;
+    use super::auto_link;
     use crate::domain::annotation::Annotation;
     use crate::domain::transaction::Transaction;
     use crate::domain::transaction::from_stored;
@@ -339,10 +346,18 @@ mod tests {
     /// A transaction built exactly as the store reader of plan item 2.3
     /// builds one — canonical date, stored minor-unit amount; the fixture
     /// shapes come from the plan context's bank_a/bank_b rows.
-    fn stored_tx(id: &str, date: &str, amount: i64, description: &str, source: &str) -> Transaction {
+    fn stored_tx(
+        id: &str,
+        date: &str,
+        amount: i64,
+        description: &str,
+        source: &str,
+    ) -> Transaction {
         return match from_stored(id, date, amount, "EUR", description, "", source) {
-            Ok(transaction) => { transaction }
-            Err(reason) => { panic!("test transaction {id} @{date} must build: {reason:?}"); }
+            Ok(transaction) => transaction,
+            Err(reason) => {
+                panic!("test transaction {id} @{date} must build: {reason:?}");
+            }
         };
     }
 
@@ -353,7 +368,14 @@ mod tests {
     }
 
     /// [`mail`] with an explicit item list for the items-substring path.
-    fn mail_with_items(id: &str, date: &str, amount: i64, hint: &str, text: &str, items: Vec<String>) -> AnnotatedMail {
+    fn mail_with_items(
+        id: &str,
+        date: &str,
+        amount: i64,
+        hint: &str,
+        text: &str,
+        items: Vec<String>,
+    ) -> AnnotatedMail {
         return AnnotatedMail {
             annotation: Annotation {
                 id: id.to_string(),
@@ -371,7 +393,13 @@ mod tests {
 
     /// The bank_a row the unique-match tests are built around.
     fn rewe_row() -> Transaction {
-        return stored_tx("39945b2fed", "2024-01-03", -3999, "REWE MARKT 12", "bank_a.pdf");
+        return stored_tx(
+            "39945b2fed",
+            "2024-01-03",
+            -3999,
+            "REWE MARKT 12",
+            "bank_a.pdf",
+        );
     }
 
     #[test]
@@ -388,20 +416,61 @@ mod tests {
         // A paypal-shaped fact: date 2024-01-03, amount -3999 (A5: printed
         // negative sign), hint REWE MARKET. Exactly one transaction matches;
         // the second row is off by amount, the third by 10 days of date.
-        let mails = [mail("a0a0a0a001", "2024-01-03", -3999, "REWE MARKET", "PayPal payment to REWE MARKET")];
+        let mails = [mail(
+            "a0a0a0a001",
+            "2024-01-03",
+            -3999,
+            "REWE MARKET",
+            "PayPal payment to REWE MARKET",
+        )];
         let transactions = [
             rewe_row(),
-            stored_tx("f596357483", "2024-01-03", -5990, "DINNER ZUR LEITZ", "bank_a.pdf"),
-            stored_tx("3d7478d7cc", "2024-01-13", -3999, "BOOKS ONLINE", "bank_a.pdf"),
+            stored_tx(
+                "f596357483",
+                "2024-01-03",
+                -5990,
+                "DINNER ZUR LEITZ",
+                "bank_a.pdf",
+            ),
+            stored_tx(
+                "3d7478d7cc",
+                "2024-01-13",
+                -3999,
+                "BOOKS ONLINE",
+                "bank_a.pdf",
+            ),
         ];
         let linked = auto_link(&mails, &transactions);
-        assert!(linked.len() == 1, "one mail in, one LinkedMail out: {linked:?}");
-        assert!(linked[0].status == LinkStatus::Linked, "status: {:?}", linked[0].status);
-        assert!(linked[0].annotation.r#ref == "39945b2fed", "ref names the unique candidate: {}", linked[0].annotation.r#ref);
-        assert!(linked[0].annotation.confidence == CONF_LINKED, "confidence: {}", linked[0].annotation.confidence);
+        assert!(
+            linked.len() == 1,
+            "one mail in, one LinkedMail out: {linked:?}"
+        );
+        assert!(
+            linked[0].status == LinkStatus::Linked,
+            "status: {:?}",
+            linked[0].status
+        );
+        assert!(
+            linked[0].annotation.r#ref == "39945b2fed",
+            "ref names the unique candidate: {}",
+            linked[0].annotation.r#ref
+        );
+        assert!(
+            linked[0].annotation.confidence == CONF_LINKED,
+            "confidence: {}",
+            linked[0].annotation.confidence
+        );
         // Every other field survived unchanged.
-        assert!(linked[0].annotation.id == "a0a0a0a001", "id: {}", linked[0].annotation.id);
-        assert!(linked[0].annotation.source == "test.mbox", "source: {}", linked[0].annotation.source);
+        assert!(
+            linked[0].annotation.id == "a0a0a0a001",
+            "id: {}",
+            linked[0].annotation.id
+        );
+        assert!(
+            linked[0].annotation.source == "test.mbox",
+            "source: {}",
+            linked[0].annotation.source
+        );
     }
 
     #[test]
@@ -410,30 +479,78 @@ mod tests {
         // (80c63211a8 and 80c63211a8#2). They are TWO candidates even though
         // every field but the id is equal. Given in reverse order on purpose:
         // the Pending payload is sorted ascending, not input order.
-        let mails = [mail("b1b1b1b101", "2024-03-05", -1500, "REWE MARKET", "PayPal payment to REWE MARKET")];
+        let mails = [mail(
+            "b1b1b1b101",
+            "2024-03-05",
+            -1500,
+            "REWE MARKET",
+            "PayPal payment to REWE MARKET",
+        )];
         let transactions = [
-            stored_tx("80c63211a8#2", "2024-03-05", -1500, "REWE MARKT 12", "bank_b2.pdf"),
-            stored_tx("80c63211a8", "2024-03-05", -1500, "REWE MARKT 12", "bank_b2.pdf"),
+            stored_tx(
+                "80c63211a8#2",
+                "2024-03-05",
+                -1500,
+                "REWE MARKT 12",
+                "bank_b2.pdf",
+            ),
+            stored_tx(
+                "80c63211a8",
+                "2024-03-05",
+                -1500,
+                "REWE MARKT 12",
+                "bank_b2.pdf",
+            ),
         ];
         let linked = auto_link(&mails, &transactions);
         assert!(linked.len() == 1, "{linked:?}");
         let expected = vec!["80c63211a8".to_string(), "80c63211a8#2".to_string()];
-        assert!(linked[0].status == LinkStatus::Pending(expected), "both candidates recorded ascending: {:?}", linked[0].status);
-        assert!(linked[0].annotation.r#ref == *"", "the ref stays EMPTY while pending: {:?}", linked[0].annotation.r#ref);
-        assert!(linked[0].annotation.confidence == CONF_PENDING, "confidence: {}", linked[0].annotation.confidence);
+        assert!(
+            linked[0].status == LinkStatus::Pending(expected),
+            "both candidates recorded ascending: {:?}",
+            linked[0].status
+        );
+        assert!(
+            linked[0].annotation.r#ref == *"",
+            "the ref stays EMPTY while pending: {:?}",
+            linked[0].annotation.r#ref
+        );
+        assert!(
+            linked[0].annotation.confidence == CONF_PENDING,
+            "confidence: {}",
+            linked[0].annotation.confidence
+        );
     }
 
     #[test]
     fn no_candidate_orphan() {
         // Date and amount match a transaction, but the hint is in neither the
         // text nor the items: zero candidates ⇒ orphan at 0.0.
-        let mails = [mail("c2c2c2c201", "2024-01-03", -3999, "NOTHING MATCHES", "PayPal payment to REWE MARKET")];
+        let mails = [mail(
+            "c2c2c2c201",
+            "2024-01-03",
+            -3999,
+            "NOTHING MATCHES",
+            "PayPal payment to REWE MARKET",
+        )];
         let transactions = [rewe_row()];
         let linked = auto_link(&mails, &transactions);
         assert!(linked.len() == 1, "{linked:?}");
-        assert!(linked[0].status == LinkStatus::Orphan, "status: {:?}", linked[0].status);
-        assert!(linked[0].annotation.r#ref == *"", "orphan ref: {:?}", linked[0].annotation.r#ref);
-        assert!(linked[0].annotation.confidence == CONF_ORPHAN, "confidence: {}", linked[0].annotation.confidence);
+        assert!(
+            linked[0].status == LinkStatus::Orphan,
+            "status: {:?}",
+            linked[0].status
+        );
+        assert!(
+            linked[0].annotation.r#ref == *"",
+            "orphan ref: {:?}",
+            linked[0].annotation.r#ref
+        );
+        assert!(
+            linked[0].annotation.confidence == CONF_ORPHAN,
+            "confidence: {}",
+            linked[0].annotation.confidence
+        );
     }
 
     #[test]
@@ -443,16 +560,50 @@ mod tests {
         // outside. In leap-year terms this one test also proves the civil-days
         // math counts the extra day.
         let mails = [
-            mail("d3d3d3d301", "2024-02-28", -1500, "REWE MARKET", "PayPal payment to REWE MARKET"),
-            mail("d3d3d3d302", "2024-02-27", -1500, "REWE MARKET", "PayPal payment to REWE MARKET"),
+            mail(
+                "d3d3d3d301",
+                "2024-02-28",
+                -1500,
+                "REWE MARKET",
+                "PayPal payment to REWE MARKET",
+            ),
+            mail(
+                "d3d3d3d302",
+                "2024-02-27",
+                -1500,
+                "REWE MARKET",
+                "PayPal payment to REWE MARKET",
+            ),
         ];
-        let transactions = [stored_tx("80c63211a8", "2024-03-02", -1500, "REWE MARKT 12", "bank_b2.pdf")];
+        let transactions = [stored_tx(
+            "80c63211a8",
+            "2024-03-02",
+            -1500,
+            "REWE MARKT 12",
+            "bank_b2.pdf",
+        )];
         let linked = auto_link(&mails, &transactions);
         assert!(linked.len() == 2, "{linked:?}");
-        assert!(linked[0].status == LinkStatus::Linked, "3 days inside the window: {:?}", linked[0].status);
-        assert!(linked[0].annotation.r#ref == "80c63211a8", "ref: {}", linked[0].annotation.r#ref);
-        assert!(linked[1].status == LinkStatus::Orphan, "4 days outside the window: {:?}", linked[1].status);
-        assert!(linked[1].annotation.confidence == CONF_ORPHAN, "orphan confidence: {}", linked[1].annotation.confidence);
+        assert!(
+            linked[0].status == LinkStatus::Linked,
+            "3 days inside the window: {:?}",
+            linked[0].status
+        );
+        assert!(
+            linked[0].annotation.r#ref == "80c63211a8",
+            "ref: {}",
+            linked[0].annotation.r#ref
+        );
+        assert!(
+            linked[1].status == LinkStatus::Orphan,
+            "4 days outside the window: {:?}",
+            linked[1].status
+        );
+        assert!(
+            linked[1].annotation.confidence == CONF_ORPHAN,
+            "orphan confidence: {}",
+            linked[1].annotation.confidence
+        );
     }
 
     #[test]
@@ -462,25 +613,75 @@ mod tests {
         // day earlier (2024-02-25 ⇒ 4 days) must NOT match — without counting
         // Feb 29, both would land on the wrong side of the boundary.
         let mails = [
-            mail("e4e4e4e401", "2024-02-26", -1500, "REWE MARKET", "PayPal payment to REWE MARKET"),
-            mail("e4e4e4e402", "2024-02-25", -1500, "REWE MARKET", "PayPal payment to REWE MARKET"),
+            mail(
+                "e4e4e4e401",
+                "2024-02-26",
+                -1500,
+                "REWE MARKET",
+                "PayPal payment to REWE MARKET",
+            ),
+            mail(
+                "e4e4e4e402",
+                "2024-02-25",
+                -1500,
+                "REWE MARKET",
+                "PayPal payment to REWE MARKET",
+            ),
         ];
-        let transactions = [stored_tx("a86d11da9a", "2024-02-29", -1500, "ALDI 4711", "bank_b1.pdf")];
+        let transactions = [stored_tx(
+            "a86d11da9a",
+            "2024-02-29",
+            -1500,
+            "ALDI 4711",
+            "bank_b1.pdf",
+        )];
         let linked = auto_link(&mails, &transactions);
-        assert!(linked[0].status == LinkStatus::Linked, "2024-02-26 -> 2024-02-29 is 3 days: {:?}", linked[0].status);
-        assert!(linked[0].annotation.confidence == CONF_LINKED, "confidence: {}", linked[0].annotation.confidence);
-        assert!(linked[1].status == LinkStatus::Orphan, "2024-02-25 -> 2024-02-29 is 4 days: {:?}", linked[1].status);
+        assert!(
+            linked[0].status == LinkStatus::Linked,
+            "2024-02-26 -> 2024-02-29 is 3 days: {:?}",
+            linked[0].status
+        );
+        assert!(
+            linked[0].annotation.confidence == CONF_LINKED,
+            "confidence: {}",
+            linked[0].annotation.confidence
+        );
+        assert!(
+            linked[1].status == LinkStatus::Orphan,
+            "2024-02-25 -> 2024-02-29 is 4 days: {:?}",
+            linked[1].status
+        );
     }
 
     #[test]
     fn amount_off_by_one_minor_unit_is_no_candidate() {
         // The amount must match EXACTLY (decision 5): -4000 against a fact
         // of -3999 is not a candidate, whatever the date does.
-        let mails = [mail("f5f5f5f501", "2024-01-03", -3999, "REWE MARKET", "PayPal payment to REWE MARKET")];
-        let transactions = [stored_tx("39945b2fed", "2024-01-03", -4000, "REWE MARKT 12", "bank_a.pdf")];
+        let mails = [mail(
+            "f5f5f5f501",
+            "2024-01-03",
+            -3999,
+            "REWE MARKET",
+            "PayPal payment to REWE MARKET",
+        )];
+        let transactions = [stored_tx(
+            "39945b2fed",
+            "2024-01-03",
+            -4000,
+            "REWE MARKT 12",
+            "bank_a.pdf",
+        )];
         let linked = auto_link(&mails, &transactions);
-        assert!(linked[0].status == LinkStatus::Orphan, "1 minor unit off: {:?}", linked[0].status);
-        assert!(linked[0].annotation.confidence == CONF_ORPHAN, "confidence: {}", linked[0].annotation.confidence);
+        assert!(
+            linked[0].status == LinkStatus::Orphan,
+            "1 minor unit off: {:?}",
+            linked[0].status
+        );
+        assert!(
+            linked[0].annotation.confidence == CONF_ORPHAN,
+            "confidence: {}",
+            linked[0].annotation.confidence
+        );
     }
 
     #[test]
@@ -488,33 +689,74 @@ mod tests {
         // A mixed-case hint against an upper-case annotation text is a hit,
         // and it may live in an ITEM rather than the text; a hint that is in
         // neither leaves the fact an orphan.
-        let hit = mail("a6a6a6a601", "2024-01-03", -3999, "reWe marKet", "PayPal payment to REWE MARKET");
+        let hit = mail(
+            "a6a6a6a601",
+            "2024-01-03",
+            -3999,
+            "reWe marKet",
+            "PayPal payment to REWE MARKET",
+        );
         let via_item = mail_with_items(
             "a6a6a6a602",
             "2024-01-03",
             -3999,
             "butter",
             "Invoice items from attached x.pdf",
-            vec!["2024-01-03 REWE MARKT 12 -39,99 €".to_string(), "Bread and BUTTER".to_string()],
+            vec![
+                "2024-01-03 REWE MARKT 12 -39,99 €".to_string(),
+                "Bread and BUTTER".to_string(),
+            ],
         );
-        let miss = mail("a6a6a6a603", "2024-01-03", -3999, "LIDL", "PayPal payment to REWE MARKET");
+        let miss = mail(
+            "a6a6a6a603",
+            "2024-01-03",
+            -3999,
+            "LIDL",
+            "PayPal payment to REWE MARKET",
+        );
         let mails = [hit, via_item, miss];
         let transactions = [rewe_row()];
         let linked = auto_link(&mails, &transactions);
-        assert!(linked[0].status == LinkStatus::Linked, "case-insensitive substring in the text: {:?}", linked[0].status);
-        assert!(linked[1].status == LinkStatus::Linked, "the hint may live in an item: {:?}", linked[1].status);
-        assert!(linked[2].status == LinkStatus::Orphan, "a substring miss is not a candidate: {:?}", linked[2].status);
+        assert!(
+            linked[0].status == LinkStatus::Linked,
+            "case-insensitive substring in the text: {:?}",
+            linked[0].status
+        );
+        assert!(
+            linked[1].status == LinkStatus::Linked,
+            "the hint may live in an item: {:?}",
+            linked[1].status
+        );
+        assert!(
+            linked[2].status == LinkStatus::Orphan,
+            "a substring miss is not a candidate: {:?}",
+            linked[2].status
+        );
     }
 
     #[test]
     fn empty_hint_matches_vacuously() {
         // A receipt without a Grund: line has an empty hint: the counterparty
         // check passes vacuously, so date+amount alone decide.
-        let mails = [mail("a7a7a7a701", "2024-01-03", -3999, "", "PayPal payment to")];
+        let mails = [mail(
+            "a7a7a7a701",
+            "2024-01-03",
+            -3999,
+            "",
+            "PayPal payment to",
+        )];
         let transactions = [rewe_row()];
         let linked = auto_link(&mails, &transactions);
-        assert!(linked[0].status == LinkStatus::Linked, "empty hint passes vacuously: {:?}", linked[0].status);
-        assert!(linked[0].annotation.confidence == CONF_LINKED, "confidence: {}", linked[0].annotation.confidence);
+        assert!(
+            linked[0].status == LinkStatus::Linked,
+            "empty hint passes vacuously: {:?}",
+            linked[0].status
+        );
+        assert!(
+            linked[0].annotation.confidence == CONF_LINKED,
+            "confidence: {}",
+            linked[0].annotation.confidence
+        );
     }
 
     #[test]
@@ -523,18 +765,54 @@ mod tests {
         // header) or any non-canonical text can NEVER be a candidate, even
         // when amount and hint fit the transaction exactly.
         let mails = [
-            mail("a8a8a8a801", "", -3999, "REWE MARKET", "PayPal payment to REWE MARKET"),
-            mail("a8a8a8a802", "03.01.2024", -3999, "REWE MARKET", "PayPal payment to REWE MARKET"),
-            mail("a8a8a8a803", "garbage", -3999, "REWE MARKET", "PayPal payment to REWE MARKET"),
-            mail("a8a8a8a804", "2024-02-30", -3999, "REWE MARKET", "PayPal payment to REWE MARKET"),
+            mail(
+                "a8a8a8a801",
+                "",
+                -3999,
+                "REWE MARKET",
+                "PayPal payment to REWE MARKET",
+            ),
+            mail(
+                "a8a8a8a802",
+                "03.01.2024",
+                -3999,
+                "REWE MARKET",
+                "PayPal payment to REWE MARKET",
+            ),
+            mail(
+                "a8a8a8a803",
+                "garbage",
+                -3999,
+                "REWE MARKET",
+                "PayPal payment to REWE MARKET",
+            ),
+            mail(
+                "a8a8a8a804",
+                "2024-02-30",
+                -3999,
+                "REWE MARKET",
+                "PayPal payment to REWE MARKET",
+            ),
         ];
         let transactions = [rewe_row()];
         let linked = auto_link(&mails, &transactions);
         assert!(linked.len() == 4, "{linked:?}");
         for one in linked.iter() {
-            assert!(one.status == LinkStatus::Orphan, "an unusable fact date never matches: {:?}", one.status);
-            assert!(one.annotation.r#ref == *"", "ref: {:?}", one.annotation.r#ref);
-            assert!(one.annotation.confidence == CONF_ORPHAN, "confidence: {}", one.annotation.confidence);
+            assert!(
+                one.status == LinkStatus::Orphan,
+                "an unusable fact date never matches: {:?}",
+                one.status
+            );
+            assert!(
+                one.annotation.r#ref == *"",
+                "ref: {:?}",
+                one.annotation.r#ref
+            );
+            assert!(
+                one.annotation.confidence == CONF_ORPHAN,
+                "confidence: {}",
+                one.annotation.confidence
+            );
         }
     }
 
@@ -544,35 +822,95 @@ mod tests {
         // no clock, no counter, no file participates. The Pending payload is
         // sorted, so even the candidate order from the store cannot leak in.
         let mails = [
-            mail("b9b9b9b901", "2024-01-03", -3999, "REWE MARKET", "PayPal payment to REWE MARKET"),
-            mail("b9b9b9b902", "2024-03-05", -1500, "REWE MARKET", "PayPal payment to REWE MARKET"),
-            mail("b9b9b9b903", "2024-01-03", -3999, "NOTHING MATCHES", "PayPal payment to REWE MARKET"),
+            mail(
+                "b9b9b9b901",
+                "2024-01-03",
+                -3999,
+                "REWE MARKET",
+                "PayPal payment to REWE MARKET",
+            ),
+            mail(
+                "b9b9b9b902",
+                "2024-03-05",
+                -1500,
+                "REWE MARKET",
+                "PayPal payment to REWE MARKET",
+            ),
+            mail(
+                "b9b9b9b903",
+                "2024-01-03",
+                -3999,
+                "NOTHING MATCHES",
+                "PayPal payment to REWE MARKET",
+            ),
         ];
         let transactions = [
             rewe_row(),
-            stored_tx("80c63211a8#2", "2024-03-05", -1500, "REWE MARKT 12", "bank_b2.pdf"),
-            stored_tx("80c63211a8", "2024-03-05", -1500, "REWE MARKT 12", "bank_b2.pdf"),
+            stored_tx(
+                "80c63211a8#2",
+                "2024-03-05",
+                -1500,
+                "REWE MARKT 12",
+                "bank_b2.pdf",
+            ),
+            stored_tx(
+                "80c63211a8",
+                "2024-03-05",
+                -1500,
+                "REWE MARKT 12",
+                "bank_b2.pdf",
+            ),
         ];
         let first = auto_link(&mails, &transactions);
         let second = auto_link(&mails, &transactions);
         assert!(first.len() == 3, "{first:?}");
         for (index, one) in first.iter().enumerate() {
-            assert!(one.annotation.id == mails[index].annotation.id, "output {index} keeps the input's annotation: {}", one.annotation.id);
+            assert!(
+                one.annotation.id == mails[index].annotation.id,
+                "output {index} keeps the input's annotation: {}",
+                one.annotation.id
+            );
         }
-        assert!(first[0].status == LinkStatus::Linked, "first: {:?}", first[0].status);
-        assert!(first[2].status == LinkStatus::Orphan, "third: {:?}", first[2].status);
-        assert!(format!("{first:?}") == format!("{second:?}"), "a repeated run is identical");
+        assert!(
+            first[0].status == LinkStatus::Linked,
+            "first: {:?}",
+            first[0].status
+        );
+        assert!(
+            first[2].status == LinkStatus::Orphan,
+            "third: {:?}",
+            first[2].status
+        );
+        assert!(
+            format!("{first:?}") == format!("{second:?}"),
+            "a repeated run is identical"
+        );
         // A reversed transaction order changes nothing, not even the
         // ascending Pending payload. (Built literal-first: Transaction is
         // not Clone, and hand-building it is exactly what the store reader
         // does anyway.)
         let reversed = [
-            stored_tx("80c63211a8", "2024-03-05", -1500, "REWE MARKT 12", "bank_b2.pdf"),
-            stored_tx("80c63211a8#2", "2024-03-05", -1500, "REWE MARKT 12", "bank_b2.pdf"),
+            stored_tx(
+                "80c63211a8",
+                "2024-03-05",
+                -1500,
+                "REWE MARKT 12",
+                "bank_b2.pdf",
+            ),
+            stored_tx(
+                "80c63211a8#2",
+                "2024-03-05",
+                -1500,
+                "REWE MARKT 12",
+                "bank_b2.pdf",
+            ),
             rewe_row(),
         ];
         let third = auto_link(&mails, &reversed);
-        assert!(format!("{first:?}") == format!("{third:?}"), "the store's order cannot leak into the result");
+        assert!(
+            format!("{first:?}") == format!("{third:?}"),
+            "the store's order cannot leak into the result"
+        );
     }
 
     #[test]
@@ -586,10 +924,19 @@ mod tests {
         // names no file-system module. The search keys are built at RUN TIME
         // so the scan target never appears in the scanned source.
         let source = super::module_source();
-        let forbidden = [format!("{}::{}", "std", "fs"), format!("{}::{}", "std", "net"), format!("{}::{}", "std", "process")];
+        let forbidden = [
+            format!("{}::{}", "std", "fs"),
+            format!("{}::{}", "std", "net"),
+            format!("{}::{}", "std", "process"),
+        ];
         for (index, line) in source.lines().enumerate() {
             for word in forbidden.iter() {
-                assert!(!line.contains(word.as_str()), "link.rs must not name any I/O, line {}: {}", index + 1, line);
+                assert!(
+                    !line.contains(word.as_str()),
+                    "link.rs must not name any I/O, line {}: {}",
+                    index + 1,
+                    line
+                );
             }
         }
     }

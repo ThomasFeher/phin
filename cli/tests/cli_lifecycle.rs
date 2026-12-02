@@ -63,16 +63,22 @@ fn scratch_root() -> PathBuf {
 fn scratch(name: &str) -> PathBuf {
     let dir = scratch_root().join(name);
     match std::fs::remove_dir_all(&dir) {
-        Err(_reason) => { }
-        Ok(_) => { }
+        Err(_reason) => {}
+        Ok(_) => {}
     }
     match std::fs::create_dir_all(&dir) {
-        Err(reason) => { panic!("cannot create the scratch data dir of a cli lifecycle test: {reason}"); }
-        Ok(_) => { }
+        Err(reason) => {
+            panic!("cannot create the scratch data dir of a cli lifecycle test: {reason}");
+        }
+        Ok(_) => {}
     }
     match std::fs::canonicalize(&dir) {
-        Err(reason) => { panic!("cannot make the scratch data dir absolute: {reason}"); }
-        Ok(held) => { return held; }
+        Err(reason) => {
+            panic!("cannot make the scratch data dir absolute: {reason}");
+        }
+        Ok(held) => {
+            return held;
+        }
     }
 }
 
@@ -81,16 +87,16 @@ fn scratch(name: &str) -> PathBuf {
 /// running keeps the directory non-empty, so the removal is simply refused).
 fn cleanup(dir: &PathBuf) {
     match std::fs::remove_dir_all(dir) {
-        Err(_reason) => { }
-        Ok(_) => { }
+        Err(_reason) => {}
+        Ok(_) => {}
     }
     match std::fs::remove_dir(scratch_root()) {
-        Err(_reason) => { }
-        Ok(_) => { }
+        Err(_reason) => {}
+        Ok(_) => {}
     }
     match std::fs::remove_dir(PathBuf::from(SCRATCH_PARENT)) {
-        Err(_reason) => { }
-        Ok(_) => { }
+        Err(_reason) => {}
+        Ok(_) => {}
     }
 }
 
@@ -103,10 +109,15 @@ fn cleanup(dir: &PathBuf) {
 /// the documented 15 minutes — and still far too long to end the daemon
 /// between the first call of a reuse test and its second.
 fn write_data_config(dir: &PathBuf, port: i64) {
-    let text = format!("core.address = \"127.0.0.1:{at}\"\ncore.idle_timeout = 30\n", at = port.to_string());
+    let text = format!(
+        "core.address = \"127.0.0.1:{at}\"\ncore.idle_timeout = 30\n",
+        at = port.to_string()
+    );
     match std::fs::write(&dir.join("phin.toml"), text.as_bytes()) {
-        Err(reason) => { panic!("cannot write the scratch phin.toml: {reason}"); }
-        Ok(_) => { }
+        Err(reason) => {
+            panic!("cannot write the scratch phin.toml: {reason}");
+        }
+        Ok(_) => {}
     }
 }
 
@@ -116,13 +127,17 @@ fn write_data_config(dir: &PathBuf, port: i64) {
 /// probing a fixed base range.
 fn free_port() -> i64 {
     match std::net::TcpListener::bind(("127.0.0.1", 0)) {
-        Err(reason) => { panic!("cannot learn a free port from the OS: {reason}"); }
-        Ok(listener) => {
-            match listener.local_addr() {
-                Err(reason) => { panic!("cannot read back the free port: {reason}"); }
-                Ok(address) => { return address.port() as i64; }
-            }
+        Err(reason) => {
+            panic!("cannot learn a free port from the OS: {reason}");
         }
+        Ok(listener) => match listener.local_addr() {
+            Err(reason) => {
+                panic!("cannot read back the free port: {reason}");
+            }
+            Ok(address) => {
+                return address.port() as i64;
+            }
+        },
     }
 }
 
@@ -145,16 +160,22 @@ fn cli_executable() -> String {
 /// `cargo test` of the workspace.
 fn core_executable() -> String {
     match option_env!("CARGO_BIN_EXE_core") {
-        Some(held) => { return held.to_string(); }
-        None => { }
+        Some(held) => {
+            return held.to_string();
+        }
+        None => {}
     }
     let own = PathBuf::from(cli_executable());
     let sibling = match own.parent() {
-        None => { panic!("the cli executable has no directory: {own:?}"); }
-        Some(dir) => { dir.join("core") }
+        None => {
+            panic!("the cli executable has no directory: {own:?}");
+        }
+        Some(dir) => dir.join("core"),
     };
     if !sibling.is_file() {
-        panic!("no core daemon next to the cli executable: {sibling:?} — `cargo test` AT THE WORKSPACE ROOT builds both; run it there, or name the daemon with --core-executable");
+        panic!(
+            "no core daemon next to the cli executable: {sibling:?} — `cargo test` AT THE WORKSPACE ROOT builds both; run it there, or name the daemon with --core-executable"
+        );
     }
     return sibling.to_string_lossy().to_string();
 }
@@ -165,20 +186,32 @@ fn core_executable() -> String {
 /// `core/tests/import_lifecycle.rs`).
 fn fixture_dir() -> PathBuf {
     let mut dir = match std::env::current_dir() {
-        Err(reason) => { panic!("cannot read the current directory: {reason}"); }
-        Ok(held) => { held }
+        Err(reason) => {
+            panic!("cannot read the current directory: {reason}");
+        }
+        Ok(held) => held,
     };
     loop {
         let candidate = dir.join("testdata");
         if candidate.is_dir() {
             match std::fs::canonicalize(&candidate) {
-                Err(_reason) => { return candidate; }
-                Ok(held) => { return held; }
+                Err(_reason) => {
+                    return candidate;
+                }
+                Ok(held) => {
+                    return held;
+                }
             }
         }
         match dir.parent() {
-            None => { panic!("the read-only testdata/ fixture directory was not findable from the cli package directory"); }
-            Some(parent) => { dir = parent.to_path_buf(); }
+            None => {
+                panic!(
+                    "the read-only testdata/ fixture directory was not findable from the cli package directory"
+                );
+            }
+            Some(parent) => {
+                dir = parent.to_path_buf();
+            }
         }
     }
 }
@@ -203,64 +236,92 @@ struct Run {
 /// answer is readable at once. That the transport's spawner holds the pipe is a
 /// flaw of `SpawnByArgv`, NOT of the client, and it is recorded as a finding
 /// for the reviewer (this suite must not paper over it in the client).
-fn run_cli(dir: &PathBuf, words: &Vec::<String>) -> Run {
+fn run_cli(dir: &PathBuf, words: &Vec<String>) -> Run {
     let out_path = dir.join("cli-stdout.log");
     let err_path = dir.join("cli-stderr.log");
     let out_file = match std::fs::File::create(&out_path) {
-        Err(reason) => { panic!("cannot open the stdout file of a cli run: {reason}"); }
-        Ok(held) => { held }
+        Err(reason) => {
+            panic!("cannot open the stdout file of a cli run: {reason}");
+        }
+        Ok(held) => held,
     };
     let err_file = match std::fs::File::create(&err_path) {
-        Err(reason) => { panic!("cannot open the stderr file of a cli run: {reason}"); }
-        Ok(held) => { held }
+        Err(reason) => {
+            panic!("cannot open the stderr file of a cli run: {reason}");
+        }
+        Ok(held) => held,
     };
     let mut child = match Command::new(cli_executable())
         .args(words)
         .stdin(Stdio::null())
         .stdout(Stdio::from(out_file))
         .stderr(Stdio::from(err_file))
-        .spawn() {
-            Err(reason) => { panic!("the cli executable could not be started: {reason}"); }
-            Ok(held) => { held }
-        };
+        .spawn()
+    {
+        Err(reason) => {
+            panic!("the cli executable could not be started: {reason}");
+        }
+        Ok(held) => held,
+    };
     let status = match child.wait() {
-        Err(reason) => { panic!("the cli process could not be waited for: {reason}"); }
-        Ok(held) => { held }
+        Err(reason) => {
+            panic!("the cli process could not be waited for: {reason}");
+        }
+        Ok(held) => held,
     };
     let code = match status.code() {
-        None => { panic!("the cli was killed by a signal ({status}): the stderr of the run was [{shown}", shown = read_of(&err_path)); }
-        Some(held) => { held }
+        None => {
+            panic!(
+                "the cli was killed by a signal ({status}): the stderr of the run was [{shown}",
+                shown = read_of(&err_path)
+            );
+        }
+        Some(held) => held,
     };
-    return Run { code: code, out: read_of(&out_path), err: read_of(&err_path) };
+    return Run {
+        code: code,
+        out: read_of(&out_path),
+        err: read_of(&err_path),
+    };
 }
 
 /// Read back one of the two files a CLI run wrote to.
 fn read_of(path: &PathBuf) -> String {
     match std::fs::read_to_string(path) {
-        Err(reason) => { panic!("cannot read back the cli's own output at {path:?}: {reason}"); }
-        Ok(held) => { return held; }
+        Err(reason) => {
+            panic!("cannot read back the cli's own output at {path:?}: {reason}");
+        }
+        Ok(held) => {
+            return held;
+        }
     }
 }
 
 /// The global flags of one CLI call against the scratch data directory (D2:
 /// `--flag=value`, the spelling the whole build uses).
-fn global_flags(dir: &PathBuf) -> Vec::<String> {
+fn global_flags(dir: &PathBuf) -> Vec<String> {
     return [
         format!("--data-dir={dir}", dir = dir.to_string_lossy()),
-        format!("--core-executable={at}", at = core_executable())
-    ].to_vec();
+        format!("--core-executable={at}", at = core_executable()),
+    ]
+    .to_vec();
 }
 
 /// The `shutdown` of the scratch daemon, on EVERY path of every test: this is
 /// the ONE way an interface ends a daemon (D9 pins that NOTHING else an
 /// interface does removes the lock), and the exit code of a `shutdown` is part
 /// of the pin (D3).
-fn shutdown_daemon(dir: &PathBuf) -> Vec::<String> {
+fn shutdown_daemon(dir: &PathBuf) -> Vec<String> {
     let mut words = global_flags(dir);
     words.push("shutdown".to_string());
     let out = run_cli(dir, &words);
     if out.code != 0 {
-        return [format!("the shutdown of the scratch daemon returned {code}, its stderr was [{shown}]", code = out.code, shown = out.err)].to_vec();
+        return [format!(
+            "the shutdown of the scratch daemon returned {code}, its stderr was [{shown}]",
+            code = out.code,
+            shown = out.err
+        )]
+        .to_vec();
     }
     return Vec::<String>::new();
 }
@@ -271,12 +332,18 @@ fn shutdown_daemon(dir: &PathBuf) -> Vec::<String> {
 fn lock_nonce(dir: &PathBuf) -> String {
     let path = dir.join("state").join("core.lock");
     let text = match std::fs::read_to_string(&path) {
-        Err(reason) => { panic!("the scratch daemon left no readable state/core.lock at {path:?}: {reason}"); }
-        Ok(held) => { held }
+        Err(reason) => {
+            panic!("the scratch daemon left no readable state/core.lock at {path:?}: {reason}");
+        }
+        Ok(held) => held,
     };
     match parse_lock(&text).0 {
-        None => { panic!("the scratch daemon wrote a lock file proto cannot read: {text:?}"); }
-        Some(record) => { return record.nonce.to_string(); }
+        None => {
+            panic!("the scratch daemon wrote a lock file proto cannot read: {text:?}");
+        }
+        Some(record) => {
+            return record.nonce.to_string();
+        }
     }
 }
 
@@ -290,16 +357,29 @@ fn t2_usage_exit_of_an_unknown_option() {
     // The command line is not a command at all: exit 2, the usage table on
     // stderr, nothing on stdout, and NO session attempted (D3's 2).
     let dir = scratch("usage-option");
-    let out = run_cli(&dir, &["--nonsense".to_string(), "import".to_string()].to_vec());
+    let out = run_cli(
+        &dir,
+        &["--nonsense".to_string(), "import".to_string()].to_vec(),
+    );
     let mut complaints = Vec::<String>::new();
     if out.code != 2 {
-        complaints.push(format!("an unknown option must exit 2, not {code}: stderr [{shown}]", code = out.code, shown = out.err));
+        complaints.push(format!(
+            "an unknown option must exit 2, not {code}: stderr [{shown}]",
+            code = out.code,
+            shown = out.err
+        ));
     }
     if !out.err.to_lowercase().contains("usage") {
-        complaints.push(format!("the usage table must name what the user can do: {}", out.err));
+        complaints.push(format!(
+            "the usage table must name what the user can do: {}",
+            out.err
+        ));
     }
     if out.out.len() != 0 {
-        complaints.push(format!("a usage error writes nothing on stdout: {}", out.out));
+        complaints.push(format!(
+            "a usage error writes nothing on stdout: {}",
+            out.out
+        ));
     }
     cleanup(&dir);
     if complaints.len() != 0 {
@@ -318,7 +398,10 @@ fn t2_usage_exit_of_an_unknown_verb() {
         complaints.push(format!("an unknown verb must exit 2, not {}", out.code));
     }
     if !out.err.contains("quit") {
-        complaints.push(format!("the complaint names the verb the user wrote: {}", out.err));
+        complaints.push(format!(
+            "the complaint names the verb the user wrote: {}",
+            out.err
+        ));
     }
     cleanup(&dir);
     if complaints.len() != 0 {
@@ -335,7 +418,11 @@ fn t2_spawn_refusal_names_the_configured_address_and_writes_nothing() {
     let dir = scratch("spawn-refused");
     let port = free_port();
     write_data_config(&dir, port);
-    let mut words = [format!("--data-dir={dir}", dir = dir.to_string_lossy()), "--core-executable=/does/not/exist/at/all".to_string()].to_vec();
+    let mut words = [
+        format!("--data-dir={dir}", dir = dir.to_string_lossy()),
+        "--core-executable=/does/not/exist/at/all".to_string(),
+    ]
+    .to_vec();
     words.push("list-pending".to_string());
     let out = run_cli(&dir, &words);
     let mut complaints = Vec::<String>::new();
@@ -343,13 +430,21 @@ fn t2_spawn_refusal_names_the_configured_address_and_writes_nothing() {
         complaints.push(format!("a refused spawn must exit 1, not {}", out.code));
     }
     if out.out.len() != 0 {
-        complaints.push(format!("a refused spawn prints nothing on stdout: {}", out.out));
+        complaints.push(format!(
+            "a refused spawn prints nothing on stdout: {}",
+            out.out
+        ));
     }
     if !out.err.contains(format!("127.0.0.1:{port}").as_str()) {
-        complaints.push(format!("the failure names the configured address 127.0.0.1:{port}: {}", out.err));
+        complaints.push(format!(
+            "the failure names the configured address 127.0.0.1:{port}: {}",
+            out.err
+        ));
     }
     if lock_is_present(&dir) {
-        complaints.push("a refused spawn wrote no lock file, and NOTHING may remove one (D9)".to_string());
+        complaints.push(
+            "a refused spawn wrote no lock file, and NOTHING may remove one (D9)".to_string(),
+        );
     }
     // The daemon never came up, so the `shutdown` at the end has nothing to
     // end — the same client path, and it must not leave a child either.
@@ -376,10 +471,17 @@ fn t2_error_exit_of_an_unknown_analysis() {
     let out = run_cli(&dir, &words);
     let mut complaints = Vec::<String>::new();
     if out.code != 1 {
-        complaints.push(format!("an error event must exit 1, not {code}: stdout [{shown}]", code = out.code, shown = out.out));
+        complaints.push(format!(
+            "an error event must exit 1, not {code}: stdout [{shown}]",
+            code = out.code,
+            shown = out.out
+        ));
     }
     if !out.out.contains("error [") {
-        complaints.push(format!("the error event is rendered as `error [code] text`: {}", out.out));
+        complaints.push(format!(
+            "the error event is rendered as `error [code] text`: {}",
+            out.out
+        ));
     }
     if !lock_is_present(&dir) {
         complaints.push("the first call spawned the daemon, so its lock file is there".to_string());
@@ -387,7 +489,8 @@ fn t2_error_exit_of_an_unknown_analysis() {
     let mut ended = shutdown_daemon(&dir);
     complaints.append(&mut ended);
     if lock_is_present(&dir) {
-        complaints.push("the shutdown ended the daemon, and the lock file went with it".to_string());
+        complaints
+            .push("the shutdown ended the daemon, and the lock file went with it".to_string());
     }
     cleanup(&dir);
     if complaints.len() != 0 {
@@ -424,12 +527,16 @@ fn t2_import_lifecycle_over_the_cli_and_the_reuse_of_a_running_daemon() {
 /// of the line. [`None`] names what this helper does not answer: the key is
 /// absent (never a segment that starts with it), or its value is not an
 /// integer.
-fn rendered_value(line: &str, key: &str) -> Option::<i64> {
+fn rendered_value(line: &str, key: &str) -> Option<i64> {
     let prefix = format!("{key}=");
     for pair in line.split("; ") {
         match pair.strip_prefix(prefix.as_str()) {
-            None => { continue; }
-            Some(value) => { return value.parse::<i64>().ok(); }
+            None => {
+                continue;
+            }
+            Some(value) => {
+                return value.parse::<i64>().ok();
+            }
         }
     }
     return None;
@@ -437,7 +544,7 @@ fn rendered_value(line: &str, key: &str) -> Option::<i64> {
 
 /// The whole import scenario, with the complaints COLLECTED so the caller can
 /// still end the daemon when a check failed.
-fn import_lifecycle_check(dir: &PathBuf) -> Vec::<String> {
+fn import_lifecycle_check(dir: &PathBuf) -> Vec<String> {
     let mut complaints = Vec::<String>::new();
     let fixtures = fixture_dir();
 
@@ -448,7 +555,10 @@ fn import_lifecycle_check(dir: &PathBuf) -> Vec::<String> {
     first.push(fixtures.to_string_lossy().to_string());
     let out = run_cli(dir, &first);
     if out.code != 0 {
-        complaints.push(format!("the first import must exit 0, not {}: stderr [{}]", out.code, out.err));
+        complaints.push(format!(
+            "the first import must exit 0, not {}: stderr [{}]",
+            out.code, out.err
+        ));
     }
     let shown = out.out.to_string();
     // The rendered `result` event of the import, and the counters of these
@@ -465,11 +575,17 @@ fn import_lifecycle_check(dir: &PathBuf) -> Vec::<String> {
         complaints.push(format!("the import result line is missing: {shown}"));
     }
     if !shown.contains("added=14") {
-        complaints.push(format!("the three fixture statements add 14 transactions: {shown}"));
+        complaints.push(format!(
+            "the three fixture statements add 14 transactions: {shown}"
+        ));
     }
     if let Some(line) = import_line {
         match rendered_value(line, "annotations") {
-            None => { complaints.push(format!("the import result line names no readable numeric annotation counter: {line:?}")); }
+            None => {
+                complaints.push(format!(
+                    "the import result line names no readable numeric annotation counter: {line:?}"
+                ));
+            }
             Some(count) => {
                 if count < 10 {
                     complaints.push(format!("the mail fixtures annotate at least ten facts, this line says {count}: {line:?}"));
@@ -477,7 +593,11 @@ fn import_lifecycle_check(dir: &PathBuf) -> Vec::<String> {
             }
         }
         match rendered_value(line, "linked") {
-            None => { complaints.push(format!("the import result line names no readable numeric linking counter: {line:?}")); }
+            None => {
+                complaints.push(format!(
+                    "the import result line names no readable numeric linking counter: {line:?}"
+                ));
+            }
             Some(count) => {
                 if count != 1 {
                     complaints.push(format!("the issue #9 fixture links exactly one annotation, this line says linked={count}: {line:?}"));
@@ -486,10 +606,15 @@ fn import_lifecycle_check(dir: &PathBuf) -> Vec::<String> {
         }
     }
     if !shown.contains("progress import 1/11") {
-        complaints.push(format!("the walk of the fixture directory rendered as progress lines: {shown}"));
+        complaints.push(format!(
+            "the walk of the fixture directory rendered as progress lines: {shown}"
+        ));
     }
     if out.err.len() != 0 {
-        complaints.push(format!("a successful import writes its events on stdout, never on stderr: [{}]", out.err));
+        complaints.push(format!(
+            "a successful import writes its events on stdout, never on stderr: [{}]",
+            out.err
+        ));
     }
 
     // THE STORE the daemon wrote, read through the store's OWN text-in/text-out
@@ -498,17 +623,25 @@ fn import_lifecycle_check(dir: &PathBuf) -> Vec::<String> {
     let store = dir.join("transactions.csv");
     let text = match std::fs::read_to_string(&store) {
         Err(reason) => {
-            complaints.push(format!("the import left no transactions.csv at {store:?}: {reason}"));
+            complaints.push(format!(
+                "the import left no transactions.csv at {store:?}: {reason}"
+            ));
             String::new()
         }
-        Ok(held) => { held }
+        Ok(held) => held,
     };
     let read = store_transactions::read(&text);
     if read.1.len() != 0 {
-        complaints.push(format!("the store the import wrote does not parse: {:?}", read.1));
+        complaints.push(format!(
+            "the store the import wrote does not parse: {:?}",
+            read.1
+        ));
     }
     if read.0.len() != 14 {
-        complaints.push(format!("the store holds {} transactions, not the 14 of the fixtures", read.0.len()));
+        complaints.push(format!(
+            "the store holds {} transactions, not the 14 of the fixtures",
+            read.0.len()
+        ));
     }
 
     // THE SECOND CALL: the lock nonce BEFORE, and the SAME nonce AFTER — the
@@ -520,10 +653,16 @@ fn import_lifecycle_check(dir: &PathBuf) -> Vec::<String> {
     second.push(fixtures.to_string_lossy().to_string());
     let again = run_cli(dir, &second);
     if again.code != 0 {
-        complaints.push(format!("the second import must exit 0, not {}: stderr [{}]", again.code, again.err));
+        complaints.push(format!(
+            "the second import must exit 0, not {}: stderr [{}]",
+            again.code, again.err
+        ));
     }
     if !again.out.contains("added=0") {
-        complaints.push(format!("the second import added nothing, the store is idempotent: {}", again.out));
+        complaints.push(format!(
+            "the second import added nothing, the store is idempotent: {}",
+            again.out
+        ));
     }
     let after = lock_nonce(dir);
     if before != after {

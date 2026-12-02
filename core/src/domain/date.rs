@@ -37,7 +37,7 @@ pub enum ParseError {
 /// [`ParseError.Malformed`]. Whitespace stripping is the importer/technical
 /// layer's job, not this parser's; leniency here would mask PDF text-extraction
 /// noise.
-pub fn parse(body: &str) -> Result::<String, ParseError> {
+pub fn parse(body: &str) -> Result<String, ParseError> {
     if body.len() == 0 {
         return Err(ParseError::Malformed);
     }
@@ -114,7 +114,7 @@ pub fn print(date: &str) -> String {
 }
 
 /// Split a string on every occurrence of `separator`.
-fn split_on(text: &str, separator: char) -> Vec::<String> {
+fn split_on(text: &str, separator: char) -> Vec<String> {
     let mut parts = Vec::<String>::new();
     let mut current = String::new();
     for character in text.chars() {

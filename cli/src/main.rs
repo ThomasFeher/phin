@@ -31,7 +31,7 @@ fn main() {
     // The words of the command line, the program name excluded: D2's default
     // core executable is the sibling of THIS program, which `parse_invocation`
     // reads from the process, not from these words.
-    let argv: Vec::<String> = std::env::args().skip(1).collect();
+    let argv: Vec<String> = std::env::args().skip(1).collect();
     let invocation = match args::parse_invocation(&argv) {
         Err(reason) => {
             // 2: a usage error is the user's command line, so the whole verb
@@ -40,18 +40,19 @@ fn main() {
             eprint!("{}", args::usage_text());
             std::process::exit(2);
         }
-        Ok(held) => { held }
+        Ok(held) => held,
     };
-    let mut client = match session::Client::open(&invocation.data_dir, invocation.core_executable.as_str()) {
-        Err(reason) => {
-            // 1: the session never started, so NOTHING was printed on stdout —
-            // the failure names the configured address, which is what the user
-            // can act on (`architecture.md:250`).
-            eprintln!("phin: {reason}");
-            std::process::exit(1);
-        }
-        Ok(held) => { held }
-    };
+    let mut client =
+        match session::Client::open(&invocation.data_dir, invocation.core_executable.as_str()) {
+            Err(reason) => {
+                // 1: the session never started, so NOTHING was printed on stdout —
+                // the failure names the configured address, which is what the user
+                // can act on (`architecture.md:250`).
+                eprintln!("phin: {reason}");
+                std::process::exit(1);
+            }
+            Ok(held) => held,
+        };
     let outcome = client.run(invocation.command, &mut |event| {
         println!("{}", render::render_event(event));
     });
@@ -61,11 +62,11 @@ fn main() {
             // answer is not the whole answer.
             eprintln!("phin: {reason}");
         }
-        _ => { }
+        _ => {}
     }
     match std::io::stdout().flush() {
-        Err(_reason) => { }
-        Ok(_) => { }
+        Err(_reason) => {}
+        Ok(_) => {}
     }
     std::process::exit(session::exit_code(&outcome));
 }

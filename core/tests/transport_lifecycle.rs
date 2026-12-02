@@ -36,19 +36,20 @@
 // the OTHER tests from an ORPHAN.
 // ============================================================================
 
-
 use std::io::Read;
 use std::io::Write;
 #[cfg(test)]
 fn scratch(name: String) -> std::path::PathBuf {
-    let dir = std::path::PathBuf::from("test-scratch-integration").join(name).to_path_buf();
+    let dir = std::path::PathBuf::from("test-scratch-integration")
+        .join(name)
+        .to_path_buf();
     match std::fs::remove_dir_all(&dir) {
-        Err(_) => { }
-        Ok(_) => { }
+        Err(_) => {}
+        Ok(_) => {}
     }
     match std::fs::create_dir_all(&dir) {
-        Err(_) => { }
-        Ok(_) => { }
+        Err(_) => {}
+        Ok(_) => {}
     }
     return dir;
 }
@@ -56,8 +57,8 @@ fn scratch(name: String) -> std::path::PathBuf {
 #[cfg(test)]
 fn cleanup(dir: &std::path::PathBuf) {
     match std::fs::remove_dir_all(dir) {
-        Err(_) => { }
-        Ok(_) => { }
+        Err(_) => {}
+        Ok(_) => {}
     }
     // The EMPTY parent goes too, best effort (the convention of
     // `core/src/technical/view.rs`: a scratch dir is CREATED AND REMOVED
@@ -65,8 +66,8 @@ fn cleanup(dir: &std::path::PathBuf) {
     // reads EMPTY); a sibling test still RUNNING keeps it non-empty and
     // this removal is simply REFUSED.
     match std::fs::remove_dir(std::path::PathBuf::from("test-scratch-integration")) {
-        Err(_) => { }
-        Ok(_) => { }
+        Err(_) => {}
+        Ok(_) => {}
     }
 }
 
@@ -81,8 +82,10 @@ fn free_port(base: i64) -> i64 {
     while candidate < base + 50 {
         let short: u16 = candidate.try_into().unwrap_or(0);
         match std::net::TcpListener::bind(("127.0.0.1", short)) {
-            Err(_) => { }
-            Ok(_) => { return candidate; }
+            Err(_) => {}
+            Ok(_) => {
+                return candidate;
+            }
         }
         candidate += 1;
     }
@@ -94,8 +97,8 @@ fn stop_daemon(child: &mut std::process::Child) {
     // KILL A DAEMON CHILD STILL RUNNING (failure paths only — the success
     // paths have ALREADY waited the clean exit out).
     match child.kill() {
-        Err(_) => { }
-        Ok(_) => { }
+        Err(_) => {}
+        Ok(_) => {}
     }
 }
 
@@ -151,21 +154,30 @@ fn executable_path() -> String {
     // caller asserts on the child it PRODUCES, so the absence FAILS
     // LOUDLY.
     match std::env::var("CARGO_BIN_EXE_core") {
-        Err(_) => { return String::new(); }
-        Ok(held) => { return held.to_string(); }
+        Err(_) => {
+            return String::new();
+        }
+        Ok(held) => {
+            return held.to_string();
+        }
     }
 }
 
 #[cfg(test)]
 struct DaemonChild {
-    pub child: Option::<std::process::Child>,
+    pub child: Option<std::process::Child>,
     pub host: String,
     pub port: i64,
     pub nonce: String,
 }
 
 #[cfg(test)]
-fn start_daemon(dir: &std::path::PathBuf, host: String, port: i64, idle_seconds: i64) -> DaemonChild {
+fn start_daemon(
+    dir: &std::path::PathBuf,
+    host: String,
+    port: i64,
+    idle_seconds: i64,
+) -> DaemonChild {
     // The `phin.toml` of the scratch dir points at the HOST AND FREE port
     // GIVEN: this pins, ACROSS THE PROCESS BOUNDARY, that a CONFIGURED
     // NON-DEFAULT HOST is really APPLIED — the CHILD binds and handshakes
@@ -177,17 +189,44 @@ fn start_daemon(dir: &std::path::PathBuf, host: String, port: i64, idle_seconds:
     // ALSO pins the child's `--data-dir=` flag really steers the child:
     // the lock file appears UNDER this dir, which the DEFAULT data dir
     // (the current directory of `data-files.md:152`) NEVER is.
-    match std::fs::write(&dir.join("phin.toml"), format!("core.address = \"{at_host}:{at}\"\n", at_host = host.to_string(), at = port.to_string())) {
-        Err(_) => { }
-        Ok(_) => { }
+    match std::fs::write(
+        &dir.join("phin.toml"),
+        format!(
+            "core.address = \"{at_host}:{at}\"\n",
+            at_host = host.to_string(),
+            at = port.to_string()
+        ),
+    ) {
+        Err(_) => {}
+        Ok(_) => {}
     }
-    let endpoint = core::technical::transport_cfg::Endpoint { host: host.to_string(), port: port };
+    let endpoint = core::technical::transport_cfg::Endpoint {
+        host: host.to_string(),
+        port: port,
+    };
     let args = core::technical::transport::spawn_arguments(&endpoint, dir, idle_seconds);
     match args {
-        None => { return DaemonChild { child: None, host: host.to_string(), port: port, nonce: String::new() }; }
+        None => {
+            return DaemonChild {
+                child: None,
+                host: host.to_string(),
+                port: port,
+                nonce: String::new(),
+            };
+        }
         Some(held_args) => {
-            match std::process::Command::new(&executable_path()).args(&held_args).spawn() {
-                Err(_) => { return DaemonChild { child: None, host: host.to_string(), port: port, nonce: String::new() }; }
+            match std::process::Command::new(&executable_path())
+                .args(&held_args)
+                .spawn()
+            {
+                Err(_) => {
+                    return DaemonChild {
+                        child: None,
+                        host: host.to_string(),
+                        port: port,
+                        nonce: String::new(),
+                    };
+                }
                 Ok(child) => {
                     // WAIT FOR THE LOCK FILE — the child binds THEN writes
                     // the lock THEN serves (decision 35's readiness signal;
@@ -199,14 +238,24 @@ fn start_daemon(dir: &std::path::PathBuf, host: String, port: i64, idle_seconds:
                     while tries < 160 {
                         match core::technical::transport_cfg::read_lock(dir) {
                             core::technical::transport_cfg::LockReading::Read(record) => {
-                                return DaemonChild { child: Some(child), host: host.to_string(), port: port, nonce: record.nonce.to_string() };
+                                return DaemonChild {
+                                    child: Some(child),
+                                    host: host.to_string(),
+                                    port: port,
+                                    nonce: record.nonce.to_string(),
+                                };
                             }
-                            _ => { }
+                            _ => {}
                         }
                         std::thread::sleep(std::time::Duration::from_millis(50));
                         tries += 1;
                     }
-                    return DaemonChild { child: Some(child), host: host.to_string(), port: port, nonce: String::new() };
+                    return DaemonChild {
+                        child: Some(child),
+                        host: host.to_string(),
+                        port: port,
+                        nonce: String::new(),
+                    };
                 }
             }
         }
@@ -223,9 +272,15 @@ fn shutdown_frame() -> String {
     // `interpret.rs:320`, is pinned in the in-process tests of the
     // transport module; BOTH land on `SessionEnd::ShutDown` there, and
     // the CHILD's exit path is the SAME `serve_daemon` EITHER WAY).
-    match proto::codec::encode_frame(&proto::codec::Message::Inbound(proto::command::Command::Shutdown)) {
-        Err(_) => { return String::new(); }
-        Ok(frame) => { return frame.to_string(); }
+    match proto::codec::encode_frame(&proto::codec::Message::Inbound(
+        proto::command::Command::Shutdown,
+    )) {
+        Err(_) => {
+            return String::new();
+        }
+        Ok(frame) => {
+            return frame.to_string();
+        }
     }
 }
 
@@ -243,7 +298,10 @@ fn a_daemon_child_handed_only_a_handshake_exits_on_its_idle_timeout_and_removes_
     // OUTSIDE the process. THE ONE-SECOND `--idle-timeout=` is the SAME
     // VALUE channel plan 3.5 will drive (decision 34), 15 minutes being
     // the DEFAULT OF that value rather than a DIFFERENT code path.
-    let dir = scratch("a_daemon_child_handed_only_a_handshake_exits_on_its_idle_timeout_and_removes_its_lock".to_string());
+    let dir = scratch(
+        "a_daemon_child_handed_only_a_handshake_exits_on_its_idle_timeout_and_removes_its_lock"
+            .to_string(),
+    );
     // THE CONFIGURED HOST IS `localhost`, NOT the DEFAULT: seen from
     // OUTSIDE the child, a dropped configured host would put the CHILD
     // at the DEFAULT address while the interface still connects at
@@ -267,10 +325,18 @@ fn a_daemon_child_handed_only_a_handshake_exits_on_its_idle_timeout_and_removes_
             }
             {
                 // THE interface: ONE open session and NOTHING ELSE, EVER.
-                let endpoint = core::technical::transport_cfg::Endpoint { host: daemon.host.to_string(), port: port };
-                let held = core::technical::transport::open_session(&endpoint, daemon.nonce.to_string(), 5, 1);
+                let endpoint = core::technical::transport_cfg::Endpoint {
+                    host: daemon.host.to_string(),
+                    port: port,
+                };
+                let held = core::technical::transport::open_session(
+                    &endpoint,
+                    daemon.nonce.to_string(),
+                    5,
+                    1,
+                );
                 match held.1 {
-                    core::technical::transport::Attempt::Handshook(_, _) => { }
+                    core::technical::transport::Attempt::Handshook(_, _) => {}
                     _ => {
                         stop_daemon(&mut child);
                         cleanup(&dir);
@@ -290,12 +356,19 @@ fn a_daemon_child_handed_only_a_handshake_exits_on_its_idle_timeout_and_removes_
                         // connection names is THE PORT THE SCRATCH
                         // CONFIGURATION POINTED AT — the child really
                         // serves THE CONFIGURED ENDPOINT, not the default:
-                        if connection.session != proto::handshake::session_id_of(&daemon.nonce.to_string()) {
+                        if connection.session
+                            != proto::handshake::session_id_of(&daemon.nonce.to_string())
+                        {
                             stop_daemon(&mut child);
                             cleanup(&dir);
                             assert!(false);
                         }
-                        if connection.address != core::technical::transport_cfg::endpoint_text(daemon.host.to_string(), daemon.port) {
+                        if connection.address
+                            != core::technical::transport_cfg::endpoint_text(
+                                daemon.host.to_string(),
+                                daemon.port,
+                            )
+                        {
                             stop_daemon(&mut child);
                             cleanup(&dir);
                             assert!(false);
@@ -331,20 +404,18 @@ fn a_daemon_child_handed_only_a_handshake_exits_on_its_idle_timeout_and_removes_
                     cleanup(&dir);
                     assert!(false);
                 }
-                Ok(status) => {
-                    match status.code() {
-                        None => {
+                Ok(status) => match status.code() {
+                    None => {
+                        cleanup(&dir);
+                        assert!(false);
+                    }
+                    Some(held_code) => {
+                        if held_code != 0 {
                             cleanup(&dir);
                             assert!(false);
                         }
-                        Some(held_code) => {
-                            if held_code != 0 {
-                                cleanup(&dir);
-                                assert!(false);
-                            }
-                        }
                     }
-                }
+                },
             }
             // THE LOCK FILE IS GONE — `IdleExit` REMOVED IT BEFORE
             // exiting, read back through the transport's OWN `read_lock`.
@@ -354,7 +425,7 @@ fn a_daemon_child_handed_only_a_handshake_exits_on_its_idle_timeout_and_removes_
             // BINDING THE CONFIGURED HOST is proven by the handshake
             // ANSWERING AT `localhost` at all.
             match core::technical::transport_cfg::read_lock(&dir) {
-                core::technical::transport_cfg::LockReading::Absent => { }
+                core::technical::transport_cfg::LockReading::Absent => {}
                 _ => {
                     println!("lock still present when the daemon exited");
                     cleanup(&dir);
@@ -384,7 +455,9 @@ fn a_real_interface_sending_shutdown_ends_the_daemon_child_and_the_lock_is_gone(
     // shutdown FAILS the test long before its 60-second idle could ever
     // clean it away (a kill-first would HIDE that bug; the bounded liveness
     // poll DETECTS it and reports).
-    let dir = scratch("a_real_interface_sending_shutdown_ends_the_daemon_child_and_the_lock_is_gone".to_string());
+    let dir = scratch(
+        "a_real_interface_sending_shutdown_ends_the_daemon_child_and_the_lock_is_gone".to_string(),
+    );
     let port = free_port(41201);
     let daemon = start_daemon(&dir, "127.0.0.1".to_string(), port, 60);
     match daemon.child {
@@ -398,8 +471,16 @@ fn a_real_interface_sending_shutdown_ends_the_daemon_child_and_the_lock_is_gone(
                 cleanup(&dir);
                 assert!(false);
             }
-            let endpoint = core::technical::transport_cfg::Endpoint { host: "127.0.0.1".to_string(), port: port };
-            let held = core::technical::transport::open_session(&endpoint, daemon.nonce.to_string(), 5, 60);
+            let endpoint = core::technical::transport_cfg::Endpoint {
+                host: "127.0.0.1".to_string(),
+                port: port,
+            };
+            let held = core::technical::transport::open_session(
+                &endpoint,
+                daemon.nonce.to_string(),
+                5,
+                60,
+            );
             match held.0 {
                 None => {
                     stop_daemon(&mut child);
@@ -407,7 +488,9 @@ fn a_real_interface_sending_shutdown_ends_the_daemon_child_and_the_lock_is_gone(
                     assert!(false);
                 }
                 Some(mut connection) => {
-                    if connection.session != proto::handshake::session_id_of(&daemon.nonce.to_string()) {
+                    if connection.session
+                        != proto::handshake::session_id_of(&daemon.nonce.to_string())
+                    {
                         stop_daemon(&mut child);
                         cleanup(&dir);
                         assert!(false);
@@ -419,14 +502,16 @@ fn a_real_interface_sending_shutdown_ends_the_daemon_child_and_the_lock_is_gone(
                     // DIRECTLY IS the interface's OWN OBSERVABLE (the
                     // flush mirrors plan 3.3's sink obligation; the
                     // latch below latches the FAILURE the same way).
-                    match connection.sink.writer.write_all(shutdown_frame().as_bytes()) {
-                        Err(_) => { }
-                        Ok(_) => {
-                            match connection.sink.writer.flush() {
-                                Err(_) => { }
-                                Ok(_) => { }
-                            }
-                        }
+                    match connection
+                        .sink
+                        .writer
+                        .write_all(shutdown_frame().as_bytes())
+                    {
+                        Err(_) => {}
+                        Ok(_) => match connection.sink.writer.flush() {
+                            Err(_) => {}
+                            Ok(_) => {}
+                        },
                     }
                     if connection.sink.broken {
                         stop_daemon(&mut child);
@@ -453,25 +538,23 @@ fn a_real_interface_sending_shutdown_ends_the_daemon_child_and_the_lock_is_gone(
                     cleanup(&dir);
                     assert!(false);
                 }
-                Ok(status) => {
-                    match status.code() {
-                        None => {
+                Ok(status) => match status.code() {
+                    None => {
+                        cleanup(&dir);
+                        assert!(false);
+                    }
+                    Some(held_code) => {
+                        if held_code != 0 {
                             cleanup(&dir);
                             assert!(false);
                         }
-                        Some(held_code) => {
-                            if held_code != 0 {
-                                cleanup(&dir);
-                                assert!(false);
-                            }
-                        }
                     }
-                }
+                },
             }
             // THE LOCK IS GONE: plan 3.5's rule "the daemon exits and
             // removes the lock" seen from THE OUTSIDE.
             match core::technical::transport_cfg::read_lock(&dir) {
-                core::technical::transport_cfg::LockReading::Absent => { }
+                core::technical::transport_cfg::LockReading::Absent => {}
                 _ => {
                     println!("lock still present when the daemon exited");
                     cleanup(&dir);
@@ -482,7 +565,6 @@ fn a_real_interface_sending_shutdown_ends_the_daemon_child_and_the_lock_is_gone(
         }
     }
 }
-
 
 // ---------------------------------------------------------------------------
 // Clause (e), PROCESS-LEVEL: whole-command-by-whole-command interleaving
@@ -496,17 +578,21 @@ struct LiveSessionSpec {
     pub port: i64,
     pub nonce: String,
     pub answered_path: String,
-    pub lines_path: String
+    pub lines_path: String,
 }
 
 #[cfg(test)]
-fn timeout_value(seconds: i64) -> Option::<std::time::Duration> {
+fn timeout_value(seconds: i64) -> Option<std::time::Duration> {
     // THE `Option` WRAPPER `set_read_timeout` TAKES in THIS toolchain
     // (the transport's OWN `set_read_deadline` wraps the same way):
     // a DEADLINE is an OPTION, the ABSENCE of one is "wait forever".
     match seconds.try_into() {
-        Err(_) => { return Some(std::time::Duration::from_secs(0)); }
-        Ok(unsigned) => { return Some(std::time::Duration::from_secs(unsigned)); }
+        Err(_) => {
+            return Some(std::time::Duration::from_secs(0));
+        }
+        Ok(unsigned) => {
+            return Some(std::time::Duration::from_secs(unsigned));
+        }
     }
 }
 
@@ -516,8 +602,12 @@ fn command_frame(command: proto::command::Command) -> String {
     // `shutdown_frame`'s pattern generalized, so the CHILD's error lines
     // carry the command names the codec itself puts in `cmd=`.
     match proto::codec::encode_frame(&proto::codec::Message::Inbound(command)) {
-        Err(_) => { return String::new(); }
-        Ok(frame) => { return frame.to_string(); }
+        Err(_) => {
+            return String::new();
+        }
+        Ok(frame) => {
+            return frame.to_string();
+        }
     }
 }
 
@@ -537,7 +627,10 @@ fn live_session_work(spec: LiveSessionSpec) {
     // STARTED, then the `report` command and the `shutdown` line through
     // the CONNECTION's OWN SINK SOCKET (`core-protocol.md:4`), then EVERY
     // LINE THIS READER RECEIVED to `lines_path` for the MAIN THREAD.
-    let endpoint = core::technical::transport_cfg::Endpoint { host: spec.host.to_string(), port: spec.port };
+    let endpoint = core::technical::transport_cfg::Endpoint {
+        host: spec.host.to_string(),
+        port: spec.port,
+    };
     let held = core::technical::transport::open_session(&endpoint, spec.nonce.to_string(), 30, 60);
     match held.0 {
         None => {
@@ -545,53 +638,68 @@ fn live_session_work(spec: LiveSessionSpec) {
             // this backlog connection runs into the 30 s deadline HERE):
             // record REFUSED, and the MAIN THREAD's bounded wait reports
             // the failure — NOT a hang.
-            match std::fs::write(&std::path::PathBuf::from(spec.answered_path.to_string()), "refused") {
-                Err(_) => { }
-                Ok(_) => { }
+            match std::fs::write(
+                &std::path::PathBuf::from(spec.answered_path.to_string()),
+                "refused",
+            ) {
+                Err(_) => {}
+                Ok(_) => {}
             }
             return;
         }
         Some(mut connection) => {
-            match std::fs::write(&std::path::PathBuf::from(spec.answered_path.to_string()), "answered") {
-                Err(_) => { }
-                Ok(_) => { }
+            match std::fs::write(
+                &std::path::PathBuf::from(spec.answered_path.to_string()),
+                "answered",
+            ) {
+                Err(_) => {}
+                Ok(_) => {}
             }
             let report = proto::command::Command::Report("markdown".to_string(), None);
             for frame_text in [command_frame(report), shutdown_frame()] {
                 match connection.sink.writer.write_all(frame_text.as_bytes()) {
-                    Err(_) => { }
-                    Ok(_) => { }
+                    Err(_) => {}
+                    Ok(_) => {}
                 }
             }
             match connection.sink.writer.flush() {
-                Err(_) => { }
-                Ok(_) => { }
+                Err(_) => {}
+                Ok(_) => {}
             }
             // EVERY LINE RECEIVED, `shutdown` included. The CHILD EXITS
             // AT the shutdown line — `shutdown` NEVER ANSWERS
             // (`core-protocol.md:22`) — so this socket then DIES, and
             // `std::io`'s `WouldBlock` ends the loop:
             match connection.text.reader.set_read_timeout(timeout_value(5)) {
-                Err(_) => { }
-                Ok(_) => { }
+                Err(_) => {}
+                Ok(_) => {}
             }
             let mut lines = String::new();
             loop {
                 let mut buffer = vec![0u8];
                 match connection.text.reader.read(&mut buffer) {
-                    Err(_) => { break; }
+                    Err(_) => {
+                        break;
+                    }
                     Ok(held) => {
-                        if held == 0 { break; }
+                        if held == 0 {
+                            break;
+                        }
                         match String::from_utf8(buffer) {
-                            Err(_) => { }
-                            Ok(decoded) => { lines += &decoded; }
+                            Err(_) => {}
+                            Ok(decoded) => {
+                                lines += &decoded;
+                            }
                         }
                     }
                 }
             }
-            match std::fs::write(&std::path::PathBuf::from(spec.lines_path.to_string()), lines) {
-                Err(_) => { }
-                Ok(_) => { }
+            match std::fs::write(
+                &std::path::PathBuf::from(spec.lines_path.to_string()),
+                lines,
+            ) {
+                Err(_) => {}
+                Ok(_) => {}
             }
         }
     }
@@ -606,18 +714,24 @@ fn drain_lines(mut socket: std::net::TcpStream) -> String {
     // reader's session ever received sits in the socket's buffer.
     let mut lines = String::new();
     match socket.set_read_timeout(timeout_value(5)) {
-        Err(_) => { }
-        Ok(_) => { }
+        Err(_) => {}
+        Ok(_) => {}
     }
     loop {
         let mut buffer = vec![0u8];
         match socket.read(&mut buffer) {
-            Err(_) => { break; }
+            Err(_) => {
+                break;
+            }
             Ok(held) => {
-                if held == 0 { break; }
+                if held == 0 {
+                    break;
+                }
                 match String::from_utf8(buffer) {
-                    Err(_) => { }
-                    Ok(decoded) => { lines += &decoded; }
+                    Err(_) => {}
+                    Ok(decoded) => {
+                        lines += &decoded;
+                    }
                 }
             }
         }
@@ -642,34 +756,39 @@ fn shape_of_lines(text: String) -> String {
     // WHOLE command, never the line.
     let mut parts = Vec::<String>::new();
     for line in text.split("\n") {
-        if line.len() == 0 { continue; }
+        if line.len() == 0 {
+            continue;
+        }
         match proto::codec::decode_line(&line) {
-            Err(_) => { }
-            Ok(held) => {
-                match held {
-                    proto::codec::Message::Outbound(event) => {
-                        let mut entry = proto::event::event_kind(&event);
-                        match event {
-                            proto::event::Event::Error(cmd, _, _) => {
-                                match cmd {
-                                    Some(name) => { entry = format!("{at_cmd}:{at_name}", at_cmd = entry, at_name = name.to_string()); }
-                                    None => { }
-                                }
+            Err(_) => {}
+            Ok(held) => match held {
+                proto::codec::Message::Outbound(event) => {
+                    let mut entry = proto::event::event_kind(&event);
+                    match event {
+                        proto::event::Event::Error(cmd, _, _) => match cmd {
+                            Some(name) => {
+                                entry = format!(
+                                    "{at_cmd}:{at_name}",
+                                    at_cmd = entry,
+                                    at_name = name.to_string()
+                                );
                             }
-                            _ => { }
-                        }
-                        parts.push(entry);
+                            None => {}
+                        },
+                        _ => {}
                     }
-                    _ => { }
+                    parts.push(entry);
                 }
-            }
+                _ => {}
+            },
         }
     }
     return parts.join("|");
 }
 
 #[test]
-fn two_live_interfaces_on_one_spawned_daemon_interleave_whole_command_by_whole_command_never_line_by_line() {
+fn two_live_interfaces_on_one_spawned_daemon_interleave_whole_command_by_whole_command_never_line_by_line()
+ {
     // CLAUSE (e) AT PROCESS GRANULARITY. The IN-PROCESS scheduler test
     // of the same clause drives THE SAME THREE FUNCTIONS
     // ([`transport.serve_daemon`] -> [`transport.serve_one_connection`]
@@ -701,219 +820,230 @@ fn two_live_interfaces_on_one_spawned_daemon_interleave_whole_command_by_whole_c
             assert!(false);
         }
         Some(mut child) => {
-    if daemon.nonce.len() != 16 {
-        stop_daemon(&mut child);
-        cleanup(&dir);
-        assert!(false);
-    }
-    // READER A: A SESSION THAT STAYS OPEN THE WHOLE TEST — the handshake
-    // completes (the daemon is here to accept it) and A's TWO commands
-    // (`import`, `list-pending`) go THROUGH the connection's OWN SINK
-    // SOCKET; A NEVER sends `shutdown` and A's WRITE END CLOSES only at
-    // THE OBSERVED MOMENT.
-    let endpoint_a = core::technical::transport_cfg::Endpoint { host: daemon.host.to_string(), port: port };
-    let held_a = core::technical::transport::open_session(&endpoint_a, daemon.nonce.to_string(), 5, 60);
-    match held_a.1 {
-        core::technical::transport::Attempt::Handshook(_, _) => { }
-        _ => {
-            stop_daemon(&mut child);
-            cleanup(&dir);
-            assert!(false);
-        }
-    }
-    match held_a.0 {
-        None => {
-            stop_daemon(&mut child);
-            cleanup(&dir);
-            assert!(false);
-        }
-        Some(mut connection_a) => {
-            // A's COMMAND FRAMES, WRITTEN THROUGH THE CONNECTION'S OWN
-            // SINK SOCKET — `core-protocol.md:4`: commands go to the
-            // sink end of the daemon connection, exactly as test (g)'s
-            // shutdown frame does:
-            let import = proto::command::Command::Import("the-garage".to_string());
-            let pending = proto::command::Command::ListPending;
-            for frame_text in [command_frame(import), command_frame(pending)] {
-                match connection_a.sink.writer.write_all(frame_text.as_bytes()) {
-                    Err(_) => { }
-                    Ok(_) => { }
-                }
+            if daemon.nonce.len() != 16 {
+                stop_daemon(&mut child);
+                cleanup(&dir);
+                assert!(false);
             }
-            match connection_a.sink.writer.flush() {
-                Err(_) => { }
-                Ok(_) => { }
-            }
-            let answered_path = dir.join("b_answered.txt");
-            let lines_path = dir.join("b_lines.txt");
-            let spec = LiveSessionSpec {
+            // READER A: A SESSION THAT STAYS OPEN THE WHOLE TEST — the handshake
+            // completes (the daemon is here to accept it) and A's TWO commands
+            // (`import`, `list-pending`) go THROUGH the connection's OWN SINK
+            // SOCKET; A NEVER sends `shutdown` and A's WRITE END CLOSES only at
+            // THE OBSERVED MOMENT.
+            let endpoint_a = core::technical::transport_cfg::Endpoint {
                 host: daemon.host.to_string(),
                 port: port,
-                nonce: daemon.nonce.to_string(),
-                answered_path: answered_path.to_string_lossy().to_string(),
-                lines_path: lines_path.to_string_lossy().to_string()
             };
-            // READER B ON ITS OWN THREAD — the SECOND LIVE INTERFACE
-            // of THE SAME child:
-            let session_thread = std::thread::spawn(|| -> () { live_session_work(spec); });
-            // `join` CONSUMES ITS HANDLE in THIS toolchain, so the
-            // FAILURE branches below NEVER touch it — the HANDLE
-            // DROPS AT THE assert's UNWIND, DETACHING the thread,
-            // WHICH IS BOUNDED ON ITS OWN (5 s READ DEADLINE, and
-            // the branch has already STOPPED THE DAEMON so its
-            // socket DIES within SECONDS); ONLY the SUCCESS path
-            // below joins, AFTER the CHILD'S exit is CONFIRMED, so
-            // the lines file is COMPLETE when read.
-            // THE SERIALIZATION OBSERVABLE FROM THE MAIN THREAD: B
-            // CONNECTED AND SENT its version request LONG BEFORE NOW,
-            // AND THE CHILD'S SCHEDULER IS STILL INSIDE A'S SESSION —
-            // so THE answered FILE CANNOT EXIST YET. THE SLEEP IS NOT
-            // THE PROOF (A MUTANT that served B CONCURRENTLY WOULD FAIL
-            // HERE INSTEAD OF PASSING LATER):
-            std::thread::sleep(std::time::Duration::from_millis(1000));
-            match std::fs::exists(&answered_path) {
-                Err(_) => { }
-                Ok(seen) => {
-                    if seen {
-                        stop_daemon(&mut child);
-                        
-                        cleanup(&dir);
-                        assert!(false);
-                    }
-                }
-            }
-            // NOW A'S SESSION ENDS — A's write end closes (`shutdown`
-            // would KILL THE CHILD and prove NOTHING about the session
-            // boundary; EOF is A's closing the connection, and the
-            // connection close IS a session end in `data-files.md:160`
-            // 's frame model):
-            match connection_a.text.reader.shutdown(std::net::Shutdown::Write) {
-                Err(_) => { }
-                Ok(_) => { }
-            }
-            // THE MOMENT B'S SESSION STARTED, BOUNDED: poll the
-            // answered file. The CHILD NEEDS NO KILL on this path —
-            // B's OWN shutdown line ENDS IT — and the wait below
-            // bounds EVERY step:
-            let mut tries = 0;
-            let mut answered = false;
-            let mut refused = false;
-            while tries < 200 {
-                match std::fs::read_to_string(&answered_path) {
-                    Err(_) => { }
-                    Ok(seen) => {
-                        if seen == "answered".to_string() {
-                            answered = true;
-                            break;
-                        }
-                        if seen == "refused".to_string() {
-                            refused = true;
-                            break;
-                        }
-                    }
-                }
-                std::thread::sleep(std::time::Duration::from_millis(100));
-                tries += 1;
-            }
-            if refused {
-                println!("reader B's handshake was REFUSED, not ANSWERED");
-            }
-            if !answered {
-                stop_daemon(&mut child);
-                
-                cleanup(&dir);
-                assert!(false);
-            }
-            // B'S SESSION NOW RUNS TO THE CHILD'S EXIT THROUGH B'S OWN
-            // shutdown LINE; THE CHILD'S EXIT IS CONFIRMED, NOT ASSUMED:
-            if !wait_for_daemon_exit(&child, "127.0.0.1".to_string(), port) {
-                stop_daemon(&mut child);
-                
-                cleanup(&dir);
-                assert!(false);
-            }
-            match child.wait() {
-                Err(_) => {
-                    
+            let held_a = core::technical::transport::open_session(
+                &endpoint_a,
+                daemon.nonce.to_string(),
+                5,
+                60,
+            );
+            match held_a.1 {
+                core::technical::transport::Attempt::Handshook(_, _) => {}
+                _ => {
+                    stop_daemon(&mut child);
                     cleanup(&dir);
                     assert!(false);
                 }
-                Ok(status) => {
-                    match status.code() {
-                        Some(held_code) => {
-                            if held_code != 0 {
-                                
+            }
+            match held_a.0 {
+                None => {
+                    stop_daemon(&mut child);
+                    cleanup(&dir);
+                    assert!(false);
+                }
+                Some(mut connection_a) => {
+                    // A's COMMAND FRAMES, WRITTEN THROUGH THE CONNECTION'S OWN
+                    // SINK SOCKET — `core-protocol.md:4`: commands go to the
+                    // sink end of the daemon connection, exactly as test (g)'s
+                    // shutdown frame does:
+                    let import = proto::command::Command::Import("the-garage".to_string());
+                    let pending = proto::command::Command::ListPending;
+                    for frame_text in [command_frame(import), command_frame(pending)] {
+                        match connection_a.sink.writer.write_all(frame_text.as_bytes()) {
+                            Err(_) => {}
+                            Ok(_) => {}
+                        }
+                    }
+                    match connection_a.sink.writer.flush() {
+                        Err(_) => {}
+                        Ok(_) => {}
+                    }
+                    let answered_path = dir.join("b_answered.txt");
+                    let lines_path = dir.join("b_lines.txt");
+                    let spec = LiveSessionSpec {
+                        host: daemon.host.to_string(),
+                        port: port,
+                        nonce: daemon.nonce.to_string(),
+                        answered_path: answered_path.to_string_lossy().to_string(),
+                        lines_path: lines_path.to_string_lossy().to_string(),
+                    };
+                    // READER B ON ITS OWN THREAD — the SECOND LIVE INTERFACE
+                    // of THE SAME child:
+                    let session_thread = std::thread::spawn(|| -> () {
+                        live_session_work(spec);
+                    });
+                    // `join` CONSUMES ITS HANDLE in THIS toolchain, so the
+                    // FAILURE branches below NEVER touch it — the HANDLE
+                    // DROPS AT THE assert's UNWIND, DETACHING the thread,
+                    // WHICH IS BOUNDED ON ITS OWN (5 s READ DEADLINE, and
+                    // the branch has already STOPPED THE DAEMON so its
+                    // socket DIES within SECONDS); ONLY the SUCCESS path
+                    // below joins, AFTER the CHILD'S exit is CONFIRMED, so
+                    // the lines file is COMPLETE when read.
+                    // THE SERIALIZATION OBSERVABLE FROM THE MAIN THREAD: B
+                    // CONNECTED AND SENT its version request LONG BEFORE NOW,
+                    // AND THE CHILD'S SCHEDULER IS STILL INSIDE A'S SESSION —
+                    // so THE answered FILE CANNOT EXIST YET. THE SLEEP IS NOT
+                    // THE PROOF (A MUTANT that served B CONCURRENTLY WOULD FAIL
+                    // HERE INSTEAD OF PASSING LATER):
+                    std::thread::sleep(std::time::Duration::from_millis(1000));
+                    match std::fs::exists(&answered_path) {
+                        Err(_) => {}
+                        Ok(seen) => {
+                            if seen {
+                                stop_daemon(&mut child);
+
                                 cleanup(&dir);
                                 assert!(false);
                             }
                         }
-                        None => {
-                            
+                    }
+                    // NOW A'S SESSION ENDS — A's write end closes (`shutdown`
+                    // would KILL THE CHILD and prove NOTHING about the session
+                    // boundary; EOF is A's closing the connection, and the
+                    // connection close IS a session end in `data-files.md:160`
+                    // 's frame model):
+                    match connection_a.text.reader.shutdown(std::net::Shutdown::Write) {
+                        Err(_) => {}
+                        Ok(_) => {}
+                    }
+                    // THE MOMENT B'S SESSION STARTED, BOUNDED: poll the
+                    // answered file. The CHILD NEEDS NO KILL on this path —
+                    // B's OWN shutdown line ENDS IT — and the wait below
+                    // bounds EVERY step:
+                    let mut tries = 0;
+                    let mut answered = false;
+                    let mut refused = false;
+                    while tries < 200 {
+                        match std::fs::read_to_string(&answered_path) {
+                            Err(_) => {}
+                            Ok(seen) => {
+                                if seen == "answered".to_string() {
+                                    answered = true;
+                                    break;
+                                }
+                                if seen == "refused".to_string() {
+                                    refused = true;
+                                    break;
+                                }
+                            }
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                        tries += 1;
+                    }
+                    if refused {
+                        println!("reader B's handshake was REFUSED, not ANSWERED");
+                    }
+                    if !answered {
+                        stop_daemon(&mut child);
+
+                        cleanup(&dir);
+                        assert!(false);
+                    }
+                    // B'S SESSION NOW RUNS TO THE CHILD'S EXIT THROUGH B'S OWN
+                    // shutdown LINE; THE CHILD'S EXIT IS CONFIRMED, NOT ASSUMED:
+                    if !wait_for_daemon_exit(&child, "127.0.0.1".to_string(), port) {
+                        stop_daemon(&mut child);
+
+                        cleanup(&dir);
+                        assert!(false);
+                    }
+                    match child.wait() {
+                        Err(_) => {
+                            cleanup(&dir);
+                            assert!(false);
+                        }
+                        Ok(status) => match status.code() {
+                            Some(held_code) => {
+                                if held_code != 0 {
+                                    cleanup(&dir);
+                                    assert!(false);
+                                }
+                            }
+                            None => {
+                                cleanup(&dir);
+                                assert!(false);
+                            }
+                        },
+                    }
+                    match session_thread.join() {
+                        Err(_) => {
+                            cleanup(&dir);
+                            assert!(false);
+                        }
+                        Ok(_) => {}
+                    }
+                    // THE CHILD REMOVED ITS OWN LOCK ON THE SHUTDOWN EXIT —
+                    // `data-files.md:147` AND `core-protocol.md:22` SEEN FROM
+                    // THE CHILD'S SIDE OF THE SEAM:
+                    match core::technical::transport_cfg::read_lock(&dir) {
+                        core::technical::transport_cfg::LockReading::Absent => {}
+                        _ => {
                             cleanup(&dir);
                             assert!(false);
                         }
                     }
-                }
-            }
-            match session_thread.join() {
-                Err(_) => { cleanup(&dir); assert!(false); }
-                Ok(_) => { }
-            }
-            // THE CHILD REMOVED ITS OWN LOCK ON THE SHUTDOWN EXIT —
-            // `data-files.md:147` AND `core-protocol.md:22` SEEN FROM
-            // THE CHILD'S SIDE OF THE SEAM:
-            match core::technical::transport_cfg::read_lock(&dir) {
-                core::technical::transport_cfg::LockReading::Absent => { }
-                _ => {
-                    cleanup(&dir);
-                    assert!(false);
-                }
-            }
-            // READER A'S STREAM, DRAINED AFTER THE CHILD DIED (EOF
-            // ENDS the helper): [`open_session`] ALREADY CONSUMED A's
-            // handshake ANSWER — the HELLO line is gone from this socket
-            // by the time the session starts — so A's stream is EXACTLY
-            // its TWO command blocks, `import` THEN `list-pending`, one
-            // CONTIGUOUS block each in send order, and NONE of READER
-            // B's lines (its stream is the multi-line `report` block
-            // pinned below) sits INSIDE
-            // one of A's blocks: the exact shape
-            // `whole_command_interleaving_never_line_interleaving` pins
-            // for MULTI-LINE blocks, at the CHILD's one-line granularity.
-            // Plan item 6.3 wired `list-pending` into the CHILD's OWN
-            // production chain (`RefineWork → AnnotationWork → …`), so on
-            // the child's EMPTY scratch store it answers one `result`, not
-            // the `io` refusal of `WiredNowhere` that pinned this shape
-            // until then — the `import` of the un-existent `the-garage`
-            // path is still the one `error`.
-            let a_shape = shape_of_lines(drain_lines(connection_a.text.reader));
-            if a_shape != "error:import|result".to_string() {
-                cleanup(&dir);
-                assert!(false);
-            }
-            // READER B'S STREAM, SAME SHAPE RULE: ITS HANDSHAKE ANSWER
-            // was CONSUMED BY ITS OWN `open_session`, so what the
-            // thread recorded is ITS ONE command block and NOTHING of
-            // A's stream inside it: the `report` command of plan item
-            // 5.8b is WIRED and answers a MULTI-LINE block (one `log`
-            // warning, five `progress` lines, one `result`), which makes
-            // this the PROCESS-level twin of the in-process multi-line
-            // block test it mirrors:
-            match std::fs::read_to_string(&lines_path) {
-                Err(_) => {
-                    cleanup(&dir);
-                    assert!(false);
-                }
-                Ok(seen) => {
-                    if shape_of_lines(seen) != "log|progress|progress|progress|progress|progress|result".to_string() {
+                    // READER A'S STREAM, DRAINED AFTER THE CHILD DIED (EOF
+                    // ENDS the helper): [`open_session`] ALREADY CONSUMED A's
+                    // handshake ANSWER — the HELLO line is gone from this socket
+                    // by the time the session starts — so A's stream is EXACTLY
+                    // its TWO command blocks, `import` THEN `list-pending`, one
+                    // CONTIGUOUS block each in send order, and NONE of READER
+                    // B's lines (its stream is the multi-line `report` block
+                    // pinned below) sits INSIDE
+                    // one of A's blocks: the exact shape
+                    // `whole_command_interleaving_never_line_interleaving` pins
+                    // for MULTI-LINE blocks, at the CHILD's one-line granularity.
+                    // Plan item 6.3 wired `list-pending` into the CHILD's OWN
+                    // production chain (`RefineWork → AnnotationWork → …`), so on
+                    // the child's EMPTY scratch store it answers one `result`, not
+                    // the `io` refusal of `WiredNowhere` that pinned this shape
+                    // until then — the `import` of the un-existent `the-garage`
+                    // path is still the one `error`.
+                    let a_shape = shape_of_lines(drain_lines(connection_a.text.reader));
+                    if a_shape != "error:import|result".to_string() {
                         cleanup(&dir);
                         assert!(false);
                     }
+                    // READER B'S STREAM, SAME SHAPE RULE: ITS HANDSHAKE ANSWER
+                    // was CONSUMED BY ITS OWN `open_session`, so what the
+                    // thread recorded is ITS ONE command block and NOTHING of
+                    // A's stream inside it: the `report` command of plan item
+                    // 5.8b is WIRED and answers a MULTI-LINE block (one `log`
+                    // warning, five `progress` lines, one `result`), which makes
+                    // this the PROCESS-level twin of the in-process multi-line
+                    // block test it mirrors:
+                    match std::fs::read_to_string(&lines_path) {
+                        Err(_) => {
+                            cleanup(&dir);
+                            assert!(false);
+                        }
+                        Ok(seen) => {
+                            if shape_of_lines(seen)
+                                != "log|progress|progress|progress|progress|progress|result"
+                                    .to_string()
+                            {
+                                cleanup(&dir);
+                                assert!(false);
+                            }
+                        }
+                    }
+                    cleanup(&dir);
                 }
             }
-            cleanup(&dir);
-        }
-    }
         }
     }
 }
@@ -934,17 +1064,42 @@ fn the_configured_idle_timeout_key_ends_a_spawned_daemon_child_at_that_length() 
     // value as (`--idle-timeout=`, the flag `spawn_arguments` writes) and the
     // PRECEDENCE that flag keeps over the key are pinned in
     // `transport.rs::the_idle_timeout_flag_of_the_daemon_argv_beats_the_configuration_key`.
-    let dir = scratch("the_configured_idle_timeout_key_ends_a_spawned_daemon_child_at_that_length".to_string());
+    let dir = scratch(
+        "the_configured_idle_timeout_key_ends_a_spawned_daemon_child_at_that_length".to_string(),
+    );
     let port = free_port(41301);
     // THE HOST of the configuration is `localhost`, NOT the default, exactly
     // as the other live tests of this file pin it end-to-end.
-    match std::fs::write(&dir.join("phin.toml"), format!("core.address = \"localhost:{at}\"\ncore.idle_timeout = 1\n", at = port.to_string())) {
-        Err(_) => { cleanup(&dir); assert!(false); }
-        Ok(_) => { }
+    match std::fs::write(
+        &dir.join("phin.toml"),
+        format!(
+            "core.address = \"localhost:{at}\"\ncore.idle_timeout = 1\n",
+            at = port.to_string()
+        ),
+    ) {
+        Err(_) => {
+            cleanup(&dir);
+            assert!(false);
+        }
+        Ok(_) => {}
     }
-    let argv = [core::technical::transport::DAEMON_FLAG.to_string(), format!("{flag}{value}", flag = core::technical::transport::DATA_DIR_FLAG, value = dir.display().to_string())].to_vec();
-    match std::process::Command::new(&executable_path()).args(&argv).spawn() {
-        Err(_) => { cleanup(&dir); assert!(false); }
+    let argv = [
+        core::technical::transport::DAEMON_FLAG.to_string(),
+        format!(
+            "{flag}{value}",
+            flag = core::technical::transport::DATA_DIR_FLAG,
+            value = dir.display().to_string()
+        ),
+    ]
+    .to_vec();
+    match std::process::Command::new(&executable_path())
+        .args(&argv)
+        .spawn()
+    {
+        Err(_) => {
+            cleanup(&dir);
+            assert!(false);
+        }
         Ok(mut child) => {
             // THE CHILD IS UP ONCE ITS LOCK FILE EXISTS, polled BOUNDED (160
             // x 50 ms), the existing style of this file: WITHOUT that the
@@ -954,10 +1109,14 @@ fn the_configured_idle_timeout_key_ends_a_spawned_daemon_child_at_that_length() 
             let mut tries: i64 = 0;
             while tries < 160 {
                 match core::technical::transport_cfg::read_lock(&dir) {
-                    core::technical::transport_cfg::LockReading::Read(_) => { up = true; }
-                    _ => { }
+                    core::technical::transport_cfg::LockReading::Read(_) => {
+                        up = true;
+                    }
+                    _ => {}
                 }
-                if up { break; }
+                if up {
+                    break;
+                }
                 std::thread::sleep(std::time::Duration::from_millis(50));
                 tries += 1;
             }
@@ -969,24 +1128,44 @@ fn the_configured_idle_timeout_key_ends_a_spawned_daemon_child_at_that_length() 
             // THE KEY-DRIVEN IDLE EXIT OF THE CHILD ITSELF.
             if !wait_for_daemon_exit(&child, "localhost".to_string(), port) {
                 stop_daemon(&mut child);
-                println!("a child configured by core.idle_timeout = 1 was STILL alive after the bounded 20 SECONDS: the key did not reach the daemon process");
+                println!(
+                    "a child configured by core.idle_timeout = 1 was STILL alive after the bounded 20 SECONDS: the key did not reach the daemon process"
+                );
                 cleanup(&dir);
                 assert!(false);
             }
             match child.wait() {
-                Err(_) => { cleanup(&dir); assert!(false); }
-                Ok(status) => {
-                    match status.code() {
-                        Some(held) => {
-                            if held != 0 { println!("the key-driven idle exit of the child was exit code {code}, not the clean 0 of main.rs", code = held.to_string()); cleanup(&dir); assert!(false); }
-                        }
-                        None => { println!("the child was ended by a signal, not by its own key-driven idle exit"); cleanup(&dir); assert!(false); }
-                    }
+                Err(_) => {
+                    cleanup(&dir);
+                    assert!(false);
                 }
+                Ok(status) => match status.code() {
+                    Some(held) => {
+                        if held != 0 {
+                            println!(
+                                "the key-driven idle exit of the child was exit code {code}, not the clean 0 of main.rs",
+                                code = held.to_string()
+                            );
+                            cleanup(&dir);
+                            assert!(false);
+                        }
+                    }
+                    None => {
+                        println!(
+                            "the child was ended by a signal, not by its own key-driven idle exit"
+                        );
+                        cleanup(&dir);
+                        assert!(false);
+                    }
+                },
             }
             match core::technical::transport_cfg::read_lock(&dir) {
-                core::technical::transport_cfg::LockReading::Absent => { }
-                _ => { println!("the lock file survived the key-driven idle exit of the child"); cleanup(&dir); assert!(false); }
+                core::technical::transport_cfg::LockReading::Absent => {}
+                _ => {
+                    println!("the lock file survived the key-driven idle exit of the child");
+                    cleanup(&dir);
+                    assert!(false);
+                }
             }
             cleanup(&dir);
         }

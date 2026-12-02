@@ -624,19 +624,6 @@ fn read_text(path: &std::path::PathBuf) -> String {
     }
 }
 
-/// Whether `path` exists at all.
-#[cfg(test)]
-fn exists(path: &std::path::PathBuf) -> bool {
-    match std::fs::metadata(path) {
-        Err(_) => {
-            return false;
-        }
-        Ok(_) => {
-            return true;
-        }
-    }
-}
-
 /// The three forms the pending pair works on: one PENDING row (0.4, empty
 /// ref), one ORPHAN (0.0, empty ref), one LINKED (0.9, ref `tx0000linked`).
 /// Built through [`store_sidefiles::append_annotation`] of `from_parts`

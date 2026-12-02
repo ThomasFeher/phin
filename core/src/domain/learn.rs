@@ -96,16 +96,16 @@ pub enum Proposal {
 /// ends with ` -> category`.
 pub fn rule_to_text(rule: &rule::Rule) -> String {
     let body: String = match rule.kind {
-        rule::PatternKind::Literal => { rule.pattern.to_string() }
-        rule::PatternKind::Words => { "words:".to_owned() + &rule.words.join(", ") }
-        rule::PatternKind::Regex => { "regex:".to_owned() + &rule.pattern }
+        rule::PatternKind::Literal => rule.pattern.to_string(),
+        rule::PatternKind::Words => "words:".to_owned() + &rule.words.join(", "),
+        rule::PatternKind::Regex => "regex:".to_owned() + &rule.pattern,
     };
     return body + " -> " + &rule.category;
 }
 
 /// Split text into runs of ASCII letters and digits; everything else (spaces,
 /// `;`, `.`, `,`) is a separator.
-fn tokenize(text: &str) -> Vec::<String> {
+fn tokenize(text: &str) -> Vec<String> {
     let mut tokens = Vec::<String>::new();
     let mut current = "".to_string();
     for character in text.chars() {
@@ -115,21 +115,31 @@ fn tokenize(text: &str) -> Vec::<String> {
         if is_token_char {
             current.push_str(character.to_string().as_str());
         } else {
-            if current.len() != 0 { tokens.push(current.to_string()); }
+            if current.len() != 0 {
+                tokens.push(current.to_string());
+            }
             current = "".to_string();
         }
     }
-    if current.len() != 0 { tokens.push(current.to_string()); }
+    if current.len() != 0 {
+        tokens.push(current.to_string());
+    }
     return tokens;
 }
 
 /// Length of the common token-prefix of two token lists (prefix-run at
 /// position 0).
-fn common_prefix_length(left: &Vec::<String>, right: &Vec::<String>) -> usize {
-    let limit = if left.len() < right.len() { left.len() } else { right.len() };
+fn common_prefix_length(left: &Vec<String>, right: &Vec<String>) -> usize {
+    let limit = if left.len() < right.len() {
+        left.len()
+    } else {
+        right.len()
+    };
     let mut length = 0;
     while length < limit {
-        if left[length] != right[length] { break; }
+        if left[length] != right[length] {
+            break;
+        }
         length += 1;
     }
     return length;
@@ -139,9 +149,15 @@ fn common_prefix_length(left: &Vec::<String>, right: &Vec::<String>) -> usize {
 /// [`propose_rule`] hands to [`classify::classify`]. `line` is 0 because the
 /// rule was learned, not read from a file, and `category` is only carried for
 /// [`classify`]'s result; matching never reads it.
-fn one_literal_rule(pattern: &str, category: &str) -> Vec::<rule::Rule> {
+fn one_literal_rule(pattern: &str, category: &str) -> Vec<rule::Rule> {
     let mut rules = Vec::<rule::Rule>::new();
-    rules.push(rule::Rule { line: 0, kind: rule::PatternKind::Literal, pattern: pattern.to_string(), words: Vec::<String>::new(), category: category.to_string() });
+    rules.push(rule::Rule {
+        line: 0,
+        kind: rule::PatternKind::Literal,
+        pattern: pattern.to_string(),
+        words: Vec::<String>::new(),
+        category: category.to_string(),
+    });
     return rules;
 }
 
@@ -152,21 +168,31 @@ fn one_literal_rule(pattern: &str, category: &str) -> Vec::<rule::Rule> {
 fn seed_matches(transaction: &transaction::Transaction, pattern: &str, category: &str) -> bool {
     let one_rule = one_literal_rule(pattern, category);
     match classify::classify(transaction, &one_rule, &Vec::<classify::Override>::new()) {
-        classify::Classification::Category(_) => { return true; }
-        classify::Classification::Unknown => { return false; }
+        classify::Classification::Category(_) => {
+            return true;
+        }
+        classify::Classification::Unknown => {
+            return false;
+        }
     }
 }
 
 /// How many transactions of `transactions` a one-rule Literal list would
 /// classify, counted with [`classify::classify`] so the number is exactly
 /// plan item 1.6's semantics, never a re-implementation.
-fn count_affected(transactions: &Vec::<transaction::Transaction>, pattern: &str, category: &str) -> usize {
+fn count_affected(
+    transactions: &Vec<transaction::Transaction>,
+    pattern: &str,
+    category: &str,
+) -> usize {
     let one_rule = one_literal_rule(pattern, category);
     let mut affected = 0;
     for entry in transactions.iter() {
         match classify::classify(entry, &one_rule, &Vec::<classify::Override>::new()) {
-            classify::Classification::Category(_) => { affected += 1; }
-            classify::Classification::Unknown => { }
+            classify::Classification::Category(_) => {
+                affected += 1;
+            }
+            classify::Classification::Unknown => {}
         }
     }
     return affected;
@@ -195,16 +221,32 @@ fn count_affected(transactions: &Vec::<transaction::Transaction>, pattern: &str,
 /// The affected count reuses [`classify::classify`] with a one-rule list, so
 /// it counts exactly the transactions plan item 1.6 would classify —
 /// including the seed itself.
-pub fn propose_rule(transaction: &transaction::Transaction, category: &str, transactions: &Vec::<transaction::Transaction>) -> Proposal {
+pub fn propose_rule(
+    transaction: &transaction::Transaction,
+    category: &str,
+    transactions: &Vec<transaction::Transaction>,
+) -> Proposal {
     let tokens = tokenize(&transaction.description);
     let mut shared = 0;
     for other in transactions.iter() {
-        if other.id == transaction.id { continue; }
+        if other.id == transaction.id {
+            continue;
+        }
         let length = common_prefix_length(&tokens, &tokenize(&other.description));
-        if length > shared { shared = length; }
+        if length > shared {
+            shared = length;
+        }
     }
-    let max_proper = if tokens.len() == 0 { 0 } else { tokens.len() - 1 };
-    let candidate_length = if shared < max_proper { shared } else { max_proper };
+    let max_proper = if tokens.len() == 0 {
+        0
+    } else {
+        tokens.len() - 1
+    };
+    let candidate_length = if shared < max_proper {
+        shared
+    } else {
+        max_proper
+    };
     if candidate_length < 2 {
         if shared >= tokens.len() && shared != 0 {
             return Proposal::Refused(RefusalReason::FullDescriptionOnly);
@@ -219,61 +261,227 @@ pub fn propose_rule(transaction: &transaction::Transaction, category: &str, tran
     let mut matches_seed = false;
     while length >= 2 {
         let mut parts = Vec::<String>::new();
-        for token in tokens[..length].iter() { parts.push(token.to_string()); }
+        for token in tokens[..length].iter() {
+            parts.push(token.to_string());
+        }
         pattern = parts.join(" ");
-        if seed_matches(transaction, &pattern, category) { matches_seed = true; break; }
+        if seed_matches(transaction, &pattern, category) {
+            matches_seed = true;
+            break;
+        }
         length -= 1;
     }
     if !matches_seed {
         return Proposal::Refused(RefusalReason::PatternDoesNotMatchSeed);
     }
     let affected = count_affected(transactions, &pattern, category);
-    return Proposal::Accepted(rule::Rule {
-        line: 0,
-        kind: rule::PatternKind::Literal,
-        pattern: pattern,
-        words: Vec::<String>::new(),
-        category: category.to_string(),
-    }, affected);
+    return Proposal::Accepted(
+        rule::Rule {
+            line: 0,
+            kind: rule::PatternKind::Literal,
+            pattern: pattern,
+            words: Vec::<String>::new(),
+            category: category.to_string(),
+        },
+        affected,
+    );
 }
 
 #[cfg(test)]
-fn fixture_rows() -> Vec::<transaction::Transaction> {
+fn fixture_rows() -> Vec<transaction::Transaction> {
     // Byte-identical stored field values of the rows of testdata/transactions.csv.
     let raw = [
-        ("39945b2fed", "2024-01-03", -3999, "REWE MARKT 12", "REWE MARKET", "bank_a.pdf"),
-        ("f596357483", "2024-01-09", -5990, "DINNER ZUR LEITZ", "ZUR LEITZ", "bank_a.pdf"),
-        ("dc0db110c4", "2024-01-15", 42000, "PAYMENT TO TOBIAS", "TAXI BERLIN", "bank_a.pdf"),
-        ("3d7478d7cc", "2024-01-21", -1847, "BOOKS ONLINE", "THONIX", "bank_a.pdf"),
-        ("2b5a9d2799", "2024-01-24", -123456, "MEGA MART 04", "MEGA MART", "bank_a.pdf"),
-        ("7a8051207a", "2024-01-28", -12990, "LIDL 0815", "LIDL", "bank_a.pdf"),
-        ("a86d11da9a", "2024-02-03", -8990, "ALDI 4711", "ALDI", "bank_b1.pdf"),
-        ("140ef279a4", "2024-02-11", -2500, "TAXI AIRPORT; NIGHT", "TAXI BERLIN", "bank_b1.pdf"),
-        ("e86f3fc214", "2024-02-17", 85000, "CLIENT PAYMENT", "ALICE", "bank_b1.pdf"),
-        ("fbd45cccf1", "2024-02-24", -3456, "REWE MARKT 12", "REWE MARKET", "bank_b1.pdf"),
-        ("58ed99aa4c", "2024-03-02", -1590, "CAFETARIA", "CAFETARIA", "bank_b2.pdf"),
-        ("80c63211a8", "2024-03-05", -1500, "REWE MARKT 12", "REWE MARKET", "bank_b2.pdf"),
-        ("80c63211a8#2", "2024-03-05", -1500, "REWE MARKT 12", "REWE MARKET", "bank_b2.pdf"),
-        ("5b35bef1fd", "2024-03-19", -6789, "AMAZON MARKETPLACE", "AMZN", "bank_b2.pdf"),
-        ("79caf386d4", "2024-04-02", 2599, "LEGO STORE DE", "LEGO STORE", "mail_paypal.mbox"),
-        ("4fd4783f1e", "2024-04-05", -1999, "NETFLIX.COM", "NETFLIX", "mail_paypal.mbox"),
-        ("30fc834ea9", "2024-04-09", 899, "BAKERY BERLIN", "BAKERY BERLIN", "mail_paypal.mbox"),
-        ("bad5886754", "2024-04-12", -4500, "STEAM PURCHASE", "VALVE", "mail_paypal.mbox"),
-        ("0cfe0127e0", "2024-04-15", 12000, "CLIENT PAYMENT", "ALICE", "mail_paypal.mbox"),
-        ("3d3a5287f1", "2024-04-18", -799, "BOOKS ONLINE", "THONIX", "mail_paypal.mbox"),
-        ("06113c369c", "2024-04-21", 3450, "SUPERMARKET; DELICATES", "DELICATES", "mail_paypal.mbox"),
-        ("f9aeec83dc", "2024-04-26", -2999, "TAXI AIRPORT; NIGHT", "TAXI BERLIN", "mail_paypal.mbox"),
+        (
+            "39945b2fed",
+            "2024-01-03",
+            -3999,
+            "REWE MARKT 12",
+            "REWE MARKET",
+            "bank_a.pdf",
+        ),
+        (
+            "f596357483",
+            "2024-01-09",
+            -5990,
+            "DINNER ZUR LEITZ",
+            "ZUR LEITZ",
+            "bank_a.pdf",
+        ),
+        (
+            "dc0db110c4",
+            "2024-01-15",
+            42000,
+            "PAYMENT TO TOBIAS",
+            "TAXI BERLIN",
+            "bank_a.pdf",
+        ),
+        (
+            "3d7478d7cc",
+            "2024-01-21",
+            -1847,
+            "BOOKS ONLINE",
+            "THONIX",
+            "bank_a.pdf",
+        ),
+        (
+            "2b5a9d2799",
+            "2024-01-24",
+            -123456,
+            "MEGA MART 04",
+            "MEGA MART",
+            "bank_a.pdf",
+        ),
+        (
+            "7a8051207a",
+            "2024-01-28",
+            -12990,
+            "LIDL 0815",
+            "LIDL",
+            "bank_a.pdf",
+        ),
+        (
+            "a86d11da9a",
+            "2024-02-03",
+            -8990,
+            "ALDI 4711",
+            "ALDI",
+            "bank_b1.pdf",
+        ),
+        (
+            "140ef279a4",
+            "2024-02-11",
+            -2500,
+            "TAXI AIRPORT; NIGHT",
+            "TAXI BERLIN",
+            "bank_b1.pdf",
+        ),
+        (
+            "e86f3fc214",
+            "2024-02-17",
+            85000,
+            "CLIENT PAYMENT",
+            "ALICE",
+            "bank_b1.pdf",
+        ),
+        (
+            "fbd45cccf1",
+            "2024-02-24",
+            -3456,
+            "REWE MARKT 12",
+            "REWE MARKET",
+            "bank_b1.pdf",
+        ),
+        (
+            "58ed99aa4c",
+            "2024-03-02",
+            -1590,
+            "CAFETARIA",
+            "CAFETARIA",
+            "bank_b2.pdf",
+        ),
+        (
+            "80c63211a8",
+            "2024-03-05",
+            -1500,
+            "REWE MARKT 12",
+            "REWE MARKET",
+            "bank_b2.pdf",
+        ),
+        (
+            "80c63211a8#2",
+            "2024-03-05",
+            -1500,
+            "REWE MARKT 12",
+            "REWE MARKET",
+            "bank_b2.pdf",
+        ),
+        (
+            "5b35bef1fd",
+            "2024-03-19",
+            -6789,
+            "AMAZON MARKETPLACE",
+            "AMZN",
+            "bank_b2.pdf",
+        ),
+        (
+            "79caf386d4",
+            "2024-04-02",
+            2599,
+            "LEGO STORE DE",
+            "LEGO STORE",
+            "mail_paypal.mbox",
+        ),
+        (
+            "4fd4783f1e",
+            "2024-04-05",
+            -1999,
+            "NETFLIX.COM",
+            "NETFLIX",
+            "mail_paypal.mbox",
+        ),
+        (
+            "30fc834ea9",
+            "2024-04-09",
+            899,
+            "BAKERY BERLIN",
+            "BAKERY BERLIN",
+            "mail_paypal.mbox",
+        ),
+        (
+            "bad5886754",
+            "2024-04-12",
+            -4500,
+            "STEAM PURCHASE",
+            "VALVE",
+            "mail_paypal.mbox",
+        ),
+        (
+            "0cfe0127e0",
+            "2024-04-15",
+            12000,
+            "CLIENT PAYMENT",
+            "ALICE",
+            "mail_paypal.mbox",
+        ),
+        (
+            "3d3a5287f1",
+            "2024-04-18",
+            -799,
+            "BOOKS ONLINE",
+            "THONIX",
+            "mail_paypal.mbox",
+        ),
+        (
+            "06113c369c",
+            "2024-04-21",
+            3450,
+            "SUPERMARKET; DELICATES",
+            "DELICATES",
+            "mail_paypal.mbox",
+        ),
+        (
+            "f9aeec83dc",
+            "2024-04-26",
+            -2999,
+            "TAXI AIRPORT; NIGHT",
+            "TAXI BERLIN",
+            "mail_paypal.mbox",
+        ),
     ];
     let mut rows = Vec::<transaction::Transaction>::new();
     for entry in raw.iter() {
-        rows.push(transaction::from_stored(entry.0, entry.1, entry.2, "EUR", entry.3, entry.4, entry.5).unwrap());
+        rows.push(
+            transaction::from_stored(entry.0, entry.1, entry.2, "EUR", entry.3, entry.4, entry.5)
+                .unwrap(),
+        );
     }
     return rows;
 }
 
 #[cfg(test)]
 fn row(id: &str, description: &str) -> transaction::Transaction {
-    return transaction::from_stored(id, "2024-01-03", -100, "EUR", description, "", "test").unwrap();
+    return transaction::from_stored(id, "2024-01-03", -100, "EUR", description, "", "test")
+        .unwrap();
 }
 
 #[test]
@@ -289,7 +497,9 @@ fn rewe_seed_proposes_prefix_rule_not_full_description() {
             assert_eq!(affected, 4);
             assert_eq!(proposed.kind, rule::PatternKind::Literal);
         }
-        Proposal::Refused(reason) => { assert!(false, "expected Accepted, got {:?}", reason); }
+        Proposal::Refused(reason) => {
+            assert!(false, "expected Accepted, got {:?}", reason);
+        }
     }
 }
 
@@ -299,7 +509,10 @@ fn unique_description_is_refused_with_a_typed_reason() {
     rows.push(row("aaaaaaaaaa", "NETFLIX.COM"));
     rows.push(row("bbbbbbbbbb", "STEAM PURCHASE"));
     let seed = row("aaaaaaaaaa", "NETFLIX.COM");
-    assert_eq!(propose_rule(&seed, "leisure:games", &rows), Proposal::Refused(RefusalReason::UniqueDescription));
+    assert_eq!(
+        propose_rule(&seed, "leisure:games", &rows),
+        Proposal::Refused(RefusalReason::UniqueDescription)
+    );
 }
 
 #[test]
@@ -308,7 +521,10 @@ fn single_shared_token_is_too_narrow_and_refused() {
     rows.push(row("aaaaaaaaaa", "CAFETARIA BERLIN"));
     rows.push(row("bbbbbbbbbb", "CAFETARIA CAFE"));
     let seed = row("aaaaaaaaaa", "CAFETARIA BERLIN");
-    assert_eq!(propose_rule(&seed, "food:restaurant", &rows), Proposal::Refused(RefusalReason::SingleTokenTooNarrow));
+    assert_eq!(
+        propose_rule(&seed, "food:restaurant", &rows),
+        Proposal::Refused(RefusalReason::SingleTokenTooNarrow)
+    );
 }
 
 #[test]
@@ -317,7 +533,10 @@ fn duplicate_row_offers_only_the_full_description_and_refuses() {
     rows.push(row("aaaaaaaaaa", "BOOKS ONLINE"));
     rows.push(row("bbbbbbbbbb", "BOOKS ONLINE"));
     let seed = row("aaaaaaaaaa", "BOOKS ONLINE");
-    assert_eq!(propose_rule(&seed, "leisure:books", &rows), Proposal::Refused(RefusalReason::FullDescriptionOnly));
+    assert_eq!(
+        propose_rule(&seed, "leisure:books", &rows),
+        Proposal::Refused(RefusalReason::FullDescriptionOnly)
+    );
 }
 
 #[test]
@@ -336,11 +555,19 @@ fn proposed_rule_round_trips_through_the_rule_parser() {
             // 1-based line it read, which is 1 for the single rendered line.
             // Copying that stamped `line` into the proposed rule, every field
             // must round-trip exactly.
-            let normalized = rule::Rule { line: parsed[0].line, kind: proposed.kind, pattern: proposed.pattern, words: proposed.words, category: proposed.category };
+            let normalized = rule::Rule {
+                line: parsed[0].line,
+                kind: proposed.kind,
+                pattern: proposed.pattern,
+                words: proposed.words,
+                category: proposed.category,
+            };
             assert_eq!(parsed[0], normalized);
             assert_eq!(parsed[0].line, 1);
         }
-        Proposal::Refused(reason) => { assert!(false, "expected Accepted, got {:?}", reason); }
+        Proposal::Refused(reason) => {
+            assert!(false, "expected Accepted, got {:?}", reason);
+        }
     }
 }
 
@@ -356,7 +583,9 @@ fn learned_rule_carries_requested_category_and_line_zero() {
             assert_eq!(proposed.line, 0);
             assert!(proposed.words.len() == 0);
         }
-        Proposal::Refused(reason) => { assert!(false, "expected Accepted, got {:?}", reason); }
+        Proposal::Refused(reason) => {
+            assert!(false, "expected Accepted, got {:?}", reason);
+        }
     }
 }
 
@@ -371,10 +600,28 @@ fn proposing_twice_gives_equal_results() {
 
 #[test]
 fn words_and_regex_rules_render_back_to_the_parser() {
-    let words_rule = rule::Rule { line: 1, kind: rule::PatternKind::Words, pattern: "REWE, MARKT".to_string(), words: ["REWE".to_string(), "MARKT".to_string()].to_vec(), category: "food:supermarket".to_string() };
-    let regex_rule = rule::Rule { line: 1, kind: rule::PatternKind::Regex, pattern: "^PAYMENT TO".to_string(), words: Vec::<String>::new(), category: "finance:income".to_string() };
-    assert_eq!(rule::parse_rules(&rule_to_text(&words_rule)).unwrap()[0], words_rule);
-    assert_eq!(rule::parse_rules(&rule_to_text(&regex_rule)).unwrap()[0], regex_rule);
+    let words_rule = rule::Rule {
+        line: 1,
+        kind: rule::PatternKind::Words,
+        pattern: "REWE, MARKT".to_string(),
+        words: ["REWE".to_string(), "MARKT".to_string()].to_vec(),
+        category: "food:supermarket".to_string(),
+    };
+    let regex_rule = rule::Rule {
+        line: 1,
+        kind: rule::PatternKind::Regex,
+        pattern: "^PAYMENT TO".to_string(),
+        words: Vec::<String>::new(),
+        category: "finance:income".to_string(),
+    };
+    assert_eq!(
+        rule::parse_rules(&rule_to_text(&words_rule)).unwrap()[0],
+        words_rule
+    );
+    assert_eq!(
+        rule::parse_rules(&rule_to_text(&regex_rule)).unwrap()[0],
+        regex_rule
+    );
     // The Words round-trip is full-struct equality because `rule_to_text`
     // renders the canonical separator `, `: `parse_rules` splits on `,` and
     // trims, so `words:REWE, MARKT` reparses to the SAME `pattern` ("REWE,
@@ -394,7 +641,10 @@ fn candidate_that_is_not_a_substring_of_the_seed_is_refused_not_offered() {
     rows.push(row("aaaaaaaaaa", "TAXI;AIRPORT REST"));
     rows.push(row("bbbbbbbbbb", "TAXI;AIRPORT DAY"));
     let seed = row("aaaaaaaaaa", "TAXI;AIRPORT REST");
-    assert_eq!(propose_rule(&seed, "finance:expense:transport", &rows), Proposal::Refused(RefusalReason::PatternDoesNotMatchSeed));
+    assert_eq!(
+        propose_rule(&seed, "finance:expense:transport", &rows),
+        Proposal::Refused(RefusalReason::PatternDoesNotMatchSeed)
+    );
 }
 
 #[test]
@@ -417,8 +667,13 @@ fn candidate_is_shortened_until_it_matches_the_seed_and_counts_it() {
             // protects: no `Accepted` ever excludes the seed.
             let mut one_rule = Vec::<rule::Rule>::new();
             one_rule.push(proposed);
-            assert_eq!(classify::classify(&seed, &one_rule, &Vec::<classify::Override>::new()), classify::Classification::Category("finance:expense:transport".to_string()));
+            assert_eq!(
+                classify::classify(&seed, &one_rule, &Vec::<classify::Override>::new()),
+                classify::Classification::Category("finance:expense:transport".to_string())
+            );
         }
-        Proposal::Refused(reason) => { assert!(false, "expected a shortened Accepted, got {:?}", reason); }
+        Proposal::Refused(reason) => {
+            assert!(false, "expected a shortened Accepted, got {:?}", reason);
+        }
     }
 }

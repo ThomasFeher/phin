@@ -43,14 +43,14 @@
 //! marker row refuses [`crate::domain::result::money_sum`]
 //! (`NotMoney`), which is how the caller notices.
 
+use super::view;
 use crate::domain::category;
 use crate::domain::classify::Classification;
 use crate::domain::result;
-use crate::domain::result::add_row;
 use crate::domain::result::Cell;
 use crate::domain::result::Kind;
 use crate::domain::result::Table;
-use super::view;
+use crate::domain::result::add_row;
 
 /// The canonical slug of this analysis: the built-in name the `analyze`
 /// command, the `report` document and an analysis plugin all name (planning
@@ -84,7 +84,7 @@ const OVERFLOW_MARKER: &str = "overflow";
 /// in which every classified path is unknown and every transaction falls into
 /// the `unknown` row, and the reason travels back as a complaint string for
 /// the caller to log (D-H: this phase adds no error code).
-pub fn category_tree_at(data_dir: &std::path::Path) -> (category::Tree, Vec::<String>) {
+pub fn category_tree_at(data_dir: &std::path::Path) -> (category::Tree, Vec<String>) {
     let path = data_dir.join(CATEGORIES_FILE);
     let mut complaints = Vec::<String>::new();
     let text = match std::fs::read_to_string(&path) {
@@ -92,12 +92,16 @@ pub fn category_tree_at(data_dir: &std::path::Path) -> (category::Tree, Vec::<St
             complaints.push(format!("categories.csv could not be read: {reason}"));
             String::new()
         }
-        Ok(text) => { text }
+        Ok(text) => text,
     };
     match category::from_csv(&text) {
-        Ok(tree) => { return (tree, complaints); }
+        Ok(tree) => {
+            return (tree, complaints);
+        }
         Err(reason) => {
-            complaints.push(format!("categories.csv is not a valid category tree: {reason:?}"));
+            complaints.push(format!(
+                "categories.csv is not a valid category tree: {reason:?}"
+            ));
             // A tree that does not parse is NO tree: the analysis runs on the
             // empty one, i.e. everything ends up in the `unknown` row.
             // `category::from_csv` rejects content lines and nothing else, and
@@ -128,10 +132,12 @@ pub fn category_tree_at(data_dir: &std::path::Path) -> (category::Tree, Vec::<St
 ///
 /// `Option::<i64>` because the protocol's `year` parameter is a
 /// `ValueKind::Integer` (`proto/src/commands.rs`).
-pub fn belongs_to_year(date: &str, year: Option::<i64>) -> bool {
+pub fn belongs_to_year(date: &str, year: Option<i64>) -> bool {
     let value = match year {
-        None => { return true; }
-        Some(value) => { value }
+        None => {
+            return true;
+        }
+        Some(value) => value,
     };
     let prefix = format!("{:04}", value);
     if prefix.len() != 4 {
@@ -142,11 +148,15 @@ pub fn belongs_to_year(date: &str, year: Option::<i64>) -> bool {
     let mut taken: usize = 0;
     loop {
         match characters.next() {
-            None => { return false; }
+            None => {
+                return false;
+            }
             Some(character) => {
                 head.push(character);
                 taken = taken + 1;
-                if taken == 4 { break; }
+                if taken == 4 {
+                    break;
+                }
             }
         }
     }
@@ -171,10 +181,16 @@ pub fn belongs_to_year(date: &str, year: Option::<i64>) -> bool {
 ///
 /// The table name carries the year when one was given, e.g.
 /// `"income and expenses by category 2024"` (planning decision 16).
-pub fn income_expense_by_category(entries: &[view::Entry], tree: &category::Tree, year: Option::<i64>) -> result::Table {
+pub fn income_expense_by_category(
+    entries: &[view::Entry],
+    tree: &category::Tree,
+    year: Option<i64>,
+) -> result::Table {
     let suffix = match year {
-        None => { String::new() }
-        Some(value) => { format!(" {value}") }
+        None => String::new(),
+        Some(value) => {
+            format!(" {value}")
+        }
     };
     let mut table = result::table(
         &format!("income and expenses by category{suffix}"),
@@ -183,10 +199,13 @@ pub fn income_expense_by_category(entries: &[view::Entry], tree: &category::Tree
             ("income", Kind::Money),
             ("expense", Kind::Money),
             ("net", Kind::Money),
-        ]);
+        ],
+    );
     let mut buckets = Vec::<Bucket>::new();
     for entry in entries.iter() {
-        if !belongs_to_year(&entry.transaction.date, year) { continue; }
+        if !belongs_to_year(&entry.transaction.date, year) {
+            continue;
+        }
         let path = bucket_path(&entry.category, tree);
         let bucket = bucket_with(&mut buckets, path);
         add_amount(&mut bucket.totals, entry.transaction.amount);
@@ -195,10 +214,12 @@ pub fn income_expense_by_category(entries: &[view::Entry], tree: &category::Tree
         add_rows_of_subtree(tree, root, root, &buckets, &mut table);
     }
     // The grouped unknown: last, and only when it holds a transaction.
-    match buckets.iter().find(|bucket| { bucket.path == UNKNOWN_LABEL }) {
-        None => { }
+    match buckets.iter().find(|bucket| bucket.path == UNKNOWN_LABEL) {
+        None => {}
         Some(bucket) => {
-            if bucket.totals.count > 0 { push_row(&mut table, UNKNOWN_LABEL, &bucket.totals); }
+            if bucket.totals.count > 0 {
+                push_row(&mut table, UNKNOWN_LABEL, &bucket.totals);
+            }
         }
     }
     return table;
@@ -212,16 +233,20 @@ pub fn income_expense_by_category(entries: &[view::Entry], tree: &category::Tree
 /// this is how the caller can name the rule that produced it (plan 5.8 logs the
 /// list as a warning). `Classification::Unknown` itself is not reported: no
 /// rule is at fault there.
-pub fn unknown_category_paths(entries: &[view::Entry], tree: &category::Tree) -> Vec::<String> {
+pub fn unknown_category_paths(entries: &[view::Entry], tree: &category::Tree) -> Vec<String> {
     let mut found = Vec::<String>::new();
     for entry in entries.iter() {
         match entry.category {
             Classification::Category(ref path) => {
-                if category::is_valid(tree, path) { continue; }
-                if found.iter().any(|known| { known == path }) { continue; }
+                if category::is_valid(tree, path) {
+                    continue;
+                }
+                if found.iter().any(|known| known == path) {
+                    continue;
+                }
                 found.push(path.to_string());
             }
-            Classification::Unknown => { }
+            Classification::Unknown => {}
         }
     }
     found.sort();
@@ -253,19 +278,31 @@ struct Bucket {
 fn bucket_path<'a>(classification: &'a Classification, tree: &category::Tree) -> &'a str {
     match classification {
         Classification::Category(path) => {
-            if category::is_valid(tree, path) { return path.as_str(); }
+            if category::is_valid(tree, path) {
+                return path.as_str();
+            }
             return UNKNOWN_LABEL;
         }
-        Classification::Unknown => { return UNKNOWN_LABEL; }
+        Classification::Unknown => {
+            return UNKNOWN_LABEL;
+        }
     }
 }
 
 /// The bucket with that path, appended on first use.
-fn bucket_with<'a>(buckets: &'a mut Vec::<Bucket>, path: &str) -> &'a mut Bucket {
-    let index = match buckets.iter().position(|bucket| { bucket.path == path }) {
-        Some(index) => { index }
+fn bucket_with<'a>(buckets: &'a mut Vec<Bucket>, path: &str) -> &'a mut Bucket {
+    let index = match buckets.iter().position(|bucket| bucket.path == path) {
+        Some(index) => index,
         None => {
-            buckets.push(Bucket { path: path.to_string(), totals: Totals { income: 0, expense: 0, count: 0, overflowed: false } });
+            buckets.push(Bucket {
+                path: path.to_string(),
+                totals: Totals {
+                    income: 0,
+                    expense: 0,
+                    count: 0,
+                    overflowed: false,
+                },
+            });
             buckets.len() - 1
         }
     };
@@ -279,13 +316,21 @@ fn bucket_with<'a>(buckets: &'a mut Vec::<Bucket>, path: &str) -> &'a mut Bucket
 fn add_amount(totals: &mut Totals, amount: i64) {
     if amount > 0 {
         match totals.income.checked_add(amount) {
-            Some(sum) => { totals.income = sum; }
-            None => { totals.overflowed = true; }
+            Some(sum) => {
+                totals.income = sum;
+            }
+            None => {
+                totals.overflowed = true;
+            }
         }
     } else if amount < 0 {
         match totals.expense.checked_add(amount) {
-            Some(sum) => { totals.expense = sum; }
-            None => { totals.overflowed = true; }
+            Some(sum) => {
+                totals.expense = sum;
+            }
+            None => {
+                totals.overflowed = true;
+            }
         }
     }
     totals.count = totals.count + 1;
@@ -294,25 +339,42 @@ fn add_amount(totals: &mut Totals, amount: i64) {
 /// Fold a subtree's totals into its parent's, once each (decision 12: a parent
 /// covers itself plus every descendant, never a transaction twice).
 fn merge(target: &mut Totals, sub: &Totals) {
-    if sub.count == 0 { return; }
+    if sub.count == 0 {
+        return;
+    }
     target.count = target.count + sub.count;
     match target.income.checked_add(sub.income) {
-        Some(sum) => { target.income = sum; }
-        None => { target.overflowed = true; }
+        Some(sum) => {
+            target.income = sum;
+        }
+        None => {
+            target.overflowed = true;
+        }
     }
     match target.expense.checked_add(sub.expense) {
-        Some(sum) => { target.expense = sum; }
-        None => { target.overflowed = true; }
+        Some(sum) => {
+            target.expense = sum;
+        }
+        None => {
+            target.overflowed = true;
+        }
     }
-    if sub.overflowed { target.overflowed = true; }
+    if sub.overflowed {
+        target.overflowed = true;
+    }
 }
 
 /// The roll-up totals of the subtree rooted at `path`: the transactions of the
 /// node itself plus those of every descendant, each counted exactly once.
 fn subtree_totals(tree: &category::Tree, name: &str, path: &str, buckets: &[Bucket]) -> Totals {
-    let mut totals = match buckets.iter().find(|bucket| { bucket.path == path }) {
-        None => { Totals { income: 0, expense: 0, count: 0, overflowed: false } }
-        Some(bucket) => { bucket.totals }
+    let mut totals = match buckets.iter().find(|bucket| bucket.path == path) {
+        None => Totals {
+            income: 0,
+            expense: 0,
+            count: 0,
+            overflowed: false,
+        },
+        Some(bucket) => bucket.totals,
     };
     for child in category::children(tree, name).iter() {
         let child_totals = subtree_totals(tree, child, &format!("{path}:{child}"), buckets);
@@ -324,9 +386,17 @@ fn subtree_totals(tree: &category::Tree, name: &str, path: &str, buckets: &[Buck
 /// Add the rows of the subtree rooted at `path` in depth-first PRE-order, i.e.
 /// the parent first, then its children in file order; a subtree whose roll-up
 /// is empty contributes no row at all (decision 12).
-fn add_rows_of_subtree(tree: &category::Tree, name: &str, path: &str, buckets: &[Bucket], table: &mut Table) {
+fn add_rows_of_subtree(
+    tree: &category::Tree,
+    name: &str,
+    path: &str,
+    buckets: &[Bucket],
+    table: &mut Table,
+) {
     let totals = subtree_totals(tree, name, path, buckets);
-    if totals.count > 0 { push_row(table, path, &totals); }
+    if totals.count > 0 {
+        push_row(table, path, &totals);
+    }
     for child in category::children(tree, name).iter() {
         add_rows_of_subtree(tree, child, &format!("{path}:{child}"), buckets, table);
     }
@@ -337,8 +407,11 @@ fn add_rows_of_subtree(tree: &category::Tree, name: &str, path: &str, buckets: &
 fn push_row(table: &mut Table, path: &str, totals: &Totals) {
     let mut overflowed = totals.overflowed;
     let net = match totals.income.checked_add(totals.expense) {
-        Some(net) => { net }
-        None => { overflowed = true; 0 }
+        Some(net) => net,
+        None => {
+            overflowed = true;
+            0
+        }
     };
     if overflowed {
         let row = vec![
@@ -390,8 +463,10 @@ const SCRATCH_PARENT: &str = "test-scratch-analyse-categories";
 fn make_store(name: &str) -> std::path::PathBuf {
     let store = std::path::PathBuf::from(SCRATCH_PARENT).join(name);
     match std::fs::create_dir_all(&store) {
-        Err(reason) => { panic!("cannot create the scratch store of an analysis test: {reason}"); }
-        Ok(_) => { }
+        Err(reason) => {
+            panic!("cannot create the scratch store of an analysis test: {reason}");
+        }
+        Ok(_) => {}
     }
     return store;
 }
@@ -402,17 +477,19 @@ fn make_store(name: &str) -> std::path::PathBuf {
 fn write_file(store: &std::path::PathBuf, rel: &str, text: &str) {
     let path = store.join(rel);
     match path.parent() {
-        None => { }
-        Some(parent) => {
-            match std::fs::create_dir_all(parent) {
-                Err(reason) => { panic!("cannot create an analysis fixture directory: {reason}"); }
-                Ok(_) => { }
+        None => {}
+        Some(parent) => match std::fs::create_dir_all(parent) {
+            Err(reason) => {
+                panic!("cannot create an analysis fixture directory: {reason}");
             }
-        }
+            Ok(_) => {}
+        },
     }
     match std::fs::write(&path, text) {
-        Err(reason) => { panic!("cannot write an analysis fixture: {reason}"); }
-        Ok(_) => { }
+        Err(reason) => {
+            panic!("cannot write an analysis fixture: {reason}");
+        }
+        Ok(_) => {}
     }
 }
 
@@ -422,12 +499,30 @@ fn write_file(store: &std::path::PathBuf, rel: &str, text: &str) {
 /// run, so a failure is ignored; no OTHER module shares that parent).
 #[cfg(test)]
 fn remove_scratch(store: std::path::PathBuf) {
-    for name in ["transactions.csv", "overrides.csv", "annotations.csv", "categories.csv", "rules/10-built-in.rules"] {
-        match std::fs::remove_file(&store.join(name)) { Err(_) => { } Ok(_) => { } }
+    for name in [
+        "transactions.csv",
+        "overrides.csv",
+        "annotations.csv",
+        "categories.csv",
+        "rules/10-built-in.rules",
+    ] {
+        match std::fs::remove_file(&store.join(name)) {
+            Err(_) => {}
+            Ok(_) => {}
+        }
     }
-    match std::fs::remove_dir(&store.join("rules")) { Err(_) => { } Ok(_) => { } }
-    match std::fs::remove_dir(&store) { Err(_) => { } Ok(_) => { } }
-    match std::fs::remove_dir(std::path::PathBuf::from(SCRATCH_PARENT)) { Err(_) => { } Ok(_) => { } }
+    match std::fs::remove_dir(&store.join("rules")) {
+        Err(_) => {}
+        Ok(_) => {}
+    }
+    match std::fs::remove_dir(&store) {
+        Err(_) => {}
+        Ok(_) => {}
+    }
+    match std::fs::remove_dir(std::path::PathBuf::from(SCRATCH_PARENT)) {
+        Err(_) => {}
+        Ok(_) => {}
+    }
 }
 
 /// The verbatim text of `testdata/rules/sample.rules`.
@@ -511,10 +606,12 @@ fn fill_fixture_store(store: &std::path::PathBuf) {
 /// units the table holds; a marker row fails the test rather than being
 /// silently read as a number.
 #[cfg(test)]
-fn rows_of(table: &Table) -> Vec::<(String, i64, i64, i64)> {
+fn rows_of(table: &Table) -> Vec<(String, i64, i64, i64)> {
     let mut found = Vec::<(String, i64, i64, i64)>::new();
     for row in table.rows.iter() {
-        if row.len() != 4 { panic!("A TEST TABLE ROW MUST HOLD FOUR CELLS: {row:?}"); }
+        if row.len() != 4 {
+            panic!("A TEST TABLE ROW MUST HOLD FOUR CELLS: {row:?}");
+        }
         let category = row_text(&row[0]);
         let income = money_cell(1, &row[1]);
         let expense = money_cell(2, &row[2]);
@@ -528,8 +625,10 @@ fn rows_of(table: &Table) -> Vec::<(String, i64, i64, i64)> {
 #[cfg(test)]
 fn row_text(cell: &Cell) -> String {
     return match cell {
-        Cell::Text(text) => { text.to_string() }
-        other => { panic!("THE CATEGORY CELL MUST BE TEXT: {other:?}") }
+        Cell::Text(text) => text.to_string(),
+        other => {
+            panic!("THE CATEGORY CELL MUST BE TEXT: {other:?}")
+        }
     };
 }
 
@@ -537,8 +636,10 @@ fn row_text(cell: &Cell) -> String {
 #[cfg(test)]
 fn money_cell(index: usize, cell: &Cell) -> i64 {
     return match cell {
-        Cell::Money(amount) => { *amount }
-        other => { panic!("THE CELL AT INDEX {index} MUST BE MONEY: {other:?}") }
+        Cell::Money(amount) => *amount,
+        other => {
+            panic!("THE CELL AT INDEX {index} MUST BE MONEY: {other:?}")
+        }
     };
 }
 
@@ -553,7 +654,7 @@ fn money_cell(index: usize, cell: &Cell) -> i64 {
 /// transactions plus its descendants' (`finance:expense` covers `transport`
 /// only, `food` covers `supermarket` and `restaurant`).
 #[cfg(test)]
-fn expected_fixture_rows() -> Vec::<(String, i64, i64, i64)> {
+fn expected_fixture_rows() -> Vec<(String, i64, i64, i64)> {
     return vec![
         ("food".to_string(), 0, -40015, -40015),
         ("food:supermarket".to_string(), 0, -32435, -32435),
@@ -580,11 +681,24 @@ fn fixture_store_yields_the_hand_computed_category_totals() {
     let table = income_expense_by_category(&view.entries, &tree, None);
     // Display name: no year, so no suffix (decision 16).
     assert!(table.name == "income and expenses by category");
-    assert!(result::header(&table) == vec!["category".to_string(), "income".to_string(), "expense".to_string(), "net".to_string()]);
+    assert!(
+        result::header(&table)
+            == vec![
+                "category".to_string(),
+                "income".to_string(),
+                "expense".to_string(),
+                "net".to_string()
+            ]
+    );
     assert!(table.rows.len() == 11);
     assert_eq!(rows_of(&table), expected_fixture_rows());
     // A real node of the tree that no transaction reaches is omitted.
-    assert!(!table.rows.iter().any(|row| { row_text(&row[0]) == "finance:expense:utilities".to_string() }));
+    assert!(
+        !table
+            .rows
+            .iter()
+            .any(|row| { row_text(&row[0]) == "finance:expense:utilities".to_string() })
+    );
     remove_scratch(store);
 }
 
@@ -593,8 +707,10 @@ fn unknown_categories_are_grouped_and_reported() {
     let store = make_store("analyse-categories-no-categories");
     fill_fixture_store(&store);
     match std::fs::remove_file(&store.join("categories.csv")) {
-        Err(reason) => { panic!("cannot delete the scratch categories.csv: {reason}"); }
-        Ok(_) => { }
+        Err(reason) => {
+            panic!("cannot delete the scratch categories.csv: {reason}");
+        }
+        Ok(_) => {}
     }
     let view = view::read_view(&store);
     let (tree, complaints) = category_tree_at(&store);
@@ -603,7 +719,10 @@ fn unknown_categories_are_grouped_and_reported() {
     assert!(table.rows.len() == 1);
     // Hand-computed: income 42000 + 85000 + 2599 + 899 + 12000 + 3450 = 145948,
     // expense -184904, and the two together are the fixture's -38956.
-    assert_eq!(rows_of(&table), vec![(UNKNOWN_LABEL.to_string(), 145948, -184904, -38956)]);
+    assert_eq!(
+        rows_of(&table),
+        vec![(UNKNOWN_LABEL.to_string(), 145948, -184904, -38956)]
+    );
     // The distinct rule categories the tree does not know, sorted ascending:
     // the SIX categories the sample rules can produce (hand-derived from the
     // file: `grep -o '\-> [^ ]*' testdata/rules/sample.rules` = food:supermarket,
@@ -618,7 +737,8 @@ fn unknown_categories_are_grouped_and_reported() {
             "food:supermarket".to_string(),
             "leisure:books".to_string(),
             "leisure:games".to_string(),
-        ]);
+        ]
+    );
     assert!(complaints.len() == 1);
     assert!(complaints[0].starts_with("categories.csv could not be read:"));
     remove_scratch(store);
@@ -652,8 +772,16 @@ fn year_filter_selects_rows_by_the_date_prefix() {
 #[test]
 fn subcategory_rollup_is_a_parent_plus_descendants_only_once() {
     let store = make_store("analyse-categories-rollup");
-    write_file(&store, "transactions.csv", "# columns: id;date;amount;currency;description;counterparty;source\n1111aaaabbbb;2024-05-01;-1000;EUR;REWE MARKT 12;REWE;test.pdf\n2222aaaacccc;2024-05-02;-250;EUR;GARDEN CENTRE;GARDEN;test.pdf\n");
-    write_file(&store, "rules/10-built-in.rules", "REWE MARKT -> food:supermarket\nGARDEN CENTRE -> food\n");
+    write_file(
+        &store,
+        "transactions.csv",
+        "# columns: id;date;amount;currency;description;counterparty;source\n1111aaaabbbb;2024-05-01;-1000;EUR;REWE MARKT 12;REWE;test.pdf\n2222aaaacccc;2024-05-02;-250;EUR;GARDEN CENTRE;GARDEN;test.pdf\n",
+    );
+    write_file(
+        &store,
+        "rules/10-built-in.rules",
+        "REWE MARKT -> food:supermarket\nGARDEN CENTRE -> food\n",
+    );
     write_file(&store, "categories.csv", FIXTURE_CATEGORIES_TEXT);
     let view = view::read_view(&store);
     let (tree, complaints) = category_tree_at(&store);
@@ -661,10 +789,13 @@ fn subcategory_rollup_is_a_parent_plus_descendants_only_once() {
     let table = income_expense_by_category(&view.entries, &tree, None);
     // `food` carries its OWN transaction (-250) plus the child's (-1000), once
     // each; the child row carries the child's amount and nothing else.
-    assert_eq!(rows_of(&table), vec![
-        ("food".to_string(), 0, -1250, -1250),
-        ("food:supermarket".to_string(), 0, -1000, -1000),
-    ]);
+    assert_eq!(
+        rows_of(&table),
+        vec![
+            ("food".to_string(), 0, -1250, -1250),
+            ("food:supermarket".to_string(), 0, -1000, -1000),
+        ]
+    );
     remove_scratch(store);
 }
 
@@ -679,7 +810,15 @@ fn empty_store_is_an_empty_table_with_a_header() {
     assert!(complaints.len() == 0);
     let table = income_expense_by_category(&view.entries, &tree, None);
     assert!(result::is_empty(&table));
-    assert_eq!(result::header(&table), vec!["category".to_string(), "income".to_string(), "expense".to_string(), "net".to_string()]);
+    assert_eq!(
+        result::header(&table),
+        vec![
+            "category".to_string(),
+            "income".to_string(),
+            "expense".to_string(),
+            "net".to_string()
+        ]
+    );
     remove_scratch(store);
 }
 
@@ -698,8 +837,16 @@ fn missing_categories_csv_is_reported_as_a_complaint() {
 #[test]
 fn rule_category_outside_the_tree_is_reported() {
     let store = make_store("analyse-categories-unknown-rule");
-    write_file(&store, "transactions.csv", "# columns: id;date;amount;currency;description;counterparty;source\n2b5a9d2799;2024-01-24;-123456;EUR;MEGA MART 04;MEGA MART;bank_a.pdf\n");
-    write_file(&store, "rules/10-built-in.rules", "MEGA MART -> travel:taxi\n");
+    write_file(
+        &store,
+        "transactions.csv",
+        "# columns: id;date;amount;currency;description;counterparty;source\n2b5a9d2799;2024-01-24;-123456;EUR;MEGA MART 04;MEGA MART;bank_a.pdf\n",
+    );
+    write_file(
+        &store,
+        "rules/10-built-in.rules",
+        "MEGA MART -> travel:taxi\n",
+    );
     write_file(&store, "categories.csv", FIXTURE_CATEGORIES_TEXT);
     let view = view::read_view(&store);
     let (tree, complaints) = category_tree_at(&store);
@@ -707,8 +854,14 @@ fn rule_category_outside_the_tree_is_reported() {
     let table = income_expense_by_category(&view.entries, &tree, None);
     // The transaction is not lost and not filed under a category the user never
     // defined: it sits in the grouped `unknown` row.
-    assert_eq!(rows_of(&table), vec![(UNKNOWN_LABEL.to_string(), 0, -123456, -123456)]);
-    assert_eq!(unknown_category_paths(&view.entries, &tree), vec!["travel:taxi".to_string()]);
+    assert_eq!(
+        rows_of(&table),
+        vec![(UNKNOWN_LABEL.to_string(), 0, -123456, -123456)]
+    );
+    assert_eq!(
+        unknown_category_paths(&view.entries, &tree),
+        vec!["travel:taxi".to_string()]
+    );
     remove_scratch(store);
 }
 
@@ -724,7 +877,12 @@ fn fixture_store_total_matches_the_hand_checked_minus_38_956() {
     // -3999-5990+42000-1847-123456-12990-8990-2500+85000-3456-1590-1500-1500
     // -6789+2599-1999+899-4500+12000-799+3450-2999 = -38956.
     let mut total: i64 = 0;
-    let roots = ["food".to_string(), "finance".to_string(), "leisure".to_string(), UNKNOWN_LABEL.to_string()];
+    let roots = [
+        "food".to_string(),
+        "finance".to_string(),
+        "leisure".to_string(),
+        UNKNOWN_LABEL.to_string(),
+    ];
     for row in table.rows.iter() {
         let text = row_text(&row[0]);
         if roots.contains(&text) {
@@ -739,6 +897,12 @@ fn fixture_store_total_matches_the_hand_checked_minus_38_956() {
 /// of `food`, so the test does not rely on a tree it wrote itself.
 #[cfg(test)]
 fn tree_is_the_fixture_tree(tree: &category::Tree) -> bool {
-    return category::roots(tree) == vec!["food".to_string(), "finance".to_string(), "leisure".to_string()]
-        && category::children(tree, "food") == vec!["supermarket".to_string(), "restaurant".to_string()];
+    return category::roots(tree)
+        == vec![
+            "food".to_string(),
+            "finance".to_string(),
+            "leisure".to_string(),
+        ]
+        && category::children(tree, "food")
+            == vec!["supermarket".to_string(), "restaurant".to_string()];
 }

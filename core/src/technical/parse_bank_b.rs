@@ -43,13 +43,13 @@ use std::path::Path;
 use crate::domain::date::parse as date_parse;
 use crate::domain::money::parse as money_parse;
 use crate::domain::money::print as money_print;
-use crate::domain::transaction::from_parts as transaction_from_parts;
 use crate::domain::transaction::Transaction;
+use crate::domain::transaction::from_parts as transaction_from_parts;
 use crate::technical::id::transaction_base_id;
 use crate::technical::parse_bank_a::BankRowWarning;
 use crate::technical::parse_bank_a::ParseReport;
-use crate::technical::pdf_text::extract_text;
 use crate::technical::pdf_text::PdfTextError;
+use crate::technical::pdf_text::extract_text;
 
 /// The currency layout B prints and the only currency the fixtures carry; like
 /// layout A, layout B has no per-row currency field, only an `Amount (EUR)`
@@ -72,8 +72,10 @@ const STATEMENT_MARKER: &str = "Bank B N";
 /// `io` error code.
 pub fn parse_bank_b(path: &Path, source: &str) -> Result<ParseReport, PdfTextError> {
     let text = match extract_text(path) {
-        Err(reason) => { return Err(reason); }
-        Ok(text) => { text }
+        Err(reason) => {
+            return Err(reason);
+        }
+        Ok(text) => text,
     };
     return Ok(parse_bank_b_text(&text, source));
 }
@@ -97,8 +99,8 @@ pub fn parse_bank_b_text(text: &str, source: &str) -> ParseReport {
     // reader sees, and so the rows are still parsed (the broken-variant
     // requirement of plan item 4.3: a damaged header must not lose the rows).
     let recognized = match text.lines().next() {
-        None => { false }
-        Some(head) => { head.contains(STATEMENT_MARKER) }
+        None => false,
+        Some(head) => head.contains(STATEMENT_MARKER),
     };
     if !recognized {
         report.warnings.push(BankRowWarning {
@@ -114,8 +116,15 @@ pub fn parse_bank_b_text(text: &str, source: &str) -> ParseReport {
         }
         let number = index + 1;
         match build_row(line, source) {
-            Err(reason) => { report.warnings.push(BankRowWarning { line: number, text: reason }); }
-            Ok(record) => { report.transactions.push(record); }
+            Err(reason) => {
+                report.warnings.push(BankRowWarning {
+                    line: number,
+                    text: reason,
+                });
+            }
+            Ok(record) => {
+                report.transactions.push(record);
+            }
         }
     }
 
@@ -128,8 +137,8 @@ pub fn parse_bank_b_text(text: &str, source: &str) -> ParseReport {
 fn starts_with_date(line: &str) -> bool {
     let mut parts = line.split_whitespace();
     match parts.next() {
-        None => { false }
-        Some(token) => { looks_like_layout_b_date(token) }
+        None => false,
+        Some(token) => looks_like_layout_b_date(token),
     }
 }
 
@@ -204,14 +213,18 @@ fn build_row(line: &str, source: &str) -> Result<Transaction, String> {
     let without_marker = strip_currency_marker(line);
     let mut tokens = without_marker.split_whitespace();
     let date_token = match tokens.next() {
-        None => { return Err(format!("row without a date: {line}")); }
-        Some(token) => { token.to_string() }
+        None => {
+            return Err(format!("row without a date: {line}"));
+        }
+        Some(token) => token.to_string(),
     };
     // The card-number column sits directly behind the date; a candidate row
     // without it does not follow the layout and is a warning, not a row whose
     // card number leaks into the description.
     match tokens.next() {
-        None => { return Err(format!("row without a card-number token: {line}")); }
+        None => {
+            return Err(format!("row without a card-number token: {line}"));
+        }
         Some(token) => {
             if !looks_like_card_number(token) {
                 return Err(format!("rejected card-number token {token} on row: {line}"));
@@ -222,20 +235,28 @@ fn build_row(line: &str, source: &str) -> Result<Transaction, String> {
     // `next_back` yields None once the front tokens were already consumed, so
     // that case is the `None` arm below.
     let amount_token = match tokens.next_back() {
-        None => { return Err(format!("row without an amount: {line}")); }
-        Some(token) => { token.to_string() }
+        None => {
+            return Err(format!("row without an amount: {line}"));
+        }
+        Some(token) => token.to_string(),
     };
 
     // `starts_with_date` accepted the shape of the date token, so this can only
     // fail on an impossible calendar date such as `2024-02-31`.
     let date = match date_parse(&date_token) {
-        Err(reason) => { return Err(format!("rejected date on row: {line} ({reason:?})")); }
-        Ok(normalized) => { normalized }
+        Err(reason) => {
+            return Err(format!("rejected date on row: {line} ({reason:?})"));
+        }
+        Ok(normalized) => normalized,
     };
 
     let amount = match money_parse(&amount_token) {
-        Err(reason) => { return Err(format!("rejected amount {amount_token} on row: {line} ({reason:?})")); }
-        Ok(minor_units) => { minor_units }
+        Err(reason) => {
+            return Err(format!(
+                "rejected amount {amount_token} on row: {line} ({reason:?})"
+            ));
+        }
+        Ok(minor_units) => minor_units,
     };
 
     // What is left between the card number and the amount is the merchant text;
@@ -259,9 +280,19 @@ fn build_row(line: &str, source: &str) -> Result<Transaction, String> {
     // unknown". This importer recognizes no counterparty, so nothing goes in;
     // the description is not copied here (user decision I2).
     let counterparty = String::new();
-    let built = match transaction_from_parts("", &date, &canonical_amount, CURRENCY, &description, &counterparty, source) {
-        Err(reason) => { return Err(format!("rejected row: {line} ({reason:?})")); }
-        Ok(record) => { record }
+    let built = match transaction_from_parts(
+        "",
+        &date,
+        &canonical_amount,
+        CURRENCY,
+        &description,
+        &counterparty,
+        source,
+    ) {
+        Err(reason) => {
+            return Err(format!("rejected row: {line} ({reason:?})"));
+        }
+        Ok(record) => record,
     };
 
     // Decision 7: the provisional base id of the record as built, never an
@@ -282,7 +313,9 @@ fn strip_currency_marker(line: &str) -> String {
         return trimmed[..trimmed.len() - "€".len()].trim_end().to_string();
     }
     if trimmed.ends_with("EUR") {
-        return trimmed[..trimmed.len() - "EUR".len()].trim_end().to_string();
+        return trimmed[..trimmed.len() - "EUR".len()]
+            .trim_end()
+            .to_string();
     }
     return trimmed.to_string();
 }
@@ -300,10 +333,18 @@ fn find_testdata_dir() -> std::path::PathBuf {
     let mut dir = start;
     loop {
         let candidate = dir.join("testdata");
-        if candidate.is_dir() { return candidate; }
+        if candidate.is_dir() {
+            return candidate;
+        }
         match dir.parent() {
-            None => { panic!("parse_bank_b tests cannot find testdata relative to the test's working directory"); }
-            Some(parent) => { dir = parent.to_path_buf(); }
+            None => {
+                panic!(
+                    "parse_bank_b tests cannot find testdata relative to the test's working directory"
+                );
+            }
+            Some(parent) => {
+                dir = parent.to_path_buf();
+            }
         }
     }
 }
@@ -314,8 +355,10 @@ fn find_testdata_dir() -> std::path::PathBuf {
 fn fixture_text(name: &str) -> String {
     let path = find_testdata_dir().join(format!("{name}.pdf"));
     match extract_text(&path) {
-        Err(reason) => { panic!("pdftotext must extract the fixture {name}.pdf, got {reason:?}"); }
-        Ok(text) => { text }
+        Err(reason) => {
+            panic!("pdftotext must extract the fixture {name}.pdf, got {reason:?}");
+        }
+        Ok(text) => text,
     }
 }
 
@@ -327,29 +370,64 @@ fn fixture_b1_exact() {
     // counterparty slot, user decision I2).
     let text = fixture_text("bank_b1");
     let report = parse_bank_b_text(&text, "bank_b1.pdf");
-    assert!(report.warnings.is_empty(), "the fixture is a clean bank B statement, warnings: {:?}", report.warnings);
-    assert!(report.transactions.len() == 4, "expected four rows, got {:?}", report.transactions);
+    assert!(
+        report.warnings.is_empty(),
+        "the fixture is a clean bank B statement, warnings: {:?}",
+        report.warnings
+    );
+    assert!(
+        report.transactions.len() == 4,
+        "expected four rows, got {:?}",
+        report.transactions
+    );
 
     // The amounts in the order the statement prints them.
     let amounts: Vec<i64> = report.transactions.iter().map(|row| row.amount).collect();
-    assert!(amounts == [-8990, -2500, 85000, -3456], "amounts: {amounts:?}");
+    assert!(
+        amounts == [-8990, -2500, 85000, -3456],
+        "amounts: {amounts:?}"
+    );
 
     // The dates, already canonical in layout B, stay canonical.
-    let dates: Vec<&str> = report.transactions.iter().map(|row| row.date.as_str()).collect();
-    assert!(dates == ["2024-02-03", "2024-02-11", "2024-02-17", "2024-02-24"], "dates: {dates:?}");
+    let dates: Vec<&str> = report
+        .transactions
+        .iter()
+        .map(|row| row.date.as_str())
+        .collect();
+    assert!(
+        dates == ["2024-02-03", "2024-02-11", "2024-02-17", "2024-02-24"],
+        "dates: {dates:?}"
+    );
 
     // The descriptions exactly as the statement prints them — the card-number
     // column is DROPPED, the `;` of the second row is part of the description
     // and must not split the row further, and the `4711` of `ALDI 4711` is
     // merchant text, not a card number, because the card column is the token
     // directly behind the date.
-    let descriptions: Vec<&str> = report.transactions.iter().map(|row| row.description.as_str()).collect();
-    assert!(descriptions == ["ALDI 4711", "TAXI AIRPORT; NIGHT", "CLIENT PAYMENT", "REWE MARKT 12"], "descriptions: {descriptions:?}");
+    let descriptions: Vec<&str> = report
+        .transactions
+        .iter()
+        .map(|row| row.description.as_str())
+        .collect();
+    assert!(
+        descriptions
+            == [
+                "ALDI 4711",
+                "TAXI AIRPORT; NIGHT",
+                "CLIENT PAYMENT",
+                "REWE MARKT 12"
+            ],
+        "descriptions: {descriptions:?}"
+    );
 
     // User decision I2 (supersedes planning decision 18): this importer
     // recognizes no counterparty, so the slot is empty on every row.
     for row in &report.transactions {
-        assert!(row.counterparty == *"", "counterparty must stay empty: {:?}", row);
+        assert!(
+            row.counterparty == *"",
+            "counterparty must stay empty: {:?}",
+            row
+        );
         assert!(row.currency == "EUR");
         assert!(row.source == "bank_b1.pdf");
     }
@@ -359,11 +437,26 @@ fn fixture_b1_exact() {
     // the hand-annotated ids of `testdata/transactions.csv`, which no Phase-4
     // parser can derive (the fixture pins a non-empty counterparty there); the
     // fixture bytes stay untouched. No occurrence suffix is ever invented here.
-    let ids: Vec<&str> = report.transactions.iter().map(|row| row.id.as_str()).collect();
-    assert!(ids == ["42b62ea5c6", "88a5a3a524", "9f6679bc82", "2b67dab066"], "ids: {ids:?}");
+    let ids: Vec<&str> = report
+        .transactions
+        .iter()
+        .map(|row| row.id.as_str())
+        .collect();
+    assert!(
+        ids == ["42b62ea5c6", "88a5a3a524", "9f6679bc82", "2b67dab066"],
+        "ids: {ids:?}"
+    );
     for row in &report.transactions {
-        assert!(row.id == transaction_base_id(row), "the id must be the provisional base id of the record: {:?}", row.id);
-        assert!(!row.id.contains("#"), "no occurrence suffix here: {:?}", row.id);
+        assert!(
+            row.id == transaction_base_id(row),
+            "the id must be the provisional base id of the record: {:?}",
+            row.id
+        );
+        assert!(
+            !row.id.contains("#"),
+            "no occurrence suffix here: {:?}",
+            row.id
+        );
     }
 }
 
@@ -376,20 +469,57 @@ fn fixture_b2_duplicate_pair_kept() {
     // (task 4.8), never by the parser.
     let text = fixture_text("bank_b2");
     let report = parse_bank_b_text(&text, "bank_b2.pdf");
-    assert!(report.warnings.is_empty(), "the fixture is a clean bank B statement, warnings: {:?}", report.warnings);
-    assert!(report.transactions.len() == 4, "expected four rows, got {:?}", report.transactions);
+    assert!(
+        report.warnings.is_empty(),
+        "the fixture is a clean bank B statement, warnings: {:?}",
+        report.warnings
+    );
+    assert!(
+        report.transactions.len() == 4,
+        "expected four rows, got {:?}",
+        report.transactions
+    );
 
     let amounts: Vec<i64> = report.transactions.iter().map(|row| row.amount).collect();
-    assert!(amounts == [-1590, -1500, -1500, -6789], "amounts: {amounts:?}");
-    let dates: Vec<&str> = report.transactions.iter().map(|row| row.date.as_str()).collect();
-    assert!(dates == ["2024-03-02", "2024-03-05", "2024-03-05", "2024-03-19"], "dates: {dates:?}");
+    assert!(
+        amounts == [-1590, -1500, -1500, -6789],
+        "amounts: {amounts:?}"
+    );
+    let dates: Vec<&str> = report
+        .transactions
+        .iter()
+        .map(|row| row.date.as_str())
+        .collect();
+    assert!(
+        dates == ["2024-03-02", "2024-03-05", "2024-03-05", "2024-03-19"],
+        "dates: {dates:?}"
+    );
 
-    let ids: Vec<&str> = report.transactions.iter().map(|row| row.id.as_str()).collect();
-    assert!(ids == ["14b233a536", "96c4015370", "96c4015370", "0701248af6"], "ids: {ids:?}");
+    let ids: Vec<&str> = report
+        .transactions
+        .iter()
+        .map(|row| row.id.as_str())
+        .collect();
+    assert!(
+        ids == ["14b233a536", "96c4015370", "96c4015370", "0701248af6"],
+        "ids: {ids:?}"
+    );
     for row in &report.transactions {
-        assert!(!row.id.contains("#"), "the parser never assigns an occurrence suffix: {:?}", row.id);
-        assert!(row.id == transaction_base_id(row), "the id must be the provisional base id of the record: {:?}", row.id);
-        assert!(row.counterparty == *"", "counterparty must stay empty: {:?}", row);
+        assert!(
+            !row.id.contains("#"),
+            "the parser never assigns an occurrence suffix: {:?}",
+            row.id
+        );
+        assert!(
+            row.id == transaction_base_id(row),
+            "the id must be the provisional base id of the record: {:?}",
+            row.id
+        );
+        assert!(
+            row.counterparty == *"",
+            "counterparty must stay empty: {:?}",
+            row
+        );
     }
 }
 
@@ -407,15 +537,35 @@ fn broken_variant_warns_and_keeps_rows() {
                  Total: 700.54 EUR\n";
     let report = parse_bank_b_text(text, "broken_b.pdf");
 
-    assert!(report.transactions.len() == 3, "expected three rows, got {:?}", report.transactions);
-    assert!(report.warnings.len() == 1, "expected exactly one warning, got {:?}", report.warnings);
-    assert!(report.warnings[0].line == 4, "the corrupted row is the fourth line: {:?}", report.warnings[0]);
-    assert!(report.warnings[0].text.contains("FOO,BAR"), "the warning must carry the row: {:?}", report.warnings[0]);
+    assert!(
+        report.transactions.len() == 3,
+        "expected three rows, got {:?}",
+        report.transactions
+    );
+    assert!(
+        report.warnings.len() == 1,
+        "expected exactly one warning, got {:?}",
+        report.warnings
+    );
+    assert!(
+        report.warnings[0].line == 4,
+        "the corrupted row is the fourth line: {:?}",
+        report.warnings[0]
+    );
+    assert!(
+        report.warnings[0].text.contains("FOO,BAR"),
+        "the warning must carry the row: {:?}",
+        report.warnings[0]
+    );
 
     let amounts: Vec<i64> = report.transactions.iter().map(|row| row.amount).collect();
     assert!(amounts == [-8990, 85000, -3456], "amounts: {amounts:?}");
     for row in &report.transactions {
-        assert!(row.counterparty == *"", "counterparty must stay empty: {:?}", row);
+        assert!(
+            row.counterparty == *"",
+            "counterparty must stay empty: {:?}",
+            row
+        );
     }
 }
 
@@ -437,7 +587,13 @@ fn missing_statement_marker_warns_but_still_parses() {
     let text = "Some other document\n\
                  2024-02-03 4711-0000-4711 ALDI 4711 -89.90 EUR\n";
     let report = parse_bank_b_text(text, "unknown.pdf");
-    assert!(report.warnings == [BankRowWarning { line: 0, text: "not a Bank B statement".to_string() }]);
+    assert!(
+        report.warnings
+            == [BankRowWarning {
+                line: 0,
+                text: "not a Bank B statement".to_string()
+            }]
+    );
     assert!(report.transactions.len() == 1);
     assert!(report.transactions[0].amount == -8990);
     assert!(report.transactions[0].description == "ALDI 4711");
@@ -450,11 +606,23 @@ fn header_and_summary_lines_never_yield_transactions() {
     // the footer and above all the `Total:` line are never rows.
     let text = fixture_text("bank_b1");
     let report = parse_bank_b_text(&text, "bank_b1.pdf");
-    assert!(report.warnings.is_empty(), "no line of the fixture may look like a broken row: {:?}", report.warnings);
+    assert!(
+        report.warnings.is_empty(),
+        "no line of the fixture may look like a broken row: {:?}",
+        report.warnings
+    );
     // The summary total of the statement (700.54) is not a transaction.
     for row in &report.transactions {
-        assert!(row.amount != 70054, "the summary total must not become a transaction: {:?}", row);
-        assert!(!row.description.contains("Total"), "no summary line may become a row: {:?}", row);
+        assert!(
+            row.amount != 70054,
+            "the summary total must not become a transaction: {:?}",
+            row
+        );
+        assert!(
+            !row.description.contains("Total"),
+            "no summary line may become a row: {:?}",
+            row
+        );
     }
 }
 
@@ -463,14 +631,36 @@ fn card_number_column_is_dropped_and_must_have_its_shape() {
     // A candidate row whose card column is NOT the `XXXX-XXXX-XXXX` shape is a
     // typed warning; the card number of a good row never leaks into the
     // description.
-    let good = parse_bank_b_text("Bank B N -- Card Check\n2024-02-03 4711-0000-4711 ALDI 4711 -89.90 EUR\n", "card_b.pdf");
+    let good = parse_bank_b_text(
+        "Bank B N -- Card Check\n2024-02-03 4711-0000-4711 ALDI 4711 -89.90 EUR\n",
+        "card_b.pdf",
+    );
     assert!(good.warnings.is_empty(), "warnings: {:?}", good.warnings);
-    assert!(good.transactions[0].description == "ALDI 4711", "the card number is dropped: {:?}", good.transactions[0]);
+    assert!(
+        good.transactions[0].description == "ALDI 4711",
+        "the card number is dropped: {:?}",
+        good.transactions[0]
+    );
 
-    let bad = parse_bank_b_text("Bank B N -- Card Check\n2024-02-03 ****-****-4711 ALDI 4711 -89.90 EUR\n", "card_b.pdf");
-    assert!(bad.transactions.is_empty(), "a masked card column is not a row of this layout: {:?}", bad.transactions);
-    assert!(bad.warnings.len() == 1 && bad.warnings[0].line == 2, "warnings: {:?}", bad.warnings);
-    assert!(bad.warnings[0].text.contains("****-****-4711"), "the warning names the rejected token: {:?}", bad.warnings[0]);
+    let bad = parse_bank_b_text(
+        "Bank B N -- Card Check\n2024-02-03 ****-****-4711 ALDI 4711 -89.90 EUR\n",
+        "card_b.pdf",
+    );
+    assert!(
+        bad.transactions.is_empty(),
+        "a masked card column is not a row of this layout: {:?}",
+        bad.transactions
+    );
+    assert!(
+        bad.warnings.len() == 1 && bad.warnings[0].line == 2,
+        "warnings: {:?}",
+        bad.warnings
+    );
+    assert!(
+        bad.warnings[0].text.contains("****-****-4711"),
+        "the warning names the rejected token: {:?}",
+        bad.warnings[0]
+    );
 }
 
 #[test]
@@ -481,7 +671,11 @@ fn unparseable_date_on_a_candidate_row_warns() {
                  2024-02-31 4711-0000-4711 ALDI 4711 -89.90 EUR\n\
                  2024-02-03 4711-0000-4711 ALDI 4711 -89.90 EUR\n";
     let report = parse_bank_b_text(text, "impossible_b.pdf");
-    assert!(report.transactions.len() == 1, "the impossible date row is dropped: {:?}", report.transactions);
+    assert!(
+        report.transactions.len() == 1,
+        "the impossible date row is dropped: {:?}",
+        report.transactions
+    );
     assert!(report.warnings.len() == 1);
     assert!(report.warnings[0].line == 2, "{:?}", report.warnings[0]);
     assert!(report.transactions[0].amount == -8990);
@@ -495,7 +689,11 @@ fn euro_sign_spelling_is_tolerated() {
     let text = "Bank B N -- Euro Sign Statement\n\
                  2024-02-03 4711-0000-4711 ALDI 4711 -89.90 €\n";
     let report = parse_bank_b_text(text, "sign_b.pdf");
-    assert!(report.warnings.is_empty(), "warnings: {:?}", report.warnings);
+    assert!(
+        report.warnings.is_empty(),
+        "warnings: {:?}",
+        report.warnings
+    );
     assert!(report.transactions.len() == 1);
     assert!(report.transactions[0].amount == -8990);
     assert!(report.transactions[0].counterparty == *"");
@@ -507,15 +705,19 @@ fn the_wrapper_reads_a_pdf_file() {
     // missing file is the typed error of plan item 4.1 rather than a panic.
     let path = find_testdata_dir().join("bank_b1.pdf");
     let from_file = match parse_bank_b(&path, "bank_b1.pdf") {
-        Err(reason) => { panic!("the fixture bank_b1.pdf must parse, got {reason:?}"); }
-        Ok(report) => { report }
+        Err(reason) => {
+            panic!("the fixture bank_b1.pdf must parse, got {reason:?}");
+        }
+        Ok(report) => report,
     };
     let from_text = parse_bank_b_text(&fixture_text("bank_b1"), "bank_b1.pdf");
     assert!(from_file == from_text);
 
     let missing = find_testdata_dir().join("does-not-exist-bank-b.pdf");
     match parse_bank_b(&missing, "does-not-exist-bank-b.pdf") {
-        Err(PdfTextError::Failed(_)) => { }
-        other => { panic!("a missing PDF file must be a typed Failed error, got {other:?}"); }
+        Err(PdfTextError::Failed(_)) => {}
+        other => {
+            panic!("a missing PDF file must be a typed Failed error, got {other:?}");
+        }
     }
 }

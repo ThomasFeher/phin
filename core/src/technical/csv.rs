@@ -34,7 +34,7 @@ pub enum Line {
     /// A comment line, stored verbatim without its line ending.
     Comment(String),
     /// A record, stored as its decoded fields.
-    Record(Vec::<String>),
+    Record(Vec<String>),
 }
 
 /// What can go wrong while reading or writing one record or one document.
@@ -74,7 +74,7 @@ pub enum CodecError {
 ///
 /// A line break inside the line (a record that was split over two lines) and a
 /// line that is a comment or empty are typed errors, never a panic.
-pub fn parse_record(line: &str) -> Result::<Vec::<String>, CodecError> {
+pub fn parse_record(line: &str) -> Result<Vec<String>, CodecError> {
     if line.len() == 0 {
         return Err(CodecError::NotARecord);
     }
@@ -85,7 +85,7 @@ pub fn parse_record(line: &str) -> Result::<Vec::<String>, CodecError> {
         return Err(CodecError::NewlineInField);
     }
 
-    let characters: Vec::<char> = line.chars().collect();
+    let characters: Vec<char> = line.chars().collect();
     let mut fields = Vec::<String>::new();
     let mut current = String::new();
     let mut in_quotes = false;
@@ -149,7 +149,7 @@ pub fn parse_record(line: &str) -> Result::<Vec::<String>, CodecError> {
 ///
 /// A field containing a line break is the typed error [`CodecError.NewlineInField`],
 /// never a silently split record.
-pub fn render_record(fields: &Vec::<String>) -> Result::<String, CodecError> {
+pub fn render_record(fields: &Vec<String>) -> Result<String, CodecError> {
     if fields.len() == 0 {
         return Err(CodecError::EmptyRecord);
     }
@@ -160,7 +160,11 @@ pub fn render_record(fields: &Vec::<String>) -> Result::<String, CodecError> {
             return Err(CodecError::NewlineInField);
         }
         let first_field = index == 0;
-        let needs_quotes = field.contains(";") || field.contains("\"") || field.starts_with(" ") || field.ends_with(" ") || (first_field && field.starts_with("#"));
+        let needs_quotes = field.contains(";")
+            || field.contains("\"")
+            || field.starts_with(" ")
+            || field.ends_with(" ")
+            || (first_field && field.starts_with("#"));
         if needs_quotes {
             let mut quoted = "\"".to_string();
             for character in field.chars() {
@@ -179,7 +183,7 @@ pub fn render_record(fields: &Vec::<String>) -> Result::<String, CodecError> {
 }
 
 /// Join the rendered fields with `separator`.
-fn join(parts: Vec::<String>, separator: String) -> String {
+fn join(parts: Vec<String>, separator: String) -> String {
     let mut joined = String::new();
     for index in 0..parts.len() {
         if index > 0 {
@@ -200,7 +204,7 @@ fn join(parts: Vec::<String>, separator: String) -> String {
 /// field is corruption, not a line ending.
 ///
 /// A trailing line ending does not produce an extra empty line.
-fn split_lines(text: &str) -> Vec::<String> {
+fn split_lines(text: &str) -> Vec<String> {
     let mut lines = Vec::<String>::new();
     let mut current = String::new();
     for character in text.chars() {
@@ -238,7 +242,7 @@ fn drop_carriage_return(line: &String) -> String {
 ///
 /// The field count is not checked here; the per-file column set is applied by
 /// the store module that builds the domain struct from the fields.
-pub fn read_document(text: &str) -> Result::<Vec::<Line>, CodecError> {
+pub fn read_document(text: &str) -> Result<Vec<Line>, CodecError> {
     let lines = split_lines(text);
     let mut document = Vec::<Line>::new();
     for line in &lines {
@@ -250,8 +254,12 @@ pub fn read_document(text: &str) -> Result::<Vec::<Line>, CodecError> {
             continue;
         }
         match parse_record(line) {
-            Err(reason) => { return Err(reason); }
-            Ok(fields) => { document.push(Line::Record(fields)); }
+            Err(reason) => {
+                return Err(reason);
+            }
+            Ok(fields) => {
+                document.push(Line::Record(fields));
+            }
         }
     }
     return Ok(document);
@@ -265,17 +273,21 @@ pub fn read_document(text: &str) -> Result::<Vec::<Line>, CodecError> {
 /// uses LF line endings, has no blank lines and no redundant quoting — the
 /// shape `testdata/` fixtures are written in — so a store module that only
 /// appends can rely on the untouched lines staying byte-identical.
-pub fn write_document(lines: &Vec::<Line>) -> Result::<String, CodecError> {
+pub fn write_document(lines: &Vec<Line>) -> Result<String, CodecError> {
     let mut parts = Vec::<String>::new();
     for line in lines {
         match line {
-            Line::Comment(text) => { parts.push(text.to_string()); }
-            Line::Record(fields) => {
-                match render_record(fields) {
-                    Err(reason) => { return Err(reason); }
-                    Ok(rendered) => { parts.push(rendered); }
-                }
+            Line::Comment(text) => {
+                parts.push(text.to_string());
             }
+            Line::Record(fields) => match render_record(fields) {
+                Err(reason) => {
+                    return Err(reason);
+                }
+                Ok(rendered) => {
+                    parts.push(rendered);
+                }
+            },
         }
     }
     if parts.len() == 0 {
@@ -291,12 +303,14 @@ pub fn write_document(lines: &Vec::<Line>) -> Result::<String, CodecError> {
 /// This is what the store readers hand to the domain constructors; the field
 /// count is whatever the file held, so the caller checks it against the column
 /// set of its file.
-pub fn records_of(lines: &Vec::<Line>) -> Vec::<Vec::<String>> {
-    let mut records = Vec::<Vec::<String>>::new();
+pub fn records_of(lines: &Vec<Line>) -> Vec<Vec<String>> {
+    let mut records = Vec::<Vec<String>>::new();
     for line in lines {
         match line {
-            Line::Comment(_) => { }
-            Line::Record(fields) => { records.push(fields.clone()); }
+            Line::Comment(_) => {}
+            Line::Record(fields) => {
+                records.push(fields.clone());
+            }
         }
     }
     return records;
@@ -306,12 +320,14 @@ pub fn records_of(lines: &Vec::<Line>) -> Vec::<Vec::<String>> {
 ///
 /// Useful for the `# columns:` preamble a store module checks before reading,
 /// and for reporting a file's comments to the user.
-pub fn comments_of(lines: &Vec::<Line>) -> Vec::<String> {
+pub fn comments_of(lines: &Vec<Line>) -> Vec<String> {
     let mut comments = Vec::<String>::new();
     for line in lines {
         match line {
-            Line::Comment(text) => { comments.push(text.to_string()); }
-            Line::Record(_) => { }
+            Line::Comment(text) => {
+                comments.push(text.to_string());
+            }
+            Line::Record(_) => {}
         }
     }
     return comments;
@@ -329,7 +345,18 @@ fn is_blank(line: &String) -> bool {
 
 #[test]
 fn round_trip_identity_for_twenty_generated_records() {
-    let vocabulary = ["plain", "with;semicolon", "with\"quote", " leading space", "trailing space ", "", "#hash", "a;b\"c", "1.234,56 €", "REWE MARKT 12"];
+    let vocabulary = [
+        "plain",
+        "with;semicolon",
+        "with\"quote",
+        " leading space",
+        "trailing space ",
+        "",
+        "#hash",
+        "a;b\"c",
+        "1.234,56 €",
+        "REWE MARKT 12",
+    ];
     let mut generated = 0;
     for index in 0..20 {
         let mut record = Vec::<String>::new();
@@ -337,7 +364,9 @@ fn round_trip_identity_for_twenty_generated_records() {
         record.push(vocabulary[(index * 3 + 1) % vocabulary.len()].to_string());
         record.push(vocabulary[(index * 7 + 5) % vocabulary.len()].to_string());
         match render_record(&record) {
-            Err(_) => { assert!(false); }
+            Err(_) => {
+                assert!(false);
+            }
             Ok(line) => {
                 generated = generated + 1;
                 assert!(parse_record(&line).unwrap() == record);
@@ -402,7 +431,8 @@ fn newline_in_field_is_a_typed_error() {
 #[test]
 fn crlf_input_is_read_and_lf_is_written() {
     let crlf = "# columns: id;date;amount\r\n39945b2fed;2024-01-03;-3999\r\n80c63211a8#2;2024-03-05;-1500\r\n";
-    let lf = "# columns: id;date;amount\n39945b2fed;2024-01-03;-3999\n80c63211a8#2;2024-03-05;-1500\n";
+    let lf =
+        "# columns: id;date;amount\n39945b2fed;2024-01-03;-3999\n80c63211a8#2;2024-03-05;-1500\n";
     let from_crlf = read_document(&crlf).unwrap();
     let from_lf = read_document(&lf).unwrap();
     assert!(from_crlf == from_lf);
@@ -463,7 +493,8 @@ fn empty_optional_columns_round_trip() {
 
 #[test]
 fn quoting_is_applied_only_when_needed() {
-    let fixture_line = "06113c369c;2024-04-21;3450;EUR;\"SUPERMARKET; DELICATES\";DELICATES;mail_paypal.mbox";
+    let fixture_line =
+        "06113c369c;2024-04-21;3450;EUR;\"SUPERMARKET; DELICATES\";DELICATES;mail_paypal.mbox";
     let fields = parse_record(fixture_line).unwrap();
     assert!(fields[4] == "SUPERMARKET; DELICATES");
     assert!(render_record(&fields).unwrap() == fixture_line);
@@ -503,7 +534,11 @@ fn money_parse_error_compares_with_equality() {
     assert!(MoneyParseError::Malformed == MoneyParseError::Malformed);
     assert!(MoneyParseError::Overflow != MoneyParseError::Malformed);
     match crate::domain::money::parse("12,34 €x") {
-        Err(reason) => { assert!(reason == MoneyParseError::Malformed); }
-        Ok(_) => { assert!(false); }
+        Err(reason) => {
+            assert!(reason == MoneyParseError::Malformed);
+        }
+        Ok(_) => {
+            assert!(false);
+        }
     }
 }

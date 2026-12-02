@@ -13,12 +13,12 @@
 //! warning": [`read_markers`] returns an EMPTY marker set plus typed
 //! [`MarkerWarning`]s, never a panic.
 
-use super::csv::render_record;
 use super::csv::CodecError;
 use super::csv::Line;
 use super::csv::read_document;
-use super::csv::write_document;
 use super::csv::records_of;
+use super::csv::render_record;
+use super::csv::write_document;
 
 /// Columns of `state/markers.csv` (`path;mtime;size;offset`).
 const MARKER_COLUMN_COUNT: usize = 4;
@@ -62,7 +62,7 @@ pub enum ImportDecision {
 /// file; records must hold [`MARKER_COLUMN_COUNT`] numeric fields. Corruption
 /// never aborts or panics, but it empties the marker set — the plan's
 /// "treated as empty with a warning" — while the lines still round-trip.
-pub fn read_markers(text: &str) -> (Vec::<Line>, Vec::<Marker>, Vec::<MarkerWarning>) {
+pub fn read_markers(text: &str) -> (Vec<Line>, Vec<Marker>, Vec<MarkerWarning>) {
     match read_document(&text) {
         Err(reason) => {
             let mut warnings = Vec::<MarkerWarning>::new();
@@ -82,9 +82,16 @@ pub fn read_markers(text: &str) -> (Vec::<Line>, Vec::<Marker>, Vec::<MarkerWarn
                 let offset = fields[3].parse::<i64>();
                 match (mtime, size, offset) {
                     (Ok(mtime_value), Ok(size_value), Ok(offset_value)) => {
-                        markers.push(Marker { path: fields[0].to_string(), mtime: mtime_value, size: size_value, offset: offset_value });
+                        markers.push(Marker {
+                            path: fields[0].to_string(),
+                            mtime: mtime_value,
+                            size: size_value,
+                            offset: offset_value,
+                        });
                     }
-                    _ => { warnings.push(MarkerWarning::InvalidNumber(fields[0].to_string())); }
+                    _ => {
+                        warnings.push(MarkerWarning::InvalidNumber(fields[0].to_string()));
+                    }
                 }
             }
             if warnings.len() > 0 {
@@ -99,17 +106,22 @@ pub fn read_markers(text: &str) -> (Vec::<Line>, Vec::<Marker>, Vec::<MarkerWarn
 /// text: comments verbatim, records encoded by the codec. Delegates to
 /// [`super::csv::write_document`]; a round trip over fixture-shape text is
 /// byte-identical.
-pub fn write_markers(lines: &Vec::<Line>) -> Result::<String, CodecError> {
+pub fn write_markers(lines: &Vec<Line>) -> Result<String, CodecError> {
     return write_document(lines);
 }
 
 /// The marker of `path`, or `None` when unmarked: the LAST record for a path
 /// wins (append-only last-wins, as for `overrides.csv`).
-pub fn marker_of(markers: &Vec::<Marker>, path: &str) -> Option::<Marker> {
-    let mut found: Option::<Marker> = None;
+pub fn marker_of(markers: &Vec<Marker>, path: &str) -> Option<Marker> {
+    let mut found: Option<Marker> = None;
     for marker in markers {
         if marker.path == path {
-            found = Some(Marker { path: marker.path.to_string(), mtime: marker.mtime, size: marker.size, offset: marker.offset });
+            found = Some(Marker {
+                path: marker.path.to_string(),
+                mtime: marker.mtime,
+                size: marker.size,
+                offset: marker.offset,
+            });
         }
     }
     return found;
@@ -119,7 +131,7 @@ pub fn marker_of(markers: &Vec::<Marker>, path: &str) -> Option::<Marker> {
 /// against its marker (same `mtime` AND same `size`); REPROCESS when the
 /// mtime differs at all (newer, or older — the file was replaced), when the
 /// size differs, or when no marker names the path.
-pub fn decide(markers: &Vec::<Marker>, path: &str, mtime: i64, size: i64) -> ImportDecision {
+pub fn decide(markers: &Vec<Marker>, path: &str, mtime: i64, size: i64) -> ImportDecision {
     let marker = marker_of(markers, path);
     if marker == None {
         return ImportDecision::Reprocess;
@@ -145,7 +157,7 @@ pub enum AppendOutcome {
 /// Text in, text out — no I/O; the existing text stays an untouched prefix.
 /// SKIPPED only when the EXACT marker is already known; a NEWER marker for a
 /// path on file is appended, so the last-wins read above sees it.
-pub fn append_marker(text: &str, marker: &Marker) -> Result::<(String, AppendOutcome), CodecError> {
+pub fn append_marker(text: &str, marker: &Marker) -> Result<(String, AppendOutcome), CodecError> {
     let (_, markers, _) = read_markers(text);
     for known in markers {
         if known == *marker {
@@ -158,7 +170,9 @@ pub fn append_marker(text: &str, marker: &Marker) -> Result::<(String, AppendOut
     fields.push(marker.size.to_string());
     fields.push(marker.offset.to_string());
     match render_record(&fields) {
-        Err(reason) => { return Err(reason); }
+        Err(reason) => {
+            return Err(reason);
+        }
         Ok(line) => {
             let mut new_text = text.to_string();
             if new_text.len() > 0 && !new_text.ends_with("\n") {
@@ -174,7 +188,12 @@ pub fn append_marker(text: &str, marker: &Marker) -> Result::<(String, AppendOut
 #[test]
 fn unchanged_source_file_is_skipped_by_its_marker() {
     let mut markers = Vec::<Marker>::new();
-    markers.push(Marker { path: "mail_rewe.mbox".to_string(), mtime: 1700000000, size: 4096, offset: 2048 });
+    markers.push(Marker {
+        path: "mail_rewe.mbox".to_string(),
+        mtime: 1700000000,
+        size: 4096,
+        offset: 2048,
+    });
     assert!(decide(&markers, "mail_rewe.mbox", 1700000000, 4096) == ImportDecision::Skip);
     // Same size but a newer mtime → reprocess.
     assert!(decide(&markers, "mail_rewe.mbox", 1700000001, 4096) == ImportDecision::Reprocess);
@@ -192,18 +211,24 @@ fn corrupt_marker_file_is_treated_as_empty_with_a_typed_warning_and_never_panics
     assert!(markers.len() == 0);
     assert!(warnings.len() == 1);
     match warnings[0] {
-        MarkerWarning::MalformedLine(CodecError::UnterminatedQuote) => { }
-        _ => { assert!(false); }
+        MarkerWarning::MalformedLine(CodecError::UnterminatedQuote) => {}
+        _ => {
+            assert!(false);
+        }
     }
     // The decision logic then reprocesses everything, safely.
     assert!(decide(&markers, "mail_rewe.mbox", 1700000000, 4096) == ImportDecision::Reprocess);
     // Wrong column count and a non-numeric column also empty the set.
-    let (_, markers2, warnings2) = read_markers("# columns: path;mtime;size;offset\nmail_x.mbox;1700000000;4096\nmail_y.mbox;high;4096;0\n");
+    let (_, markers2, warnings2) = read_markers(
+        "# columns: path;mtime;size;offset\nmail_x.mbox;1700000000;4096\nmail_y.mbox;high;4096;0\n",
+    );
     assert!(markers2.len() == 0);
     assert!(warnings2.len() == 2);
     match warnings2[0] {
-        MarkerWarning::WrongColumnCount(3) => { }
-        _ => { assert!(false); }
+        MarkerWarning::WrongColumnCount(3) => {}
+        _ => {
+            assert!(false);
+        }
     }
     assert!(warnings2[1] == MarkerWarning::InvalidNumber("mail_y.mbox".to_string()));
 }
@@ -217,7 +242,12 @@ fn marker_file_round_trips_through_the_codec_with_comments_preserved() {
     assert!(markers[1].path == "mail odd; name.mbox".to_string());
     assert!(write_markers(&lines).unwrap() == original);
     // The last record for a path wins in an append-only file.
-    let newer = Marker { path: "mail_rewe.mbox".to_string(), mtime: 1700000002, size: 4200, offset: 3000 };
+    let newer = Marker {
+        path: "mail_rewe.mbox".to_string(),
+        mtime: 1700000002,
+        size: 4200,
+        offset: 3000,
+    };
     let (appended, outcome) = append_marker(&original, &newer).unwrap();
     assert!(outcome == AppendOutcome::Appended);
     assert!(appended.starts_with(original));

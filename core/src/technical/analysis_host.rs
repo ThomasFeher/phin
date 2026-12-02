@@ -53,11 +53,11 @@ use serde_json::Value;
 use crate::domain::category;
 use crate::domain::classify::Classification;
 use crate::domain::result;
-use crate::domain::result::add_row;
 use crate::domain::result::Cell;
 use crate::domain::result::Column;
 use crate::domain::result::Kind;
 use crate::domain::result::Table;
+use crate::domain::result::add_row;
 use crate::technical::analyse_categories::UNKNOWN_LABEL;
 use crate::technical::plugin_proc;
 use crate::technical::plugin_proc::LineRead;
@@ -65,10 +65,10 @@ use crate::technical::plugin_proc::ProcessHandle;
 use crate::technical::plugin_proc::RunError;
 use crate::technical::plugin_proc::StartError;
 use crate::technical::plugin_proc::Summary;
+use crate::technical::transport_cfg::ConfigIssue;
 use crate::technical::transport_cfg::analysis_plugins_from_config as analysis_plugin_paths;
 use crate::technical::transport_cfg::plugin_program_issue;
 use crate::technical::transport_cfg::plugin_program_path;
-use crate::technical::transport_cfg::ConfigIssue;
 use crate::technical::view;
 
 /// The plugin timeout default of `doc/architecture/plugin-protocol.md` ("the
@@ -103,7 +103,7 @@ pub struct AnalysisPlugin {
     /// `argv` of the child: `argv[0]` is the resolved executable path
     /// ([`plugin_program_path`]); a plugin taking arguments is configured as a
     /// shell wrapper, per `data-files.md`.
-    pub argv: Vec::<String>,
+    pub argv: Vec<String>,
     /// The CONFIGURED path string verbatim; every warning names it.
     pub name: String,
     /// The ONE overall window of this child, in seconds
@@ -133,7 +133,7 @@ pub struct AnalysisPlugin {
 ///   other plugins.
 /// * The name of a plugin is the CONFIGURED path string; the timeout is
 ///   [`DEFAULT_ANALYSIS_TIMEOUT_SECS`].
-pub fn analysis_plugins_from_config(data_dir: &Path) -> (Vec::<AnalysisPlugin>, Vec::<ConfigIssue>) {
+pub fn analysis_plugins_from_config(data_dir: &Path) -> (Vec<AnalysisPlugin>, Vec<ConfigIssue>) {
     let (paths, issues) = analysis_plugin_paths(data_dir);
     if issues.len() > 0 {
         return (Vec::<AnalysisPlugin>::new(), issues);
@@ -149,7 +149,9 @@ pub fn analysis_plugins_from_config(data_dir: &Path) -> (Vec::<AnalysisPlugin>, 
                     timeout_secs: DEFAULT_ANALYSIS_TIMEOUT_SECS,
                 });
             }
-            Some(issue) => { complaints.push(issue); }
+            Some(issue) => {
+                complaints.push(issue);
+            }
         }
     }
     return (plugins, complaints);
@@ -179,7 +181,12 @@ pub fn analysis_plugins_from_config(data_dir: &Path) -> (Vec::<AnalysisPlugin>, 
 /// `categories.csv` text this host is not given. That is the order the doc's own
 /// example shows (a parent directly before its child); the SET of pairs is the
 /// same either way. See the handoff notes of plan item 5.5.
-pub fn analyse_request_line(name: &str, entries: &[view::Entry], tree: &category::Tree, year: Option::<i64>) -> String {
+pub fn analyse_request_line(
+    name: &str,
+    entries: &[view::Entry],
+    tree: &category::Tree,
+    year: Option<i64>,
+) -> String {
     let mut transactions = Vec::<Value>::new();
     for entry in entries.iter() {
         transactions.push(transaction_of_entry(entry));
@@ -190,10 +197,13 @@ pub fn analyse_request_line(name: &str, entries: &[view::Entry], tree: &category
     request.insert("name".to_string(), Value::from(name));
     request.insert("transactions".to_string(), Value::Array(transactions));
     request.insert("categories".to_string(), Value::Array(categories_of(tree)));
-    request.insert("year".to_string(), match year {
-        None => { Value::Null }
-        Some(value) => { Value::from(value) }
-    });
+    request.insert(
+        "year".to_string(),
+        match year {
+            None => Value::Null,
+            Some(value) => Value::from(value),
+        },
+    );
     // The repo builds every wire object with `serde_json` and WITHOUT the
     // `preserve_order` feature, so the keys are written in the lexicographic
     // order of the map (`core/src/protocol/writer.rs:21` says so plainly);
@@ -223,10 +233,10 @@ pub fn json_of_table(table: &Table) -> Value {
         let mut cells = Vec::<Value>::new();
         for cell in row.iter() {
             cells.push(match cell {
-                Cell::Money(amount) => { Value::from(*amount) }
-                Cell::Count(count) => { Value::from(*count) }
-                Cell::Date(date) => { Value::String(date.to_string()) }
-                Cell::Text(text) => { Value::String(text.to_string()) }
+                Cell::Money(amount) => Value::from(*amount),
+                Cell::Count(count) => Value::from(*count),
+                Cell::Date(date) => Value::String(date.to_string()),
+                Cell::Text(text) => Value::String(text.to_string()),
             });
         }
         rows.push(Value::Array(cells));
@@ -252,21 +262,38 @@ pub fn json_of_table(table: &Table) -> Value {
 /// naming the column or the row. A STRING under a `date` column IS TRUSTED as
 /// it arrives: this host validates no canonical `YYYY-MM-DD` shape here (no
 /// validation in this phase), and the renderer renders such a cell as-is.
-pub fn table_of_json(held: &Value) -> Result::<Table, String> {
+pub fn table_of_json(held: &Value) -> Result<Table, String> {
     let name = match held.get("name").and_then(Value::as_str) {
-        None => { return Err("a table event must carry a string \"name\"".to_string()); }
-        Some(name) => { name.to_string() }
+        None => {
+            return Err("a table event must carry a string \"name\"".to_string());
+        }
+        Some(name) => name.to_string(),
     };
     let columns = match held.get("columns") {
-        None => { return Err(format!("table {name} carries no \"columns\" array")); }
-        Some(Value::Array(columns)) => { columns }
-        Some(_other) => { return Err(format!("table {name} has a \"columns\" value that is not an array")); }
+        None => {
+            return Err(format!("table {name} carries no \"columns\" array"));
+        }
+        Some(Value::Array(columns)) => columns,
+        Some(_other) => {
+            return Err(format!(
+                "table {name} has a \"columns\" value that is not an array"
+            ));
+        }
     };
     let mut header = Vec::<Column>::new();
     for column in columns.iter() {
         match column.as_str() {
-            None => { return Err(format!("table {name} carries a column that is not a string")); }
-            Some(one) => { header.push(Column { name: one.to_string(), kind: Kind::Text }); }
+            None => {
+                return Err(format!(
+                    "table {name} carries a column that is not a string"
+                ));
+            }
+            Some(one) => {
+                header.push(Column {
+                    name: one.to_string(),
+                    kind: Kind::Text,
+                });
+            }
         }
     }
     match held.get("column_types") {
@@ -278,48 +305,88 @@ pub fn table_of_json(held: &Value) -> Result::<Table, String> {
         }
         Some(Value::Array(types)) => {
             if types.len() != header.len() {
-                return Err(format!("table {name} carries {} column_types for {} columns", types.len(), header.len()));
+                return Err(format!(
+                    "table {name} carries {} column_types for {} columns",
+                    types.len(),
+                    header.len()
+                ));
             }
             for index in 0..header.len() {
                 match types[index].as_str() {
-                    None => { return Err(format!("table {name} has a column_types entry that is not a string")); }
-                    Some(one) => { header[index].kind = result::kind_of_name(one); }
+                    None => {
+                        return Err(format!(
+                            "table {name} has a column_types entry that is not a string"
+                        ));
+                    }
+                    Some(one) => {
+                        header[index].kind = result::kind_of_name(one);
+                    }
                 }
             }
         }
-        Some(_other) => { return Err(format!("table {name} has a \"column_types\" value that is not an array")); }
+        Some(_other) => {
+            return Err(format!(
+                "table {name} has a \"column_types\" value that is not an array"
+            ));
+        }
     }
     let rows = match held.get("rows") {
-        None => { return Err(format!("table {name} carries no \"rows\" array")); }
-        Some(Value::Array(rows)) => { rows }
-        Some(_other) => { return Err(format!("table {name} has a \"rows\" value that is not an array")); }
+        None => {
+            return Err(format!("table {name} carries no \"rows\" array"));
+        }
+        Some(Value::Array(rows)) => rows,
+        Some(_other) => {
+            return Err(format!(
+                "table {name} has a \"rows\" value that is not an array"
+            ));
+        }
     };
-    let mut decoded_rows = Vec::<Vec::<Cell>>::new();
+    let mut decoded_rows = Vec::<Vec<Cell>>::new();
     for (number, row) in rows.iter().enumerate() {
         let cells = match row {
-            Value::Array(cells) => { cells }
-            _other => { return Err(format!("row {number} of table {name} is not an array of cells")); }
+            Value::Array(cells) => cells,
+            _other => {
+                return Err(format!(
+                    "row {number} of table {name} is not an array of cells"
+                ));
+            }
         };
         if cells.len() != header.len() {
-            return Err(format!("row {number} has {} cells, {} expected", cells.len(), header.len()));
+            return Err(format!(
+                "row {number} has {} cells, {} expected",
+                cells.len(),
+                header.len()
+            ));
         }
         let mut decoded = Vec::<Cell>::new();
         for (index, cell) in cells.iter().enumerate() {
             match cell_of_json(cell, &header[index], number) {
-                Err(reason) => { return Err(reason); }
-                Ok(decoded_cell) => { decoded.push(decoded_cell); }
+                Err(reason) => {
+                    return Err(reason);
+                }
+                Ok(decoded_cell) => {
+                    decoded.push(decoded_cell);
+                }
             }
         }
         decoded_rows.push(decoded);
     }
-    let mut table = Table { name: name.to_string(), columns: header, rows: Vec::<Vec::<Cell>>::new() };
+    let mut table = Table {
+        name: name.to_string(),
+        columns: header,
+        rows: Vec::<Vec<Cell>>::new(),
+    };
     for row in decoded_rows {
         // The kinds were just checked cell by cell against the columns, so
         // `add_row` cannot reject here; the table's own check stays on the path
         // rather than being bypassed, and a rejection stays a typed error.
         match add_row(&mut table, row) {
-            Ok(()) => { }
-            Err(reason) => { return Err(format!("a row of table {name} does not fit its own columns: {reason:?}")); }
+            Ok(()) => {}
+            Err(reason) => {
+                return Err(format!(
+                    "a row of table {name} does not fit its own columns: {reason:?}"
+                ));
+            }
         }
     }
     return Ok(table);
@@ -338,7 +405,13 @@ pub fn table_of_json(held: &Value) -> Result::<Table, String> {
 /// The tables are returned in plugin order, then in request order; the host
 /// never deduplicates and never compares a plugin table against a built-in one
 /// (planning decision 30).
-pub fn run_plugin_analyses(plugins: &[AnalysisPlugin], names: &[String], entries: &[view::Entry], tree: &category::Tree, year: Option::<i64>) -> (Vec::<Table>, Vec::<String>) {
+pub fn run_plugin_analyses(
+    plugins: &[AnalysisPlugin],
+    names: &[String],
+    entries: &[view::Entry],
+    tree: &category::Tree,
+    year: Option<i64>,
+) -> (Vec<Table>, Vec<String>) {
     let mut tables = Vec::<Table>::new();
     let mut warnings = Vec::<String>::new();
     if names.is_empty() {
@@ -349,8 +422,10 @@ pub fn run_plugin_analyses(plugins: &[AnalysisPlugin], names: &[String], entries
         let (plugin_tables, complaint) = run_one_plugin(plugin, names, entries, tree, year);
         tables.extend(plugin_tables);
         match complaint {
-            None => { }
-            Some(warning) => { warnings.push(warning); }
+            None => {}
+            Some(warning) => {
+                warnings.push(warning);
+            }
         }
     }
     return (tables, warnings);
@@ -362,18 +437,35 @@ pub fn run_plugin_analyses(plugins: &[AnalysisPlugin], names: &[String], entries
 ///
 /// The child is always ended: [`ProcessHandle::finish`] is the one exit path of
 /// every child, taken on every failure branch and after the last request.
-fn run_one_plugin(plugin: &AnalysisPlugin, names: &[String], entries: &[view::Entry], tree: &category::Tree, year: Option::<i64>) -> (Vec::<Table>, Option::<String>) {
+fn run_one_plugin(
+    plugin: &AnalysisPlugin,
+    names: &[String],
+    entries: &[view::Entry],
+    tree: &category::Tree,
+    year: Option<i64>,
+) -> (Vec<Table>, Option<String>) {
     let mut tables = Vec::<Table>::new();
-    let mut process = match plugin_proc::start(&plugin.argv, plugin.name.as_str(), plugin.timeout_secs) {
-        Ok(process) => { process }
-        // The discovery check of [`plugin_program_issue`] normally rules this
-        // out before the run; if the OS refuses anyway, THAT plugin is done
-        // and the others keep their turn.
-        Err(reason) => { return (tables, Some(start_failure(plugin.name.as_str(), reason))); }
-    };
+    let mut process =
+        match plugin_proc::start(&plugin.argv, plugin.name.as_str(), plugin.timeout_secs) {
+            Ok(process) => process,
+            // The discovery check of [`plugin_program_issue`] normally rules this
+            // out before the run; if the OS refuses anyway, THAT plugin is done
+            // and the others keep their turn.
+            Err(reason) => {
+                return (tables, Some(start_failure(plugin.name.as_str(), reason)));
+            }
+        };
     for name in names.iter() {
-        match ask_one(plugin.name.as_str(), &mut process, name, entries, tree, year, &mut tables) {
-            Ok(()) => { }
+        match ask_one(
+            plugin.name.as_str(),
+            &mut process,
+            name,
+            entries,
+            tree,
+            year,
+            &mut tables,
+        ) {
+            Ok(()) => {}
             // `ask_one` already ended the child when it needed the exit status
             // and the stderr text; this is the idempotent backstop for the
             // branches that only refused a request.
@@ -400,52 +492,84 @@ fn run_one_plugin(plugin: &AnalysisPlugin, names: &[String], entries: &[view::En
 /// all, which is a silent decline). `Err(text)` is the ONE warning to report
 /// for this plugin, and the caller stops asking it — every branch there has
 /// already ended the child, so no half-read conversation is left behind.
-fn ask_one(plugin_name: &str, process: &mut ProcessHandle, analysis: &str, entries: &[view::Entry], tree: &category::Tree, year: Option::<i64>, tables: &mut Vec::<Table>) -> Result::<(), String> {
+fn ask_one(
+    plugin_name: &str,
+    process: &mut ProcessHandle,
+    analysis: &str,
+    entries: &[view::Entry],
+    tree: &category::Tree,
+    year: Option<i64>,
+    tables: &mut Vec<Table>,
+) -> Result<(), String> {
     match process.send(&analyse_request_line(analysis, entries, tree, year)) {
-        Ok(()) => { }
+        Ok(()) => {}
         // The child's stdin pipe is gone (its writer thread died): report it in
         // the crashed-child shape, naming the plugin.
         Err(RunError::Io(reason)) => {
             let died = process.finish();
-            return Err(child_failure(plugin_name, &format!("its {analysis} request could not be written ({reason})"), died));
+            return Err(child_failure(
+                plugin_name,
+                &format!("its {analysis} request could not be written ({reason})"),
+                died,
+            ));
         }
         Err(RunError::Closed) => {
             let died = process.finish();
-            return Err(child_failure(plugin_name, &format!("its input was closed before the {analysis} request"), died));
+            return Err(child_failure(
+                plugin_name,
+                &format!("its input was closed before the {analysis} request"),
+                died,
+            ));
         }
     }
     loop {
         match process.read_line() {
             LineRead::Text(line) => {
                 let held = match parse_line(&line) {
-                    None => { return Err(invalid_line(plugin_name)); }
-                    Some(held) => { held }
+                    None => {
+                        return Err(invalid_line(plugin_name));
+                    }
+                    Some(held) => held,
                 };
                 match event_of(&held) {
                     Some(EVENT_TABLE) => {
                         match table_of_json(&held) {
-                            Ok(table) => { tables.push(table); }
+                            Ok(table) => {
+                                tables.push(table);
+                            }
                             // A table the plugin cannot actually fill is the
                             // SAME refusal as an unreadable line: reported, and
                             // this plugin is done.
-                            Err(_reason) => { return Err(invalid_line(plugin_name)); }
+                            Err(_reason) => {
+                                return Err(invalid_line(plugin_name));
+                            }
                         }
                     }
-                    Some(EVENT_END) => { return Ok(()); }
+                    Some(EVENT_END) => {
+                        return Ok(());
+                    }
                     Some(EVENT_ERROR) => {
                         // The event names the plugin; the host re-names it with
                         // the CONFIGURED name so the caller can point at it.
                         let reported = match held.get("text").and_then(Value::as_str) {
-                            None => { format!("error line: [{line}]") }
-                            Some(text) => { text.to_string() }
+                            None => {
+                                format!("error line: [{line}]")
+                            }
+                            Some(text) => text.to_string(),
                         };
-                        return Err(format!("analysis plugin {plugin_name} reported: {reported}"));
+                        return Err(format!(
+                            "analysis plugin {plugin_name} reported: {reported}"
+                        ));
                     }
-                    Some(EVENT_PROBE) => { return Err(probe_refusal(plugin_name)); }
+                    Some(EVENT_PROBE) => {
+                        return Err(probe_refusal(plugin_name));
+                    }
                     // An event this contract does not define (or a line with no
                     // `event` at all) is an invalid answer, exactly like a line
                     // that is not JSON.
-                    _other => { return Err(invalid_line(plugin_name)); }
+                    _other => {
+                        return Err(invalid_line(plugin_name));
+                    }
                 }
             }
             LineRead::TimedOut => {
@@ -456,11 +580,19 @@ fn ask_one(plugin_name: &str, process: &mut ProcessHandle, analysis: &str, entri
             }
             LineRead::Closed => {
                 let died = process.finish();
-                return Err(child_failure(plugin_name, "closed its output before the end terminator", died));
+                return Err(child_failure(
+                    plugin_name,
+                    "closed its output before the end terminator",
+                    died,
+                ));
             }
             LineRead::Io(reason) => {
                 let died = process.finish();
-                return Err(child_failure(plugin_name, &format!("its output could not be read ({reason})"), died));
+                return Err(child_failure(
+                    plugin_name,
+                    &format!("its output could not be read ({reason})"),
+                    died,
+                ));
             }
         }
     }
@@ -469,8 +601,12 @@ fn ask_one(plugin_name: &str, process: &mut ProcessHandle, analysis: &str, entri
 /// Why [`plugin_proc::start`] could not start one configured plugin at all.
 fn start_failure(plugin_name: &str, reason: StartError) -> String {
     return match reason {
-        StartError::EmptyArgv => { format!("plugin {plugin_name} has no program to start (its argv is empty)") }
-        StartError::Spawn(reason) => { format!("plugin {plugin_name} could not be started: {reason}") }
+        StartError::EmptyArgv => {
+            format!("plugin {plugin_name} has no program to start (its argv is empty)")
+        }
+        StartError::Spawn(reason) => {
+            format!("plugin {plugin_name} could not be started: {reason}")
+        }
     };
 }
 
@@ -503,7 +639,7 @@ fn child_failure(plugin_name: &str, what: &str, died: Summary) -> String {
         text.push_str(&died.stderr_text);
     }
     match died.status {
-        None => { }
+        None => {}
         Some(status) => {
             text.push_str("; exit status: ");
             text.push_str(&status.to_string());
@@ -513,18 +649,18 @@ fn child_failure(plugin_name: &str, what: &str, died: Summary) -> String {
 }
 
 /// One wire line as a JSON object, [`None`] when it is not one.
-fn parse_line(line: &str) -> Option::<Value> {
+fn parse_line(line: &str) -> Option<Value> {
     return match serde_json::from_str::<Value>(line) {
-        Ok(held) => { Some(held) }
-        Err(_reason) => { None }
+        Ok(held) => Some(held),
+        Err(_reason) => None,
     };
 }
 
 /// The `event` name of a plugin line, [`None`] when the line carries none.
-fn event_of(held: &Value) -> Option::<&str> {
+fn event_of(held: &Value) -> Option<&str> {
     return match held.get("event") {
-        None => { None }
-        Some(value) => { value.as_str() }
+        None => None,
+        Some(value) => value.as_str(),
     };
 }
 
@@ -533,8 +669,8 @@ fn event_of(held: &Value) -> Option::<&str> {
 /// spelling the `categories` analysis groups those transactions under).
 fn category_text(classification: &Classification) -> String {
     return match classification {
-        Classification::Category(path) => { path.to_string() }
-        Classification::Unknown => { UNKNOWN_LABEL.to_string() }
+        Classification::Category(path) => path.to_string(),
+        Classification::Unknown => UNKNOWN_LABEL.to_string(),
     };
 }
 
@@ -543,20 +679,38 @@ fn category_text(classification: &Classification) -> String {
 /// minor units.
 fn transaction_of_entry(entry: &view::Entry) -> Value {
     let mut held = Map::<String, Value>::new();
-    held.insert("date".to_string(), Value::String(entry.transaction.date.to_string()));
+    held.insert(
+        "date".to_string(),
+        Value::String(entry.transaction.date.to_string()),
+    );
     held.insert("amount".to_string(), Value::from(entry.transaction.amount));
-    held.insert("currency".to_string(), Value::String(entry.transaction.currency.to_string()));
-    held.insert("description".to_string(), Value::String(entry.transaction.description.to_string()));
-    held.insert("counterparty".to_string(), Value::String(entry.transaction.counterparty.to_string()));
-    held.insert("source".to_string(), Value::String(entry.transaction.source.to_string()));
-    held.insert("category".to_string(), Value::String(category_text(&entry.category)));
+    held.insert(
+        "currency".to_string(),
+        Value::String(entry.transaction.currency.to_string()),
+    );
+    held.insert(
+        "description".to_string(),
+        Value::String(entry.transaction.description.to_string()),
+    );
+    held.insert(
+        "counterparty".to_string(),
+        Value::String(entry.transaction.counterparty.to_string()),
+    );
+    held.insert(
+        "source".to_string(),
+        Value::String(entry.transaction.source.to_string()),
+    );
+    held.insert(
+        "category".to_string(),
+        Value::String(category_text(&entry.category)),
+    );
     return Value::Object(held);
 }
 
 /// The `{"parent":…,"name":…}` pairs of the request, in the tree's pre-order:
 /// every root in file order followed by its subtree (see
 /// [`analyse_request_line`]'s note; the doc example shows exactly that shape).
-fn categories_of(tree: &category::Tree) -> Vec::<Value> {
+fn categories_of(tree: &category::Tree) -> Vec<Value> {
     let mut found = Vec::<Value>::new();
     for root in category::roots(tree).iter() {
         push_category(tree, root, &String::new(), &mut found);
@@ -567,7 +721,7 @@ fn categories_of(tree: &category::Tree) -> Vec::<Value> {
 /// Append the node `name` (child of `parent`, empty for a root) and then its
 /// children, in the tree's file order. A `Tree` cannot hold a cycle
 /// ([`category::from_csv`] rejects one), so this walk terminates.
-fn push_category(tree: &category::Tree, name: &str, parent: &str, found: &mut Vec::<Value>) {
+fn push_category(tree: &category::Tree, name: &str, parent: &str, found: &mut Vec<Value>) {
     let mut held = Map::<String, Value>::new();
     held.insert("parent".to_string(), Value::String(parent.to_string()));
     held.insert("name".to_string(), Value::String(name.to_string()));
@@ -583,10 +737,10 @@ fn push_category(tree: &category::Tree, name: &str, parent: &str, found: &mut Ve
 /// canonical date column by its name, everything else as text.
 fn inferred_kind(name: &str) -> Kind {
     return match name {
-        "amount" | "income" | "expense" | "net" | "balance" => { Kind::Money }
-        "count" | "transactions" => { Kind::Count }
-        "date" => { Kind::Date }
-        _other => { Kind::Text }
+        "amount" | "income" | "expense" | "net" | "balance" => Kind::Money,
+        "count" | "transactions" => Kind::Count,
+        "date" => Kind::Date,
+        _other => Kind::Text,
     };
 }
 
@@ -594,9 +748,11 @@ fn inferred_kind(name: &str) -> Kind {
 /// is not an integer (a float, however it is spelled) is the pinned "is not an
 /// integer" case, named apart from a cell of the wrong JSON TYPE — a `1.5`
 /// money cell must not read as if it were a text problem.
-fn integer_of_cell(cell: &Value, column: &str, number: usize) -> Result::<i64, String> {
+fn integer_of_cell(cell: &Value, column: &str, number: usize) -> Result<i64, String> {
     match cell.as_i64() {
-        Some(value) => { return Ok(value); }
+        Some(value) => {
+            return Ok(value);
+        }
         None => {
             if cell.is_number() {
                 return Err(format!("column {column} row {number} is not an integer"));
@@ -608,43 +764,55 @@ fn integer_of_cell(cell: &Value, column: &str, number: usize) -> Result::<i64, S
 
 /// A `date` / `text` cell as a JSON string; the wrong JSON type is the typed
 /// complaint that names the column and the row.
-fn text_of_cell(cell: &Value, column: &str, number: usize) -> Result::<String, String> {
+fn text_of_cell(cell: &Value, column: &str, number: usize) -> Result<String, String> {
     match cell.as_str() {
-        Some(text) => { return Ok(text.to_string()); }
-        None => { return Err(format!("column {column} row {number} is not a string")); }
+        Some(text) => {
+            return Ok(text.to_string());
+        }
+        None => {
+            return Err(format!("column {column} row {number} is not a string"));
+        }
     }
 }
 
 /// Decode one cell against the kind its column declared: money and count are
 /// INTEGER numbers, date and text are strings, and every wrong shape stays a
 /// typed error naming the column and the row.
-fn cell_of_json(cell: &Value, column: &Column, number: usize) -> Result::<Cell, String> {
+fn cell_of_json(cell: &Value, column: &Column, number: usize) -> Result<Cell, String> {
     match column.kind {
         Kind::Money => {
             let value = match integer_of_cell(cell, column.name.as_str(), number) {
-                Err(reason) => { return Err(reason); }
-                Ok(value) => { value }
+                Err(reason) => {
+                    return Err(reason);
+                }
+                Ok(value) => value,
             };
             return Ok(Cell::Money(value));
         }
         Kind::Count => {
             let value = match integer_of_cell(cell, column.name.as_str(), number) {
-                Err(reason) => { return Err(reason); }
-                Ok(value) => { value }
+                Err(reason) => {
+                    return Err(reason);
+                }
+                Ok(value) => value,
             };
             return Ok(Cell::Count(value));
         }
         Kind::Date => {
             let text = match text_of_cell(cell, column.name.as_str(), number) {
-                Err(reason) => { return Err(reason); }
-                Ok(text) => { text }
+                Err(reason) => {
+                    return Err(reason);
+                }
+                Ok(text) => text,
             };
             return Ok(Cell::Date(text));
         }
         Kind::Text => {
             let text = match text_of_cell(cell, column.name.as_str(), number) {
-                Err(reason) => { return Err(reason); }
-                Ok(text) => { text }
+                Err(reason) => {
+                    return Err(reason);
+                }
+                Ok(text) => text,
             };
             return Ok(Cell::Text(text));
         }
@@ -667,8 +835,10 @@ mod tests {
     fn make_store(name: &str) -> std::path::PathBuf {
         let store = std::path::PathBuf::from(SCRATCH_PARENT).join(name);
         match std::fs::create_dir_all(&store) {
-            Err(reason) => { panic!("cannot create the scratch store of an analysis host test: {reason}"); }
-            Ok(_) => { }
+            Err(reason) => {
+                panic!("cannot create the scratch store of an analysis host test: {reason}");
+            }
+            Ok(_) => {}
         }
         return store;
     }
@@ -678,17 +848,19 @@ mod tests {
     fn write_file(store: &std::path::PathBuf, rel: &str, text: &str) {
         let path = store.join(rel);
         match path.parent() {
-            None => { }
-            Some(parent) => {
-                match std::fs::create_dir_all(parent) {
-                    Err(reason) => { panic!("cannot create an analysis host fixture directory: {reason}"); }
-                    Ok(_) => { }
+            None => {}
+            Some(parent) => match std::fs::create_dir_all(parent) {
+                Err(reason) => {
+                    panic!("cannot create an analysis host fixture directory: {reason}");
                 }
-            }
+                Ok(_) => {}
+            },
         }
         match std::fs::write(&path, text) {
-            Err(reason) => { panic!("cannot write an analysis host fixture: {reason}"); }
-            Ok(_) => { }
+            Err(reason) => {
+                panic!("cannot write an analysis host fixture: {reason}");
+            }
+            Ok(_) => {}
         }
     }
 
@@ -696,12 +868,32 @@ mod tests {
     /// finished, the module's own parent (a failure there is ignored — other
     /// tests of this module may still be running).
     fn remove_scratch(store: std::path::PathBuf) {
-        for name in ["transactions.csv", "overrides.csv", "annotations.csv", "categories.csv", "phin.toml", "an", "rules/10-built-in.rules"] {
-            match std::fs::remove_file(&store.join(name)) { Err(_) => { } Ok(_) => { } }
+        for name in [
+            "transactions.csv",
+            "overrides.csv",
+            "annotations.csv",
+            "categories.csv",
+            "phin.toml",
+            "an",
+            "rules/10-built-in.rules",
+        ] {
+            match std::fs::remove_file(&store.join(name)) {
+                Err(_) => {}
+                Ok(_) => {}
+            }
         }
-        match std::fs::remove_dir(&store.join("rules")) { Err(_) => { } Ok(_) => { } }
-        match std::fs::remove_dir(&store) { Err(_) => { } Ok(_) => { } }
-        match std::fs::remove_dir(std::path::PathBuf::from(SCRATCH_PARENT)) { Err(_) => { } Ok(_) => { } }
+        match std::fs::remove_dir(&store.join("rules")) {
+            Err(_) => {}
+            Ok(_) => {}
+        }
+        match std::fs::remove_dir(&store) {
+            Err(_) => {}
+            Ok(_) => {}
+        }
+        match std::fs::remove_dir(std::path::PathBuf::from(SCRATCH_PARENT)) {
+            Err(_) => {}
+            Ok(_) => {}
+        }
     }
 
     /// The verbatim text of `testdata/rules/sample.rules` — the fixture store
@@ -783,10 +975,18 @@ f9aeec83dc;2024-04-26;-2999;EUR;"TAXI AIRPORT; NIGHT";TAXI BERLIN;mail_paypal.mb
         let mut dir = start;
         loop {
             let candidate = dir.join("tests").join("fixtures");
-            if candidate.is_dir() { return candidate; }
+            if candidate.is_dir() {
+                return candidate;
+            }
             match dir.parent() {
-                None => { panic!("analysis_host tests cannot find tests/fixtures relative to the test's working directory"); }
-                Some(parent) => { dir = parent.to_path_buf(); }
+                None => {
+                    panic!(
+                        "analysis_host tests cannot find tests/fixtures relative to the test's working directory"
+                    );
+                }
+                Some(parent) => {
+                    dir = parent.to_path_buf();
+                }
             }
         }
     }
@@ -794,10 +994,15 @@ f9aeec83dc;2024-04-26;-2999;EUR;"TAXI AIRPORT; NIGHT";TAXI BERLIN;mail_paypal.mb
     /// The argv of the fake analysis plugin in one behavior mode: `python3
     /// core/tests/fixtures/fake_analysis.py <mode> [extra…]`, mirroring the
     /// importer host's `fake_plugin_argv`.
-    fn fake_plugin_argv(mode: &str, extra: &Vec::<String>) -> Vec::<String> {
-        let mut argv: Vec::<String> = Vec::new();
+    fn fake_plugin_argv(mode: &str, extra: &Vec<String>) -> Vec<String> {
+        let mut argv: Vec<String> = Vec::new();
         argv.push("python3".to_string());
-        argv.push(find_fixture_dir().join("fake_analysis.py").to_string_lossy().to_string());
+        argv.push(
+            find_fixture_dir()
+                .join("fake_analysis.py")
+                .to_string_lossy()
+                .to_string(),
+        );
         argv.push(mode.to_string());
         for one in extra {
             argv.push(one.to_string());
@@ -821,13 +1026,19 @@ f9aeec83dc;2024-04-26;-2999;EUR;"TAXI AIRPORT; NIGHT";TAXI BERLIN;mail_paypal.mb
     /// `proto`, and this one reads a different file for a different contract.
     fn read_plugin_protocol_doc() -> String {
         match std::fs::read_to_string("doc/architecture/plugin-protocol.md") {
-            Ok(text) => { return text; }
-            Err(_) => {
-                match std::fs::read_to_string("../doc/architecture/plugin-protocol.md") {
-                    Ok(text) => { return text; }
-                    Err(reason) => { panic!("cannot open doc/architecture/plugin-protocol.md from the core package directory or from the workspace root: {reason}"); }
-                }
+            Ok(text) => {
+                return text;
             }
+            Err(_) => match std::fs::read_to_string("../doc/architecture/plugin-protocol.md") {
+                Ok(text) => {
+                    return text;
+                }
+                Err(reason) => {
+                    panic!(
+                        "cannot open doc/architecture/plugin-protocol.md from the core package directory or from the workspace root: {reason}"
+                    );
+                }
+            },
         }
     }
 
@@ -835,32 +1046,40 @@ f9aeec83dc;2024-04-26;-2999;EUR;"TAXI AIRPORT; NIGHT";TAXI BERLIN;mail_paypal.mb
     /// `marker` — the reading `proto::codec::fenced_block_after` does for the
     /// core protocol doc (a `#[cfg(test)]` item of `proto` that core tests
     /// cannot reach, decision 36).
-    fn fenced_block_after(text: &str, marker: &str) -> Vec::<String> {
+    fn fenced_block_after(text: &str, marker: &str) -> Vec<String> {
         let mut block = Vec::<String>::new();
         let mut seen_marker = false;
         let mut inside_fence = false;
         for line in text.lines() {
             if !seen_marker {
-                if line.contains(marker) { seen_marker = true; }
+                if line.contains(marker) {
+                    seen_marker = true;
+                }
                 continue;
             }
             if line.starts_with("```") {
-                if inside_fence { return block; }
+                if inside_fence {
+                    return block;
+                }
                 inside_fence = true;
                 continue;
             }
-            if inside_fence { block.push(line.to_string()); }
+            if inside_fence {
+                block.push(line.to_string());
+            }
         }
         return block;
     }
 
     /// The key names of a JSON object, sorted for a set comparison.
-    fn keys_of(held: &Value) -> Vec::<String> {
+    fn keys_of(held: &Value) -> Vec<String> {
         let mut found = Vec::<String>::new();
         match held.as_object() {
-            None => { }
+            None => {}
             Some(object) => {
-                for key in object.keys() { found.push(key.to_string()); }
+                for key in object.keys() {
+                    found.push(key.to_string());
+                }
             }
         }
         found.sort();
@@ -878,15 +1097,26 @@ f9aeec83dc;2024-04-26;-2999;EUR;"TAXI AIRPORT; NIGHT";TAXI BERLIN;mail_paypal.mb
         fill_fixture_store(&store);
         let view = crate::technical::view::read_view(&store);
         let (tree, complaints) = analyse_categories::category_tree_at(&store);
-        assert!(complaints.is_empty(), "the fixture tree reads cleanly: {complaints:?}");
+        assert!(
+            complaints.is_empty(),
+            "the fixture tree reads cleanly: {complaints:?}"
+        );
         let built_in = analyse_stats::biggest_spendings(&view.entries, Some(2024), 3);
 
         let plugins = vec![fake_plugin("biggest-spendings", "./fake-biggest", 30)];
         let names = vec![analyse_stats::NAME_BIGGEST.to_string()];
-        let (tables, warnings) = run_plugin_analyses(&plugins, &names, &view.entries, &tree, Some(2024));
+        let (tables, warnings) =
+            run_plugin_analyses(&plugins, &names, &view.entries, &tree, Some(2024));
         assert!(warnings.is_empty(), "the parity run is clean: {warnings:?}");
-        assert!(tables.len() == 1, "one table from one plugin: {:?}", tables.len());
-        assert_eq!(tables[0], built_in, "the plugin's table must equal the built-in table, cell for cell");
+        assert!(
+            tables.len() == 1,
+            "one table from one plugin: {:?}",
+            tables.len()
+        );
+        assert_eq!(
+            tables[0], built_in,
+            "the plugin's table must equal the built-in table, cell for cell"
+        );
         // Pinned for the reader: the three rows the parity test decided on —
         // hand-computed magnitudes 123456 > 12990 > 8990 of the fixture year.
         assert_eq!(built_in.rows.len(), 3);
@@ -905,17 +1135,33 @@ f9aeec83dc;2024-04-26;-2999;EUR;"TAXI AIRPORT; NIGHT";TAXI BERLIN;mail_paypal.mb
         fill_fixture_store(&store);
         let view = crate::technical::view::read_view(&store);
         let (tree, complaints) = analyse_categories::category_tree_at(&store);
-        assert!(complaints.is_empty(), "the fixture tree reads cleanly: {complaints:?}");
+        assert!(
+            complaints.is_empty(),
+            "the fixture tree reads cleanly: {complaints:?}"
+        );
 
         let plugins = vec![
             fake_plugin("error-after-request", "./fake-errors", 30),
             fake_plugin("biggest-spendings", "./fake-biggest", 30),
         ];
         let names = vec![analyse_stats::NAME_BIGGEST.to_string()];
-        let (tables, warnings) = run_plugin_analyses(&plugins, &names, &view.entries, &tree, Some(2024));
-        assert!(warnings.len() == 1, "exactly one warning, from the failing plugin: {warnings:?}");
-        assert!(warnings[0] == "analysis plugin ./fake-errors reported: the fixture analysis cannot run", "the pinned text, verbatim: [{}]", warnings[0]);
-        assert!(tables.len() == 1, "the healthy plugin still handed its table in: {:?}", tables.len());
+        let (tables, warnings) =
+            run_plugin_analyses(&plugins, &names, &view.entries, &tree, Some(2024));
+        assert!(
+            warnings.len() == 1,
+            "exactly one warning, from the failing plugin: {warnings:?}"
+        );
+        assert!(
+            warnings[0]
+                == "analysis plugin ./fake-errors reported: the fixture analysis cannot run",
+            "the pinned text, verbatim: [{}]",
+            warnings[0]
+        );
+        assert!(
+            tables.len() == 1,
+            "the healthy plugin still handed its table in: {:?}",
+            tables.len()
+        );
         remove_scratch(store);
     }
 
@@ -928,17 +1174,41 @@ f9aeec83dc;2024-04-26;-2999;EUR;"TAXI AIRPORT; NIGHT";TAXI BERLIN;mail_paypal.mb
         fill_fixture_store(&store);
         let view = crate::technical::view::read_view(&store);
         let (tree, complaints) = analyse_categories::category_tree_at(&store);
-        assert!(complaints.is_empty(), "the fixture tree reads cleanly: {complaints:?}");
+        assert!(
+            complaints.is_empty(),
+            "the fixture tree reads cleanly: {complaints:?}"
+        );
 
         let plugins = vec![fake_plugin("exit-after-request", "./fake-crash", 30)];
         let names = vec![analyse_stats::NAME_BIGGEST.to_string()];
-        let (tables, warnings) = run_plugin_analyses(&plugins, &names, &view.entries, &tree, Some(2024));
-        assert!(tables.is_empty(), "a crashing plugin hands nothing in: {:?}", tables.len());
+        let (tables, warnings) =
+            run_plugin_analyses(&plugins, &names, &view.entries, &tree, Some(2024));
+        assert!(
+            tables.is_empty(),
+            "a crashing plugin hands nothing in: {:?}",
+            tables.len()
+        );
         assert!(warnings.len() == 1, "one warning: {warnings:?}");
-        assert!(warnings[0].contains("./fake-crash"), "the warning names the plugin: {}", warnings[0]);
-        assert!(warnings[0].contains("the plugin wrote on stderr:"), "the warning shows the stderr text: {}", warnings[0]);
-        assert!(warnings[0].contains("fake analysis is leaving early"), "and it shows what it wrote: {}", warnings[0]);
-        assert!(warnings[0].contains("exit status"), "and the exit status: {}", warnings[0]);
+        assert!(
+            warnings[0].contains("./fake-crash"),
+            "the warning names the plugin: {}",
+            warnings[0]
+        );
+        assert!(
+            warnings[0].contains("the plugin wrote on stderr:"),
+            "the warning shows the stderr text: {}",
+            warnings[0]
+        );
+        assert!(
+            warnings[0].contains("fake analysis is leaving early"),
+            "and it shows what it wrote: {}",
+            warnings[0]
+        );
+        assert!(
+            warnings[0].contains("exit status"),
+            "and the exit status: {}",
+            warnings[0]
+        );
         remove_scratch(store);
     }
 
@@ -951,17 +1221,33 @@ f9aeec83dc;2024-04-26;-2999;EUR;"TAXI AIRPORT; NIGHT";TAXI BERLIN;mail_paypal.mb
         fill_fixture_store(&store);
         let view = crate::technical::view::read_view(&store);
         let (tree, complaints) = analyse_categories::category_tree_at(&store);
-        assert!(complaints.is_empty(), "the fixture tree reads cleanly: {complaints:?}");
+        assert!(
+            complaints.is_empty(),
+            "the fixture tree reads cleanly: {complaints:?}"
+        );
 
         let plugins = vec![fake_plugin("no-answer", "./fake-slow", 1)];
         let names = vec![analyse_stats::NAME_BIGGEST.to_string()];
         let started = Instant::now();
-        let (tables, warnings) = run_plugin_analyses(&plugins, &names, &view.entries, &tree, Some(2024));
+        let (tables, warnings) =
+            run_plugin_analyses(&plugins, &names, &view.entries, &tree, Some(2024));
         let elapsed = started.elapsed();
-        assert!(tables.is_empty(), "a killed plugin hands nothing in: {:?}", tables.len());
+        assert!(
+            tables.is_empty(),
+            "a killed plugin hands nothing in: {:?}",
+            tables.len()
+        );
         assert!(warnings.len() == 1, "one warning: {warnings:?}");
-        assert!(warnings[0].contains("timed out after 1 s"), "the timeout names the configured window: {}", warnings[0]);
-        assert!(elapsed.as_secs() < 10, "the whole run stayed inside the plugin's window, it took {} s", elapsed.as_secs_f64().to_string());
+        assert!(
+            warnings[0].contains("timed out after 1 s"),
+            "the timeout names the configured window: {}",
+            warnings[0]
+        );
+        assert!(
+            elapsed.as_secs() < 10,
+            "the whole run stayed inside the plugin's window, it took {} s",
+            elapsed.as_secs_f64().to_string()
+        );
         remove_scratch(store);
     }
 
@@ -976,41 +1262,88 @@ f9aeec83dc;2024-04-26;-2999;EUR;"TAXI AIRPORT; NIGHT";TAXI BERLIN;mail_paypal.mb
         fill_fixture_store(&store);
         let view = crate::technical::view::read_view(&store);
         let (tree, complaints) = analyse_categories::category_tree_at(&store);
-        assert!(complaints.is_empty(), "the fixture tree reads cleanly: {complaints:?}");
+        assert!(
+            complaints.is_empty(),
+            "the fixture tree reads cleanly: {complaints:?}"
+        );
 
-        let block = fenced_block_after(&read_plugin_protocol_doc(), "<!-- test-example id=plugin-analyse-request -->");
-        assert!(block.len() == 1, "the request example is one JSON line, got {block:?}");
+        let block = fenced_block_after(
+            &read_plugin_protocol_doc(),
+            "<!-- test-example id=plugin-analyse-request -->",
+        );
+        assert!(
+            block.len() == 1,
+            "the request example is one JSON line, got {block:?}"
+        );
         let doc_line = match parse_line(&block[0]) {
-            None => { panic!("the doc example is not a JSON object: {:?}", block[0]); }
-            Some(held) => { held }
+            None => {
+                panic!("the doc example is not a JSON object: {:?}", block[0]);
+            }
+            Some(held) => held,
         };
-        let built = match parse_line(&analyse_request_line("biggest-spendings", &view.entries, &tree, Some(2024))) {
-            None => { panic!("the request line the host builds must be one JSON object"); }
-            Some(held) => { held }
+        let built = match parse_line(&analyse_request_line(
+            "biggest-spendings",
+            &view.entries,
+            &tree,
+            Some(2024),
+        )) {
+            None => {
+                panic!("the request line the host builds must be one JSON object");
+            }
+            Some(held) => held,
         };
         let doc_keys = keys_of(&doc_line);
         let built_keys = keys_of(&built);
-        assert_eq!(built_keys, doc_keys, "the request carries exactly the doc example's top-level keys");
+        assert_eq!(
+            built_keys, doc_keys,
+            "the request carries exactly the doc example's top-level keys"
+        );
         let doc_transaction = match doc_line.get("transactions").and_then(Value::as_array) {
-            None => { panic!("the doc example carries a transactions array"); }
+            None => {
+                panic!("the doc example carries a transactions array");
+            }
             Some(rows) => {
-                assert!(rows.len() == 1, "the doc example shows one transaction, got {}", rows.len().to_string());
+                assert!(
+                    rows.len() == 1,
+                    "the doc example shows one transaction, got {}",
+                    rows.len().to_string()
+                );
                 rows[0].clone()
             }
         };
         let built_transaction = match built.get("transactions").and_then(Value::as_array) {
-            None => { panic!("the built request carries a transactions array"); }
+            None => {
+                panic!("the built request carries a transactions array");
+            }
             Some(rows) => {
-                assert!(rows.len() == 22, "the full dataset goes out, got {} rows", rows.len().to_string());
+                assert!(
+                    rows.len() == 22,
+                    "the full dataset goes out, got {} rows",
+                    rows.len().to_string()
+                );
                 rows[0].clone()
             }
         };
-        assert_eq!(keys_of(&built_transaction), keys_of(&doc_transaction), "the transaction object carries exactly the doc example's fields");
-        assert_eq!(keys_of(&built.get("categories").unwrap().as_array().unwrap()[0]), keys_of(&doc_line.get("categories").unwrap().as_array().unwrap()[0]), "the category objects carry exactly the doc example's fields");
+        assert_eq!(
+            keys_of(&built_transaction),
+            keys_of(&doc_transaction),
+            "the transaction object carries exactly the doc example's fields"
+        );
+        assert_eq!(
+            keys_of(&built.get("categories").unwrap().as_array().unwrap()[0]),
+            keys_of(&doc_line.get("categories").unwrap().as_array().unwrap()[0]),
+            "the category objects carry exactly the doc example's fields"
+        );
         // The `year` is the number that was asked for, and `null` when the
         // caller asked for the whole dataset.
         assert_eq!(built.get("year"), Some(&Value::from(2024i64)));
-        let without_year = parse_line(&analyse_request_line("biggest-spendings", &view.entries, &tree, None)).unwrap();
+        let without_year = parse_line(&analyse_request_line(
+            "biggest-spendings",
+            &view.entries,
+            &tree,
+            None,
+        ))
+        .unwrap();
         assert_eq!(without_year.get("year"), Some(&Value::Null));
         remove_scratch(store);
     }
@@ -1024,15 +1357,25 @@ f9aeec83dc;2024-04-26;-2999;EUR;"TAXI AIRPORT; NIGHT";TAXI BERLIN;mail_paypal.mb
         fill_fixture_store(&store);
         let view = crate::technical::view::read_view(&store);
         let (tree, complaints) = analyse_categories::category_tree_at(&store);
-        assert!(complaints.is_empty(), "the fixture tree reads cleanly: {complaints:?}");
+        assert!(
+            complaints.is_empty(),
+            "the fixture tree reads cleanly: {complaints:?}"
+        );
 
         let plugins = vec![fake_plugin("no-column-types", "./fake-inferred", 30)];
         let names = vec![analyse_stats::NAME_BIGGEST.to_string()];
-        let (tables, warnings) = run_plugin_analyses(&plugins, &names, &view.entries, &tree, Some(2024));
-        assert!(warnings.is_empty(), "a type-less answer is a table, not a complaint: {warnings:?}");
+        let (tables, warnings) =
+            run_plugin_analyses(&plugins, &names, &view.entries, &tree, Some(2024));
+        assert!(
+            warnings.is_empty(),
+            "a type-less answer is a table, not a complaint: {warnings:?}"
+        );
         assert!(tables.len() == 1, "one table: {:?}", tables.len());
-        let kinds: Vec::<Kind> = tables[0].columns.iter().map(|column| column.kind).collect();
-        assert!(kinds == [Kind::Date, Kind::Text, Kind::Money], "the inferred kinds: {kinds:?}");
+        let kinds: Vec<Kind> = tables[0].columns.iter().map(|column| column.kind).collect();
+        assert!(
+            kinds == [Kind::Date, Kind::Text, Kind::Money],
+            "the inferred kinds: {kinds:?}"
+        );
         // The amount stayed an INTEGER minor unit, not a float or a string.
         assert_eq!(tables[0].rows[0][2], Cell::Money(-123456));
         remove_scratch(store);
@@ -1041,36 +1384,81 @@ f9aeec83dc;2024-04-26;-2999;EUR;"TAXI AIRPORT; NIGHT";TAXI BERLIN;mail_paypal.mb
     #[test]
     fn column_types_wrong_length_is_typed() {
         // A plugin that lies about its table is reported, never guessed around.
-        let three_columns = r#"{"name":"t","columns":["a","b","c"],"column_types":["money","text"],"rows":[]}"#;
+        let three_columns =
+            r#"{"name":"t","columns":["a","b","c"],"column_types":["money","text"],"rows":[]}"#;
         let held = parse_line(three_columns);
-        if held.is_none() { panic!("the test's own JSON must parse"); }
+        if held.is_none() {
+            panic!("the test's own JSON must parse");
+        }
         match table_of_json(&held.unwrap()) {
-            Ok(decoded) => { assert!(false, "a 3-column table with 2 column_types must be refused, got {decoded:?}"); }
+            Ok(decoded) => {
+                assert!(
+                    false,
+                    "a 3-column table with 2 column_types must be refused, got {decoded:?}"
+                );
+            }
             Err(reason) => {
-                assert!(reason.contains("column_types"), "the complaint names the mismatch: {reason}");
+                assert!(
+                    reason.contains("column_types"),
+                    "the complaint names the mismatch: {reason}"
+                );
                 assert!(reason.contains("2"), "and says how many: {reason}");
             }
         }
         let text_under_money = r#"{"name":"t","columns":["amount"],"column_types":["money"],"rows":[["minus twelve"]]}"#;
         let held = parse_line(text_under_money);
-        if held.is_none() { panic!("the test's own JSON must parse"); }
-        match table_of_json(&held.unwrap()) {
-            Ok(decoded) => { assert!(false, "a text cell under a money column must be refused, got {decoded:?}"); }
-            Err(reason) => { assert!(reason.contains("amount"), "the complaint names the column: {reason}"); }
+        if held.is_none() {
+            panic!("the test's own JSON must parse");
         }
-        let float_under_money = r#"{"name":"t","columns":["amount"],"column_types":["money"],"rows":[[-1234.56]]}"#;
-        let held = parse_line(float_under_money);
-        if held.is_none() { panic!("the test's own JSON must parse"); }
         match table_of_json(&held.unwrap()) {
-            Ok(decoded) => { assert!(false, "a float under a money column must be refused, got {decoded:?}"); }
-            Err(reason) => { assert!(reason.contains("is not an integer"), "the pinned non-integer text: {reason}"); }
+            Ok(decoded) => {
+                assert!(
+                    false,
+                    "a text cell under a money column must be refused, got {decoded:?}"
+                );
+            }
+            Err(reason) => {
+                assert!(
+                    reason.contains("amount"),
+                    "the complaint names the column: {reason}"
+                );
+            }
+        }
+        let float_under_money =
+            r#"{"name":"t","columns":["amount"],"column_types":["money"],"rows":[[-1234.56]]}"#;
+        let held = parse_line(float_under_money);
+        if held.is_none() {
+            panic!("the test's own JSON must parse");
+        }
+        match table_of_json(&held.unwrap()) {
+            Ok(decoded) => {
+                assert!(
+                    false,
+                    "a float under a money column must be refused, got {decoded:?}"
+                );
+            }
+            Err(reason) => {
+                assert!(
+                    reason.contains("is not an integer"),
+                    "the pinned non-integer text: {reason}"
+                );
+            }
         }
         let short_row = r#"{"name":"t","columns":["amount","date"],"column_types":["money","date"],"rows":[[-1]]}"#;
         let held = parse_line(short_row);
-        if held.is_none() { panic!("the test's own JSON must parse"); }
+        if held.is_none() {
+            panic!("the test's own JSON must parse");
+        }
         match table_of_json(&held.unwrap()) {
-            Ok(decoded) => { assert!(false, "a short row must be refused, got {decoded:?}"); }
-            Err(reason) => { assert!(reason == "row 0 has 1 cells, 2 expected", "the pinned length text: {reason}"); }
+            Ok(decoded) => {
+                assert!(false, "a short row must be refused, got {decoded:?}");
+            }
+            Err(reason) => {
+                assert!(
+                    reason == "row 0 has 1 cells, 2 expected",
+                    "the pinned length text: {reason}"
+                );
+            }
         }
     }
 
@@ -1081,46 +1469,102 @@ f9aeec83dc;2024-04-26;-2999;EUR;"TAXI AIRPORT; NIGHT";TAXI BERLIN;mail_paypal.mb
         let dir = make_store("config_key");
         write_file(&dir, "phin.toml", "analysis_plugins = [\"./an\", 3]\n");
         let (plugins, issues) = analysis_plugins_from_config(&dir);
-        assert!(plugins.is_empty(), "a malformed list hands out NO plugin: {:?}", plugins.len());
-        assert!(issues == [ConfigIssue::PluginsNotStrings("analysis_plugins entry 1 is not a string".to_string())], "the typed complaint names the KEY and the entry: {issues:?}");
+        assert!(
+            plugins.is_empty(),
+            "a malformed list hands out NO plugin: {:?}",
+            plugins.len()
+        );
+        assert!(
+            issues
+                == [ConfigIssue::PluginsNotStrings(
+                    "analysis_plugins entry 1 is not a string".to_string()
+                )],
+            "the typed complaint names the KEY and the entry: {issues:?}"
+        );
 
         // The OTHER half of the same rule: a key that is not an array at all.
         write_file(&dir, "phin.toml", "analysis_plugins = 3\n");
         let (plugins, issues) = analysis_plugins_from_config(&dir);
-        assert!(plugins.is_empty(), "a non-array key hands out NO plugin: {:?}", plugins.len());
-        assert!(issues == [ConfigIssue::PluginsNotStrings("analysis_plugins is not an array of executable path strings".to_string())], "the complaint names the KEY, not the entry: {issues:?}");
+        assert!(
+            plugins.is_empty(),
+            "a non-array key hands out NO plugin: {:?}",
+            plugins.len()
+        );
+        assert!(
+            issues
+                == [ConfigIssue::PluginsNotStrings(
+                    "analysis_plugins is not an array of executable path strings".to_string()
+                )],
+            "the complaint names the KEY, not the entry: {issues:?}"
+        );
 
         // The 0o644 file: there, but not runnable. Typed, and no plugin.
         write_file(&dir, "an", "#!/usr/bin/env python3\n");
-        #[cfg(unix)] {
+        #[cfg(unix)]
+        {
             use std::os::unix::fs::PermissionsExt;
             match std::fs::set_permissions(dir.join("an"), std::fs::Permissions::from_mode(0o644)) {
-                Err(reason) => { panic!("cannot pin the scratch analysis plugin at 0o644: {reason}"); }
-                Ok(_) => { }
+                Err(reason) => {
+                    panic!("cannot pin the scratch analysis plugin at 0o644: {reason}");
+                }
+                Ok(_) => {}
             }
             write_file(&dir, "phin.toml", "analysis_plugins = [\"./an\"]\n");
             let (plugins, issues) = analysis_plugins_from_config(&dir);
-            assert!(plugins.is_empty(), "a non-executable entry hands out NO plugin: {:?}", plugins.len());
-            assert!(issues == [ConfigIssue::PluginNotExecutable("./an".to_string())], "the issue-#2 complaint is the typed PluginNotExecutable naming the CONFIGURED path: {issues:?}");
+            assert!(
+                plugins.is_empty(),
+                "a non-executable entry hands out NO plugin: {:?}",
+                plugins.len()
+            );
+            assert!(
+                issues == [ConfigIssue::PluginNotExecutable("./an".to_string())],
+                "the issue-#2 complaint is the typed PluginNotExecutable naming the CONFIGURED path: {issues:?}"
+            );
         }
 
         // The 0o755 file: one argv element, the resolved path, and the
         // CONFIGURED string as the name.
-        #[cfg(unix)] {
+        #[cfg(unix)]
+        {
             use std::os::unix::fs::PermissionsExt;
             match std::fs::set_permissions(dir.join("an"), std::fs::Permissions::from_mode(0o755)) {
-                Err(reason) => { panic!("cannot pin the scratch analysis plugin at 0o755: {reason}"); }
-                Ok(_) => { }
+                Err(reason) => {
+                    panic!("cannot pin the scratch analysis plugin at 0o755: {reason}");
+                }
+                Ok(_) => {}
             }
             let (plugins, issues) = analysis_plugins_from_config(&dir);
             assert!(issues.is_empty(), "a 0o755 entry is clean: {issues:?}");
-            assert!(plugins.len() == 1, "one configured analysis plugin: {:?}", plugins.len());
-            assert!(plugins[0].argv.len() == 1, "one argv element, the executable path: {:?}", plugins[0].argv);
-            assert!(plugins[0].argv[0] == dir.join("./an").to_string_lossy().to_string(), "a RELATIVE entry resolves against the DATA DIRECTORY: {}", plugins[0].argv[0]);
-            assert!(plugins[0].name == "./an".to_string(), "the name is the configured string: {:?}", plugins[0].name);
-            assert!(plugins[0].timeout_secs == DEFAULT_ANALYSIS_TIMEOUT_SECS, "the wired window is the documented default: {}", plugins[0].timeout_secs.to_string());
+            assert!(
+                plugins.len() == 1,
+                "one configured analysis plugin: {:?}",
+                plugins.len()
+            );
+            assert!(
+                plugins[0].argv.len() == 1,
+                "one argv element, the executable path: {:?}",
+                plugins[0].argv
+            );
+            assert!(
+                plugins[0].argv[0] == dir.join("./an").to_string_lossy().to_string(),
+                "a RELATIVE entry resolves against the DATA DIRECTORY: {}",
+                plugins[0].argv[0]
+            );
+            assert!(
+                plugins[0].name == "./an".to_string(),
+                "the name is the configured string: {:?}",
+                plugins[0].name
+            );
+            assert!(
+                plugins[0].timeout_secs == DEFAULT_ANALYSIS_TIMEOUT_SECS,
+                "the wired window is the documented default: {}",
+                plugins[0].timeout_secs.to_string()
+            );
         }
-        assert!(DEFAULT_ANALYSIS_TIMEOUT_SECS == 60, "the analysis plugin timeout default is 60 s, got {DEFAULT_ANALYSIS_TIMEOUT_SECS}");
+        assert!(
+            DEFAULT_ANALYSIS_TIMEOUT_SECS == 60,
+            "the analysis plugin timeout default is 60 s, got {DEFAULT_ANALYSIS_TIMEOUT_SECS}"
+        );
         remove_scratch(dir);
     }
 
@@ -1129,12 +1573,15 @@ f9aeec83dc;2024-04-26;-2999;EUR;"TAXI AIRPORT; NIGHT";TAXI BERLIN;mail_paypal.mb
         // The codec is an exact inverse pair: every `Kind` survives the trip,
         // and money stays an `i64` of minor units — no float ever appears in
         // the JSON text of a money cell.
-        let mut built = result::table("all four kinds", &[
-            ("date", Kind::Date),
-            ("category", Kind::Text),
-            ("transactions", Kind::Count),
-            ("net", Kind::Money),
-        ]);
+        let mut built = result::table(
+            "all four kinds",
+            &[
+                ("date", Kind::Date),
+                ("category", Kind::Text),
+                ("transactions", Kind::Count),
+                ("net", Kind::Money),
+            ],
+        );
         let row = vec![
             Cell::Date("2024-01-24".to_string()),
             Cell::Text("food:supermarket".to_string()),
@@ -1142,18 +1589,34 @@ f9aeec83dc;2024-04-26;-2999;EUR;"TAXI AIRPORT; NIGHT";TAXI BERLIN;mail_paypal.mb
             Cell::Money(-123456),
         ];
         match add_row(&mut built, row) {
-            Ok(()) => { }
-            Err(reason) => { panic!("the test's own row must fit its table: {reason:?}"); }
+            Ok(()) => {}
+            Err(reason) => {
+                panic!("the test's own row must fit its table: {reason:?}");
+            }
         }
         let encoded = json_of_table(&built);
         let text = encoded.to_string();
-        assert!(text.contains("-123456"), "the money value is THERE in the JSON text, as the stored minor units: {text}");
-        assert!(text.contains("\"column_types\":[\"date\",\"text\",\"count\",\"money\"]"), "the encode always names the types: {text}");
-        assert!(encoded.get("rows").unwrap().as_array().unwrap()[0][3].is_i64(), "the money cell is a JSON INTEGER, never a float: {text}");
-        assert!(!encoded.get("rows").unwrap().as_array().unwrap()[0][3].is_f64(), "no float in a money position: {text}");
+        assert!(
+            text.contains("-123456"),
+            "the money value is THERE in the JSON text, as the stored minor units: {text}"
+        );
+        assert!(
+            text.contains("\"column_types\":[\"date\",\"text\",\"count\",\"money\"]"),
+            "the encode always names the types: {text}"
+        );
+        assert!(
+            encoded.get("rows").unwrap().as_array().unwrap()[0][3].is_i64(),
+            "the money cell is a JSON INTEGER, never a float: {text}"
+        );
+        assert!(
+            !encoded.get("rows").unwrap().as_array().unwrap()[0][3].is_f64(),
+            "no float in a money position: {text}"
+        );
         let decoded = match table_of_json(&encoded) {
-            Ok(decoded) => { decoded }
-            Err(reason) => { panic!("the encode must decode back: {reason}"); }
+            Ok(decoded) => decoded,
+            Err(reason) => {
+                panic!("the encode must decode back: {reason}");
+            }
         };
         assert_eq!(decoded, built, "the round trip is loss-free");
     }
@@ -1166,12 +1629,15 @@ f9aeec83dc;2024-04-26;-2999;EUR;"TAXI AIRPORT; NIGHT";TAXI BERLIN;mail_paypal.mb
         // above does not make, because only the JSON TEXT of the two encodings
         // compares here: a column type that drifted, or a money cell that crossed
         // as a float, would show the user a wrong number in a rendered table.
-        let mut built = result::table("every kind, both extremes", &[
-            ("date", Kind::Date),
-            ("category", Kind::Text),
-            ("transactions", Kind::Count),
-            ("net", Kind::Money),
-        ]);
+        let mut built = result::table(
+            "every kind, both extremes",
+            &[
+                ("date", Kind::Date),
+                ("category", Kind::Text),
+                ("transactions", Kind::Count),
+                ("net", Kind::Money),
+            ],
+        );
         let row = vec![
             Cell::Date("2024-01-24".to_string()),
             Cell::Text("food:supermarket".to_string()),
@@ -1179,23 +1645,32 @@ f9aeec83dc;2024-04-26;-2999;EUR;"TAXI AIRPORT; NIGHT";TAXI BERLIN;mail_paypal.mb
             Cell::Money(i64::MIN),
         ];
         match add_row(&mut built, row) {
-            Ok(()) => { }
-            Err(reason) => { panic!("the test's own row must fit its table: {reason:?}"); }
+            Ok(()) => {}
+            Err(reason) => {
+                panic!("the test's own row must fit its table: {reason:?}");
+            }
         }
         // Every kind, both extremes of `i64` included: the money and the count
         // cross as INTEGER minor units, so the text of the two encodings agrees.
         let written = json_of_table(&built).to_string();
         let decoded = match table_of_json(&json_of_table(&built)) {
-            Err(reason) => { panic!("the encode must decode back: {reason}"); }
-            Ok(decoded) => { decoded }
+            Err(reason) => {
+                panic!("the encode must decode back: {reason}");
+            }
+            Ok(decoded) => decoded,
         };
         let again = json_of_table(&decoded).to_string();
-        assert_eq!(written, again, "the second encoding is byte-identical to the first");
+        assert_eq!(
+            written, again,
+            "the second encoding is byte-identical to the first"
+        );
         // The empty case, the other shape the `analyze` payload can carry.
         let empty = result::table("no rows", &[("amount", Kind::Money)]);
-        assert_eq!(json_of_table(&empty).to_string(),
-                   json_of_table(&table_of_json(&json_of_table(&empty)).unwrap()).to_string(),
-                   "a header-only table survives the round trip");
+        assert_eq!(
+            json_of_table(&empty).to_string(),
+            json_of_table(&table_of_json(&json_of_table(&empty)).unwrap()).to_string(),
+            "a header-only table survives the round trip"
+        );
     }
 
     #[test]
@@ -1208,14 +1683,26 @@ f9aeec83dc;2024-04-26;-2999;EUR;"TAXI AIRPORT; NIGHT";TAXI BERLIN;mail_paypal.mb
         fill_fixture_store(&store);
         let view = crate::technical::view::read_view(&store);
         let (tree, complaints) = analyse_categories::category_tree_at(&store);
-        assert!(complaints.is_empty(), "the fixture tree reads cleanly: {complaints:?}");
+        assert!(
+            complaints.is_empty(),
+            "the fixture tree reads cleanly: {complaints:?}"
+        );
 
         let plugins = vec![fake_plugin("probe-answer", "./fake-importer", 30)];
         let names = vec![analyse_stats::NAME_BIGGEST.to_string()];
-        let (tables, warnings) = run_plugin_analyses(&plugins, &names, &view.entries, &tree, Some(2024));
-        assert!(tables.is_empty(), "a plugin that answers probe hands nothing in: {:?}", tables.len());
+        let (tables, warnings) =
+            run_plugin_analyses(&plugins, &names, &view.entries, &tree, Some(2024));
+        assert!(
+            tables.is_empty(),
+            "a plugin that answers probe hands nothing in: {:?}",
+            tables.len()
+        );
         assert!(warnings.len() == 1, "one warning: {warnings:?}");
-        assert!(warnings[0] == "./fake-importer is not an analysis plugin: it answered probe", "the pinned refusal, verbatim: [{}]", warnings[0]);
+        assert!(
+            warnings[0] == "./fake-importer is not an analysis plugin: it answered probe",
+            "the pinned refusal, verbatim: [{}]",
+            warnings[0]
+        );
         remove_scratch(store);
     }
 
@@ -1229,17 +1716,50 @@ f9aeec83dc;2024-04-26;-2999;EUR;"TAXI AIRPORT; NIGHT";TAXI BERLIN;mail_paypal.mb
         fill_fixture_store(&store);
         let view = crate::technical::view::read_view(&store);
         let (tree, complaints) = analyse_categories::category_tree_at(&store);
-        assert!(complaints.is_empty(), "the fixture tree reads cleanly: {complaints:?}");
+        assert!(
+            complaints.is_empty(),
+            "the fixture tree reads cleanly: {complaints:?}"
+        );
 
         let started = Instant::now();
-        let (tables, warnings) = run_plugin_analyses(&[fake_plugin("no-answer", "./fake-must-not-start", 1)], &Vec::<String>::new(), &view.entries, &tree, Some(2024));
-        assert!(tables.is_empty() && warnings.is_empty(), "no name means no request and no process: {:?} {:?}", tables.len(), warnings);
-        assert!(started.elapsed().as_secs() < 2, "no process was started for an empty request list");
+        let (tables, warnings) = run_plugin_analyses(
+            &[fake_plugin("no-answer", "./fake-must-not-start", 1)],
+            &Vec::<String>::new(),
+            &view.entries,
+            &tree,
+            Some(2024),
+        );
+        assert!(
+            tables.is_empty() && warnings.is_empty(),
+            "no name means no request and no process: {:?} {:?}",
+            tables.len(),
+            warnings
+        );
+        assert!(
+            started.elapsed().as_secs() < 2,
+            "no process was started for an empty request list"
+        );
 
-        let names = vec![analyse_categories::NAME.to_string(), analyse_stats::NAME_BIGGEST.to_string()];
-        let (tables, warnings) = run_plugin_analyses(&[fake_plugin("biggest-spendings", "./fake-biggest", 30)], &names, &view.entries, &tree, Some(2024));
-        assert!(warnings.is_empty(), "a silent decline is not a failure: {warnings:?}");
-        assert!(tables.len() == 1, "the asked name it CAN answer is answered, the other declines: {:?}", tables.len());
+        let names = vec![
+            analyse_categories::NAME.to_string(),
+            analyse_stats::NAME_BIGGEST.to_string(),
+        ];
+        let (tables, warnings) = run_plugin_analyses(
+            &[fake_plugin("biggest-spendings", "./fake-biggest", 30)],
+            &names,
+            &view.entries,
+            &tree,
+            Some(2024),
+        );
+        assert!(
+            warnings.is_empty(),
+            "a silent decline is not a failure: {warnings:?}"
+        );
+        assert!(
+            tables.len() == 1,
+            "the asked name it CAN answer is answered, the other declines: {:?}",
+            tables.len()
+        );
         remove_scratch(store);
     }
 }

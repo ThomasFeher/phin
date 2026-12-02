@@ -83,7 +83,11 @@ pub enum Classification {
 /// and only when the description is at most [`MAX_REGEX_INPUT`] code points
 /// long, which keeps a catastrophic pattern such as `(a+)+b` from ever seeing
 /// an unbounded input.
-pub fn classify(transaction: &transaction::Transaction, rules: &Vec::<rule::Rule>, overrides: &Vec::<Override>) -> Classification {
+pub fn classify(
+    transaction: &transaction::Transaction,
+    rules: &Vec<rule::Rule>,
+    overrides: &Vec<Override>,
+) -> Classification {
     for entry in overrides.iter().rev() {
         if entry.id == transaction.id {
             return Classification::Category(entry.category.to_string());
@@ -106,19 +110,31 @@ pub fn classify(transaction: &transaction::Transaction, rules: &Vec::<rule::Rule
 /// patterns, so this is only defensive.
 fn matches(rule: &rule::Rule, description: &str, regex_allowed: bool) -> bool {
     match rule.kind {
-        rule::PatternKind::Literal => { return contains_ignore_case(description, &rule.pattern); }
+        rule::PatternKind::Literal => {
+            return contains_ignore_case(description, &rule.pattern);
+        }
         rule::PatternKind::Words => {
-            if rule.words.len() == 0 { return false; }
+            if rule.words.len() == 0 {
+                return false;
+            }
             for word in rule.words.iter() {
-                if !contains_ignore_case(description, word) { return false; }
+                if !contains_ignore_case(description, word) {
+                    return false;
+                }
             }
             return true;
         }
         rule::PatternKind::Regex => {
-            if !regex_allowed { return false; }
+            if !regex_allowed {
+                return false;
+            }
             match regex::Regex::new(&rule.pattern) {
-                Err(_) => { return false; }
-                Ok(expression) => { return expression.is_match(description); }
+                Err(_) => {
+                    return false;
+                }
+                Ok(expression) => {
+                    return expression.is_match(description);
+                }
             }
         }
     }
@@ -155,31 +171,56 @@ fn count_code_points(text: &str) -> usize {
 }
 #[cfg(test)]
 fn build_row(id: &str, description: &str) -> transaction::Transaction {
-    return transaction::from_parts(id, "2024-01-03", "-39,99 €", "EUR", description, "REWE MARKET", "bank_a.pdf").unwrap();
+    return transaction::from_parts(
+        id,
+        "2024-01-03",
+        "-39,99 €",
+        "EUR",
+        description,
+        "REWE MARKET",
+        "bank_a.pdf",
+    )
+    .unwrap();
 }
 
 #[cfg(test)]
 fn make_rule(line: usize, kind: rule::PatternKind, pattern: &str, category: &str) -> rule::Rule {
-    return rule::Rule { line: line, kind: kind, pattern: pattern.to_string(), words: Vec::<String>::new(), category: category.to_string() };
+    return rule::Rule {
+        line: line,
+        kind: kind,
+        pattern: pattern.to_string(),
+        words: Vec::<String>::new(),
+        category: category.to_string(),
+    };
 }
 
 #[cfg(test)]
-fn make_words_rule(line: usize, pattern: &str, words: Vec::<String>, category: &str) -> rule::Rule {
-    return rule::Rule { line: line, kind: rule::PatternKind::Words, pattern: pattern.to_string(), words: words, category: category.to_string() };
+fn make_words_rule(line: usize, pattern: &str, words: Vec<String>, category: &str) -> rule::Rule {
+    return rule::Rule {
+        line: line,
+        kind: rule::PatternKind::Words,
+        pattern: pattern.to_string(),
+        words: words,
+        category: category.to_string(),
+    };
 }
 
 #[cfg(test)]
 fn make_override(id: &str, category: &str) -> Override {
-    return Override { id: id.to_string(), category: category.to_string(), reason: "user chose this".to_string() };
+    return Override {
+        id: id.to_string(),
+        category: category.to_string(),
+        reason: "user chose this".to_string(),
+    };
 }
 
 #[cfg(test)]
-fn no_rules() -> Vec::<rule::Rule> {
+fn no_rules() -> Vec<rule::Rule> {
     return Vec::<rule::Rule>::new();
 }
 
 #[cfg(test)]
-fn no_overrides() -> Vec::<Override> {
+fn no_overrides() -> Vec<Override> {
     return Vec::<Override>::new();
 }
 
@@ -187,33 +228,85 @@ fn no_overrides() -> Vec::<Override> {
 fn override_beats_every_rule() {
     let row = build_row("39945b2fed", "REWE MARKT 12");
     let mut rules = Vec::<rule::Rule>::new();
-    rules.push(make_rule(1, rule::PatternKind::Literal, "REWE MARKT", "food:supermarket"));
-    rules.push(make_rule(2, rule::PatternKind::Literal, "REWE", "finance:expense"));
+    rules.push(make_rule(
+        1,
+        rule::PatternKind::Literal,
+        "REWE MARKT",
+        "food:supermarket",
+    ));
+    rules.push(make_rule(
+        2,
+        rule::PatternKind::Literal,
+        "REWE",
+        "finance:expense",
+    ));
     let mut overrides = Vec::<Override>::new();
     overrides.push(make_override("39945b2fed", "leisure:games"));
-    assert_eq!(classify(&row, &rules, &overrides), Classification::Category("leisure:games".to_string()));
+    assert_eq!(
+        classify(&row, &rules, &overrides),
+        Classification::Category("leisure:games".to_string())
+    );
 }
 
 #[test]
 fn later_learned_rule_beats_earlier_builtin_rule() {
     let row = build_row("39945b2fed", "REWE MARKT 12");
     let mut rules = Vec::<rule::Rule>::new();
-    rules.push(make_rule(1, rule::PatternKind::Literal, "REWE MARKT", "food:supermarket"));
-    rules.push(make_rule(2, rule::PatternKind::Literal, "REWE", "finance:expense"));
-    assert_eq!(classify(&row, &rules, &no_overrides()), Classification::Category("finance:expense".to_string()));
+    rules.push(make_rule(
+        1,
+        rule::PatternKind::Literal,
+        "REWE MARKT",
+        "food:supermarket",
+    ));
+    rules.push(make_rule(
+        2,
+        rule::PatternKind::Literal,
+        "REWE",
+        "finance:expense",
+    ));
+    assert_eq!(
+        classify(&row, &rules, &no_overrides()),
+        Classification::Category("finance:expense".to_string())
+    );
     let mut reversed = Vec::<rule::Rule>::new();
-    reversed.push(make_rule(2, rule::PatternKind::Literal, "REWE", "finance:expense"));
-    reversed.push(make_rule(1, rule::PatternKind::Literal, "REWE MARKT", "food:supermarket"));
-    assert_eq!(classify(&row, &reversed, &no_overrides()), Classification::Category("food:supermarket".to_string()));
+    reversed.push(make_rule(
+        2,
+        rule::PatternKind::Literal,
+        "REWE",
+        "finance:expense",
+    ));
+    reversed.push(make_rule(
+        1,
+        rule::PatternKind::Literal,
+        "REWE MARKT",
+        "food:supermarket",
+    ));
+    assert_eq!(
+        classify(&row, &reversed, &no_overrides()),
+        Classification::Category("food:supermarket".to_string())
+    );
 }
 
 #[test]
 fn earlier_rule_wins_when_it_is_the_only_match() {
     let row = build_row("39945b2fed", "REWE MARKT 12");
     let mut rules = Vec::<rule::Rule>::new();
-    rules.push(make_rule(1, rule::PatternKind::Literal, "REWE MARKT", "food:supermarket"));
-    rules.push(make_rule(2, rule::PatternKind::Literal, "ALDI", "food:supermarket"));
-    assert_eq!(classify(&row, &rules, &no_overrides()), Classification::Category("food:supermarket".to_string()));
+    rules.push(make_rule(
+        1,
+        rule::PatternKind::Literal,
+        "REWE MARKT",
+        "food:supermarket",
+    ));
+    rules.push(make_rule(
+        2,
+        rule::PatternKind::Literal,
+        "ALDI",
+        "food:supermarket",
+    ));
+    assert_eq!(
+        classify(&row, &rules, &no_overrides()),
+        Classification::Category("food:supermarket".to_string())
+    );
 }
 
 #[test]
@@ -222,14 +315,22 @@ fn last_override_for_an_id_wins() {
     let mut overrides = Vec::<Override>::new();
     overrides.push(make_override("39945b2fed", "food:restaurant"));
     overrides.push(make_override("39945b2fed", "leisure:books"));
-    assert_eq!(classify(&row, &no_rules(), &overrides), Classification::Category("leisure:books".to_string()));
+    assert_eq!(
+        classify(&row, &no_rules(), &overrides),
+        Classification::Category("leisure:books".to_string())
+    );
 }
 
 #[test]
 fn no_match_is_unknown_and_stable_across_calls() {
     let row = build_row("dc0db110c4", "PAYMENT TO TOBIAS");
     let mut rules = Vec::<rule::Rule>::new();
-    rules.push(make_rule(1, rule::PatternKind::Literal, "REWE MARKT", "food:supermarket"));
+    rules.push(make_rule(
+        1,
+        rule::PatternKind::Literal,
+        "REWE MARKT",
+        "food:supermarket",
+    ));
     let first = classify(&row, &rules, &no_overrides());
     let second = classify(&row, &rules, &no_overrides());
     assert_eq!(first, Classification::Unknown);
@@ -240,10 +341,18 @@ fn no_match_is_unknown_and_stable_across_calls() {
 fn override_for_another_id_does_not_apply() {
     let row = build_row("39945b2fed", "REWE MARKT 12");
     let mut rules = Vec::<rule::Rule>::new();
-    rules.push(make_rule(1, rule::PatternKind::Literal, "REWE MARKT", "food:supermarket"));
+    rules.push(make_rule(
+        1,
+        rule::PatternKind::Literal,
+        "REWE MARKT",
+        "food:supermarket",
+    ));
     let mut overrides = Vec::<Override>::new();
     overrides.push(make_override("ffffffffff", "leisure:games"));
-    assert_eq!(classify(&row, &rules, &overrides), Classification::Category("food:supermarket".to_string()));
+    assert_eq!(
+        classify(&row, &rules, &overrides),
+        Classification::Category("food:supermarket".to_string())
+    );
 }
 
 #[test]
@@ -253,39 +362,88 @@ fn words_rule_needs_every_word_present() {
     words.push("taxi".to_string());
     words.push("night".to_string());
     let mut rules = Vec::<rule::Rule>::new();
-    rules.push(make_words_rule(1, "taxi,night", words, "finance:expense:transport"));
-    assert_eq!(classify(&row, &rules, &no_overrides()), Classification::Category("finance:expense:transport".to_string()));
+    rules.push(make_words_rule(
+        1,
+        "taxi,night",
+        words,
+        "finance:expense:transport",
+    ));
+    assert_eq!(
+        classify(&row, &rules, &no_overrides()),
+        Classification::Category("finance:expense:transport".to_string())
+    );
     let missing = build_row("140ef279a4", "TAXI AIRPORT");
-    assert_eq!(classify(&missing, &rules, &no_overrides()), Classification::Unknown);
+    assert_eq!(
+        classify(&missing, &rules, &no_overrides()),
+        Classification::Unknown
+    );
 }
 
 #[test]
 fn literal_and_words_are_case_insensitive_but_regex_is_not() {
     let row = build_row("39945b2fed", "rewe markt 12");
     let mut rules = Vec::<rule::Rule>::new();
-    rules.push(make_rule(1, rule::PatternKind::Literal, "REWE MARKT", "food:supermarket"));
-    assert_eq!(classify(&row, &rules, &no_overrides()), Classification::Category("food:supermarket".to_string()));
+    rules.push(make_rule(
+        1,
+        rule::PatternKind::Literal,
+        "REWE MARKT",
+        "food:supermarket",
+    ));
+    assert_eq!(
+        classify(&row, &rules, &no_overrides()),
+        Classification::Category("food:supermarket".to_string())
+    );
     let mut regex_rules = Vec::<rule::Rule>::new();
-    regex_rules.push(make_rule(1, rule::PatternKind::Regex, "^payment to", "finance:income"));
+    regex_rules.push(make_rule(
+        1,
+        rule::PatternKind::Regex,
+        "^payment to",
+        "finance:income",
+    ));
     let upper = build_row("39945b2fed", "PAYMENT TO TOBIAS");
-    assert_eq!(classify(&upper, &regex_rules, &no_overrides()), Classification::Unknown);
+    assert_eq!(
+        classify(&upper, &regex_rules, &no_overrides()),
+        Classification::Unknown
+    );
     let lowered = build_row("39945b2fed", "payment to tobius");
-    assert_eq!(classify(&lowered, &regex_rules, &no_overrides()), Classification::Category("finance:income".to_string()));
+    assert_eq!(
+        classify(&lowered, &regex_rules, &no_overrides()),
+        Classification::Category("finance:income".to_string())
+    );
 }
 
 #[test]
 fn over_long_description_skips_regex_rules_without_backtracking() {
     let mut rules = Vec::<rule::Rule>::new();
-    rules.push(make_rule(1, rule::PatternKind::Regex, "(a+)+b", "finance:income"));
+    rules.push(make_rule(
+        1,
+        rule::PatternKind::Regex,
+        "(a+)+b",
+        "finance:income",
+    ));
     let short_text = "a".repeat(60);
     let long_text = "a".repeat(MAX_REGEX_INPUT + 1);
     let truncated = build_row("aaaaaaaaaa", short_text.as_str());
     let over_long = build_row("bbbbbbbbbb", long_text.as_str());
-    assert_eq!(classify(&truncated, &rules, &no_overrides()), Classification::Unknown);
-    assert_eq!(classify(&over_long, &rules, &no_overrides()), Classification::Unknown);
+    assert_eq!(
+        classify(&truncated, &rules, &no_overrides()),
+        Classification::Unknown
+    );
+    assert_eq!(
+        classify(&over_long, &rules, &no_overrides()),
+        Classification::Unknown
+    );
     let mut literal_rules = Vec::<rule::Rule>::new();
-    literal_rules.push(make_rule(1, rule::PatternKind::Literal, "aaa", "food:supermarket"));
-    assert_eq!(classify(&over_long, &literal_rules, &no_overrides()), Classification::Category("food:supermarket".to_string()));
+    literal_rules.push(make_rule(
+        1,
+        rule::PatternKind::Literal,
+        "aaa",
+        "food:supermarket",
+    ));
+    assert_eq!(
+        classify(&over_long, &literal_rules, &no_overrides()),
+        Classification::Category("food:supermarket".to_string())
+    );
 }
 
 #[test]
@@ -293,14 +451,29 @@ fn performance_many_rules_over_many_transactions() {
     let mut rules = Vec::<rule::Rule>::new();
     for index in 0..500 {
         if index % 3 == 0 {
-            rules.push(make_rule(index + 1, rule::PatternKind::Literal, "REWE MARKT", "food:supermarket"));
+            rules.push(make_rule(
+                index + 1,
+                rule::PatternKind::Literal,
+                "REWE MARKT",
+                "food:supermarket",
+            ));
         } else if index % 3 == 1 {
             let mut words = Vec::<String>::new();
             words.push("taxi".to_string());
             words.push("night".to_string());
-            rules.push(make_words_rule(index + 1, "taxi,night", words, "finance:expense:transport"));
+            rules.push(make_words_rule(
+                index + 1,
+                "taxi,night",
+                words,
+                "finance:expense:transport",
+            ));
         } else {
-            rules.push(make_rule(index + 1, rule::PatternKind::Literal, "PAYMENT TO", "finance:income"));
+            rules.push(make_rule(
+                index + 1,
+                rule::PatternKind::Literal,
+                "PAYMENT TO",
+                "finance:income",
+            ));
         }
     }
     let mut rows = Vec::<transaction::Transaction>::new();
@@ -318,8 +491,10 @@ fn performance_many_rules_over_many_transactions() {
     let mut categories = 0;
     for row in rows.iter() {
         match classify(row, &rules, &overrides) {
-            Classification::Category(_) => { categories += 1; }
-            Classification::Unknown => { }
+            Classification::Category(_) => {
+                categories += 1;
+            }
+            Classification::Unknown => {}
         }
     }
     assert_eq!(categories, 1000);

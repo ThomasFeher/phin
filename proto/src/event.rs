@@ -38,7 +38,7 @@ pub enum Event {
     Hello(String, String, i64),
     /// `progress` — `cmd` of the command running, `done` of `total` items, and
     /// the `file` currently worked on when the command processes files.
-    Progress(String, i64, i64, Option::<String>),
+    Progress(String, i64, i64, Option<String>),
     /// `log` — `level` (`info`, `warn`, `error`, …) and the `text` shown to the
     /// user; may appear any number of times while a command runs.
     Log(String, String),
@@ -47,14 +47,14 @@ pub enum Event {
     /// (`affected` for `set-category`, `format`/`year`/`path` for `report`, …),
     /// which the command table of plan item 3.2 defines, so the codec keeps it
     /// as the object's fields instead of hard-coding one shape per command.
-    Result(String, Map::<String, Value>),
+    Result(String, Map<String, Value>),
     /// `error` — the terminal event of a failed command: `code` is one of the
     /// draft error codes of the doc (see [`ErrorReason`]), `text` the message,
     /// and `cmd` the command that failed when it is known.
-    Error(Option::<String>, ErrorReason, String),
+    Error(Option<String>, ErrorReason, String),
     /// `cancelled` — the terminal event after a `cancel` command: `cmd` names
     /// the command whose partial result was discarded.
-    Cancelled(Option::<String>),
+    Cancelled(Option<String>),
 }
 
 /// The `code` of an `error` event.
@@ -83,24 +83,48 @@ pub enum ErrorReason {
 /// The `event` name an event is written under.
 pub fn event_kind(event: &Event) -> String {
     match event {
-        Event::Hello(_, _, _) => { return "hello".to_string(); }
-        Event::Progress(_, _, _, _) => { return "progress".to_string(); }
-        Event::Log(_, _) => { return "log".to_string(); }
-        Event::Result(_, _) => { return "result".to_string(); }
-        Event::Error(_, _, _) => { return "error".to_string(); }
-        Event::Cancelled(_) => { return "cancelled".to_string(); }
+        Event::Hello(_, _, _) => {
+            return "hello".to_string();
+        }
+        Event::Progress(_, _, _, _) => {
+            return "progress".to_string();
+        }
+        Event::Log(_, _) => {
+            return "log".to_string();
+        }
+        Event::Result(_, _) => {
+            return "result".to_string();
+        }
+        Event::Error(_, _, _) => {
+            return "error".to_string();
+        }
+        Event::Cancelled(_) => {
+            return "cancelled".to_string();
+        }
     }
 }
 
 /// The wire text of an error code.
 pub fn reason_name(reason: &ErrorReason) -> String {
     match reason {
-        ErrorReason::UnknownCommand => { return "unknown-command".to_string(); }
-        ErrorReason::PluginFailed => { return "plugin-failed".to_string(); }
-        ErrorReason::ConverterMissing => { return "converter-missing".to_string(); }
-        ErrorReason::Io => { return "io".to_string(); }
-        ErrorReason::Busy => { return "busy".to_string(); }
-        ErrorReason::Other(name) => { return name.to_string(); }
+        ErrorReason::UnknownCommand => {
+            return "unknown-command".to_string();
+        }
+        ErrorReason::PluginFailed => {
+            return "plugin-failed".to_string();
+        }
+        ErrorReason::ConverterMissing => {
+            return "converter-missing".to_string();
+        }
+        ErrorReason::Io => {
+            return "io".to_string();
+        }
+        ErrorReason::Busy => {
+            return "busy".to_string();
+        }
+        ErrorReason::Other(name) => {
+            return name.to_string();
+        }
     }
 }
 
@@ -111,7 +135,7 @@ pub fn reason_name(reason: &ErrorReason) -> String {
 /// `result` event is written as the remaining top-level fields of the line,
 /// which is how the doc's examples come out (`"cmd":"set-category",
 /// "affected":183`).
-pub fn event_fields(event: &Event) -> Map::<String, Value> {
+pub fn event_fields(event: &Event) -> Map<String, Value> {
     let mut fields = Map::<String, Value>::new();
     match event {
         Event::Hello(nonce, session, version) => {
@@ -123,7 +147,9 @@ pub fn event_fields(event: &Event) -> Map::<String, Value> {
             put_text(&mut fields, "cmd", cmd);
             put_number(&mut fields, "done", *done);
             put_number(&mut fields, "total", *total);
-            if let Some(name) = file { put_text(&mut fields, "file", name); }
+            if let Some(name) = file {
+                put_text(&mut fields, "file", name);
+            }
         }
         Event::Log(level, text) => {
             put_text(&mut fields, "level", level);
@@ -135,12 +161,16 @@ pub fn event_fields(event: &Event) -> Map::<String, Value> {
             fields.append(&mut entries);
         }
         Event::Error(cmd, reason, text) => {
-            if let Some(name) = cmd { put_text(&mut fields, "cmd", name); }
+            if let Some(name) = cmd {
+                put_text(&mut fields, "cmd", name);
+            }
             put_text(&mut fields, "code", &reason_name(reason));
             put_text(&mut fields, "text", text);
         }
         Event::Cancelled(cmd) => {
-            if let Some(name) = cmd { put_text(&mut fields, "cmd", name); }
+            if let Some(name) = cmd {
+                put_text(&mut fields, "cmd", name);
+            }
         }
     }
     return fields;
@@ -154,15 +184,45 @@ pub fn event_fields(event: &Event) -> Map::<String, Value> {
 /// doc lists is [`crate::codec::CodecError.UnknownEvent`]. For a `result` event
 /// every field that is not `cmd` becomes the payload, so re-encoding the
 /// event writes them again unchanged.
-pub fn event_from_fields(name: &str, fields: &mut Map::<String, Value>) -> Result::<Event, CodecError> {
+pub fn event_from_fields(name: &str, fields: &mut Map<String, Value>) -> Result<Event, CodecError> {
     match name {
-        "hello" => { return Ok(Event::Hello(take_text(fields, "nonce")?, take_text(fields, "session")?, take_int(fields, "version")?)); }
-        "progress" => { return Ok(Event::Progress(take_text(fields, "cmd")?, take_int(fields, "done")?, take_int(fields, "total")?, take_optional_text(fields, "file")?)); }
-        "log" => { return Ok(Event::Log(take_text(fields, "level")?, take_text(fields, "text")?)); }
-        "result" => { return Ok(Event::Result(take_text(fields, "cmd")?, fields.clone())); }
-        "error" => { return Ok(Event::Error(take_optional_text(fields, "cmd")?, reason_of(take_text(fields, "code")?), take_text(fields, "text")?)); }
-        "cancelled" => { return Ok(Event::Cancelled(take_optional_text(fields, "cmd")?)); }
-        other => { return Err(CodecError::UnknownEvent(other.to_string())); }
+        "hello" => {
+            return Ok(Event::Hello(
+                take_text(fields, "nonce")?,
+                take_text(fields, "session")?,
+                take_int(fields, "version")?,
+            ));
+        }
+        "progress" => {
+            return Ok(Event::Progress(
+                take_text(fields, "cmd")?,
+                take_int(fields, "done")?,
+                take_int(fields, "total")?,
+                take_optional_text(fields, "file")?,
+            ));
+        }
+        "log" => {
+            return Ok(Event::Log(
+                take_text(fields, "level")?,
+                take_text(fields, "text")?,
+            ));
+        }
+        "result" => {
+            return Ok(Event::Result(take_text(fields, "cmd")?, fields.clone()));
+        }
+        "error" => {
+            return Ok(Event::Error(
+                take_optional_text(fields, "cmd")?,
+                reason_of(take_text(fields, "code")?),
+                take_text(fields, "text")?,
+            ));
+        }
+        "cancelled" => {
+            return Ok(Event::Cancelled(take_optional_text(fields, "cmd")?));
+        }
+        other => {
+            return Err(CodecError::UnknownEvent(other.to_string()));
+        }
     }
 }
 
@@ -174,11 +234,23 @@ pub fn event_from_fields(name: &str, fields: &mut Map::<String, Value>) -> Resul
 /// interface read the error of a newer core instead of rejecting the line.
 fn reason_of(code: String) -> ErrorReason {
     match code.as_str() {
-        "unknown-command" => { return ErrorReason::UnknownCommand; }
-        "plugin-failed" => { return ErrorReason::PluginFailed; }
-        "converter-missing" => { return ErrorReason::ConverterMissing; }
-        "io" => { return ErrorReason::Io; }
-        "busy" => { return ErrorReason::Busy; }
-        other => { return ErrorReason::Other(other.to_string()); }
+        "unknown-command" => {
+            return ErrorReason::UnknownCommand;
+        }
+        "plugin-failed" => {
+            return ErrorReason::PluginFailed;
+        }
+        "converter-missing" => {
+            return ErrorReason::ConverterMissing;
+        }
+        "io" => {
+            return ErrorReason::Io;
+        }
+        "busy" => {
+            return ErrorReason::Busy;
+        }
+        other => {
+            return ErrorReason::Other(other.to_string());
+        }
     }
 }

@@ -48,7 +48,7 @@ pub struct Rule {
     /// Raw pattern text after the marker is stripped.
     pub pattern: String,
     /// Split word list; empty unless `kind == PatternKind::Words`.
-    pub words: Vec::<String>,
+    pub words: Vec<String>,
     /// Category path, e.g. `food:supermarket`.
     pub category: String,
 }
@@ -64,26 +64,37 @@ pub enum RuleError {
     /// contain; the payload is the 1-based rule line, the offending segment and
     /// the names that were available at that point in the path, taken from
     /// [`domain::category`]'s [`PathError.UnknownCategory`] payload.
-    UnknownCategory(usize, String, Vec::<String>),
+    UnknownCategory(usize, String, Vec<String>),
 }
 
 /// Parse rule-file text into rules, preserving file order (later wins).
-pub fn parse_rules(text: &str) -> Result::<Vec::<Rule>, RuleError> {
+pub fn parse_rules(text: &str) -> Result<Vec<Rule>, RuleError> {
     let mut rules = Vec::<Rule>::new();
     for (index, raw) in text.lines().enumerate() {
         let line = raw.trim();
-        if line.len() == 0 || line.starts_with("#") { continue; }
-        let parts: Vec::<&str> = line.split("->").collect();
+        if line.len() == 0 || line.starts_with("#") {
+            continue;
+        }
+        let parts: Vec<&str> = line.split("->").collect();
         if parts.len() != 2 {
-            return Err(RuleError::MalformedRule(index + 1, "line has no ASCII '->' separator".to_string()));
+            return Err(RuleError::MalformedRule(
+                index + 1,
+                "line has no ASCII '->' separator".to_string(),
+            ));
         }
         let left = parts[0].trim();
         let category = parts[1].trim();
         if left.len() == 0 {
-            return Err(RuleError::MalformedRule(index + 1, "line has an empty pattern".to_string()));
+            return Err(RuleError::MalformedRule(
+                index + 1,
+                "line has an empty pattern".to_string(),
+            ));
         }
         if category.len() == 0 {
-            return Err(RuleError::MalformedRule(index + 1, "line has an empty category".to_string()));
+            return Err(RuleError::MalformedRule(
+                index + 1,
+                "line has an empty category".to_string(),
+            ));
         }
         let kind: PatternKind;
         let pattern: &str;
@@ -92,23 +103,37 @@ pub fn parse_rules(text: &str) -> Result::<Vec::<Rule>, RuleError> {
             kind = PatternKind::Regex;
             pattern = left["regex:".len()..].trim();
             if pattern.len() == 0 {
-                return Err(RuleError::MalformedRule(index + 1, "regex: pattern is empty".to_string()));
+                return Err(RuleError::MalformedRule(
+                    index + 1,
+                    "regex: pattern is empty".to_string(),
+                ));
             }
             if regex::Regex::new(pattern).is_err() {
-                return Err(RuleError::BadRegex(index + 1, "pattern is not a valid regular expression".to_string()));
+                return Err(RuleError::BadRegex(
+                    index + 1,
+                    "pattern is not a valid regular expression".to_string(),
+                ));
             }
         } else if left.starts_with("words:") {
             kind = PatternKind::Words;
             pattern = left["words:".len()..].trim();
             if pattern.len() == 0 {
-                return Err(RuleError::MalformedRule(index + 1, "words: pattern is empty".to_string()));
+                return Err(RuleError::MalformedRule(
+                    index + 1,
+                    "words: pattern is empty".to_string(),
+                ));
             }
             for word in pattern.split(",") {
                 let word = word.trim();
-                if word.len() != 0 { words.push(word.to_string()); }
+                if word.len() != 0 {
+                    words.push(word.to_string());
+                }
             }
             if words.len() == 0 {
-                return Err(RuleError::MalformedRule(index + 1, "words: list has no words".to_string()));
+                return Err(RuleError::MalformedRule(
+                    index + 1,
+                    "words: list has no words".to_string(),
+                ));
             }
         } else {
             kind = PatternKind::Literal;
@@ -133,19 +158,30 @@ pub fn parse_rules(text: &str) -> Result::<Vec::<Rule>, RuleError> {
 /// segment and the candidate names the tree offered at that point. A path with
 /// an empty segment (which has no segment to name) is reported as
 /// [`RuleError.MalformedRule`] for that line instead.
-pub fn validate_rule_categories(rules: Vec::<Rule>, tree: &category::Tree) -> Result::<Vec::<String>, RuleError> {
+pub fn validate_rule_categories(
+    rules: Vec<Rule>,
+    tree: &category::Tree,
+) -> Result<Vec<String>, RuleError> {
     let mut categories = Vec::<String>::new();
     for rule in rules.iter() {
         match category::validate(tree, &rule.category) {
-            Ok(path) => { categories.push(path); }
+            Ok(path) => {
+                categories.push(path);
+            }
             Err(category::PathError::UnknownCategory(segment, candidates)) => {
                 return Err(RuleError::UnknownCategory(rule.line, segment, candidates));
             }
             Err(category::PathError::EmptySegment) => {
-                return Err(RuleError::MalformedRule(rule.line, "category path has an empty segment".to_string()));
+                return Err(RuleError::MalformedRule(
+                    rule.line,
+                    "category path has an empty segment".to_string(),
+                ));
             }
             Err(_) => {
-                return Err(RuleError::MalformedRule(rule.line, "category path is not valid in the tree".to_string()));
+                return Err(RuleError::MalformedRule(
+                    rule.line,
+                    "category path is not valid in the tree".to_string(),
+                ));
             }
         }
     }
@@ -190,27 +226,72 @@ CLIENT PAYMENT -> finance:income
 ";
     let rules = parse_rules(text).unwrap();
     assert_eq!(rules.len(), 10);
-    assert_eq!(rules[0], Rule { line: 6, kind: PatternKind::Literal, pattern: "REWE MARKT".to_string(), words: Vec::<String>::new(), category: "food:supermarket".to_string() });
-    assert_eq!(rules[8], Rule { line: 14, kind: PatternKind::Regex, pattern: "^PAYMENT TO".to_string(), words: Vec::<String>::new(), category: "finance:income".to_string() });
-    assert_eq!(rules[9], Rule { line: 15, kind: PatternKind::Literal, pattern: "CLIENT PAYMENT".to_string(), words: Vec::<String>::new(), category: "finance:income".to_string() });
+    assert_eq!(
+        rules[0],
+        Rule {
+            line: 6,
+            kind: PatternKind::Literal,
+            pattern: "REWE MARKT".to_string(),
+            words: Vec::<String>::new(),
+            category: "food:supermarket".to_string()
+        }
+    );
+    assert_eq!(
+        rules[8],
+        Rule {
+            line: 14,
+            kind: PatternKind::Regex,
+            pattern: "^PAYMENT TO".to_string(),
+            words: Vec::<String>::new(),
+            category: "finance:income".to_string()
+        }
+    );
+    assert_eq!(
+        rules[9],
+        Rule {
+            line: 15,
+            kind: PatternKind::Literal,
+            pattern: "CLIENT PAYMENT".to_string(),
+            words: Vec::<String>::new(),
+            category: "finance:income".to_string()
+        }
+    );
 }
 
 #[test]
 fn missing_arrow_is_malformed_with_line_number() {
     let text = "ALDI -> food:supermarket\nJUST NO ARROW\n";
-    assert_eq!(parse_rules(text), Err(RuleError::MalformedRule(2, "line has no ASCII '->' separator".to_string())));
+    assert_eq!(
+        parse_rules(text),
+        Err(RuleError::MalformedRule(
+            2,
+            "line has no ASCII '->' separator".to_string()
+        ))
+    );
 }
 
 #[test]
 fn empty_category_is_malformed_with_line_number() {
     let text = "\nALDI ->   \n";
-    assert_eq!(parse_rules(text), Err(RuleError::MalformedRule(2, "line has an empty category".to_string())));
+    assert_eq!(
+        parse_rules(text),
+        Err(RuleError::MalformedRule(
+            2,
+            "line has an empty category".to_string()
+        ))
+    );
 }
 
 #[test]
 fn unicode_arrow_is_not_accepted() {
     let text = "ALDI → food:supermarket\n";
-    assert_eq!(parse_rules(text), Err(RuleError::MalformedRule(1, "line has no ASCII '->' separator".to_string())));
+    assert_eq!(
+        parse_rules(text),
+        Err(RuleError::MalformedRule(
+            1,
+            "line has no ASCII '->' separator".to_string()
+        ))
+    );
 }
 
 #[test]
@@ -221,13 +302,28 @@ fn words_marker_splits_on_commas() {
     let mut expected_words = Vec::<String>::new();
     expected_words.push("REWE".to_string());
     expected_words.push("MARKT".to_string());
-    assert_eq!(rules[0], Rule { line: 1, kind: PatternKind::Words, pattern: "REWE, MARKT".to_string(), words: expected_words, category: "food:supermarket".to_string() });
+    assert_eq!(
+        rules[0],
+        Rule {
+            line: 1,
+            kind: PatternKind::Words,
+            pattern: "REWE, MARKT".to_string(),
+            words: expected_words,
+            category: "food:supermarket".to_string()
+        }
+    );
 }
 
 #[test]
 fn invalid_regex_reports_bad_regex() {
     let text = "regex:[ -> finance:income\n";
-    assert_eq!(parse_rules(text), Err(RuleError::BadRegex(1, "pattern is not a valid regular expression".to_string())));
+    assert_eq!(
+        parse_rules(text),
+        Err(RuleError::BadRegex(
+            1,
+            "pattern is not a valid regular expression".to_string()
+        ))
+    );
 }
 
 #[test]
@@ -235,7 +331,9 @@ fn all_fixture_rules_validate_against_fixture_tree() {
     let tree = category::from_csv(&fixture_categories()).unwrap();
     let rules = parse_rules(&fixture_rules()).unwrap();
     let mut expected = Vec::<String>::new();
-    for rule in rules.iter() { expected.push(rule.category.clone()); }
+    for rule in rules.iter() {
+        expected.push(rule.category.clone());
+    }
     let categories = validate_rule_categories(rules, &tree).unwrap();
     assert_eq!(categories.len(), 10);
     assert_eq!(categories, expected);
@@ -254,7 +352,9 @@ fn bad_rule_category_names_line_segment_and_candidates() {
             assert!(candidates.len() > 0);
             assert_eq!(candidates, category::children(&tree, "finance"));
         }
-        _ => { assert!(false, "expected UnknownCategory"); }
+        _ => {
+            assert!(false, "expected UnknownCategory");
+        }
     }
 }
 
@@ -268,16 +368,31 @@ fn empty_segment_in_rule_category_is_malformed_rule() {
             assert_eq!(line, 1);
             assert_eq!(reason, "category path has an empty segment".to_string());
         }
-        _ => { assert!(false, "expected MalformedRule for line 1"); }
+        _ => {
+            assert!(false, "expected MalformedRule for line 1");
+        }
     }
 }
 
 #[test]
 fn no_input_above_panics() {
-    let nasty = ["", "   ", "#x", "a->b", " -> x", "a -> ", "regex: -> x", "words:, -> x", "a → b", "a->b->c"];
+    let nasty = [
+        "",
+        "   ",
+        "#x",
+        "a->b",
+        " -> x",
+        "a -> ",
+        "regex: -> x",
+        "words:, -> x",
+        "a → b",
+        "a->b->c",
+    ];
     for text in nasty.iter() {
         match parse_rules(text) {
-            Ok(rules) => { assert!(rules.len() <= 1); }
+            Ok(rules) => {
+                assert!(rules.len() <= 1);
+            }
             Err(_) => {}
         };
     }

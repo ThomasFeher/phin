@@ -95,15 +95,33 @@ pub enum CodecError {
 /// `unknown-command` and an unparseable line to the code it decides on.
 pub fn error_text(error: &CodecError) -> String {
     match error {
-        CodecError::UnparseableLine => { return "line is not one JSON object".to_string(); }
-        CodecError::MissingDiscriminator => { return "line has neither cmd nor event".to_string(); }
-        CodecError::UnknownCommand(name) => { return format!("unknown command: {name}"); }
-        CodecError::UnknownEvent(name) => { return format!("unknown event: {name}"); }
-        CodecError::MissingField(name) => { return format!("missing parameter: {name}"); }
-        CodecError::WrongType(name) => { return format!("parameter has the wrong JSON type: {name}"); }
-        CodecError::ReservedField(name) => { return format!("parameter is reserved by the framing of a line: {name}"); }
-        CodecError::ConflictingFields(first, second) => { return format!("parameters are mutually exclusive: {first} and {second}"); }
-        CodecError::UnsupportedVersion(version) => { return format!("unsupported protocol version: {version}"); }
+        CodecError::UnparseableLine => {
+            return "line is not one JSON object".to_string();
+        }
+        CodecError::MissingDiscriminator => {
+            return "line has neither cmd nor event".to_string();
+        }
+        CodecError::UnknownCommand(name) => {
+            return format!("unknown command: {name}");
+        }
+        CodecError::UnknownEvent(name) => {
+            return format!("unknown event: {name}");
+        }
+        CodecError::MissingField(name) => {
+            return format!("missing parameter: {name}");
+        }
+        CodecError::WrongType(name) => {
+            return format!("parameter has the wrong JSON type: {name}");
+        }
+        CodecError::ReservedField(name) => {
+            return format!("parameter is reserved by the framing of a line: {name}");
+        }
+        CodecError::ConflictingFields(first, second) => {
+            return format!("parameters are mutually exclusive: {first} and {second}");
+        }
+        CodecError::UnsupportedVersion(version) => {
+            return format!("unsupported protocol version: {version}");
+        }
     }
 }
 
@@ -127,8 +145,9 @@ pub enum Message {
 /// not know are ignored, so a newer peer is still readable; nothing is defaulted,
 /// so a missing required parameter is [`CodecError.MissingField`] rather than a
 /// silent empty value.
-pub fn decode_line(line: &str) -> Result::<Message, CodecError> {
-    let mut parsed = serde_json::from_str::<Value>(line).map_err(|_| CodecError::UnparseableLine)?;
+pub fn decode_line(line: &str) -> Result<Message, CodecError> {
+    let mut parsed =
+        serde_json::from_str::<Value>(line).map_err(|_| CodecError::UnparseableLine)?;
     let fields = parsed.as_object_mut().ok_or(CodecError::UnparseableLine)?;
     return decode_fields(fields);
 }
@@ -140,14 +159,20 @@ pub fn decode_line(line: &str) -> Result::<Message, CodecError> {
 ///
 /// The `event` field decides first, because no command parameter of the command
 /// table is named `event`, while `cmd` is NOT a safe discriminator on its own: `doc/architecture/core-protocol.md` writes `cmd` inside `progress`, `result`, `error` and `cancelled` events to name the command the event is about. A line with `cmd` only is a command; a line with neither is [`CodecError.MissingDiscriminator`], and fields neither knows are ignored.
-pub fn decode_fields(fields: &mut Map::<String, Value>) -> Result::<Message, CodecError> {
+pub fn decode_fields(fields: &mut Map<String, Value>) -> Result<Message, CodecError> {
     read_version(fields)?;
     if let Some(held) = fields.remove(EVENT_FIELD) {
-        let name = held.as_str().ok_or(CodecError::WrongType(EVENT_FIELD.to_string()))?;
+        let name = held
+            .as_str()
+            .ok_or(CodecError::WrongType(EVENT_FIELD.to_string()))?;
         return Ok(Message::Outbound(event_from_fields(name, fields)?));
     }
-    let held = fields.remove(COMMAND_FIELD).ok_or(CodecError::MissingDiscriminator)?;
-    let name = held.as_str().ok_or(CodecError::WrongType(COMMAND_FIELD.to_string()))?;
+    let held = fields
+        .remove(COMMAND_FIELD)
+        .ok_or(CodecError::MissingDiscriminator)?;
+    let name = held
+        .as_str()
+        .ok_or(CodecError::WrongType(COMMAND_FIELD.to_string()))?;
     return Ok(Message::Inbound(command_from_fields(name, fields)?));
 }
 
@@ -170,7 +195,7 @@ pub fn decode_fields(fields: &mut Map::<String, Value>) -> Result::<Message, Cod
 /// it can hold each name once, and a parameter of the command table or a payload
 /// key of a `result` event named `v` / `event` / `cmd` would be overwritten
 /// instead of written (see [`crate::commands::reserved_field`]).
-pub fn encode_frame(message: &Message) -> Result::<String, CodecError> {
+pub fn encode_frame(message: &Message) -> Result<String, CodecError> {
     match message {
         Message::Inbound(command) => {
             // No parameter of the command table may be named like a field the
@@ -201,10 +226,14 @@ pub fn encode_frame(message: &Message) -> Result::<String, CodecError> {
 /// framing of the frame (`cmd` even overwrites the name of the command the
 /// result belongs to), which is why the payload is checked before the frame is
 /// built instead of being dropped on the floor.
-fn reserved_payload_field(event: &Event) -> Option::<String> {
+fn reserved_payload_field(event: &Event) -> Option<String> {
     match event {
-        Event::Result(_, payload) => { return reserved_field(payload); }
-        _ => { return None; }
+        Event::Result(_, payload) => {
+            return reserved_field(payload);
+        }
+        _ => {
+            return None;
+        }
     }
 }
 
@@ -218,7 +247,11 @@ fn reserved_payload_field(event: &Event) -> Option::<String> {
 /// overwritten by the framing, so the frame is refused with
 /// [`CodecError.ReservedField`]; a field holding exactly the value the framing
 /// writes is harmless and is accepted.
-fn frame_of(mut fields: Map::<String, Value>, discriminator: &str, name: String) -> Result::<String, CodecError> {
+fn frame_of(
+    mut fields: Map<String, Value>,
+    discriminator: &str,
+    name: String,
+) -> Result<String, CodecError> {
     let framing = [PROTOCOL_FIELD.to_string(), discriminator.to_string()].to_vec();
     for field in framing {
         if fields.contains_key(&field) {
@@ -238,10 +271,14 @@ fn frame_of(mut fields: Map::<String, Value>, discriminator: &str, name: String)
 /// [`CodecError.UnsupportedVersion`], which is what the daemon turns into an
 /// `error` event naming the version. A lower `v` is accepted: this build reads
 /// what older peers wrote.
-pub fn read_version(fields: &mut Map::<String, Value>) -> Result::<i64, CodecError> {
+pub fn read_version(fields: &mut Map<String, Value>) -> Result<i64, CodecError> {
     if let Some(held) = fields.remove(PROTOCOL_FIELD) {
-        let read = held.as_i64().ok_or(CodecError::WrongType(PROTOCOL_FIELD.to_string()))?;
-        if read > PROTOCOL_VERSION { return Err(CodecError::UnsupportedVersion(read)); }
+        let read = held
+            .as_i64()
+            .ok_or(CodecError::WrongType(PROTOCOL_FIELD.to_string()))?;
+        if read > PROTOCOL_VERSION {
+            return Err(CodecError::UnsupportedVersion(read));
+        }
         return Ok(read);
     }
     return Ok(PROTOCOL_VERSION);
@@ -260,12 +297,12 @@ fn number(value: i64) -> Value {
 ///
 /// Used by the two writers; the name is given as plain text so the callers do
 /// not have to convert every field name into the map's key type themselves.
-pub fn put_text(fields: &mut Map::<String, Value>, name: &str, text: &str) {
+pub fn put_text(fields: &mut Map<String, Value>, name: &str, text: &str) {
     fields.insert(name.to_string(), Value::String(text.to_string()));
 }
 
 /// Write the integer value of a field of a command or event into `fields`.
-pub fn put_number(fields: &mut Map::<String, Value>, name: &str, value: i64) {
+pub fn put_number(fields: &mut Map<String, Value>, name: &str, value: i64) {
     fields.insert(name.to_string(), number(value));
 }
 
@@ -273,17 +310,27 @@ pub fn put_number(fields: &mut Map::<String, Value>, name: &str, value: i64) {
 ///
 /// Absent is [`CodecError.MissingField`] and a non-string is
 /// [`CodecError.WrongType`], so the interface gets the parameter named back.
-pub fn take_text(fields: &mut Map::<String, Value>, name: &str) -> Result::<String, CodecError> {
-    let held = fields.remove(name).ok_or(CodecError::MissingField(name.to_string()))?;
-    return Ok(held.as_str().ok_or(CodecError::WrongType(name.to_string()))?.to_string());
+pub fn take_text(fields: &mut Map<String, Value>, name: &str) -> Result<String, CodecError> {
+    let held = fields
+        .remove(name)
+        .ok_or(CodecError::MissingField(name.to_string()))?;
+    return Ok(held
+        .as_str()
+        .ok_or(CodecError::WrongType(name.to_string()))?
+        .to_string());
 }
 
 /// The text of an optional field of a command or event, removed from `fields`;
 /// absent is read as [`None`], a non-string as
 /// [`CodecError.WrongType`] — an optional parameter may be left out, never
 /// written as the wrong type.
-pub fn take_optional_text(fields: &mut Map::<String, Value>, name: &str) -> Result::<Option::<String>, CodecError> {
-    if !fields.contains_key(name) { return Ok(None); }
+pub fn take_optional_text(
+    fields: &mut Map<String, Value>,
+    name: &str,
+) -> Result<Option<String>, CodecError> {
+    if !fields.contains_key(name) {
+        return Ok(None);
+    }
     return Ok(Some(take_text(fields, name)?));
 }
 
@@ -291,15 +338,24 @@ pub fn take_optional_text(fields: &mut Map::<String, Value>, name: &str) -> Resu
 /// `fields`; absent is [`CodecError.MissingField`] and a non-integer (a float,
 /// a string, `null`) is [`CodecError.WrongType`], because the protocol writes
 /// numbers as JSON integers.
-pub fn take_int(fields: &mut Map::<String, Value>, name: &str) -> Result::<i64, CodecError> {
-    let held = fields.remove(name).ok_or(CodecError::MissingField(name.to_string()))?;
-    return Ok(held.as_i64().ok_or(CodecError::WrongType(name.to_string()))?);
+pub fn take_int(fields: &mut Map<String, Value>, name: &str) -> Result<i64, CodecError> {
+    let held = fields
+        .remove(name)
+        .ok_or(CodecError::MissingField(name.to_string()))?;
+    return Ok(held
+        .as_i64()
+        .ok_or(CodecError::WrongType(name.to_string()))?);
 }
 
 /// The integer value of an optional field of a command or event, removed from
 /// `fields` (the optional `year` of a `report` command).
-pub fn take_optional_int(fields: &mut Map::<String, Value>, name: &str) -> Result::<Option::<i64>, CodecError> {
-    if !fields.contains_key(name) { return Ok(None); }
+pub fn take_optional_int(
+    fields: &mut Map<String, Value>,
+    name: &str,
+) -> Result<Option<i64>, CodecError> {
+    if !fields.contains_key(name) {
+        return Ok(None);
+    }
     return Ok(Some(take_int(fields, name)?));
 }
 
@@ -322,9 +378,12 @@ pub struct Framing {
 /// terminator; the second is the text after the last `\n`, which is not a line
 /// yet. A text ending in `\n` therefore leaves nothing pending, which is how
 /// the "`\n` terminated, one object per line" framing of the doc is read.
-pub fn split_lines(text: &str) -> (Vec::<String>, String) {
-    let parts: Vec::<String> = text.split('\n').map(|part| part.to_string()).collect();
-    return (parts[0 .. parts.len() - 1].to_vec(), parts[parts.len() - 1].to_string());
+pub fn split_lines(text: &str) -> (Vec<String>, String) {
+    let parts: Vec<String> = text.split('\n').map(|part| part.to_string()).collect();
+    return (
+        parts[0..parts.len() - 1].to_vec(),
+        parts[parts.len() - 1].to_string(),
+    );
 }
 
 /// Append `chunk` to the pending text of `framing` and hand out the lines this
@@ -333,7 +392,7 @@ pub fn split_lines(text: &str) -> (Vec::<String>, String) {
 /// A chunk that ends mid-line yields the lines before it and leaves the
 /// half-line in [`Framing.partial`], so the next chunk continues the same line
 /// instead of starting a new one.
-pub fn feed(framing: &mut Framing, chunk: &str) -> Vec::<String> {
+pub fn feed(framing: &mut Framing, chunk: &str) -> Vec<String> {
     framing.partial += chunk;
     let (lines, partial) = split_lines(&framing.partial);
     framing.partial = partial;
@@ -358,13 +417,19 @@ pub fn feed(framing: &mut Framing, chunk: &str) -> Vec::<String> {
 #[cfg(test)]
 pub fn read_core_protocol_doc() -> String {
     match std::fs::read_to_string("doc/architecture/core-protocol.md") {
-        Ok(text) => { return text; }
-        Err(_) => {
-            match std::fs::read_to_string("../doc/architecture/core-protocol.md") {
-                Ok(text) => { return text; }
-                Err(reason) => { panic!("cannot open doc/architecture/core-protocol.md from the proto package directory or from the workspace root: {reason}"); }
-            }
+        Ok(text) => {
+            return text;
         }
+        Err(_) => match std::fs::read_to_string("../doc/architecture/core-protocol.md") {
+            Ok(text) => {
+                return text;
+            }
+            Err(reason) => {
+                panic!(
+                    "cannot open doc/architecture/core-protocol.md from the proto package directory or from the workspace root: {reason}"
+                );
+            }
+        },
     }
 }
 
@@ -397,7 +462,7 @@ pub fn marker_id(line: &str) -> String {
 /// example per marker, and no example without a marker. PUBLIC within the package
 /// (test builds only) for the same reason as [`marker_id`].
 #[cfg(test)]
-pub fn doc_examples(text: &str) -> (Vec::<String>, Vec::<String>) {
+pub fn doc_examples(text: &str) -> (Vec<String>, Vec<String>) {
     let mut ids = Vec::<String>::new();
     let mut examples = Vec::<String>::new();
     let (lines, _tail) = split_lines(text);
@@ -436,7 +501,7 @@ pub fn doc_examples(text: &str) -> (Vec::<String>, Vec::<String>) {
 /// `codec.rs` owns the doc scans of the package (reviewer finding 5 on plan item
 /// 3.6: no second doc-reading body elsewhere).
 #[cfg(test)]
-pub fn fenced_block_after(text: &str, marker: &str) -> Vec::<String> {
+pub fn fenced_block_after(text: &str, marker: &str) -> Vec<String> {
     let (lines, _tail) = split_lines(text);
     let mut block = Vec::<String>::new();
     let mut seen_marker = false;
@@ -471,10 +536,14 @@ fn assert_frame_is_one_line_and_reads_back_equal(frame: &str, written: &Message,
         panic!("the frame of {label} is not exactly one line: [{frame}]");
     }
     match decode_line(frame) {
-        Err(_) => { panic!("the frame of {label} does not read back: [{frame}]"); }
+        Err(_) => {
+            panic!("the frame of {label} does not read back: [{frame}]");
+        }
         Ok(back) => {
             if !(back == *written) {
-                panic!("the frame of {label} reads back as a different message than written: [{frame}]");
+                panic!(
+                    "the frame of {label} reads back as a different message than written: [{frame}]"
+                );
             }
         }
     }
@@ -516,13 +585,24 @@ fn unparseable_line_is_a_typed_error() {
     assert!(decode_line("nope").unwrap_err() == CodecError::UnparseableLine);
     assert!(decode_line("[1,2]").unwrap_err() == CodecError::UnparseableLine);
     assert!(decode_line("1").unwrap_err() == CodecError::UnparseableLine);
-    assert!(decode_line("{\"v\":1,\"cmd\":\"cancel\"} {\"v\":1,\"cmd\":\"cancel\"}").unwrap_err() == CodecError::UnparseableLine);
+    assert!(
+        decode_line("{\"v\":1,\"cmd\":\"cancel\"} {\"v\":1,\"cmd\":\"cancel\"}").unwrap_err()
+            == CodecError::UnparseableLine
+    );
     assert!(decode_line("{\"v\":1,\"cmd\":").unwrap_err() == CodecError::UnparseableLine);
     assert!(decode_line("").unwrap_err() == CodecError::UnparseableLine);
-    assert!(decode_line("{\"v\":1,\"who\":\"nobody\"}").unwrap_err() == CodecError::MissingDiscriminator);
-    assert!(decode_line("{\"v\":1,\"cmd\":7}").unwrap_err() == CodecError::WrongType("cmd".to_string()));
+    assert!(
+        decode_line("{\"v\":1,\"who\":\"nobody\"}").unwrap_err()
+            == CodecError::MissingDiscriminator
+    );
+    assert!(
+        decode_line("{\"v\":1,\"cmd\":7}").unwrap_err() == CodecError::WrongType("cmd".to_string())
+    );
     // An unknown event name is the typed error naming it, too.
-    assert!(decode_line("{\"v\":1,\"event\":\"sneezed\"}").unwrap_err() == CodecError::UnknownEvent("sneezed".to_string()));
+    assert!(
+        decode_line("{\"v\":1,\"event\":\"sneezed\"}").unwrap_err()
+            == CodecError::UnknownEvent("sneezed".to_string())
+    );
 }
 
 #[test]
@@ -541,20 +621,34 @@ fn absent_version_means_the_default_and_a_higher_version_is_refused() {
     assert!(why == "unsupported protocol version: 2");
     // `v` is read and checked before `cmd` / `event` is dispatched, so a line
     // from a newer peer is refused even when the command itself is unknown too.
-    assert!(decode_line("{\"v\":9,\"cmd\":\"frob\"}").unwrap_err() == CodecError::UnsupportedVersion(9));
-    assert!(decode_line("{\"v\":\"1\",\"cmd\":\"cancel\"}").unwrap_err() == CodecError::WrongType("v".to_string()));
-    assert!(decode_line("{\"v\":1.5,\"cmd\":\"cancel\"}").unwrap_err() == CodecError::WrongType("v".to_string()));
-    assert!(decode_line("{\"v\":true,\"cmd\":\"cancel\"}").unwrap_err() == CodecError::WrongType("v".to_string()));
+    assert!(
+        decode_line("{\"v\":9,\"cmd\":\"frob\"}").unwrap_err() == CodecError::UnsupportedVersion(9)
+    );
+    assert!(
+        decode_line("{\"v\":\"1\",\"cmd\":\"cancel\"}").unwrap_err()
+            == CodecError::WrongType("v".to_string())
+    );
+    assert!(
+        decode_line("{\"v\":1.5,\"cmd\":\"cancel\"}").unwrap_err()
+            == CodecError::WrongType("v".to_string())
+    );
+    assert!(
+        decode_line("{\"v\":true,\"cmd\":\"cancel\"}").unwrap_err()
+            == CodecError::WrongType("v".to_string())
+    );
 }
 
 #[test]
 fn fields_the_documentation_does_not_name_are_ignored() {
     // A parameter the command table does not mention must not stop an older
     // core from reading the command it does know.
-    let import = decode_line("{\"v\":1,\"cmd\":\"import\",\"path\":\"/x\",\"since\":\"2024\",\"count\":7}");
+    let import =
+        decode_line("{\"v\":1,\"cmd\":\"import\",\"path\":\"/x\",\"since\":\"2024\",\"count\":7}");
     let read_import = import.unwrap();
     assert!(read_import == Message::Inbound(Command::Import("/x".to_string())));
-    let cancelled = decode_line("{\"v\":1,\"event\":\"cancelled\",\"cmd\":\"import\",\"why\":\"user pressed ctrl c\"}");
+    let cancelled = decode_line(
+        "{\"v\":1,\"event\":\"cancelled\",\"cmd\":\"import\",\"why\":\"user pressed ctrl c\"}",
+    );
     let read_cancelled = cancelled.unwrap();
     assert!(read_cancelled == Message::Outbound(Event::Cancelled(Some("import".to_string()))));
     // Ignoring is one-directional: the writer emits only the documented fields,
@@ -569,7 +663,8 @@ fn multi_line_input_is_split_on_line_feeds_and_a_partial_line_stays_pending() {
     // Framing ("Transport"): one JSON object per line, `\n` terminated; a chunk
     // that ends mid-line must not be decoded and must not be dropped ("Unknown
     // input": the stream never resynchronizes on a partial line).
-    let (whole, tail) = split_lines("{\"v\":1,\"cmd\":\"cancel\"}\n{\"v\":1,\"cmd\":\"shutdown\"}\n");
+    let (whole, tail) =
+        split_lines("{\"v\":1,\"cmd\":\"cancel\"}\n{\"v\":1,\"cmd\":\"shutdown\"}\n");
     assert!(whole.len() == 2);
     assert!(tail.len() == 0);
     assert!(decode_line(&whole[0]).unwrap() == Message::Inbound(Command::Cancel));
@@ -579,8 +674,13 @@ fn multi_line_input_is_split_on_line_feeds_and_a_partial_line_stays_pending() {
     assert!(before.len() == 1);
     assert!(half == "{\"v\":1,\"cmd\":\"sh");
 
-    let mut framing = Framing { partial: String::new() };
-    let first = feed(&mut framing, "{\"v\":1,\"cmd\":\"cancel\"}\n{\"v\":1,\"cmd\":\"sh");
+    let mut framing = Framing {
+        partial: String::new(),
+    };
+    let first = feed(
+        &mut framing,
+        "{\"v\":1,\"cmd\":\"cancel\"}\n{\"v\":1,\"cmd\":\"sh",
+    );
     assert!(first.len() == 1);
     assert!(framing.partial == "{\"v\":1,\"cmd\":\"sh");
     assert!(decode_line(&first[0]).unwrap() == Message::Inbound(Command::Cancel));
@@ -600,7 +700,10 @@ fn unicode_text_survives_decode_and_encode() {
     // written as itself, so a name a user typed is still a name the interface
     // can show, and it still fits on one line.
     let line = "{\"v\":1,\"event\":\"log\",\"level\":\"info\",\"text\":\"probe: café — 1.234.567 € bank_a.pdf\"}";
-    let expected = Message::Outbound(Event::Log("info".to_string(), "probe: café — 1.234.567 € bank_a.pdf".to_string()));
+    let expected = Message::Outbound(Event::Log(
+        "info".to_string(),
+        "probe: café — 1.234.567 € bank_a.pdf".to_string(),
+    ));
     let decoded = decode_line(&line).unwrap();
     assert!(decoded == expected);
     let frame = encode_frame(&decoded).unwrap();
@@ -608,7 +711,8 @@ fn unicode_text_survives_decode_and_encode() {
     assert!(frame.contains("€"));
     assert_frame_is_one_line_and_reads_back_equal(&frame, &decoded, "the unicode log event");
 
-    let odd = decode_line("{\"v\":1,\"cmd\":\"import\",\"path\":\"/data/renaming/сашa коштн–100.pdf\"}");
+    let odd =
+        decode_line("{\"v\":1,\"cmd\":\"import\",\"path\":\"/data/renaming/сашa коштн–100.pdf\"}");
     let read_odd = odd.unwrap();
     let odd_frame = encode_frame(&read_odd).unwrap();
     assert!(odd_frame.contains("сашa"));
@@ -635,15 +739,57 @@ fn every_command_of_the_command_table_round_trips() {
     // One value per row of the command table of doc/architecture/core-protocol.md
     // ("Commands"), so the codec is checked against the whole vocabulary, including
     // the two commands the doc gives no example for.
-    assert_frame_round_trips(Message::Inbound(Command::Version("6f2c1a48e0b7d9c3".to_string())), "version");
-    assert_frame_round_trips(Message::Inbound(Command::Import("/data/statements/2024/bank_a.pdf".to_string())), "import");
-    assert_frame_round_trips(Message::Inbound(Command::Report("html".to_string(), Some(2024))), "report with year");
-    assert_frame_round_trips(Message::Inbound(Command::Report("ods".to_string(), None)), "report without year");
-    assert_frame_round_trips(Message::Inbound(Command::Analyze("biggest-spendings".to_string(), Some(2024))), "analyze with year");
-    assert_frame_round_trips(Message::Inbound(Command::Analyze("cashflow".to_string(), None)), "analyze without year");
-    assert_frame_round_trips(Message::Inbound(Command::SetCategory("3f9a1c7e".to_string(), "food:supermarket".to_string(), "user".to_string())), "set-category");
-    assert_frame_round_trips(Message::Inbound(Command::ConfirmAnnotation("ann00000001".to_string(), crate::command::ConfirmTarget::Id("3f9a1c7e".to_string()))), "confirm-annotation accepted");
-    assert_frame_round_trips(Message::Inbound(Command::ConfirmAnnotation("ann00000002".to_string(), crate::command::ConfirmTarget::Reject)), "confirm-annotation rejected");
+    assert_frame_round_trips(
+        Message::Inbound(Command::Version("6f2c1a48e0b7d9c3".to_string())),
+        "version",
+    );
+    assert_frame_round_trips(
+        Message::Inbound(Command::Import(
+            "/data/statements/2024/bank_a.pdf".to_string(),
+        )),
+        "import",
+    );
+    assert_frame_round_trips(
+        Message::Inbound(Command::Report("html".to_string(), Some(2024))),
+        "report with year",
+    );
+    assert_frame_round_trips(
+        Message::Inbound(Command::Report("ods".to_string(), None)),
+        "report without year",
+    );
+    assert_frame_round_trips(
+        Message::Inbound(Command::Analyze(
+            "biggest-spendings".to_string(),
+            Some(2024),
+        )),
+        "analyze with year",
+    );
+    assert_frame_round_trips(
+        Message::Inbound(Command::Analyze("cashflow".to_string(), None)),
+        "analyze without year",
+    );
+    assert_frame_round_trips(
+        Message::Inbound(Command::SetCategory(
+            "3f9a1c7e".to_string(),
+            "food:supermarket".to_string(),
+            "user".to_string(),
+        )),
+        "set-category",
+    );
+    assert_frame_round_trips(
+        Message::Inbound(Command::ConfirmAnnotation(
+            "ann00000001".to_string(),
+            crate::command::ConfirmTarget::Id("3f9a1c7e".to_string()),
+        )),
+        "confirm-annotation accepted",
+    );
+    assert_frame_round_trips(
+        Message::Inbound(Command::ConfirmAnnotation(
+            "ann00000002".to_string(),
+            crate::command::ConfirmTarget::Reject,
+        )),
+        "confirm-annotation rejected",
+    );
     assert_frame_round_trips(Message::Inbound(Command::ListPending), "list-pending");
     assert_frame_round_trips(Message::Inbound(Command::Cancel), "cancel");
     assert_frame_round_trips(Message::Inbound(Command::Shutdown), "shutdown");
@@ -658,15 +804,25 @@ fn analyze_round_trips_through_the_typed_view() {
     // land `analyze` on the row of `report` or of `set-category`.
     //
     // The line of the doc example, read through the codec.
-    let with_year = crate::codec::decode_line("{\"v\":1,\"cmd\":\"analyze\",\"name\":\"cashflow\",\"year\":2024}");
-    assert!(with_year.unwrap() == Message::Inbound(Command::Analyze("cashflow".to_string(), Some(2024))));
+    let with_year = crate::codec::decode_line(
+        "{\"v\":1,\"cmd\":\"analyze\",\"name\":\"cashflow\",\"year\":2024}",
+    );
+    assert!(
+        with_year.unwrap()
+            == Message::Inbound(Command::Analyze("cashflow".to_string(), Some(2024)))
+    );
     // The frame written back carries exactly the fields of the row it stands
     // for: `cmd`, the required `name`, the optional `year` it carried.
     let command = Command::Analyze("cashflow".to_string(), Some(2024));
     let fields = crate::command::command_fields(&command);
     let message = Message::Inbound(command);
     let written = crate::codec::encode_frame(&message).unwrap();
-    let mut names: Vec::<String> = fields.keys().map(|held| -> String { return held.to_string(); }).collect();
+    let mut names: Vec<String> = fields
+        .keys()
+        .map(|held| -> String {
+            return held.to_string();
+        })
+        .collect();
     names.sort();
     assert!(names == ["name".to_string(), "year".to_string()].to_vec());
     assert!(written.contains("\"name\":\"cashflow\""));
@@ -675,11 +831,21 @@ fn analyze_round_trips_through_the_typed_view() {
     // The form WITHOUT the optional year: read as `None`, and the frame written
     // for it holds no `year` key at all (no `"year":null`) — see
     // [`crate::commands::optional_number`], the absent marker of the table.
-    let without_year = crate::codec::decode_line("{\"v\":1,\"cmd\":\"analyze\",\"name\":\"cashflow\"}");
-    assert!(without_year.unwrap() == Message::Inbound(Command::Analyze("cashflow".to_string(), None)));
-    let written_omit = crate::codec::encode_frame(&Message::Inbound(Command::Analyze("cashflow".to_string(), None))).unwrap();
+    let without_year =
+        crate::codec::decode_line("{\"v\":1,\"cmd\":\"analyze\",\"name\":\"cashflow\"}");
+    assert!(
+        without_year.unwrap() == Message::Inbound(Command::Analyze("cashflow".to_string(), None))
+    );
+    let written_omit = crate::codec::encode_frame(&Message::Inbound(Command::Analyze(
+        "cashflow".to_string(),
+        None,
+    )))
+    .unwrap();
     assert!(!written_omit.contains("year"));
-    assert!(crate::codec::decode_line(&written_omit).unwrap() == Message::Inbound(Command::Analyze("cashflow".to_string(), None)));
+    assert!(
+        crate::codec::decode_line(&written_omit).unwrap()
+            == Message::Inbound(Command::Analyze("cashflow".to_string(), None))
+    );
 }
 
 #[test]
@@ -698,15 +864,23 @@ fn a_payload_field_the_framing_uses_is_refused_rather_than_dropped() {
     // the top of this file), so the framing of a line and the vocabulary of the
     // table cannot drift apart into two lists of strings.
     let mut payload = serde_json::Map::<String, serde_json::Value>::new();
-    payload.insert("state".to_string(), serde_json::to_value("pending".to_string()).unwrap());
+    payload.insert(
+        "state".to_string(),
+        serde_json::to_value("pending".to_string()).unwrap(),
+    );
     payload.insert("affected".to_string(), serde_json::to_value(183).unwrap());
-    let frame = encode_frame(&Message::Outbound(Event::Result("set-category".to_string(), payload)));
+    let frame = encode_frame(&Message::Outbound(Event::Result(
+        "set-category".to_string(),
+        payload,
+    )));
     assert!(frame.is_ok());
     let written = frame.unwrap();
     let read_back = decode_line(&written);
     if !read_back.is_ok() {
         let reason = error_text(&read_back.unwrap_err());
-        panic!("the result frame [{written}] carrying the payload fields the interface asked for does not read back ({reason}), so a payload of ordinary names is no longer round-trippable");
+        panic!(
+            "the result frame [{written}] carrying the payload fields the interface asked for does not read back ({reason}), so a payload of ordinary names is no longer round-trippable"
+        );
     }
 
     // Each of the three names the framing uses, put into the payload of the only
@@ -716,7 +890,10 @@ fn a_payload_field_the_framing_uses_is_refused_rather_than_dropped() {
     for name in [PROTOCOL_FIELD, EVENT_FIELD, COMMAND_FIELD].to_vec() {
         let mut carrying = serde_json::Map::<String, serde_json::Value>::new();
         carrying.insert(name.to_string(), serde_json::to_value(1).unwrap());
-        let refused = encode_frame(&Message::Outbound(Event::Result("report".to_string(), carrying)));
+        let refused = encode_frame(&Message::Outbound(Event::Result(
+            "report".to_string(),
+            carrying,
+        )));
         assert!(refused.unwrap_err() == CodecError::ReservedField(name.to_string()));
     }
 }
@@ -725,18 +902,72 @@ fn a_payload_field_the_framing_uses_is_refused_rather_than_dropped() {
 fn every_event_of_the_event_vocabulary_round_trips() {
     // One value per event of doc/architecture/core-protocol.md ("Events"), plus
     // the `hello` handshake answer of the "Handshake" section.
-    assert_frame_round_trips(Message::Outbound(Event::Hello("6f2c1a48e0b7d9c3".to_string(), "core-1".to_string(), 1)), "hello");
-    assert_frame_round_trips(Message::Outbound(Event::Progress("import".to_string(), 12, 30, Some("bank_a.pdf".to_string()))), "progress with file");
-    assert_frame_round_trips(Message::Outbound(Event::Progress("import".to_string(), 0, 0, None)), "progress without file");
-    assert_frame_round_trips(Message::Outbound(Event::Log("info".to_string(), "probe: bank_a importer supported".to_string())), "log");
-    assert_frame_round_trips(Message::Outbound(Event::Cancelled(Some("import".to_string()))), "cancelled");
-    assert_frame_round_trips(Message::Outbound(Event::Cancelled(None)), "cancelled without a command name");
-    assert_frame_round_trips(Message::Outbound(Event::Error(Some("import".to_string()), crate::event::ErrorReason::UnknownCommand, "unknown command: frob".to_string())), "error");
-    assert_frame_round_trips(Message::Outbound(Event::Error(None, crate::event::ErrorReason::Io, "cannot open transactions.csv".to_string())), "error without a command name");
-    assert_frame_round_trips(Message::Outbound(Event::Error(Some("import".to_string()), crate::event::ErrorReason::Other("plugin-versions-mismatch".to_string()), "newer core".to_string())), "error with a code the doc does not name");
+    assert_frame_round_trips(
+        Message::Outbound(Event::Hello(
+            "6f2c1a48e0b7d9c3".to_string(),
+            "core-1".to_string(),
+            1,
+        )),
+        "hello",
+    );
+    assert_frame_round_trips(
+        Message::Outbound(Event::Progress(
+            "import".to_string(),
+            12,
+            30,
+            Some("bank_a.pdf".to_string()),
+        )),
+        "progress with file",
+    );
+    assert_frame_round_trips(
+        Message::Outbound(Event::Progress("import".to_string(), 0, 0, None)),
+        "progress without file",
+    );
+    assert_frame_round_trips(
+        Message::Outbound(Event::Log(
+            "info".to_string(),
+            "probe: bank_a importer supported".to_string(),
+        )),
+        "log",
+    );
+    assert_frame_round_trips(
+        Message::Outbound(Event::Cancelled(Some("import".to_string()))),
+        "cancelled",
+    );
+    assert_frame_round_trips(
+        Message::Outbound(Event::Cancelled(None)),
+        "cancelled without a command name",
+    );
+    assert_frame_round_trips(
+        Message::Outbound(Event::Error(
+            Some("import".to_string()),
+            crate::event::ErrorReason::UnknownCommand,
+            "unknown command: frob".to_string(),
+        )),
+        "error",
+    );
+    assert_frame_round_trips(
+        Message::Outbound(Event::Error(
+            None,
+            crate::event::ErrorReason::Io,
+            "cannot open transactions.csv".to_string(),
+        )),
+        "error without a command name",
+    );
+    assert_frame_round_trips(
+        Message::Outbound(Event::Error(
+            Some("import".to_string()),
+            crate::event::ErrorReason::Other("plugin-versions-mismatch".to_string()),
+            "newer core".to_string(),
+        )),
+        "error with a code the doc does not name",
+    );
     let mut payload = serde_json::Map::<String, serde_json::Value>::new();
     payload.insert("affected".to_string(), serde_json::to_value(183).unwrap());
-    assert_frame_round_trips(Message::Outbound(Event::Result("set-category".to_string(), payload)), "result with a payload");
+    assert_frame_round_trips(
+        Message::Outbound(Event::Result("set-category".to_string(), payload)),
+        "result with a payload",
+    );
 }
 
 #[test]
@@ -748,10 +979,14 @@ fn every_test_example_of_the_core_protocol_doc_decodes_and_round_trips() {
     let text = read_core_protocol_doc();
     let (ids, examples) = doc_examples(&text);
     if examples.len() == 0 {
-        panic!("no test-example marker was found in doc/architecture/core-protocol.md: the codec has nothing to be checked against, so either the doc lost its markers or this test reads the wrong file");
+        panic!(
+            "no test-example marker was found in doc/architecture/core-protocol.md: the codec has nothing to be checked against, so either the doc lost its markers or this test reads the wrong file"
+        );
     }
     if ids.len() != examples.len() {
-        panic!("the marker scan paired an uneven number of ids and examples in doc/architecture/core-protocol.md");
+        panic!(
+            "the marker scan paired an uneven number of ids and examples in doc/architecture/core-protocol.md"
+        );
     }
     // Cross-check the scan against a second, independent count of the markers,
     // so the test cannot pass by matching nothing (or by matching one example
@@ -759,11 +994,15 @@ fn every_test_example_of_the_core_protocol_doc_decodes_and_round_trips() {
     let (doc_lines, _doc_tail) = split_lines(&text);
     let mut markers = 0;
     for line in doc_lines {
-        if line.contains("<!-- test-example id=") { markers = markers + 1; }
+        if line.contains("<!-- test-example id=") {
+            markers = markers + 1;
+        }
     }
     let collected = examples.len();
     if collected != markers {
-        panic!("the scan collected {collected} examples for {markers} test-example markers in doc/architecture/core-protocol.md, so one is missing or double counted");
+        panic!(
+            "the scan collected {collected} examples for {markers} test-example markers in doc/architecture/core-protocol.md, so one is missing or double counted"
+        );
     }
     let mut saw_handshake_request = false;
     let mut saw_handshake_response = false;
@@ -783,23 +1022,33 @@ fn every_test_example_of_the_core_protocol_doc_decodes_and_round_trips() {
                 match decode_line(&frame) {
                     Err(reason) => {
                         let why = error_text(&reason);
-                        panic!("the frame written for the doc example {id} does not read back ({why}): [{frame}]");
+                        panic!(
+                            "the frame written for the doc example {id} does not read back ({why}): [{frame}]"
+                        );
                     }
                     Ok(back) => {
                         if !(back == message) {
-                            panic!("the doc example {id} round-trips to a different message: wrote [{frame}]");
+                            panic!(
+                                "the doc example {id} round-trips to a different message: wrote [{frame}]"
+                            );
                         }
                     }
                 }
-                if id == "core-handshake-request" { saw_handshake_request = true; }
-                if id == "core-handshake-response" { saw_handshake_response = true; }
+                if id == "core-handshake-request" {
+                    saw_handshake_request = true;
+                }
+                if id == "core-handshake-response" {
+                    saw_handshake_response = true;
+                }
             }
         }
     }
     // The scan must have found the handshake pair; otherwise it silently matched
     // something else and the codec would be unchecked.
     if !saw_handshake_request || !saw_handshake_response {
-        panic!("the marker scan did not find the core-handshake-request and core-handshake-response examples of doc/architecture/core-protocol.md");
+        panic!(
+            "the marker scan did not find the core-handshake-request and core-handshake-response examples of doc/architecture/core-protocol.md"
+        );
     }
 }
 
@@ -811,22 +1060,60 @@ fn confirm_annotation_takes_either_id_or_reject_and_never_both() {
     // naming both instead of one form silently dropping the parameter of the
     // other (a silently dropped `id` would also be lost again on re-encode),
     // and a line carrying neither is still an error, not a default.
-    let both = decode_line("{\"v\":1,\"cmd\":\"confirm-annotation\",\"annotation\":\"ann00000001\",\"id\":\"3f9a1c7e\",\"reject\":true}");
-    assert!(both.unwrap_err() == CodecError::ConflictingFields("id".to_string(), "reject".to_string()));
-    let why = error_text(&CodecError::ConflictingFields("id".to_string(), "reject".to_string()));
+    let both = decode_line(
+        "{\"v\":1,\"cmd\":\"confirm-annotation\",\"annotation\":\"ann00000001\",\"id\":\"3f9a1c7e\",\"reject\":true}",
+    );
+    assert!(
+        both.unwrap_err() == CodecError::ConflictingFields("id".to_string(), "reject".to_string())
+    );
+    let why = error_text(&CodecError::ConflictingFields(
+        "id".to_string(),
+        "reject".to_string(),
+    ));
     assert!(why == "parameters are mutually exclusive: id and reject");
-    let neither = decode_line("{\"v\":1,\"cmd\":\"confirm-annotation\",\"annotation\":\"ann00000002\"}");
+    let neither =
+        decode_line("{\"v\":1,\"cmd\":\"confirm-annotation\",\"annotation\":\"ann00000002\"}");
     assert!(neither.unwrap_err() == CodecError::MissingField("id".to_string()));
     // Each alternative on its own still decodes; `reject` is the reject marker
     // only when it is the JSON value `true`, so `false` is the wrong type.
-    let rejected = decode_line("{\"v\":1,\"cmd\":\"confirm-annotation\",\"annotation\":\"ann00000003\",\"reject\":true}");
-    assert!(rejected.unwrap() == Message::Inbound(Command::ConfirmAnnotation("ann00000003".to_string(), crate::command::ConfirmTarget::Reject)));
-    let accepted = decode_line("{\"v\":1,\"cmd\":\"confirm-annotation\",\"annotation\":\"ann00000004\",\"id\":\"3f9a1c7e\"}");
-    assert!(accepted.unwrap() == Message::Inbound(Command::ConfirmAnnotation("ann00000004".to_string(), crate::command::ConfirmTarget::Id("3f9a1c7e".to_string()))));
-    let wrong = decode_line("{\"v\":1,\"cmd\":\"confirm-annotation\",\"annotation\":\"ann00000005\",\"reject\":false}");
+    let rejected = decode_line(
+        "{\"v\":1,\"cmd\":\"confirm-annotation\",\"annotation\":\"ann00000003\",\"reject\":true}",
+    );
+    assert!(
+        rejected.unwrap()
+            == Message::Inbound(Command::ConfirmAnnotation(
+                "ann00000003".to_string(),
+                crate::command::ConfirmTarget::Reject
+            ))
+    );
+    let accepted = decode_line(
+        "{\"v\":1,\"cmd\":\"confirm-annotation\",\"annotation\":\"ann00000004\",\"id\":\"3f9a1c7e\"}",
+    );
+    assert!(
+        accepted.unwrap()
+            == Message::Inbound(Command::ConfirmAnnotation(
+                "ann00000004".to_string(),
+                crate::command::ConfirmTarget::Id("3f9a1c7e".to_string())
+            ))
+    );
+    let wrong = decode_line(
+        "{\"v\":1,\"cmd\":\"confirm-annotation\",\"annotation\":\"ann00000005\",\"reject\":false}",
+    );
     assert!(wrong.unwrap_err() == CodecError::WrongType("reject".to_string()));
     // The written form of each alternative is unchanged, so the two errors do
     // not cost the vocabulary its round trip.
-    assert_frame_round_trips(Message::Inbound(Command::ConfirmAnnotation("ann00000006".to_string(), crate::command::ConfirmTarget::Reject)), "confirm-annotation rejected");
-    assert_frame_round_trips(Message::Inbound(Command::ConfirmAnnotation("ann00000007".to_string(), crate::command::ConfirmTarget::Id("3f9a1c7e".to_string()))), "confirm-annotation accepted");
+    assert_frame_round_trips(
+        Message::Inbound(Command::ConfirmAnnotation(
+            "ann00000006".to_string(),
+            crate::command::ConfirmTarget::Reject,
+        )),
+        "confirm-annotation rejected",
+    );
+    assert_frame_round_trips(
+        Message::Inbound(Command::ConfirmAnnotation(
+            "ann00000007".to_string(),
+            crate::command::ConfirmTarget::Id("3f9a1c7e".to_string()),
+        )),
+        "confirm-annotation accepted",
+    );
 }

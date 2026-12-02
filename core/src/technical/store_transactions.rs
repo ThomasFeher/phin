@@ -29,14 +29,14 @@
 //! yields `-399900`) and is forbidden here — see the invariant in
 //! `core/src/domain/transaction.rs`.
 
+use super::csv::CodecError;
 use super::csv::parse_record;
 use super::csv::render_record;
-use super::csv::CodecError;
-use super::id::transaction_base_id;
 use super::id::matches_base;
-use crate::domain::transaction::from_stored;
+use super::id::transaction_base_id;
 use crate::domain::transaction::BuildError;
 use crate::domain::transaction::Transaction;
+use crate::domain::transaction::from_stored;
 
 /// Number of columns of `transactions.csv`
 /// (`id;date;amount;currency;description;counterparty;source`,
@@ -90,7 +90,7 @@ pub enum ReadError {
 /// order, with the `amount` field converted to the stored `i64` minor-unit
 /// count as-is. A rejected line never aborts the read: the successfully
 /// parsed rows are returned together with one [`ReadError`] per bad line.
-pub fn read(text: &str) -> (Vec::<Transaction>, Vec::<ReadError>) {
+pub fn read(text: &str) -> (Vec<Transaction>, Vec<ReadError>) {
     let mut rows = Vec::<Transaction>::new();
     let mut errors = Vec::<ReadError>::new();
     let mut number = 0;
@@ -104,18 +104,34 @@ pub fn read(text: &str) -> (Vec::<Transaction>, Vec::<ReadError>) {
             continue;
         }
         match parse_record(&line) {
-            Err(reason) => { errors.push(ReadError::MalformedLine(number, reason)); }
+            Err(reason) => {
+                errors.push(ReadError::MalformedLine(number, reason));
+            }
             Ok(fields) => {
                 if fields.len() != COLUMN_COUNT {
                     errors.push(ReadError::WrongColumnCount(number, fields.len()));
                     continue;
                 }
                 match fields[2].parse::<i64>() {
-                    Err(_) => { errors.push(ReadError::InvalidAmountNumber(number)); }
+                    Err(_) => {
+                        errors.push(ReadError::InvalidAmountNumber(number));
+                    }
                     Ok(minor_units) => {
-                        match from_stored(&fields[0], &fields[1], minor_units, &fields[3], &fields[4], &fields[5], &fields[6]) {
-                            Err(reason) => { errors.push(ReadError::BuildRejected(number, reason)); }
-                            Ok(transaction) => { rows.push(transaction); }
+                        match from_stored(
+                            &fields[0],
+                            &fields[1],
+                            minor_units,
+                            &fields[3],
+                            &fields[4],
+                            &fields[5],
+                            &fields[6],
+                        ) {
+                            Err(reason) => {
+                                errors.push(ReadError::BuildRejected(number, reason));
+                            }
+                            Ok(transaction) => {
+                                rows.push(transaction);
+                            }
                         }
                     }
                 }
@@ -183,7 +199,7 @@ pub enum AppendOutcome {
 /// A field the codec cannot render — a line break inside `description` or
 /// `counterparty` — is the codec's own
 /// [`super::csv::CodecError.NewlineInField`], returned unchanged.
-pub fn append(text: &str, tx: &Transaction) -> Result::<(String, AppendOutcome), CodecError> {
+pub fn append(text: &str, tx: &Transaction) -> Result<(String, AppendOutcome), CodecError> {
     let base = transaction_base_id(tx);
     let (rows, _) = read(text);
     for row in rows {
@@ -200,7 +216,9 @@ pub fn append(text: &str, tx: &Transaction) -> Result::<(String, AppendOutcome),
     fields.push(tx.counterparty.to_string());
     fields.push(tx.source.to_string());
     match render_record(&fields) {
-        Err(reason) => { return Err(reason); }
+        Err(reason) => {
+            return Err(reason);
+        }
         Ok(line) => {
             let mut new_text = text.to_string();
             if new_text.len() > 0 && !new_text.ends_with("\n") {
@@ -254,7 +272,15 @@ fn fixture_of_twenty_two_real_rows_parses_without_errors() {
     // Spot-check both constructors-critical values: the quoted description
     // with an embedded `;` decodes, and the stored amount stays a minor-unit
     // count (line 12, `140ef279a4`, must be -2500, NOT -250000).
-    let taxi = from_stored("140ef279a4", "2024-02-11", -2500, "EUR", "TAXI AIRPORT; NIGHT", "TAXI BERLIN", "bank_b1.pdf");
+    let taxi = from_stored(
+        "140ef279a4",
+        "2024-02-11",
+        -2500,
+        "EUR",
+        "TAXI AIRPORT; NIGHT",
+        "TAXI BERLIN",
+        "bank_b1.pdf",
+    );
     assert!(rows[7] == taxi.unwrap());
     assert!(rows[7].amount == -2500);
     assert!(rows[7].description == "TAXI AIRPORT; NIGHT");
@@ -280,8 +306,10 @@ fn corrupt_line_in_the_middle_yields_a_typed_error_with_its_line_number() {
     assert!(rows.len() == 22);
     assert!(errors.len() == 1);
     match errors[0] {
-        ReadError::MalformedLine(16, CodecError::UnterminatedQuote) => { }
-        _ => { assert!(false); }
+        ReadError::MalformedLine(16, CodecError::UnterminatedQuote) => {}
+        _ => {
+            assert!(false);
+        }
     }
     // The rows after the corrupt line are not lost: line 18 is still there.
     assert!(rows[13].id == "5b35bef1fd");
@@ -298,7 +326,8 @@ fn comment_and_blank_lines_are_skipped() {
     assert!(rows[1].id == "80c63211a8#2");
     // A comment line never reaches the codec as a row, and a blank line never
     // becomes a WrongColumnCount error.
-    let only_noise = "# columns: id;date;amount;currency;description;counterparty;source\n\n \n\t\n";
+    let only_noise =
+        "# columns: id;date;amount;currency;description;counterparty;source\n\n \n\t\n";
     let (no_rows, no_errors) = read(only_noise);
     assert!(no_rows.len() == 0);
     assert!(no_errors.len() == 0);
@@ -309,7 +338,16 @@ fn append_skips_candidates_whose_id_is_already_on_file() {
     // Same content as fixture line 5 -> same base id -> skipped, text
     // unchanged byte for byte. The candidate's own `id` field is irrelevant:
     // the id is recomputed from the stored fields.
-    let duplicate = crate::domain::transaction::from_stored("whatever-the-importer-set", "2024-01-03", -3999, "EUR", "REWE MARKT 12", "REWE MARKET", "bank_a.pdf").unwrap();
+    let duplicate = crate::domain::transaction::from_stored(
+        "whatever-the-importer-set",
+        "2024-01-03",
+        -3999,
+        "EUR",
+        "REWE MARKT 12",
+        "REWE MARKET",
+        "bank_a.pdf",
+    )
+    .unwrap();
     assert!(transaction_base_id(&duplicate) == "39945b2fed");
     let (text, outcome) = append(FIXTURE_TEXT, &duplicate).unwrap();
     assert!(outcome == AppendOutcome::Skipped);
@@ -317,19 +355,46 @@ fn append_skips_candidates_whose_id_is_already_on_file() {
     // A suffixed occurrence on file also counts as known: the fixture holds
     // `80c63211a8` AND `80c63211a8#2`, so a fresh candidate with that base
     // is skipped, not appended and not suffixed `#3`.
-    let rewe_twin = crate::domain::transaction::from_stored("", "2024-03-05", -1500, "EUR", "REWE MARKT 12", "REWE MARKET", "bank_b2.pdf").unwrap();
+    let rewe_twin = crate::domain::transaction::from_stored(
+        "",
+        "2024-03-05",
+        -1500,
+        "EUR",
+        "REWE MARKT 12",
+        "REWE MARKET",
+        "bank_b2.pdf",
+    )
+    .unwrap();
     assert!(transaction_base_id(&rewe_twin) == "80c63211a8");
     let (same_text, same_outcome) = append(FIXTURE_TEXT, &rewe_twin).unwrap();
     assert!(same_outcome == AppendOutcome::Skipped);
     assert!(same_text == FIXTURE_TEXT);
     // Path-independent source identity skips too: the same statement record
     // reached through another path hashes to the same base id.
-    let via_path = crate::domain::transaction::from_stored("", "2024-01-03", -3999, "EUR", "REWE MARKT 12", "REWE MARKET", "/srv/statements/bank_a.pdf").unwrap();
+    let via_path = crate::domain::transaction::from_stored(
+        "",
+        "2024-01-03",
+        -3999,
+        "EUR",
+        "REWE MARKT 12",
+        "REWE MARKET",
+        "/srv/statements/bank_a.pdf",
+    )
+    .unwrap();
     let (still_same, path_outcome) = append(FIXTURE_TEXT, &via_path).unwrap();
     assert!(path_outcome == AppendOutcome::Skipped);
     assert!(still_same == FIXTURE_TEXT);
     // Appending twice is idempotent: the second append sees the first line.
-    let fresh = crate::domain::transaction::from_stored("", "2024-05-01", -199, "EUR", "NEW SHOP", "SHOP", "new.pdf").unwrap();
+    let fresh = crate::domain::transaction::from_stored(
+        "",
+        "2024-05-01",
+        -199,
+        "EUR",
+        "NEW SHOP",
+        "SHOP",
+        "new.pdf",
+    )
+    .unwrap();
     let (once, first_outcome) = append(FIXTURE_TEXT, &fresh).unwrap();
     assert!(first_outcome == AppendOutcome::Appended);
     let (twice, second_outcome) = append(&once, &fresh).unwrap();
@@ -341,7 +406,16 @@ fn append_skips_candidates_whose_id_is_already_on_file() {
 fn append_adds_exactly_one_line_and_leaves_the_old_text_untouched() {
     // A candidate with fresh content, description carrying the codec's
     // quoting case (an embedded `;`).
-    let fresh = crate::domain::transaction::from_stored("", "2024-05-01", -199, "EUR", "NEW SHOP; DELICATES", "SHOP", "new.pdf").unwrap();
+    let fresh = crate::domain::transaction::from_stored(
+        "",
+        "2024-05-01",
+        -199,
+        "EUR",
+        "NEW SHOP; DELICATES",
+        "SHOP",
+        "new.pdf",
+    )
+    .unwrap();
     let base = transaction_base_id(&fresh);
     assert!(base.len() == 10);
     let (new_text, outcome) = append(FIXTURE_TEXT, &fresh).unwrap();
@@ -372,7 +446,16 @@ fn append_adds_exactly_one_line_and_leaves_the_old_text_untouched() {
     assert!(rows[22].id == base);
     assert!(rows[22].amount == -199);
     assert!(rows[22].description == "NEW SHOP; DELICATES");
-    let reread = from_stored(&base, "2024-05-01", -199, "EUR", "NEW SHOP; DELICATES", "SHOP", "new.pdf").unwrap();
+    let reread = from_stored(
+        &base,
+        "2024-05-01",
+        -199,
+        "EUR",
+        "NEW SHOP; DELICATES",
+        "SHOP",
+        "new.pdf",
+    )
+    .unwrap();
     assert!(rows[22] == reread);
     // The 22 old rows are unchanged, in the same order.
     let (old_rows, old_errors) = read(FIXTURE_TEXT);
@@ -384,7 +467,16 @@ fn append_adds_exactly_one_line_and_leaves_the_old_text_untouched() {
 
 #[test]
 fn append_to_empty_text_and_to_text_without_a_trailing_line_ending() {
-    let fresh = crate::domain::transaction::from_stored("", "2024-05-01", -199, "EUR", "NEW SHOP", "SHOP", "new.pdf").unwrap();
+    let fresh = crate::domain::transaction::from_stored(
+        "",
+        "2024-05-01",
+        -199,
+        "EUR",
+        "NEW SHOP",
+        "SHOP",
+        "new.pdf",
+    )
+    .unwrap();
     // An empty file gets exactly one line, LF-terminated, nothing before it.
     let (from_empty, outcome) = append("", &fresh).unwrap();
     assert!(outcome == AppendOutcome::Appended);
@@ -407,7 +499,16 @@ fn append_to_empty_text_and_to_text_without_a_trailing_line_ending() {
     // The id check works on the unterminated file too: the existing row is
     // known, so its candidate is skipped and the text is returned as-is,
     // WITHOUT the missing LF being added.
-    let known = crate::domain::transaction::from_stored("", "2024-01-03", -3999, "EUR", "REWE MARKT 12", "REWE MARKET", "bank_a.pdf").unwrap();
+    let known = crate::domain::transaction::from_stored(
+        "",
+        "2024-01-03",
+        -3999,
+        "EUR",
+        "REWE MARKT 12",
+        "REWE MARKET",
+        "bank_a.pdf",
+    )
+    .unwrap();
     let (skipped, skip_outcome) = append(unterminated, &known).unwrap();
     assert!(skip_outcome == AppendOutcome::Skipped);
     assert!(skipped == unterminated);
@@ -418,14 +519,40 @@ fn append_rejects_a_field_with_a_line_break_via_the_codec_error() {
     // A line break inside a field would split the record over two lines,
     // so the codec's own typed error comes back unchanged and no text is
     // produced — the candidate is never written half-way.
-    let broken = crate::domain::transaction::from_stored("", "2024-05-01", -1, "EUR", "TWO\nLINES", "SHOP", "new.pdf").unwrap();
+    let broken = crate::domain::transaction::from_stored(
+        "",
+        "2024-05-01",
+        -1,
+        "EUR",
+        "TWO\nLINES",
+        "SHOP",
+        "new.pdf",
+    )
+    .unwrap();
     match append(FIXTURE_TEXT, &broken) {
-        Err(reason) => { assert!(reason == CodecError::NewlineInField); }
-        Ok(_) => { assert!(false); }
+        Err(reason) => {
+            assert!(reason == CodecError::NewlineInField);
+        }
+        Ok(_) => {
+            assert!(false);
+        }
     }
-    let carriage = crate::domain::transaction::from_stored("", "2024-05-01", -1, "EUR", "COUNTER\rPARTY", "SHOP", "new.pdf").unwrap();
+    let carriage = crate::domain::transaction::from_stored(
+        "",
+        "2024-05-01",
+        -1,
+        "EUR",
+        "COUNTER\rPARTY",
+        "SHOP",
+        "new.pdf",
+    )
+    .unwrap();
     match append(FIXTURE_TEXT, &carriage) {
-        Err(reason) => { assert!(reason == CodecError::NewlineInField); }
-        Ok(_) => { assert!(false); }
+        Err(reason) => {
+            assert!(reason == CodecError::NewlineInField);
+        }
+        Ok(_) => {
+            assert!(false);
+        }
     }
 }

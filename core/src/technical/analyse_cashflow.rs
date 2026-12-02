@@ -39,13 +39,13 @@
 //! [`crate::domain::result::money_sum`] on a marked column refuses with
 //! `NotMoney` — the signal plan 5.8 logs as a warning.
 
+use super::analyse_categories::belongs_to_year;
+use super::view;
 use crate::domain::result;
-use crate::domain::result::add_row;
 use crate::domain::result::Cell;
 use crate::domain::result::Kind;
 use crate::domain::result::Table;
-use super::analyse_categories::belongs_to_year;
-use super::view;
+use crate::domain::result::add_row;
 
 /// The canonical slug of this analysis: the built-in name the `analyze`
 /// command, the `report` document and an analysis plugin all name (planning
@@ -74,10 +74,12 @@ const MONTH_KEY_LEN: usize = 7;
 /// running balance only ever covers months the year filter kept. The table
 /// name carries the year when one was given, e.g. `"cash flow 2024"`
 /// (planning decision 16).
-pub fn cash_flow(entries: &[view::Entry], year: Option::<i64>) -> result::Table {
+pub fn cash_flow(entries: &[view::Entry], year: Option<i64>) -> result::Table {
     let suffix = match year {
-        None => { String::new() }
-        Some(value) => { format!(" {value}") }
+        None => String::new(),
+        Some(value) => {
+            format!(" {value}")
+        }
     };
     let mut table = result::table(
         &format!("cash flow{suffix}"),
@@ -87,29 +89,40 @@ pub fn cash_flow(entries: &[view::Entry], year: Option::<i64>) -> result::Table 
             ("expense", Kind::Money),
             ("net", Kind::Money),
             ("balance", Kind::Money),
-        ]);
+        ],
+    );
     let mut months = Vec::<Month>::new();
     for entry in entries.iter() {
         let date = entry.transaction.date.as_str();
-        if !belongs_to_year(date, year) { continue; }
+        if !belongs_to_year(date, year) {
+            continue;
+        }
         // The month key is the `YYYY-MM` prefix of the canonical date. A date
         // short enough to have no such prefix cannot come from the store
         // (`crate::domain::transaction` stores canonical dates only); skipping
         // the entry keeps this function free of any panic on a caller hand-
         // built entry.
         let key = match date.get(..MONTH_KEY_LEN) {
-            None => { continue; }
-            Some(key) => { key }
+            None => {
+                continue;
+            }
+            Some(key) => key,
         };
         let month = month_with(&mut months, key);
         add_amount(&mut month.totals, entry.transaction.amount);
     }
     // Ascending: lexicographic order on the ISO key IS chronological order.
-    months.sort_by(|left, right| { left.key.cmp(&right.key) });
+    months.sort_by(|left, right| left.key.cmp(&right.key));
     let mut balance: i64 = 0;
     let mut balance_valid: bool = true;
     for month in months.iter() {
-        push_row(&mut table, &month.key, &month.totals, &mut balance, &mut balance_valid);
+        push_row(
+            &mut table,
+            &month.key,
+            &month.totals,
+            &mut balance,
+            &mut balance_valid,
+        );
     }
     return table;
 }
@@ -135,11 +148,19 @@ struct Month {
 }
 
 /// The bucket with that month key, appended on first use.
-fn month_with<'a>(months: &'a mut Vec::<Month>, key: &str) -> &'a mut Month {
-    let index = match months.iter().position(|month| { month.key == key }) {
-        Some(index) => { index }
+fn month_with<'a>(months: &'a mut Vec<Month>, key: &str) -> &'a mut Month {
+    let index = match months.iter().position(|month| month.key == key) {
+        Some(index) => index,
         None => {
-            months.push(Month { key: key.to_string(), totals: Totals { income: 0, expense: 0, income_overflowed: false, expense_overflowed: false } });
+            months.push(Month {
+                key: key.to_string(),
+                totals: Totals {
+                    income: 0,
+                    expense: 0,
+                    income_overflowed: false,
+                    expense_overflowed: false,
+                },
+            });
             months.len() - 1
         }
     };
@@ -152,13 +173,21 @@ fn month_with<'a>(months: &'a mut Vec::<Month>, key: &str) -> &'a mut Month {
 fn add_amount(totals: &mut Totals, amount: i64) {
     if amount > 0 {
         match totals.income.checked_add(amount) {
-            Some(sum) => { totals.income = sum; }
-            None => { totals.income_overflowed = true; }
+            Some(sum) => {
+                totals.income = sum;
+            }
+            None => {
+                totals.income_overflowed = true;
+            }
         }
     } else if amount < 0 {
         match totals.expense.checked_add(amount) {
-            Some(sum) => { totals.expense = sum; }
-            None => { totals.expense_overflowed = true; }
+            Some(sum) => {
+                totals.expense = sum;
+            }
+            None => {
+                totals.expense_overflowed = true;
+            }
         }
     }
 }
@@ -176,11 +205,20 @@ fn add_amount(totals: &mut Totals, amount: i64) {
 /// [`crate::technical::analyse_categories`]): from the first overflowed money
 /// column on, the money cells carry [`OVERFLOW_MARKER`]; cells before it keep
 /// their exact numbers. No row is dropped and no number is wrapped.
-fn push_row(table: &mut Table, key: &str, totals: &Totals, balance: &mut i64, balance_valid: &mut bool) {
+fn push_row(
+    table: &mut Table,
+    key: &str,
+    totals: &Totals,
+    balance: &mut i64,
+    balance_valid: &mut bool,
+) {
     let mut net_overflowed = totals.income_overflowed || totals.expense_overflowed;
     let net = match totals.income.checked_add(totals.expense) {
-        Some(net) => { net }
-        None => { net_overflowed = true; 0 }
+        Some(net) => net,
+        None => {
+            net_overflowed = true;
+            0
+        }
     };
     let mut balance_overflowed: bool = !*balance_valid;
     if net_overflowed {
@@ -190,8 +228,13 @@ fn push_row(table: &mut Table, key: &str, totals: &Totals, balance: &mut i64, ba
         *balance_valid = false;
     } else if *balance_valid {
         match balance.checked_add(net) {
-            Some(sum) => { *balance = sum; }
-            None => { balance_overflowed = true; *balance_valid = false; }
+            Some(sum) => {
+                *balance = sum;
+            }
+            None => {
+                balance_overflowed = true;
+                *balance_valid = false;
+            }
         }
     }
     // `net_overflowed` is already set by a broken income or expense fold, so
@@ -229,7 +272,7 @@ fn push_row(table: &mut Table, key: &str, totals: &Totals, balance: &mut i64, ba
     } else {
         4
     };
-    let cells: Vec::<Cell> = vec![
+    let cells: Vec<Cell> = vec![
         Cell::Text(key.to_string()),
         marker_or_money(1, marker_from, totals.income),
         marker_or_money(2, marker_from, totals.expense),
@@ -268,8 +311,10 @@ const SCRATCH_PARENT: &str = "test-scratch-analyse-cashflow";
 fn make_store(name: &str) -> std::path::PathBuf {
     let store = std::path::PathBuf::from(SCRATCH_PARENT).join(name);
     match std::fs::create_dir_all(&store) {
-        Err(reason) => { panic!("cannot create the scratch store of an analysis test: {reason}"); }
-        Ok(_) => { }
+        Err(reason) => {
+            panic!("cannot create the scratch store of an analysis test: {reason}");
+        }
+        Ok(_) => {}
     }
     return store;
 }
@@ -280,17 +325,19 @@ fn make_store(name: &str) -> std::path::PathBuf {
 fn write_file(store: &std::path::PathBuf, rel: &str, text: &str) {
     let path = store.join(rel);
     match path.parent() {
-        None => { }
-        Some(parent) => {
-            match std::fs::create_dir_all(parent) {
-                Err(reason) => { panic!("cannot create an analysis fixture directory: {reason}"); }
-                Ok(_) => { }
+        None => {}
+        Some(parent) => match std::fs::create_dir_all(parent) {
+            Err(reason) => {
+                panic!("cannot create an analysis fixture directory: {reason}");
             }
-        }
+            Ok(_) => {}
+        },
     }
     match std::fs::write(&path, text) {
-        Err(reason) => { panic!("cannot write an analysis fixture: {reason}"); }
-        Ok(_) => { }
+        Err(reason) => {
+            panic!("cannot write an analysis fixture: {reason}");
+        }
+        Ok(_) => {}
     }
 }
 
@@ -300,12 +347,30 @@ fn write_file(store: &std::path::PathBuf, rel: &str, text: &str) {
 /// run, so a failure is ignored; no OTHER module shares that parent).
 #[cfg(test)]
 fn remove_scratch(store: std::path::PathBuf) {
-    for name in ["transactions.csv", "overrides.csv", "annotations.csv", "categories.csv", "rules/10-built-in.rules"] {
-        match std::fs::remove_file(&store.join(name)) { Err(_) => { } Ok(_) => { } }
+    for name in [
+        "transactions.csv",
+        "overrides.csv",
+        "annotations.csv",
+        "categories.csv",
+        "rules/10-built-in.rules",
+    ] {
+        match std::fs::remove_file(&store.join(name)) {
+            Err(_) => {}
+            Ok(_) => {}
+        }
     }
-    match std::fs::remove_dir(&store.join("rules")) { Err(_) => { } Ok(_) => { } }
-    match std::fs::remove_dir(&store) { Err(_) => { } Ok(_) => { } }
-    match std::fs::remove_dir(std::path::PathBuf::from(SCRATCH_PARENT)) { Err(_) => { } Ok(_) => { } }
+    match std::fs::remove_dir(&store.join("rules")) {
+        Err(_) => {}
+        Ok(_) => {}
+    }
+    match std::fs::remove_dir(&store) {
+        Err(_) => {}
+        Ok(_) => {}
+    }
+    match std::fs::remove_dir(std::path::PathBuf::from(SCRATCH_PARENT)) {
+        Err(_) => {}
+        Ok(_) => {}
+    }
 }
 
 /// The verbatim text of `testdata/rules/sample.rules`. Cash flow never reads
@@ -393,10 +458,12 @@ fn fill_fixture_store(store: &std::path::PathBuf) {
 /// minor units the table holds; a marker row fails the test rather than being
 /// silently read as a number.
 #[cfg(test)]
-fn rows_of(table: &Table) -> Vec::<(String, i64, i64, i64, i64)> {
+fn rows_of(table: &Table) -> Vec<(String, i64, i64, i64, i64)> {
     let mut found = Vec::<(String, i64, i64, i64, i64)>::new();
     for row in table.rows.iter() {
-        if row.len() != 5 { panic!("A TEST TABLE ROW MUST HOLD FIVE CELLS: {row:?}"); }
+        if row.len() != 5 {
+            panic!("A TEST TABLE ROW MUST HOLD FIVE CELLS: {row:?}");
+        }
         let month = row_text(&row[0]);
         let income = money_cell(1, &row[1]);
         let expense = money_cell(2, &row[2]);
@@ -411,8 +478,10 @@ fn rows_of(table: &Table) -> Vec::<(String, i64, i64, i64, i64)> {
 #[cfg(test)]
 fn row_text(cell: &Cell) -> String {
     return match cell {
-        Cell::Text(text) => { text.to_string() }
-        other => { panic!("THE MONTH CELL MUST BE TEXT: {other:?}") }
+        Cell::Text(text) => text.to_string(),
+        other => {
+            panic!("THE MONTH CELL MUST BE TEXT: {other:?}")
+        }
     };
 }
 
@@ -420,8 +489,10 @@ fn row_text(cell: &Cell) -> String {
 #[cfg(test)]
 fn money_cell(index: usize, cell: &Cell) -> i64 {
     return match cell {
-        Cell::Money(amount) => { *amount }
-        other => { panic!("THE CELL AT INDEX {index} MUST BE MONEY: {other:?}") }
+        Cell::Money(amount) => *amount,
+        other => {
+            panic!("THE CELL AT INDEX {index} MUST BE MONEY: {other:?}")
+        }
     };
 }
 
@@ -440,7 +511,7 @@ fn money_cell(index: usize, cell: &Cell) -> i64 {
 /// The four nets add up: -106282+70054-11379+8651 = -38956, the fixture's
 /// total (the same hand-added 22 rows as T2's test).
 #[cfg(test)]
-fn expected_fixture_rows() -> Vec::<(String, i64, i64, i64, i64)> {
+fn expected_fixture_rows() -> Vec<(String, i64, i64, i64, i64)> {
     return vec![
         ("2024-01".to_string(), 42000, -148282, -106282, -106282),
         ("2024-02".to_string(), 85000, -14946, 70054, -36228),
@@ -457,13 +528,16 @@ fn fixture_store_cash_flow_months_and_balances() {
     let table = cash_flow(&view.entries, None);
     // Display name: no year, so no suffix (decision 16).
     assert!(table.name == "cash flow");
-    assert!(result::header(&table) == vec![
-        "month".to_string(),
-        "income".to_string(),
-        "expense".to_string(),
-        "net".to_string(),
-        "balance".to_string(),
-    ]);
+    assert!(
+        result::header(&table)
+            == vec![
+                "month".to_string(),
+                "income".to_string(),
+                "expense".to_string(),
+                "net".to_string(),
+                "balance".to_string(),
+            ]
+    );
     // The four months of the fixture, ascending, none padded.
     assert!(table.rows.len() == 4);
     assert_eq!(rows_of(&table), expected_fixture_rows());
@@ -495,53 +569,81 @@ fn income_minuses_expenses_equals_final_balance() {
 #[test]
 fn negative_balance_is_not_clamped() {
     let store = make_store("analyse-cashflow-negative");
-    write_file(&store, "transactions.csv", "# columns: id;date;amount;currency;description;counterparty;source\n1111aaaabbbb;2024-01-15;-5000;EUR;TEST MERCHANT;TEST;test.pdf\n");
+    write_file(
+        &store,
+        "transactions.csv",
+        "# columns: id;date;amount;currency;description;counterparty;source\n1111aaaabbbb;2024-01-15;-5000;EUR;TEST MERCHANT;TEST;test.pdf\n",
+    );
     let view = view::read_view(&store);
     let table = cash_flow(&view.entries, None);
     // The balance goes negative and stays negative: written as-is, not
     // clamped to 0, and the month is NOT dropped for being negative.
-    assert_eq!(rows_of(&table), vec![("2024-01".to_string(), 0, -5000, -5000, -5000)]);
+    assert_eq!(
+        rows_of(&table),
+        vec![("2024-01".to_string(), 0, -5000, -5000, -5000)]
+    );
     remove_scratch(store);
 }
 
 #[test]
 fn months_are_ascending_across_a_year_boundary() {
     let store = make_store("analyse-cashflow-boundary");
-    write_file(&store, "transactions.csv", "# columns: id;date;amount;currency;description;counterparty;source\n2222aaaacccc;2024-01-05;2500;EUR;TEST INCOME;TEST;test.pdf\n3332aaaadddd;2023-12-20;-1000;EUR;TEST OUTGOING;TEST;test.pdf\n");
+    write_file(
+        &store,
+        "transactions.csv",
+        "# columns: id;date;amount;currency;description;counterparty;source\n2222aaaacccc;2024-01-05;2500;EUR;TEST INCOME;TEST;test.pdf\n3332aaaadddd;2023-12-20;-1000;EUR;TEST OUTGOING;TEST;test.pdf\n",
+    );
     let view = view::read_view(&store);
     // The rows enter the file OUT OF ORDER on purpose: the table must sort
     // them ascending across the year boundary, and the balance must run from
     // 2023-12 into 2024-01.
     let table = cash_flow(&view.entries, None);
-    assert_eq!(rows_of(&table), vec![
-        ("2023-12".to_string(), 0, -1000, -1000, -1000),
-        ("2024-01".to_string(), 2500, 0, 2500, 1500),
-    ]);
+    assert_eq!(
+        rows_of(&table),
+        vec![
+            ("2023-12".to_string(), 0, -1000, -1000, -1000),
+            ("2024-01".to_string(), 2500, 0, 2500, 1500),
+        ]
+    );
     remove_scratch(store);
 }
 
 #[test]
 fn year_filter_starts_the_balance_at_the_first_month_of_that_year() {
     let store = make_store("analyse-cashflow-year");
-    write_file(&store, "transactions.csv", "# columns: id;date;amount;currency;description;counterparty;source\n2222aaaacccc;2024-01-05;2500;EUR;TEST INCOME;TEST;test.pdf\n3332aaaadddd;2023-12-20;-1000;EUR;TEST OUTGOING;TEST;test.pdf\n");
+    write_file(
+        &store,
+        "transactions.csv",
+        "# columns: id;date;amount;currency;description;counterparty;source\n2222aaaacccc;2024-01-05;2500;EUR;TEST INCOME;TEST;test.pdf\n3332aaaadddd;2023-12-20;-1000;EUR;TEST OUTGOING;TEST;test.pdf\n",
+    );
     let view = view::read_view(&store);
     let table = cash_flow(&view.entries, Some(2024));
     // The 2023 row is ignored ENTIRELY, not folded into the balance: the
     // running total starts at 0 in the first 2024 month.
-    assert_eq!(rows_of(&table), vec![("2024-01".to_string(), 2500, 0, 2500, 2500)]);
+    assert_eq!(
+        rows_of(&table),
+        vec![("2024-01".to_string(), 2500, 0, 2500, 2500)]
+    );
     remove_scratch(store);
 }
 
 #[test]
 fn empty_month_is_not_synthesised() {
     let store = make_store("analyse-cashflow-no-padding");
-    write_file(&store, "transactions.csv", "# columns: id;date;amount;currency;description;counterparty;source\n4443aaaaeeee;2024-03-10;-700;EUR;TEST MERCHANT;TEST;test.pdf\n");
+    write_file(
+        &store,
+        "transactions.csv",
+        "# columns: id;date;amount;currency;description;counterparty;source\n4443aaaaeeee;2024-03-10;-700;EUR;TEST MERCHANT;TEST;test.pdf\n",
+    );
     let view = view::read_view(&store);
     let table = cash_flow(&view.entries, None);
     // A store with only March shows ONE row, not a January and a February of
     // zeros before it.
     assert!(table.rows.len() == 1);
-    assert_eq!(rows_of(&table), vec![("2024-03".to_string(), 0, -700, -700, -700)]);
+    assert_eq!(
+        rows_of(&table),
+        vec![("2024-03".to_string(), 0, -700, -700, -700)]
+    );
     remove_scratch(store);
 }
 
@@ -561,6 +663,7 @@ fn cash_flow_name_and_columns_are_pinned() {
             "expense".to_string(),
             "net".to_string(),
             "balance".to_string(),
-        ]);
+        ]
+    );
     assert!(result::is_empty(&named));
 }

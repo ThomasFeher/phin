@@ -73,10 +73,14 @@ use proto::event::ErrorReason;
 use serde_json::Map;
 use serde_json::Value;
 
+use super::import_work::ImportWork;
+use super::interpret;
+use super::writer;
+use super::writer::EventSink;
 use crate::domain::category;
 use crate::domain::result;
-use crate::technical::analyse_categories;
 use crate::technical::analyse_cashflow;
+use crate::technical::analyse_categories;
 use crate::technical::analyse_stats;
 use crate::technical::analysis_host;
 use crate::technical::export;
@@ -84,10 +88,6 @@ use crate::technical::fs_atomic;
 use crate::technical::render;
 use crate::technical::transport_cfg;
 use crate::technical::view;
-use super::import_work::ImportWork;
-use super::interpret;
-use super::writer;
-use super::writer::EventSink;
 
 /// The `level` of every `log` event this module writes: a tree complaint, a
 /// plugin-config complaint, a plugin failure and a missing converter are all
@@ -136,28 +136,33 @@ pub const BUILTIN_ANALYSES: [&str; 4] = [
 /// `None` the caller answers with the `unknown-command` code; NOTHING about
 /// the `report/` directory is decided beyond that point, so a refused format
 /// creates no directory at all.
-pub fn report_path(format: &str, year: Option::<i64>) -> Option::<(String, String)> {
+pub fn report_path(format: &str, year: Option<i64>) -> Option<(String, String)> {
     let extension = match format {
-        FORMAT_MARKDOWN => { EXTENSION_MARKDOWN }
-        FORMAT_HTML => { EXTENSION_HTML }
-        FORMAT_PDF => { EXTENSION_PDF }
-        FORMAT_ODS => { EXTENSION_ODS }
-        _ => { return None; }
+        FORMAT_MARKDOWN => EXTENSION_MARKDOWN,
+        FORMAT_HTML => EXTENSION_HTML,
+        FORMAT_PDF => EXTENSION_PDF,
+        FORMAT_ODS => EXTENSION_ODS,
+        _ => {
+            return None;
+        }
     };
     let stem = match year {
-        None => { "all".to_string() }
-        Some(value) => { value.to_string() }
+        None => "all".to_string(),
+        Some(value) => value.to_string(),
     };
-    return Some((format!("{REPORT_DIR}/{stem}.{extension}"), extension.to_string()));
+    return Some((
+        format!("{REPORT_DIR}/{stem}.{extension}"),
+        extension.to_string(),
+    ));
 }
 
 /// The title of the report document: the document's level-1 heading, the year
 /// it covers or `all years` when it covers the whole store (decision 17's
 /// `all` form again, spelled out where a human reads it).
-pub fn report_title(year: Option::<i64>) -> String {
+pub fn report_title(year: Option<i64>) -> String {
     let label = match year {
-        None => { "all years".to_string() }
-        Some(value) => { value.to_string() }
+        None => "all years".to_string(),
+        Some(value) => value.to_string(),
     };
     return format!("Phin report {label}");
 }
@@ -180,7 +185,7 @@ pub struct AnalysisWork {
     /// be testable without removing programs from `PATH` (planning decision 20,
     /// the `pdf_text::extract_text_with` precedent), and this build has no
     /// `PATH` search of its own.
-    program_overrides: Option::<(String, String)>,
+    program_overrides: Option<(String, String)>,
 }
 
 impl AnalysisWork {
@@ -189,7 +194,11 @@ impl AnalysisWork {
     /// `ImportWork` built from the same directory.
     pub fn new(data_dir: PathBuf) -> AnalysisWork {
         let fallback = ImportWork::new(data_dir.to_path_buf());
-        return AnalysisWork { data_dir: data_dir, fallback: fallback, program_overrides: None };
+        return AnalysisWork {
+            data_dir: data_dir,
+            fallback: fallback,
+            program_overrides: None,
+        };
     }
 }
 
@@ -207,9 +216,15 @@ impl interpret::Work for AnalysisWork {
         // states for the seam).
         let verb = command_name(&command);
         match command {
-            Command::Analyze(name, year) => { return self.run_analyze(&verb, &name, year, sink); }
-            Command::Report(format, year) => { return self.report_verb(&verb, &format, year, sink); }
-            other => { return self.fallback.do_command(other, sink); }
+            Command::Analyze(name, year) => {
+                return self.run_analyze(&verb, &name, year, sink);
+            }
+            Command::Report(format, year) => {
+                return self.report_verb(&verb, &format, year, sink);
+            }
+            other => {
+                return self.fallback.do_command(other, sink);
+            }
         }
     }
 }
@@ -223,11 +238,11 @@ impl interpret::Work for AnalysisWork {
 struct AnalysisRun {
     /// The tables, built-in first and then the plugin tables in plugin order
     /// (decision 30: appended, never merged, never deduplicated).
-    tables: Vec::<result::Table>,
+    tables: Vec<result::Table>,
     /// The warnings the command logs through its own stream: a plugin-config
     /// complaint, a `categories.csv` complaint, the rule categories the tree
     /// does not name, and every analysis plugin failure.
-    warnings: Vec::<String>,
+    warnings: Vec<String>,
     /// Whether the name asked for names one of the built-in analyses: the
     /// `unknown analysis` refusal is pinned to the case where NOTHING produced
     /// a table, so a plugin-only analysis still answers (decision D-H, and the
@@ -241,21 +256,28 @@ struct AnalysisRun {
 /// two forms carry is [`report_title`] of the year (or its `all years` form).
 struct ReportDocument {
     /// The tables in the order they are rendered (decision 16).
-    tables: Vec::<result::Table>,
+    tables: Vec<result::Table>,
     /// The Markdown document form of `title` plus `tables`.
     markdown: String,
     /// The complete HTML document form of the same.
     html: String,
     /// The warnings of the run, in the order they are logged.
-    warnings: Vec::<String>,
+    warnings: Vec<String>,
 }
 
 /// The table of one built-in analysis, [`None`] for a name the built-ins do not
 /// name (which is what makes a plugin-only analysis work: the caller then asks
 /// the plugins and answers whatever they return).
-fn built_in_table(name: &str, entries: &Vec::<view::Entry>, tree: &category::Tree, year: Option::<i64>) -> Option::<result::Table> {
+fn built_in_table(
+    name: &str,
+    entries: &Vec<view::Entry>,
+    tree: &category::Tree,
+    year: Option<i64>,
+) -> Option<result::Table> {
     if name == analyse_categories::NAME {
-        return Some(analyse_categories::income_expense_by_category(entries, tree, year));
+        return Some(analyse_categories::income_expense_by_category(
+            entries, tree, year,
+        ));
     }
     if name == analyse_cashflow::NAME {
         return Some(analyse_cashflow::cash_flow(entries, year));
@@ -264,7 +286,11 @@ fn built_in_table(name: &str, entries: &Vec::<view::Entry>, tree: &category::Tre
         return Some(analyse_stats::monthly_stats(entries, year));
     }
     if name == analyse_stats::NAME_BIGGEST {
-        return Some(analyse_stats::biggest_spendings(entries, year, analyse_stats::TOP_DEFAULT));
+        return Some(analyse_stats::biggest_spendings(
+            entries,
+            year,
+            analyse_stats::TOP_DEFAULT,
+        ));
     }
     return None;
 }
@@ -275,7 +301,11 @@ fn built_in_table(name: &str, entries: &Vec::<view::Entry>, tree: &category::Tre
 /// not know (plan 5.8: a rules file naming a category the user never defined, or
 /// a missing `categories.csv`, is a warning and the analyses still run — every
 /// unclassifiable row collapses into the `unknown` row (decision 12)).
-fn store_warnings(issues: &Vec::<transport_cfg::ConfigIssue>, tree_complaints: &Vec::<String>, unknown_paths: &Vec::<String>) -> Vec::<String> {
+fn store_warnings(
+    issues: &Vec<transport_cfg::ConfigIssue>,
+    tree_complaints: &Vec<String>,
+    unknown_paths: &Vec<String>,
+) -> Vec<String> {
     let mut warnings = Vec::<String>::new();
     for issue in issues.iter() {
         warnings.push(config_issue_text(issue));
@@ -284,7 +314,9 @@ fn store_warnings(issues: &Vec::<transport_cfg::ConfigIssue>, tree_complaints: &
         warnings.push(complaint.to_string());
     }
     if unknown_paths.len() > 0 {
-        warnings.push(format!("rules name categories the tree does not: {unknown_paths:?}"));
+        warnings.push(format!(
+            "rules name categories the tree does not: {unknown_paths:?}"
+        ));
     }
     return warnings;
 }
@@ -299,37 +331,54 @@ impl AnalysisWork {
     /// asked for the same name (decision 22: there is no probe step, so every
     /// name goes to every plugin and a plugin answering `end` with no table
     /// simply declines).
-    fn analyse_by_name(&self, name: &str, year: Option::<i64>) -> AnalysisRun {
+    fn analyse_by_name(&self, name: &str, year: Option<i64>) -> AnalysisRun {
         let view = view::read_view(&self.data_dir);
         let (tree, tree_complaints) = analyse_categories::category_tree_at(&self.data_dir);
         let (plugins, issues) = analysis_host::analysis_plugins_from_config(&self.data_dir);
-        let mut warnings = store_warnings(&issues, &tree_complaints, &analyse_categories::unknown_category_paths(&view.entries, &tree));
+        let mut warnings = store_warnings(
+            &issues,
+            &tree_complaints,
+            &analyse_categories::unknown_category_paths(&view.entries, &tree),
+        );
         let built_in = built_in_table(name, &view.entries, &tree, year);
         // Whether the name asked for is one of the built-ins: recorded BEFORE
         // the table itself moves into the table list.
         let built_in_matched = match &built_in {
-            None => { false }
-            Some(_) => { true }
+            None => false,
+            Some(_) => true,
         };
         let requested = vec![name.to_string()];
-        let (plugin_tables, plugin_warnings) = analysis_host::run_plugin_analyses(&plugins, &requested, &view.entries, &tree, year);
+        let (plugin_tables, plugin_warnings) =
+            analysis_host::run_plugin_analyses(&plugins, &requested, &view.entries, &tree, year);
         for warning in plugin_warnings.iter() {
             warnings.push(warning.to_string());
         }
         let mut tables = Vec::<result::Table>::new();
         match built_in {
-            None => { }
-            Some(table) => { tables.push(table); }
+            None => {}
+            Some(table) => {
+                tables.push(table);
+            }
         }
         tables.extend(plugin_tables);
-        return AnalysisRun { tables: tables, warnings: warnings, built_in: built_in_matched };
+        return AnalysisRun {
+            tables: tables,
+            warnings: warnings,
+            built_in: built_in_matched,
+        };
     }
 
     /// Drive the WHOLE `analyze` command through its own command stream: one
     /// `progress` per table (no `file`, the tables are not files) and ONE
     /// `result` whose payload is the doc's `core-event-result-analyze` shape —
     /// `name`, `year` only when a year was given (decision 17), `tables`.
-    fn run_analyze(&self, verb: &str, name: &str, year: Option::<i64>, sink: &mut dyn EventSink) -> interpret::Answered {
+    fn run_analyze(
+        &self,
+        verb: &str,
+        name: &str,
+        year: Option<i64>,
+        sink: &mut dyn EventSink,
+    ) -> interpret::Answered {
         let run = self.analyse_by_name(name, year);
         // The refusal of a name NOTHING produced a table for comes BEFORE the
         // stream exists, because it is the interpreter's `AnswerWith` route that
@@ -345,11 +394,19 @@ impl AnalysisWork {
         // then never lands.
         if !run.built_in && run.tables.len() == 0 {
             let known = BUILTIN_ANALYSES.join(", ");
-            return interpret::Answered::AnswerWith(ErrorReason::UnknownCommand, format!("unknown analysis: {name} (built-ins: {known})"));
+            return interpret::Answered::AnswerWith(
+                ErrorReason::UnknownCommand,
+                format!("unknown analysis: {name} (built-ins: {known})"),
+            );
         }
         let mut stream = writer::start(verb.to_string(), run.tables.len() as i64);
         for warning in run.warnings.iter() {
-            log_line(&mut stream, sink, LEVEL_WARN.to_string(), warning.to_string());
+            log_line(
+                &mut stream,
+                sink,
+                LEVEL_WARN.to_string(),
+                warning.to_string(),
+            );
         }
         for _table in run.tables.iter() {
             match writer::progress(&mut stream, sink, None) {
@@ -357,25 +414,32 @@ impl AnalysisWork {
                     // The stream itself refused the event (already ended, or a
                     // `done` number past `total` — neither reachable here by
                     // construction, answered typed rather than assumed).
-                    match writer::fail(&mut stream, sink, ErrorReason::Io, write_refusal_text(reason)) {
-                        Err(_) => { }
-                        Ok(_) => { }
+                    match writer::fail(
+                        &mut stream,
+                        sink,
+                        ErrorReason::Io,
+                        write_refusal_text(reason),
+                    ) {
+                        Err(_) => {}
+                        Ok(_) => {}
                     }
                     return interpret::Answered::EndedWith;
                 }
-                Ok(_) => { }
+                Ok(_) => {}
             }
         }
         let mut payload = Map::<String, Value>::new();
         payload.insert("name".to_string(), Value::String(name.to_string()));
         match year {
-            None => { }
-            Some(value) => { payload.insert("year".to_string(), number_of(value)); }
+            None => {}
+            Some(value) => {
+                payload.insert("year".to_string(), number_of(value));
+            }
         }
         payload.insert("tables".to_string(), tables_of(&run.tables));
         match writer::succeed(&mut stream, sink, &payload) {
-            Err(_) => { }
-            Ok(_) => { }
+            Err(_) => {}
+            Ok(_) => {}
         }
         return interpret::Answered::EndedWith;
     }
@@ -390,13 +454,22 @@ impl AnalysisWork {
     /// format is answered on the interpreter's `AnswerWith` route, and NOTHING
     /// of the `report/` directory is created for it), then the whole document
     /// built once, then the stream of the command.
-    fn report_verb(&self, verb: &str, format: &str, year: Option::<i64>, sink: &mut dyn EventSink) -> interpret::Answered {
+    fn report_verb(
+        &self,
+        verb: &str,
+        format: &str,
+        year: Option<i64>,
+        sink: &mut dyn EventSink,
+    ) -> interpret::Answered {
         // (the extension of the pair is the extension the doc's example path
         // ends in; the caller reads it back out of the relative path, and the
         // pinned `report_path` test of plan item 5.8b checks the pair.)
         let (relative, _) = match report_path(format, year) {
             None => {
-                return interpret::Answered::AnswerWith(ErrorReason::UnknownCommand, format!("unknown report format: {format} (markdown, html, pdf, ods)"));
+                return interpret::Answered::AnswerWith(
+                    ErrorReason::UnknownCommand,
+                    format!("unknown report format: {format} (markdown, html, pdf, ods)"),
+                );
             }
             Some(held) => held,
         };
@@ -415,21 +488,31 @@ impl AnalysisWork {
     /// deduplicated — decisions 16 and 30), rendered as BOTH document forms
     /// once. The tables of an empty year are four header-only tables: a report
     /// of a year that holds nothing is a valid document, not an error.
-    fn build_report(&self, year: Option::<i64>) -> ReportDocument {
+    fn build_report(&self, year: Option<i64>) -> ReportDocument {
         let view = view::read_view(&self.data_dir);
         let (tree, tree_complaints) = analyse_categories::category_tree_at(&self.data_dir);
         let (plugins, issues) = analysis_host::analysis_plugins_from_config(&self.data_dir);
         let mut tables = Vec::<result::Table>::new();
         for name in BUILTIN_ANALYSES.iter() {
             match built_in_table(name, &view.entries, &tree, year) {
-                None => { }
-                Some(table) => { tables.push(table); }
+                None => {}
+                Some(table) => {
+                    tables.push(table);
+                }
             }
         }
-        let names: Vec::<String> = BUILTIN_ANALYSES.iter().map(|held| held.to_string()).collect();
-        let (plugin_tables, plugin_warnings) = analysis_host::run_plugin_analyses(&plugins, &names, &view.entries, &tree, year);
+        let names: Vec<String> = BUILTIN_ANALYSES
+            .iter()
+            .map(|held| held.to_string())
+            .collect();
+        let (plugin_tables, plugin_warnings) =
+            analysis_host::run_plugin_analyses(&plugins, &names, &view.entries, &tree, year);
         tables.extend(plugin_tables);
-        let mut warnings = store_warnings(&issues, &tree_complaints, &analyse_categories::unknown_category_paths(&view.entries, &tree));
+        let mut warnings = store_warnings(
+            &issues,
+            &tree_complaints,
+            &analyse_categories::unknown_category_paths(&view.entries, &tree),
+        );
         for warning in plugin_warnings.iter() {
             warnings.push(warning.to_string());
         }
@@ -440,7 +523,12 @@ impl AnalysisWork {
         }
         let markdown = render::markdown_document(&title, &references);
         let html = render::html_document(&title, &references);
-        return ReportDocument { tables: tables, markdown: markdown, html: html, warnings: warnings };
+        return ReportDocument {
+            tables: tables,
+            markdown: markdown,
+            html: html,
+            warnings: warnings,
+        };
     }
 
     /// Drive the WHOLE rest of the `report` command through `stream`: log every
@@ -455,7 +543,15 @@ impl AnalysisWork {
     /// all — the daemon reads one line, runs the whole command, then reads the
     /// next (phase-4 amendment A6), so the only way to see a cancel mid-command
     /// is the stream a test pre-cancels with [`writer::request_cancel`].
-    fn run_report(&self, stream: &mut writer::CommandStream, sink: &mut dyn EventSink, document: &ReportDocument, format: &str, year: Option::<i64>, relative: &str) -> interpret::Answered {
+    fn run_report(
+        &self,
+        stream: &mut writer::CommandStream,
+        sink: &mut dyn EventSink,
+        document: &ReportDocument,
+        format: &str,
+        year: Option<i64>,
+        relative: &str,
+    ) -> interpret::Answered {
         for warning in document.warnings.iter() {
             log_line(stream, sink, LEVEL_WARN.to_string(), warning.to_string());
         }
@@ -464,8 +560,8 @@ impl AnalysisWork {
             // discarded. NOTHING was written, because nothing is written before
             // this point (the document text is only in memory so far).
             match writer::cancel(stream, sink) {
-                Err(_) => { }
-                Ok(_) => { }
+                Err(_) => {}
+                Ok(_) => {}
             }
             return interpret::Answered::EndedWith;
         }
@@ -473,12 +569,12 @@ impl AnalysisWork {
             match writer::progress(stream, sink, None) {
                 Err(reason) => {
                     match writer::fail(stream, sink, ErrorReason::Io, write_refusal_text(reason)) {
-                        Err(_) => { }
-                        Ok(_) => { }
+                        Err(_) => {}
+                        Ok(_) => {}
                     }
                     return interpret::Answered::EndedWith;
                 }
-                Ok(_) => { }
+                Ok(_) => {}
             }
         }
         let target = self.data_dir.join(relative);
@@ -490,20 +586,23 @@ impl AnalysisWork {
         let rendered = match delegated {
             None => {
                 match format {
-                    FORMAT_MARKDOWN => { Rendered::Text(document.markdown.to_string()) }
-                    FORMAT_HTML => { Rendered::Text(document.html.to_string()) }
+                    FORMAT_MARKDOWN => Rendered::Text(document.markdown.to_string()),
+                    FORMAT_HTML => Rendered::Text(document.html.to_string()),
                     other => {
                         // Unreachable through [`report_verb`]: [`report_path`]
                         // refused every format that is not one of the four, and
                         // [`export_target`] answers the two delegated ones.
                         // Answered typed, never a panic.
-                        return interpret::Answered::AnswerWith(ErrorReason::UnknownCommand, format!("unknown report format: {other} (markdown, html, pdf, ods)"));
+                        return interpret::Answered::AnswerWith(
+                            ErrorReason::UnknownCommand,
+                            format!("unknown report format: {other} (markdown, html, pdf, ods)"),
+                        );
                     }
                 }
             }
             Some(exported) => {
                 match self.convert_export(exported, document, &target) {
-                    Ok(bytes) => { Rendered::Bytes(bytes) }
+                    Ok(bytes) => Rendered::Bytes(bytes),
                     Err(outcome) => {
                         match outcome {
                             ConvertFailure::Missing(hint) => {
@@ -512,14 +611,20 @@ impl AnalysisWork {
                                 // goes out first, then the documented code, and
                                 // NO FILE is written.
                                 log_line(stream, sink, LEVEL_WARN.to_string(), hint.to_string());
-                                return interpret::Answered::AnswerWith(ErrorReason::ConverterMissing, format!("no {format} output: {hint}"));
+                                return interpret::Answered::AnswerWith(
+                                    ErrorReason::ConverterMissing,
+                                    format!("no {format} output: {hint}"),
+                                );
                             }
                             ConvertFailure::RanAndFailed(complaint) => {
                                 // Decision 26: a converter IS an external
                                 // process, the same class as a plugin, and the
                                 // five documented codes name no other code for
                                 // it than `plugin-failed`.
-                                return interpret::Answered::AnswerWith(ErrorReason::PluginFailed, complaint);
+                                return interpret::Answered::AnswerWith(
+                                    ErrorReason::PluginFailed,
+                                    complaint,
+                                );
                             }
                             ConvertFailure::Io(reason) => {
                                 return interpret::Answered::AnswerWith(ErrorReason::Io, reason);
@@ -533,33 +638,37 @@ impl AnalysisWork {
         // before this point (decision 18: the text formats through
         // `write_atomic`, the byte formats through `write_atomic_bytes`).
         let written = match &rendered {
-            Rendered::Text(text) => { write_document_text(&target, text) }
-            Rendered::Bytes(bytes) => { write_document_bytes(&target, bytes) }
+            Rendered::Text(text) => write_document_text(&target, text),
+            Rendered::Bytes(bytes) => write_document_bytes(&target, bytes),
         };
         match written {
-            Err(complaint) => { return interpret::Answered::AnswerWith(ErrorReason::Io, complaint); }
-            Ok(_) => { }
+            Err(complaint) => {
+                return interpret::Answered::AnswerWith(ErrorReason::Io, complaint);
+            }
+            Ok(_) => {}
         }
         match writer::progress(stream, sink, Some(relative.to_string())) {
             Err(reason) => {
                 match writer::fail(stream, sink, ErrorReason::Io, write_refusal_text(reason)) {
-                    Err(_) => { }
-                    Ok(_) => { }
+                    Err(_) => {}
+                    Ok(_) => {}
                 }
                 return interpret::Answered::EndedWith;
             }
-            Ok(_) => { }
+            Ok(_) => {}
         }
         let mut payload = Map::<String, Value>::new();
         payload.insert("format".to_string(), Value::String(format.to_string()));
         match year {
-            None => { }
-            Some(value) => { payload.insert("year".to_string(), number_of(value)); }
+            None => {}
+            Some(value) => {
+                payload.insert("year".to_string(), number_of(value));
+            }
         }
         payload.insert("path".to_string(), Value::String(relative.to_string()));
         match writer::succeed(stream, sink, &payload) {
-            Err(_) => { }
-            Ok(_) => { }
+            Err(_) => {}
+            Ok(_) => {}
         }
         return interpret::Answered::EndedWith;
     }
@@ -570,34 +679,50 @@ impl AnalysisWork {
     /// REMOVE that workspace again on every path, so a report leaves no
     /// workspace of its own behind — `export` cleans the intermediates and the
     /// produced file, this module cleans the directory that held them.
-    fn convert_export(&self, target: export::Target, document: &ReportDocument, path: &Path) -> Result::<Vec::<u8>, ConvertFailure> {
+    fn convert_export(
+        &self,
+        target: export::Target,
+        document: &ReportDocument,
+        path: &Path,
+    ) -> Result<Vec<u8>, ConvertFailure> {
         let workspace = export_workspace(path);
         match std::fs::create_dir_all(&workspace) {
             Err(reason) => {
-                    let shown = workspace.to_string_lossy().to_string();
-                    return Err(ConvertFailure::Io(format!("cannot create the export workspace {shown}: {reason}")));
+                let shown = workspace.to_string_lossy().to_string();
+                return Err(ConvertFailure::Io(format!(
+                    "cannot create the export workspace {shown}: {reason}"
+                )));
             }
-            Ok(_) => { }
+            Ok(_) => {}
         }
         let converted = match &self.program_overrides {
-            None => { export::convert(target, &document.markdown, &document.html, &workspace) }
-            Some((office, pandoc)) => { export::convert_with(office, pandoc, target, &document.markdown, &document.html, &workspace) }
+            None => export::convert(target, &document.markdown, &document.html, &workspace),
+            Some((office, pandoc)) => export::convert_with(
+                office,
+                pandoc,
+                target,
+                &document.markdown,
+                &document.html,
+                &workspace,
+            ),
         };
         // The workspace directory itself belongs to this command (decision 19),
         // and `export` deliberately leaves it to its caller: gone again here,
         // best effort, whichever way the conversion went.
         match std::fs::remove_dir_all(&workspace) {
-            Err(_) => { }
-            Ok(_) => { }
+            Err(_) => {}
+            Ok(_) => {}
         }
         let outcome = match converted {
-            Ok(held) => { return Ok(held); }
-            Err(reason) => { reason }
+            Ok(held) => {
+                return Ok(held);
+            }
+            Err(reason) => reason,
         };
         return match outcome {
-            export::ConvertError::ConverterMissing(hint) => { Err(ConvertFailure::Missing(hint)) }
-            export::ConvertError::Failed(complaint) => { Err(ConvertFailure::RanAndFailed(complaint)) }
-            export::ConvertError::Io(reason) => { Err(ConvertFailure::Io(reason)) }
+            export::ConvertError::ConverterMissing(hint) => Err(ConvertFailure::Missing(hint)),
+            export::ConvertError::Failed(complaint) => Err(ConvertFailure::RanAndFailed(complaint)),
+            export::ConvertError::Io(reason) => Err(ConvertFailure::Io(reason)),
         };
     }
 }
@@ -611,7 +736,7 @@ enum Rendered {
     /// The Markdown or HTML document text of plan item 5.6.
     Text(String),
     /// The PDF or ODS bytes of plan item 5.7's delegation.
-    Bytes(Vec::<u8>),
+    Bytes(Vec<u8>),
 }
 
 /// Why the delegated conversion of a report produced no bytes, as the caller
@@ -632,7 +757,7 @@ enum ConvertFailure {
 /// The export [`export::Target`] a report format is delegated to, [`None`] for
 /// the two formats the core renders itself. The pair with [`report_path`] and
 /// [`report_title`] is the whole format vocabulary of this verb.
-fn export_target(format: &str) -> Option::<export::Target> {
+fn export_target(format: &str) -> Option<export::Target> {
     if format == FORMAT_PDF {
         return Some(export::Target::Pdf);
     }
@@ -648,12 +773,12 @@ fn export_target(format: &str) -> Option::<export::Target> {
 /// absolute path; `export::convert_with` canonicalizes it anyway).
 fn export_workspace(target: &Path) -> PathBuf {
     let parent = match target.parent() {
-        None => { PathBuf::from(".") }
-        Some(held) => { held.to_path_buf() }
+        None => PathBuf::from("."),
+        Some(held) => held.to_path_buf(),
     };
     let absolute = match std::path::absolute(&parent) {
-        Err(_) => { parent }
-        Ok(held) => { held }
+        Err(_) => parent,
+        Ok(held) => held,
     };
     return absolute.join(format!(".phin-export-{}", std::process::id()));
 }
@@ -661,19 +786,27 @@ fn export_workspace(target: &Path) -> PathBuf {
 /// Write the document text once, atomically, keeping the previous version as
 /// `<path>.bak` (decision D-B's "rewritten in place"). A failure is the text
 /// the `io` code names.
-fn write_document_text(path: &Path, text: &str) -> Result::<(), String> {
+fn write_document_text(path: &Path, text: &str) -> Result<(), String> {
     match fs_atomic::write_atomic(path, text) {
-        Err(reason) => { return Err(write_failure_text(&reason)); }
-        Ok(_) => { return Ok(()); }
+        Err(reason) => {
+            return Err(write_failure_text(&reason));
+        }
+        Ok(_) => {
+            return Ok(());
+        }
     }
 }
 
 /// Write the document BYTES once, atomically (decision 18: the one atomicity
 /// owner, also for the PDF and ODS documents).
-fn write_document_bytes(path: &Path, bytes: &[u8]) -> Result::<(), String> {
+fn write_document_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
     match fs_atomic::write_atomic_bytes(path, bytes) {
-        Err(reason) => { return Err(write_failure_text(&reason)); }
-        Ok(_) => { return Ok(()); }
+        Err(reason) => {
+            return Err(write_failure_text(&reason));
+        }
+        Ok(_) => {
+            return Ok(());
+        }
     }
 }
 
@@ -682,11 +815,36 @@ fn write_document_bytes(path: &Path, bytes: &[u8]) -> Result::<(), String> {
 /// the type).
 fn write_failure_text(reason: &fs_atomic::WriteError) -> String {
     match reason {
-        fs_atomic::WriteError::DirectoryRejected(dir, kind, message) => { return format!("the directory [{}] was refused ({kind}): {message}", dir.to_string_lossy()); }
-        fs_atomic::WriteError::PreviousUnreadable(target, kind, message) => { return format!("the previous version of [{}] could not be read ({kind}): {message}", target.to_string_lossy()); }
-        fs_atomic::WriteError::TempWriteFailed(target, kind, message) => { return format!("the temporary file [{}] could not be written ({kind}): {message}", target.to_string_lossy()); }
-        fs_atomic::WriteError::BackupWriteFailed(target, kind, message) => { return format!("the backup [{}] could not be written ({kind}): {message}", target.to_string_lossy()); }
-        fs_atomic::WriteError::RenameFailed(target, kind, message) => { return format!("[{}] could not be renamed into place ({kind}): {message}", target.to_string_lossy()); }
+        fs_atomic::WriteError::DirectoryRejected(dir, kind, message) => {
+            return format!(
+                "the directory [{}] was refused ({kind}): {message}",
+                dir.to_string_lossy()
+            );
+        }
+        fs_atomic::WriteError::PreviousUnreadable(target, kind, message) => {
+            return format!(
+                "the previous version of [{}] could not be read ({kind}): {message}",
+                target.to_string_lossy()
+            );
+        }
+        fs_atomic::WriteError::TempWriteFailed(target, kind, message) => {
+            return format!(
+                "the temporary file [{}] could not be written ({kind}): {message}",
+                target.to_string_lossy()
+            );
+        }
+        fs_atomic::WriteError::BackupWriteFailed(target, kind, message) => {
+            return format!(
+                "the backup [{}] could not be written ({kind}): {message}",
+                target.to_string_lossy()
+            );
+        }
+        fs_atomic::WriteError::RenameFailed(target, kind, message) => {
+            return format!(
+                "[{}] could not be renamed into place ({kind}): {message}",
+                target.to_string_lossy()
+            );
+        }
     }
 }
 
@@ -695,10 +853,18 @@ fn write_failure_text(reason: &fs_atomic::WriteError) -> String {
 /// module touches both).
 fn write_refusal_text(reason: writer::WriteError) -> String {
     match reason {
-        writer::WriteError::CancelRequested => { return "the command stream was already asked to cancel".to_string(); }
-        writer::WriteError::AlreadyFinished(ended) => { return format!("the command stream already ended with {ended:?}"); }
-        writer::WriteError::Codec(codex) => { return proto::codec::error_text(&codex); }
-        writer::WriteError::TotalPassed(promised) => { return format!("the stream promised {promised} items"); }
+        writer::WriteError::CancelRequested => {
+            return "the command stream was already asked to cancel".to_string();
+        }
+        writer::WriteError::AlreadyFinished(ended) => {
+            return format!("the command stream already ended with {ended:?}");
+        }
+        writer::WriteError::Codec(codex) => {
+            return proto::codec::error_text(&codex);
+        }
+        writer::WriteError::TotalPassed(promised) => {
+            return format!("the stream promised {promised} items");
+        }
     }
 }
 
@@ -709,23 +875,42 @@ fn write_refusal_text(reason: writer::WriteError) -> String {
 /// what a complaint about them looks like).
 fn config_issue_text(issue: &transport_cfg::ConfigIssue) -> String {
     match issue {
-        transport_cfg::ConfigIssue::NotReadable(text) => { return format!("the configuration file could not be read: {text}"); }
-        transport_cfg::ConfigIssue::NotTOML(text) => { return format!("the configuration file is not TOML: {text}"); }
-        transport_cfg::ConfigIssue::WrongType(text) => { return format!("a configuration key holds the wrong type: {text}"); }
-        transport_cfg::ConfigIssue::PortOutOfRange(value) => { return format!("the configured port {value} cannot be bound"); }
-        transport_cfg::ConfigIssue::PluginsNotStrings(text) => { return format!("the configured plugin list is malformed: {text}"); }
-        transport_cfg::ConfigIssue::PluginNotFound(text) => { return format!("the configured plugin [{text}] cannot be found in the data directory"); }
-        transport_cfg::ConfigIssue::PluginNotExecutable(text) => { return format!("the configured plugin [{text}] is not executable"); }
+        transport_cfg::ConfigIssue::NotReadable(text) => {
+            return format!("the configuration file could not be read: {text}");
+        }
+        transport_cfg::ConfigIssue::NotTOML(text) => {
+            return format!("the configuration file is not TOML: {text}");
+        }
+        transport_cfg::ConfigIssue::WrongType(text) => {
+            return format!("a configuration key holds the wrong type: {text}");
+        }
+        transport_cfg::ConfigIssue::PortOutOfRange(value) => {
+            return format!("the configured port {value} cannot be bound");
+        }
+        transport_cfg::ConfigIssue::PluginsNotStrings(text) => {
+            return format!("the configured plugin list is malformed: {text}");
+        }
+        transport_cfg::ConfigIssue::PluginNotFound(text) => {
+            return format!("the configured plugin [{text}] cannot be found in the data directory");
+        }
+        transport_cfg::ConfigIssue::PluginNotExecutable(text) => {
+            return format!("the configured plugin [{text}] is not executable");
+        }
     }
 }
 
 /// One `log` event of the running command; a refusal of the stream (already
 /// ended or cancelled) is immaterial to the interface, which is why it is not
 /// swallowed as a store bug but left as the writer's own typed answer.
-fn log_line(stream: &mut writer::CommandStream, sink: &mut dyn EventSink, level: String, text: String) {
+fn log_line(
+    stream: &mut writer::CommandStream,
+    sink: &mut dyn EventSink,
+    level: String,
+    text: String,
+) {
     match writer::log(stream, sink, level, text) {
-        Err(_) => { }
-        Ok(_) => { }
+        Err(_) => {}
+        Ok(_) => {}
     }
 }
 
@@ -734,7 +919,7 @@ fn log_line(stream: &mut writer::CommandStream, sink: &mut dyn EventSink, level:
 /// `core-event-result-analyze` example shows (`name`, `columns`,
 /// `column_types`, `rows`) — the ONE codec of analysis tables the host and the
 /// plugin protocol share.
-fn tables_of(tables: &Vec::<result::Table>) -> Value {
+fn tables_of(tables: &Vec<result::Table>) -> Value {
     let mut held = Vec::<Value>::new();
     for table in tables.iter() {
         held.push(analysis_host::json_of_table(table));
@@ -765,14 +950,16 @@ const SCRATCH_PARENT: &str = "test-scratch-analysis-work";
 /// run left it behind and created anew.
 #[cfg(test)]
 fn scratch(name: String) -> std::path::PathBuf {
-    let dir = std::path::PathBuf::from(SCRATCH_PARENT).join(name).to_path_buf();
+    let dir = std::path::PathBuf::from(SCRATCH_PARENT)
+        .join(name)
+        .to_path_buf();
     match std::fs::remove_dir_all(&dir) {
-        Err(_) => { }
-        Ok(_) => { }
+        Err(_) => {}
+        Ok(_) => {}
     }
     match std::fs::create_dir_all(&dir) {
-        Err(_) => { }
-        Ok(_) => { }
+        Err(_) => {}
+        Ok(_) => {}
     }
     return dir;
 }
@@ -781,12 +968,12 @@ fn scratch(name: String) -> std::path::PathBuf {
 #[cfg(test)]
 fn scratch_release(dir: &std::path::PathBuf) {
     match std::fs::remove_dir_all(dir) {
-        Err(_) => { }
-        Ok(_) => { }
+        Err(_) => {}
+        Ok(_) => {}
     }
     match std::fs::remove_dir(std::path::PathBuf::from(SCRATCH_PARENT)) {
-        Err(_) => { }
-        Ok(_) => { }
+        Err(_) => {}
+        Ok(_) => {}
     }
 }
 
@@ -796,17 +983,19 @@ fn scratch_release(dir: &std::path::PathBuf) {
 fn write_file(store: &std::path::PathBuf, rel: &str, text: &str) {
     let path = store.join(rel);
     match path.parent() {
-        None => { }
-        Some(parent) => {
-            match std::fs::create_dir_all(parent) {
-                Err(reason) => { panic!("cannot create an analysis-work fixture directory: {reason}"); }
-                Ok(_) => { }
+        None => {}
+        Some(parent) => match std::fs::create_dir_all(parent) {
+            Err(reason) => {
+                panic!("cannot create an analysis-work fixture directory: {reason}");
             }
-        }
+            Ok(_) => {}
+        },
     }
     match std::fs::write(&path, text) {
-        Err(reason) => { panic!("cannot write an analysis-work fixture: {reason}"); }
-        Ok(_) => { }
+        Err(reason) => {
+            panic!("cannot write an analysis-work fixture: {reason}");
+        }
+        Ok(_) => {}
     }
 }
 
@@ -815,8 +1004,12 @@ fn write_file(store: &std::path::PathBuf, rel: &str, text: &str) {
 #[cfg(test)]
 fn is_readable(path: &std::path::PathBuf) -> bool {
     match std::fs::metadata(path) {
-        Err(_) => { return false; }
-        Ok(_) => { return true; }
+        Err(_) => {
+            return false;
+        }
+        Ok(_) => {
+            return true;
+        }
     }
 }
 
@@ -906,12 +1099,14 @@ fn fixture_store(name: String) -> std::path::PathBuf {
 /// read back with [`proto::codec::decode_line`] so no test compares bytes.
 #[cfg(test)]
 struct Frames {
-    pub frames: Vec::<String>
+    pub frames: Vec<String>,
 }
 
 #[cfg(test)]
 fn collecting() -> Frames {
-    return Frames { frames: Vec::<String>::new() };
+    return Frames {
+        frames: Vec::<String>::new(),
+    };
 }
 
 #[cfg(test)]
@@ -924,12 +1119,19 @@ impl EventSink for Frames {
 /// The typed events of the collected frames, every frame required to read back
 /// as exactly one event of the protocol.
 #[cfg(test)]
-fn events_of(frames: &Vec::<String>) -> Vec::<proto::event::Event> {
+fn events_of(frames: &Vec<String>) -> Vec<proto::event::Event> {
     let mut events = Vec::<proto::event::Event>::new();
     for index in 0..frames.len() {
         match proto::codec::decode_line(&frames[index]) {
-            Ok(proto::codec::Message::Outbound(event)) => { events.push(event); }
-            _ => { panic!("the frame [{frame}] of the analysis work does not read back as one event of the protocol", frame = frames[index].to_string()); }
+            Ok(proto::codec::Message::Outbound(event)) => {
+                events.push(event);
+            }
+            _ => {
+                panic!(
+                    "the frame [{frame}] of the analysis work does not read back as one event of the protocol",
+                    frame = frames[index].to_string()
+                );
+            }
         }
     }
     assert!(events.len() == frames.len());
@@ -937,7 +1139,7 @@ fn events_of(frames: &Vec::<String>) -> Vec::<proto::event::Event> {
 }
 
 #[cfg(test)]
-fn kinds_of(events: &Vec::<proto::event::Event>) -> Vec::<String> {
+fn kinds_of(events: &Vec<proto::event::Event>) -> Vec<String> {
     let mut names = Vec::<String>::new();
     for index in 0..events.len() {
         names.push(proto::event::event_kind(&events[index]).to_string());
@@ -947,12 +1149,14 @@ fn kinds_of(events: &Vec::<proto::event::Event>) -> Vec::<String> {
 
 /// The `code` of every `error` event, as the text the interface reads.
 #[cfg(test)]
-fn codes_of(events: &Vec::<proto::event::Event>) -> Vec::<String> {
+fn codes_of(events: &Vec<proto::event::Event>) -> Vec<String> {
     let mut codes = Vec::<String>::new();
     for event in events.iter() {
         match event {
-            proto::event::Event::Error(_, reason, _) => { codes.push(proto::event::reason_name(reason)); }
-            _ => { }
+            proto::event::Event::Error(_, reason, _) => {
+                codes.push(proto::event::reason_name(reason));
+            }
+            _ => {}
         }
     }
     return codes;
@@ -960,13 +1164,17 @@ fn codes_of(events: &Vec::<proto::event::Event>) -> Vec::<String> {
 
 /// The `text` of every `error` and every `log` event, in order.
 #[cfg(test)]
-fn texts_of(events: &Vec::<proto::event::Event>) -> Vec::<String> {
+fn texts_of(events: &Vec<proto::event::Event>) -> Vec<String> {
     let mut texts = Vec::<String>::new();
     for event in events.iter() {
         match event {
-            proto::event::Event::Error(_, _, text) => { texts.push(text.to_string()); }
-            proto::event::Event::Log(_, text) => { texts.push(text.to_string()); }
-            _ => { }
+            proto::event::Event::Error(_, _, text) => {
+                texts.push(text.to_string());
+            }
+            proto::event::Event::Log(_, text) => {
+                texts.push(text.to_string());
+            }
+            _ => {}
         }
     }
     return texts;
@@ -974,11 +1182,13 @@ fn texts_of(events: &Vec::<proto::event::Event>) -> Vec::<String> {
 
 /// The payload of the one `result` event of a session.
 #[cfg(test)]
-fn payload_of(events: &Vec::<proto::event::Event>) -> serde_json::Map<String, Value> {
+fn payload_of(events: &Vec<proto::event::Event>) -> serde_json::Map<String, Value> {
     for event in events.iter() {
         match event {
-            proto::event::Event::Result(_, payload) => { return payload.to_owned(); }
-            _ => { }
+            proto::event::Event::Result(_, payload) => {
+                return payload.to_owned();
+            }
+            _ => {}
         }
     }
     panic!("the session wrote no result event");
@@ -986,18 +1196,18 @@ fn payload_of(events: &Vec::<proto::event::Event>) -> serde_json::Map<String, Va
 
 /// The `done`/`total`/`file` triple of every `progress` event, as texts.
 #[cfg(test)]
-fn progress_of(events: &Vec::<proto::event::Event>) -> Vec::<(i64, i64, String)> {
+fn progress_of(events: &Vec<proto::event::Event>) -> Vec<(i64, i64, String)> {
     let mut found = Vec::<(i64, i64, String)>::new();
     for event in events.iter() {
         match event {
             proto::event::Event::Progress(_, done, total, file) => {
                 let shown = match file {
-                    None => { String::new() }
-                    Some(held) => { held.to_string() }
+                    None => String::new(),
+                    Some(held) => held.to_string(),
                 };
                 found.push((*done, *total, shown));
             }
-            _ => { }
+            _ => {}
         }
     }
     return found;
@@ -1005,28 +1215,38 @@ fn progress_of(events: &Vec::<proto::event::Event>) -> Vec::<(i64, i64, String)>
 
 /// The `tables` array of an analyze payload.
 #[cfg(test)]
-fn tables_of_payload(payload: &serde_json::Map<String, Value>) -> Vec::<Value> {
+fn tables_of_payload(payload: &serde_json::Map<String, Value>) -> Vec<Value> {
     match payload.get("tables") {
-        Some(Value::Array(held)) => { return held.to_vec(); }
-        _ => { panic!("the analyze payload carries no tables array"); }
+        Some(Value::Array(held)) => {
+            return held.to_vec();
+        }
+        _ => {
+            panic!("the analyze payload carries no tables array");
+        }
     }
 }
 
 /// The string list of a table object (`columns`, `column_types`).
 #[cfg(test)]
-fn string_list(held: &Value) -> Vec::<String> {
+fn string_list(held: &Value) -> Vec<String> {
     match held {
-            Value::Array(cells) => {
+        Value::Array(cells) => {
             let mut names = Vec::<String>::new();
             for cell in cells.iter() {
                 match cell.as_str() {
-                    None => { panic!("a wire table list carries a cell that is not a string"); }
-                    Some(one) => { names.push(one.to_string()); }
+                    None => {
+                        panic!("a wire table list carries a cell that is not a string");
+                    }
+                    Some(one) => {
+                        names.push(one.to_string());
+                    }
                 }
             }
             return names;
         }
-        _ => { panic!("the wire table carries no array of strings"); }
+        _ => {
+            panic!("the wire table carries no array of strings");
+        }
     }
 }
 
@@ -1034,30 +1254,38 @@ fn string_list(held: &Value) -> Vec::<String> {
 #[cfg(test)]
 fn table_name(held: &Value) -> String {
     match held.get("name").and_then(Value::as_str) {
-        None => { panic!("the wire table carries no name string"); }
-        Some(one) => { return one.to_string(); }
+        None => {
+            panic!("the wire table carries no name string");
+        }
+        Some(one) => {
+            return one.to_string();
+        }
     }
 }
 
 /// The wire rows of a wire table, each row rendered as one text so a test can
 /// name a pinned row.
 #[cfg(test)]
-fn rows_of(held: &Value) -> Vec::<String> {
+fn rows_of(held: &Value) -> Vec<String> {
     let rows = match held.get("rows") {
-        Some(Value::Array(rows)) => { rows.to_vec() }
-        _ => { panic!("the wire table carries no rows array"); }
+        Some(Value::Array(rows)) => rows.to_vec(),
+        _ => {
+            panic!("the wire table carries no rows array");
+        }
     };
     let mut shown = Vec::<String>::new();
     for row in rows.iter() {
         match row {
             Value::Array(cells) => {
-            let mut parts = Vec::<String>::new();
-            for cell in cells.iter() {
-                parts.push(cell.to_string());
+                let mut parts = Vec::<String>::new();
+                for cell in cells.iter() {
+                    parts.push(cell.to_string());
+                }
+                shown.push(format!("[{}]", parts.join(",")));
             }
-            shown.push(format!("[{}]", parts.join(",")));
+            _ => {
+                panic!("a wire row is not an array");
             }
-            _ => { panic!("a wire row is not an array"); }
         }
     }
     return shown;
@@ -1068,8 +1296,12 @@ fn rows_of(held: &Value) -> Vec::<String> {
 fn read_file(store: &std::path::PathBuf, rel: &str) -> String {
     let path = store.join(rel);
     match std::fs::read_to_string(&path) {
-        Err(reason) => { panic!("[{}] was not readable: {reason}", path.to_string_lossy()); }
-        Ok(held) => { return held; }
+        Err(reason) => {
+            panic!("[{}] was not readable: {reason}", path.to_string_lossy());
+        }
+        Ok(held) => {
+            return held;
+        }
     }
 }
 
@@ -1086,8 +1318,14 @@ fn find_testdata_dir() -> std::path::PathBuf {
             return candidate;
         }
         match dir.parent() {
-            None => { panic!("analysis-work tests cannot find testdata relative to the test's working directory"); }
-            Some(parent) => { dir = parent.to_path_buf(); }
+            None => {
+                panic!(
+                    "analysis-work tests cannot find testdata relative to the test's working directory"
+                );
+            }
+            Some(parent) => {
+                dir = parent.to_path_buf();
+            }
         }
     }
 }
@@ -1103,7 +1341,10 @@ fn analyze_biggest_spendings_returns_the_pinned_table() {
     let store = fixture_store("analyze_biggest_spendings".to_string());
     let mut work = AnalysisWork::new(store.to_path_buf());
     let mut out = collecting();
-    let answered = work.do_command(Command::Analyze("biggest-spendings".to_string(), Some(2024)), &mut out);
+    let answered = work.do_command(
+        Command::Analyze("biggest-spendings".to_string(), Some(2024)),
+        &mut out,
+    );
     assert!(answered == interpret::Answered::EndedWith);
     let events = events_of(&out.frames);
     assert!(kinds_of(&events) == ["progress".to_string(), "result".to_string()].to_vec());
@@ -1113,8 +1354,18 @@ fn analyze_biggest_spendings_returns_the_pinned_table() {
     assert!(payload.get("year").and_then(Value::as_i64) == Some(2024));
     let tables = tables_of_payload(&payload);
     assert!(tables.len() == 1);
-    assert!(string_list(&tables[0]["columns"]) == vec!["date".to_string(), "description".to_string(), "amount".to_string()]);
-    assert!(string_list(&tables[0]["column_types"]) == vec!["date".to_string(), "text".to_string(), "money".to_string()]);
+    assert!(
+        string_list(&tables[0]["columns"])
+            == vec![
+                "date".to_string(),
+                "description".to_string(),
+                "amount".to_string()
+            ]
+    );
+    assert!(
+        string_list(&tables[0]["column_types"])
+            == vec!["date".to_string(), "text".to_string(), "money".to_string()]
+    );
     assert!(rows_of(&tables[0])[0] == "[\"2024-01-24\",\"MEGA MART 04\",-123456]".to_string());
     scratch_release(&store);
 }
@@ -1128,11 +1379,14 @@ fn analyze_unknown_name_is_an_error_naming_the_builtins() {
     // the `shutdown` ends the session clean).
     let store = fixture_store("analyze_unknown_name".to_string());
     let mut out = collecting();
-    let mut input = interpret::scripted(vec![
-        "{\"v\":1,\"cmd\":\"analyze\",\"name\":\"no-such\",\"year\":2024}\n".to_string(),
-        "{\"v\":1,\"cmd\":\"version\",\"nonce\":\"0123456789ab\"}\n".to_string(),
-        "{\"v\":1,\"cmd\":\"shutdown\"}\n".to_string(),
-    ].to_vec());
+    let mut input = interpret::scripted(
+        vec![
+            "{\"v\":1,\"cmd\":\"analyze\",\"name\":\"no-such\",\"year\":2024}\n".to_string(),
+            "{\"v\":1,\"cmd\":\"version\",\"nonce\":\"0123456789ab\"}\n".to_string(),
+            "{\"v\":1,\"cmd\":\"shutdown\"}\n".to_string(),
+        ]
+        .to_vec(),
+    );
     let mut work = AnalysisWork::new(store.to_path_buf());
     let stopped = interpret::run(&mut input, &mut out, &mut work);
     assert!(stopped == interpret::Stop::ShutdownRequested);
@@ -1141,8 +1395,15 @@ fn analyze_unknown_name_is_an_error_naming_the_builtins() {
     assert!(codes_of(&events) == ["unknown-command".to_string()].to_vec());
     assert!(texts_of(&events)[0] == "unknown analysis: no-such (built-ins: categories, cashflow, monthly-stats, biggest-spendings)".to_string());
     match &events[0] {
-        proto::event::Event::Error(Some(name), _, _) => { assert!(name == "analyze"); }
-        _ => { assert!(false, "the error event of the unknown analysis names no command"); }
+        proto::event::Event::Error(Some(name), _, _) => {
+            assert!(name == "analyze");
+        }
+        _ => {
+            assert!(
+                false,
+                "the error event of the unknown analysis names no command"
+            );
+        }
     }
     scratch_release(&store);
 }
@@ -1154,7 +1415,7 @@ fn analyze_cashflow_and_the_other_builtins_answer_tables() {
     // `progress` and one `result`.
     let store = fixture_store("analyze_the_builtins".to_string());
     let mut work = AnalysisWork::new(store.to_path_buf());
-    let asked: Vec::<(&str, &str)> = vec![
+    let asked: Vec<(&str, &str)> = vec![
         ("categories", "income and expenses by category 2024"),
         ("cashflow", "cash flow 2024"),
         ("monthly-stats", "monthly statistics 2024"),
@@ -1184,7 +1445,10 @@ fn report_markdown_writes_the_expected_file_and_payload() {
     let store = fixture_store("report_markdown_writes_the_file".to_string());
     let mut work = AnalysisWork::new(store.to_path_buf());
     let mut out = collecting();
-    let answered = work.do_command(Command::Report("markdown".to_string(), Some(2024)), &mut out);
+    let answered = work.do_command(
+        Command::Report("markdown".to_string(), Some(2024)),
+        &mut out,
+    );
     assert!(answered == interpret::Answered::EndedWith);
     let events = events_of(&out.frames);
     let payload = payload_of(&events);
@@ -1198,11 +1462,19 @@ fn report_markdown_writes_the_expected_file_and_payload() {
         "## cash flow 2024",
         "## monthly statistics 2024",
         "## biggest spendings 2024",
-    ].iter() {
-        assert!(written.contains(heading), "the document holds no heading [{heading}]: {written}");
+    ]
+    .iter()
+    {
+        assert!(
+            written.contains(heading),
+            "the document holds no heading [{heading}]: {written}"
+        );
     }
     let progress = progress_of(&events);
-    assert!(progress.len() == 5, "one progress per table plus the write: {progress:?}");
+    assert!(
+        progress.len() == 5,
+        "one progress per table plus the write: {progress:?}"
+    );
     assert!(progress[0] == (1, 5, String::new()));
     assert!(progress[4] == (5, 5, "report/2024.md".to_string()));
     scratch_release(&store);
@@ -1235,15 +1507,25 @@ fn report_twice_overwrites_and_keeps_the_previous_version() {
     let mut work = AnalysisWork::new(store.to_path_buf());
     for _run in 0..2 {
         let mut out = collecting();
-        let answered = work.do_command(Command::Report("markdown".to_string(), Some(2024)), &mut out);
+        let answered = work.do_command(
+            Command::Report("markdown".to_string(), Some(2024)),
+            &mut out,
+        );
         assert!(answered == interpret::Answered::EndedWith);
         let events = events_of(&out.frames);
         assert!(kinds_of(&events).last() == Some(&"result".to_string()));
     }
     let backup = store.join("report").join("2024.md.bak");
     match std::fs::metadata(&backup) {
-        Err(reason) => { panic!("[{}] is missing: {reason}", backup.to_string_lossy()); }
-        Ok(held) => { assert!(held.len() > 0, "the backup of the previous document is empty"); }
+        Err(reason) => {
+            panic!("[{}] is missing: {reason}", backup.to_string_lossy());
+        }
+        Ok(held) => {
+            assert!(
+                held.len() > 0,
+                "the backup of the previous document is empty"
+            );
+        }
     }
     assert!(read_file(&store, "report/2024.md").contains("# Phin report 2024"));
     scratch_release(&store);
@@ -1259,17 +1541,22 @@ fn report_unknown_format_is_an_error_and_writes_nothing() {
     let store = fixture_store("report_unknown_format".to_string());
     assert!(report_path("xyz", Some(2024)).is_none());
     let mut out = collecting();
-    let mut input = interpret::scripted(vec![
+    let mut input = interpret::scripted(
+        vec![
             "{\"v\":1,\"cmd\":\"report\",\"format\":\"xyz\",\"year\":2024}\n".to_string(),
             "{\"v\":1,\"cmd\":\"shutdown\"}\n".to_string(),
-        ].to_vec());
+        ]
+        .to_vec(),
+    );
     let mut work = AnalysisWork::new(store.to_path_buf());
     let stopped = interpret::run(&mut input, &mut out, &mut work);
     assert!(stopped == interpret::Stop::ShutdownRequested);
     let events = events_of(&out.frames);
     assert!(kinds_of(&events) == ["error".to_string()].to_vec());
     assert!(codes_of(&events) == ["unknown-command".to_string()].to_vec());
-    assert!(texts_of(&events)[0] == "unknown report format: xyz (markdown, html, pdf, ods)".to_string());
+    assert!(
+        texts_of(&events)[0] == "unknown report format: xyz (markdown, html, pdf, ods)".to_string()
+    );
     assert!(!is_readable(&store.join("report")));
     scratch_release(&store);
 }
@@ -1288,10 +1575,13 @@ fn report_pdf_uses_the_converter_or_reports_converter_missing() {
     let mut work = AnalysisWork::new(store.to_path_buf());
     work.program_overrides = Some((bogus_office.to_string(), bogus_pandoc.to_string()));
     let mut out = collecting();
-    let mut input = interpret::scripted(vec![
+    let mut input = interpret::scripted(
+        vec![
             "{\"v\":1,\"cmd\":\"report\",\"format\":\"pdf\",\"year\":2024}\n".to_string(),
             "{\"v\":1,\"cmd\":\"shutdown\"}\n".to_string(),
-        ].to_vec());
+        ]
+        .to_vec(),
+    );
     let stopped = interpret::run(&mut input, &mut out, &mut work);
     assert!(stopped == interpret::Stop::ShutdownRequested);
     let events = events_of(&out.frames);
@@ -1307,19 +1597,25 @@ fn report_pdf_uses_the_converter_or_reports_converter_missing() {
     }
     expected.push("log".to_string());
     expected.push("error".to_string());
-    assert!(names == expected, "the events of the missing-converter pdf leg are {names:?}");
+    assert!(
+        names == expected,
+        "the events of the missing-converter pdf leg are {names:?}"
+    );
     let warning = texts_of(&events)[0].to_string();
-    assert!(warning.contains("pandoc") && warning.contains("libreoffice"), "the warning names neither converter: {warning}");
+    assert!(
+        warning.contains("pandoc") && warning.contains("libreoffice"),
+        "the warning names neither converter: {warning}"
+    );
     let report_dir = store.join("report");
     // Neither the workspace of decision 19 nor any part of a conversion is left
     // behind: the refused pdf wrote NOTHING.
     match std::fs::read_dir(&report_dir) {
-        Err(_) => { }
+        Err(_) => {}
         Ok(entries) => {
             for held in entries {
                 let shown = match held {
-                    Err(_) => { "<unreadable entry>".to_string() }
-                    Ok(one) => { one.file_name().to_string_lossy().to_string() }
+                    Err(_) => "<unreadable entry>".to_string(),
+                    Ok(one) => one.file_name().to_string_lossy().to_string(),
                 };
                 panic!("the refused pdf left [{shown}] in report/ behind");
             }
@@ -1339,32 +1635,47 @@ fn report_pdf_uses_the_converter_or_reports_converter_missing() {
     if answered != interpret::Answered::EndedWith {
         let events = events_of(&out.frames);
         scratch_release(&store);
-        panic!("the pdf report of this machine did not end with its result: {:?} {:?}", kinds_of(&events), texts_of(&events));
+        panic!(
+            "the pdf report of this machine did not end with its result: {:?} {:?}",
+            kinds_of(&events),
+            texts_of(&events)
+        );
     }
     let events = events_of(&out.frames);
     assert!(kinds_of(&events).last() == Some(&"result".to_string()));
     let payload = payload_of(&events);
     assert!(payload.get("path").and_then(Value::as_str) == Some("report/2024.pdf"));
     let bytes = match std::fs::read(store.join("report").join("2024.pdf")) {
-        Err(reason) => { panic!("the pdf report wrote no file: {reason}"); }
-        Ok(held) => { held }
+        Err(reason) => {
+            panic!("the pdf report wrote no file: {reason}");
+        }
+        Ok(held) => held,
     };
-    assert!(bytes.starts_with(b"%PDF-"), "the file behind report/2024.pdf is no PDF: {} bytes", bytes.len());
+    assert!(
+        bytes.starts_with(b"%PDF-"),
+        "the file behind report/2024.pdf is no PDF: {} bytes",
+        bytes.len()
+    );
     // The export workspace of decision 19 went with the command: `report/` holds
     // the document and nothing else.
     let mut names = Vec::<String>::new();
     match std::fs::read_dir(&store.join("report")) {
-        Err(_) => { }
+        Err(_) => {}
         Ok(entries) => {
             for held in entries {
                 match held {
-                    Err(_) => { }
-                    Ok(one) => { names.push(one.file_name().to_string_lossy().to_string()); }
+                    Err(_) => {}
+                    Ok(one) => {
+                        names.push(one.file_name().to_string_lossy().to_string());
+                    }
                 }
             }
         }
     }
-    assert!(names == vec!["2024.pdf".to_string()], "report/ holds more than the document: {names:?}");
+    assert!(
+        names == vec!["2024.pdf".to_string()],
+        "report/ holds more than the document: {names:?}"
+    );
     scratch_release(&store);
 }
 
@@ -1380,17 +1691,30 @@ fn report_cancelled_before_the_write_leaves_no_file() {
     let mut out = collecting();
     let mut stream = writer::start("report".to_string(), 1 + (document.tables.len() as i64));
     writer::request_cancel(&mut stream);
-    let answered = work.run_report(&mut stream, &mut out, &document, "markdown", Some(2024), "report/2024.md");
+    let answered = work.run_report(
+        &mut stream,
+        &mut out,
+        &document,
+        "markdown",
+        Some(2024),
+        "report/2024.md",
+    );
     assert!(answered == interpret::Answered::EndedWith);
     let events = events_of(&out.frames);
     assert!(kinds_of(&events) == ["cancelled".to_string()].to_vec());
     match &events[0] {
-        proto::event::Event::Cancelled(Some(name)) => { assert!(name == "report"); }
-        _ => { assert!(false, "the cancelled event names no command"); }
+        proto::event::Event::Cancelled(Some(name)) => {
+            assert!(name == "report");
+        }
+        _ => {
+            assert!(false, "the cancelled event names no command");
+        }
     }
     match std::fs::metadata(&store.join("report").join("2024.md")) {
-        Ok(_) => { panic!("the cancelled report wrote a file"); }
-        Err(_) => { }
+        Ok(_) => {
+            panic!("the cancelled report wrote a file");
+        }
+        Err(_) => {}
     }
     scratch_release(&store);
 }
@@ -1406,20 +1730,41 @@ fn every_other_verb_still_comes_from_import_work() {
     let fixtures = find_testdata_dir();
     let mailbox = fixtures.join("mail_paypal.mbox");
     if !mailbox.is_file() {
-        panic!("the fixture mailbox [{}] is not a file", mailbox.to_string_lossy());
+        panic!(
+            "the fixture mailbox [{}] is not a file",
+            mailbox.to_string_lossy()
+        );
     }
     let mut work = AnalysisWork::new(store.to_path_buf());
     let mut out = collecting();
-    let answered = work.do_command(Command::Import(mailbox.to_string_lossy().to_string()), &mut out);
+    let answered = work.do_command(
+        Command::Import(mailbox.to_string_lossy().to_string()),
+        &mut out,
+    );
     assert!(answered == interpret::Answered::EndedWith);
     let events = events_of(&out.frames);
     assert!(codes_of(&events).len() == 0);
     assert!(kinds_of(&events).last() == Some(&"result".to_string()));
     let payload = payload_of(&events);
-    for key in ["added".to_string(), "annotations".to_string(), "linked".to_string()].iter() {
-        assert!(payload.get(key).is_some(), "the import result of the chain carries no {key} key");
+    for key in [
+        "added".to_string(),
+        "annotations".to_string(),
+        "linked".to_string(),
+    ]
+    .iter()
+    {
+        assert!(
+            payload.get(key).is_some(),
+            "the import result of the chain carries no {key} key"
+        );
     }
-    assert!(payload.get("annotations").and_then(Value::as_i64).unwrap_or(0) > 0);
+    assert!(
+        payload
+            .get("annotations")
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
+            > 0
+    );
     scratch_release(&store);
 }
 
@@ -1443,7 +1788,10 @@ fn the_documented_report_example_payload_shape_holds() {
     }
     assert!(keys == vec!["format".to_string(), "path".to_string(), "year".to_string()]);
     assert!(payload.get("path").and_then(Value::as_str) == Some("report/2024.html"));
-    assert!(report_path("html", Some(2024)) == Some(("report/2024.html".to_string(), "html".to_string())));
+    assert!(
+        report_path("html", Some(2024))
+            == Some(("report/2024.html".to_string(), "html".to_string()))
+    );
     scratch_release(&store);
 }
 
@@ -1458,20 +1806,47 @@ fn the_overflow_marker_row_survives_the_wire_and_refuses_the_sum() {
     // the warning a caller logs. The store here is a scratch store holding two
     // income rows that only overflow together: i64::MAX and 1.
     let store = scratch("the_overflow_marker_row".to_string());
-    write_file(&store, "transactions.csv", "# columns: id;date;amount;currency;description;counterparty;source\naaaa1111aaaa;2024-01-05;9223372036854775807;EUR;MEGA MART 04;MEGA MART;fixture\naaaa2222aaaa;2024-01-06;1;EUR;MEGA MART 04;MEGA MART;fixture\n");
-    write_file(&store, "rules/10-built-in.rules", "MEGA MART -> food:supermarket\n");
+    write_file(
+        &store,
+        "transactions.csv",
+        "# columns: id;date;amount;currency;description;counterparty;source\naaaa1111aaaa;2024-01-05;9223372036854775807;EUR;MEGA MART 04;MEGA MART;fixture\naaaa2222aaaa;2024-01-06;1;EUR;MEGA MART 04;MEGA MART;fixture\n",
+    );
+    write_file(
+        &store,
+        "rules/10-built-in.rules",
+        "MEGA MART -> food:supermarket\n",
+    );
     write_file(&store, "categories.csv", FIXTURE_CATEGORIES_TEXT);
     // 1. Through the protocol: the marker row reaches the interface as text.
     let mut work = AnalysisWork::new(store.to_path_buf());
     let mut out = collecting();
-    let answered = work.do_command(Command::Analyze("categories".to_string(), Some(2024)), &mut out);
+    let answered = work.do_command(
+        Command::Analyze("categories".to_string(), Some(2024)),
+        &mut out,
+    );
     assert!(answered == interpret::Answered::EndedWith);
     let events = events_of(&out.frames);
     let payload = payload_of(&events);
     let tables = tables_of_payload(&payload);
     assert!(tables.len() == 1);
-    assert!(string_list(&tables[0]["columns"]) == vec!["category".to_string(), "income".to_string(), "expense".to_string(), "net".to_string()]);
-    assert!(string_list(&tables[0]["column_types"]) == vec!["text".to_string(), "money".to_string(), "money".to_string(), "money".to_string()]);
+    assert!(
+        string_list(&tables[0]["columns"])
+            == vec![
+                "category".to_string(),
+                "income".to_string(),
+                "expense".to_string(),
+                "net".to_string()
+            ]
+    );
+    assert!(
+        string_list(&tables[0]["column_types"])
+            == vec![
+                "text".to_string(),
+                "money".to_string(),
+                "money".to_string(),
+                "money".to_string()
+            ]
+    );
     // Both rows of that category subtree — the `food` roll-up AND the
     // `food:supermarket` row itself — carry the marker, because the roll-up
     // inherits the overflow of its child (no number is dropped or wrapped).
@@ -1488,10 +1863,18 @@ fn the_overflow_marker_row_survives_the_wire_and_refuses_the_sum() {
     assert!(complaints.is_empty());
     let table = analyse_categories::income_expense_by_category(&view.entries, &tree, Some(2024));
     let income_column = match result::column_of(&table, "income") {
-        None => { panic!("the categories table holds no income column: {:?}", result::header(&table)); }
-        Some(held) => { held }
+        None => {
+            panic!(
+                "the categories table holds no income column: {:?}",
+                result::header(&table)
+            );
+        }
+        Some(held) => held,
     };
     assert!(income_column == 1);
-    assert!(result::money_sum(&table, income_column) == Err(result::SumError::NotMoney(1, result::Kind::Text)));
+    assert!(
+        result::money_sum(&table, income_column)
+            == Err(result::SumError::NotMoney(1, result::Kind::Text))
+    );
     scratch_release(&store);
 }

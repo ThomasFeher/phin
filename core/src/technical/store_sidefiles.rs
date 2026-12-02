@@ -18,17 +18,17 @@
 //! overrides whose `id` matches none of them — `doc/architecture/data-files.md:99`
 //! ("An override for an unknown id is stored and reported as an orphan on read").
 
-use super::csv::parse_record;
-use super::csv::render_record;
 use super::csv::CodecError;
 use super::csv::Line;
+use super::csv::parse_record;
+use super::csv::render_record;
 use super::csv::write_document;
 
 use super::id::base_id_of_id;
 use super::id::matches_base;
+use crate::domain::annotation::Annotation;
 use crate::domain::annotation::from_parts;
 use crate::domain::annotation::items_to_text;
-use crate::domain::annotation::Annotation;
 use crate::domain::classify::Override;
 
 /// Columns of `annotations.csv` (`id;ref;text;items;source;confidence`).
@@ -115,7 +115,7 @@ fn is_blank(line: &str) -> bool {
 /// [`crate::domain::annotation::clamp_confidence`]. Reading never aborts on
 /// corruption: rows that parsed and one [`ReadError`] per bad line are both
 /// returned.
-pub fn read_annotations(text: &str) -> (Vec::<Annotation>, Vec::<ReadError>) {
+pub fn read_annotations(text: &str) -> (Vec<Annotation>, Vec<ReadError>) {
     let mut rows = Vec::<Annotation>::new();
     let mut errors = Vec::<ReadError>::new();
     let mut number = 0;
@@ -129,16 +129,27 @@ pub fn read_annotations(text: &str) -> (Vec::<Annotation>, Vec::<ReadError>) {
             continue;
         }
         match parse_record(&line) {
-            Err(reason) => { errors.push(ReadError::MalformedLine(number, reason)); }
+            Err(reason) => {
+                errors.push(ReadError::MalformedLine(number, reason));
+            }
             Ok(fields) => {
                 if fields.len() != ANNOTATION_COLUMN_COUNT {
                     errors.push(ReadError::WrongColumnCount(number, fields.len()));
                     continue;
                 }
                 match fields[5].parse::<f64>() {
-                    Err(_) => { errors.push(ReadError::InvalidConfidenceNumber(number)); }
+                    Err(_) => {
+                        errors.push(ReadError::InvalidConfidenceNumber(number));
+                    }
                     Ok(confidence) => {
-                        rows.push(from_parts(fields[0].to_string(), fields[1].to_string(), fields[2].to_string(), fields[3].to_string(), fields[4].to_string(), confidence));
+                        rows.push(from_parts(
+                            fields[0].to_string(),
+                            fields[1].to_string(),
+                            fields[2].to_string(),
+                            fields[3].to_string(),
+                            fields[4].to_string(),
+                            confidence,
+                        ));
                     }
                 }
             }
@@ -164,7 +175,10 @@ pub fn read_annotations(text: &str) -> (Vec::<Annotation>, Vec::<ReadError>) {
 /// (`entry.id == transaction.id`), so an override naming a base id does not
 /// match a suffixed stored id `base#N` there either. Orphans are still
 /// returned as rows: they are stored, and a later transaction may land on them.
-pub fn read_overrides(text: &str, known_ids: &Vec::<String>) -> (Vec::<Override>, Vec::<Override>, Vec::<ReadError>) {
+pub fn read_overrides(
+    text: &str,
+    known_ids: &Vec<String>,
+) -> (Vec<Override>, Vec<Override>, Vec<ReadError>) {
     let mut rows = Vec::<Override>::new();
     let mut orphans = Vec::<Override>::new();
     let mut errors = Vec::<ReadError>::new();
@@ -179,17 +193,26 @@ pub fn read_overrides(text: &str, known_ids: &Vec::<String>) -> (Vec::<Override>
             continue;
         }
         match parse_record(&line) {
-            Err(reason) => { errors.push(ReadError::MalformedLine(number, reason)); }
+            Err(reason) => {
+                errors.push(ReadError::MalformedLine(number, reason));
+            }
             Ok(fields) => {
                 if fields.len() != OVERRIDE_COLUMN_COUNT {
                     errors.push(ReadError::WrongColumnCount(number, fields.len()));
                     continue;
                 }
-                let entry = Override { id: fields[0].to_string(), category: fields[1].to_string(), reason: fields[2].to_string() };
-                let known = known_ids.iter()
-                    .any(|known_id| *known_id == entry.id);
+                let entry = Override {
+                    id: fields[0].to_string(),
+                    category: fields[1].to_string(),
+                    reason: fields[2].to_string(),
+                };
+                let known = known_ids.iter().any(|known_id| *known_id == entry.id);
                 if !known {
-                    orphans.push(Override { id: entry.id.to_string(), category: entry.category.to_string(), reason: entry.reason.to_string() });
+                    orphans.push(Override {
+                        id: entry.id.to_string(),
+                        category: entry.category.to_string(),
+                        reason: entry.reason.to_string(),
+                    });
                 }
                 rows.push(entry);
             }
@@ -213,7 +236,10 @@ pub fn read_overrides(text: &str, known_ids: &Vec::<String>) -> (Vec::<Override>
 /// forms), which is the annotation analogue of the idempotence rule of
 /// `doc/architecture/data-files.md`. A field the codec cannot render — a line
 /// break inside `text` — is the codec's own [`super::csv::CodecError.NewlineInField`].
-pub fn append_annotation(text: &str, annotation: &Annotation) -> Result::<(String, AppendOutcome), CodecError> {
+pub fn append_annotation(
+    text: &str,
+    annotation: &Annotation,
+) -> Result<(String, AppendOutcome), CodecError> {
     let base = base_id_of_id(&annotation.id);
     let (rows, _) = read_annotations(text);
     for row in rows {
@@ -222,8 +248,12 @@ pub fn append_annotation(text: &str, annotation: &Annotation) -> Result::<(Strin
         }
     }
     match render_annotation_line(annotation) {
-        Err(reason) => { return Err(reason); }
-        Ok(line) => { return Ok((append_rendered_line(text, &line), AppendOutcome::Appended)); }
+        Err(reason) => {
+            return Err(reason);
+        }
+        Ok(line) => {
+            return Ok((append_rendered_line(text, &line), AppendOutcome::Appended));
+        }
     }
 }
 
@@ -232,7 +262,7 @@ pub fn append_annotation(text: &str, annotation: &Annotation) -> Result::<(Strin
 /// [`crate::domain::annotation::items_to_text`], confidence rendered from its
 /// clamped `f64`). ONE rendering path for both [`append_annotation`] and
 /// [`replace_annotation`], so the two can never drift.
-fn render_annotation_line(annotation: &Annotation) -> Result::<String, CodecError> {
+fn render_annotation_line(annotation: &Annotation) -> Result<String, CodecError> {
     let mut fields = Vec::<String>::new();
     fields.push(annotation.id.to_string());
     fields.push(annotation.r#ref.to_string());
@@ -280,7 +310,10 @@ fn append_rendered_line(text: &str, line: &str) -> String {
 /// that quotes or spaces a field differently still reads as the same row.
 /// A field the codec cannot renders is the codec's own [`CodecError`] (see
 /// [`append_annotation`]).
-pub fn replace_annotation(text: &str, annotation: &Annotation) -> Result::<(String, ReplaceOutcome), CodecError> {
+pub fn replace_annotation(
+    text: &str,
+    annotation: &Annotation,
+) -> Result<(String, ReplaceOutcome), CodecError> {
     let base = base_id_of_id(&annotation.id);
     let (rows, _) = read_annotations(text);
     // The position of the LAST row whose id belongs to the candidate's base.
@@ -291,21 +324,30 @@ pub fn replace_annotation(text: &str, annotation: &Annotation) -> Result::<(Stri
         }
     }
     let position = match last_position {
-        None => { return Ok((text.to_string(), ReplaceOutcome::Unknown)); }
-        Some(found) => { found }
+        None => {
+            return Ok((text.to_string(), ReplaceOutcome::Unknown));
+        }
+        Some(found) => found,
     };
     let candidate = match render_annotation_line(annotation) {
-        Err(reason) => { return Err(reason); }
-        Ok(line) => { line }
+        Err(reason) => {
+            return Err(reason);
+        }
+        Ok(line) => line,
     };
     let stored = match render_annotation_line(&rows[position]) {
-        Err(reason) => { return Err(reason); }
-        Ok(line) => { line }
+        Err(reason) => {
+            return Err(reason);
+        }
+        Ok(line) => line,
     };
     if stored == candidate {
         return Ok((text.to_string(), ReplaceOutcome::Skipped));
     }
-    return Ok((append_rendered_line(text, &candidate), ReplaceOutcome::Replaced));
+    return Ok((
+        append_rendered_line(text, &candidate),
+        ReplaceOutcome::Replaced,
+    ));
 }
 
 /// Fold a list of annotation rows read by [`read_annotations`] by the
@@ -319,7 +361,7 @@ pub fn replace_annotation(text: &str, annotation: &Annotation) -> Result::<(Stri
 /// This is what every reader of `annotations.csv` must apply before judging
 /// a row: [`read_annotations`] itself never folds (it returns ALL rows, no
 /// implicit dedupe — pinned by its own test), and the file IS append-only.
-pub fn last_wins_annotations(rows: &[Annotation]) -> Vec::<Annotation> {
+pub fn last_wins_annotations(rows: &[Annotation]) -> Vec<Annotation> {
     // The last position of each base, in first-seen order of the bases.
     let mut bases: Vec<(String, usize)> = Vec::<(String, usize)>::new();
     for index in 0..rows.len() {
@@ -355,7 +397,14 @@ pub fn last_wins_annotations(rows: &[Annotation]) -> Vec::<Annotation> {
 /// Annotation is `#[derive(Debug)]` only (`domain/annotation.rs`), and this
 /// store module must fold rows without touching the domain type.
 fn clone_annotation(annotation: &Annotation) -> Annotation {
-    return Annotation { id: annotation.id.to_string(), r#ref: annotation.r#ref.to_string(), text: annotation.text.to_string(), items: annotation.items.to_vec(), source: annotation.source.to_string(), confidence: annotation.confidence };
+    return Annotation {
+        id: annotation.id.to_string(),
+        r#ref: annotation.r#ref.to_string(),
+        text: annotation.text.to_string(),
+        items: annotation.items.to_vec(),
+        source: annotation.source.to_string(),
+        confidence: annotation.confidence,
+    };
 }
 
 /// Append one override line to the text of an `overrides.csv` file.
@@ -369,7 +418,10 @@ fn clone_annotation(annotation: &Annotation) -> Annotation {
 /// so a NEWER override for an id already on file is NOT skipped — both lines
 /// survive and the LAST one wins on read, matching the `.rev()` scan in
 /// [`crate::domain::classify::classify`] (line 86).
-pub fn append_override(text: &str, entry: &Override) -> Result::<(String, AppendOutcome), CodecError> {
+pub fn append_override(
+    text: &str,
+    entry: &Override,
+) -> Result<(String, AppendOutcome), CodecError> {
     let (rows, _, _) = read_overrides(text, &Vec::<String>::new());
     for row in rows {
         if row == *entry {
@@ -381,7 +433,9 @@ pub fn append_override(text: &str, entry: &Override) -> Result::<(String, Append
     fields.push(entry.category.to_string());
     fields.push(entry.reason.to_string());
     match render_record(&fields) {
-        Err(reason) => { return Err(reason); }
+        Err(reason) => {
+            return Err(reason);
+        }
         Ok(line) => {
             let mut new_text = text.to_string();
             if new_text.len() > 0 && !new_text.ends_with("\n") {
@@ -425,7 +479,7 @@ pub struct Category {
 /// carrying its 1-BASED line number ([`ReadError.WrongColumnCount`] when the
 /// line did not hold exactly [`CATEGORY_COLUMN_COUNT`] fields) and the lines
 /// before and after it survive in both returned lists.
-pub fn read_categories(text: &str) -> (Vec::<Line>, Vec::<Category>, Vec::<ReadError>) {
+pub fn read_categories(text: &str) -> (Vec<Line>, Vec<Category>, Vec<ReadError>) {
     let mut lines = Vec::<Line>::new();
     let mut rows = Vec::<Category>::new();
     let mut errors = Vec::<ReadError>::new();
@@ -441,13 +495,18 @@ pub fn read_categories(text: &str) -> (Vec::<Line>, Vec::<Category>, Vec::<ReadE
             continue;
         }
         match parse_record(&line) {
-            Err(reason) => { errors.push(ReadError::MalformedLine(number, reason)); }
+            Err(reason) => {
+                errors.push(ReadError::MalformedLine(number, reason));
+            }
             Ok(fields) => {
                 if fields.len() != CATEGORY_COLUMN_COUNT {
                     errors.push(ReadError::WrongColumnCount(number, fields.len()));
                     continue;
                 }
-                let entry = Category { parent: fields[0].to_string(), name: fields[1].to_string() };
+                let entry = Category {
+                    parent: fields[0].to_string(),
+                    name: fields[1].to_string(),
+                };
                 lines.push(Line::Record(fields));
                 rows.push(entry);
             }
@@ -460,7 +519,7 @@ pub fn read_categories(text: &str) -> (Vec::<Line>, Vec::<Category>, Vec::<ReadE
 /// text: comments verbatim, records encoded by [`super::csv::render_record`],
 /// every line LF-terminated. Delegates to [`super::csv::write_document`]; a
 /// round trip over text in the fixture shape is byte-identical.
-pub fn write_categories(lines: &Vec::<Line>) -> Result::<String, CodecError> {
+pub fn write_categories(lines: &Vec<Line>) -> Result<String, CodecError> {
     return write_document(lines);
 }
 
@@ -473,7 +532,10 @@ pub fn write_categories(lines: &Vec::<Line>) -> Result::<String, CodecError> {
 /// identical [`Category`], compared with `==`): the file is append-only and
 /// hand-edited, so the reader does not fold rows and a duplicate would only
 /// be reported by [`crate::domain::category`]'s [`BuildError.DuplicateName`].
-pub fn append_category(text: &str, entry: &Category) -> Result::<(String, AppendOutcome), CodecError> {
+pub fn append_category(
+    text: &str,
+    entry: &Category,
+) -> Result<(String, AppendOutcome), CodecError> {
     let (_, rows, _) = read_categories(text);
     for row in rows {
         if row == *entry {
@@ -484,7 +546,9 @@ pub fn append_category(text: &str, entry: &Category) -> Result::<(String, Append
     fields.push(entry.parent.to_string());
     fields.push(entry.name.to_string());
     match render_record(&fields) {
-        Err(reason) => { return Err(reason); }
+        Err(reason) => {
+            return Err(reason);
+        }
         Ok(line) => {
             let mut new_text = text.to_string();
             if new_text.len() > 0 && !new_text.ends_with("\n") {
@@ -502,12 +566,23 @@ const ANNOTATION_FIXTURE: &str = "# annotations -- information from other source
 
 #[cfg(test)]
 fn make_annotation(id: &str, ref_id: &str, text: &str, confidence: f64) -> Annotation {
-    return from_parts(id.to_string(), ref_id.to_string(), text.to_string(), "1x book|1x ebook".to_string(), "mail_x.mbox".to_string(), confidence);
+    return from_parts(
+        id.to_string(),
+        ref_id.to_string(),
+        text.to_string(),
+        "1x book|1x ebook".to_string(),
+        "mail_x.mbox".to_string(),
+        confidence,
+    );
 }
 
 #[cfg(test)]
 fn make_override(id: &str, category: &str, reason: &str) -> Override {
-    return Override { id: id.to_string(), category: category.to_string(), reason: reason.to_string() };
+    return Override {
+        id: id.to_string(),
+        category: category.to_string(),
+        reason: reason.to_string(),
+    };
 }
 
 #[test]
@@ -538,12 +613,16 @@ fn corrupt_annotation_line_yields_a_typed_error_with_its_line_number_and_the_res
     assert!(rows.len() == 2);
     assert!(errors.len() == 2);
     match errors[0] {
-        ReadError::MalformedLine(4, CodecError::UnterminatedQuote) => { }
-        _ => { assert!(false); }
+        ReadError::MalformedLine(4, CodecError::UnterminatedQuote) => {}
+        _ => {
+            assert!(false);
+        }
     }
     match errors[1] {
-        ReadError::InvalidConfidenceNumber(5) => { }
-        _ => { assert!(false); }
+        ReadError::InvalidConfidenceNumber(5) => {}
+        _ => {
+            assert!(false);
+        }
     }
     // The row after both bad lines survives.
     assert!(rows[1].id == "ann00000003".to_string());
@@ -589,10 +668,22 @@ fn duplicate_override_for_the_same_id_keeps_both_lines_and_the_last_wins_on_read
     assert!(rows[1].category == "leisure:games".to_string());
     // The LAST line wins, exactly as the `.rev()` scan in
     // [`crate::domain::classify::classify`] (line 86) sees it.
-    let row = crate::domain::transaction::from_stored("39945b2fed", "2024-01-03", -3999, "EUR", "REWE MARKT 12", "REWE MARKET", "bank_a.pdf").unwrap();
+    let row = crate::domain::transaction::from_stored(
+        "39945b2fed",
+        "2024-01-03",
+        -3999,
+        "EUR",
+        "REWE MARKT 12",
+        "REWE MARKET",
+        "bank_a.pdf",
+    )
+    .unwrap();
     let no_rules = Vec::<crate::domain::rule::Rule>::new();
     let classification = crate::domain::classify::classify(&row, &no_rules, &rows);
-    assert!(classification == crate::domain::classify::Classification::Category("leisure:games".to_string()));
+    assert!(
+        classification
+            == crate::domain::classify::Classification::Category("leisure:games".to_string())
+    );
     // Appending the EXACT same record again is idempotent: text unchanged.
     let (same_text, same_outcome) = append_override(&text, &second).unwrap();
     assert!(same_outcome == AppendOutcome::Skipped);
@@ -607,12 +698,16 @@ fn corrupt_override_line_yields_a_typed_error_and_the_rest_still_parses() {
     assert!(orphans.len() == 1);
     assert!(errors.len() == 2);
     match errors[0] {
-        ReadError::WrongColumnCount(3, 6) => { }
-        _ => { assert!(false); }
+        ReadError::WrongColumnCount(3, 6) => {}
+        _ => {
+            assert!(false);
+        }
     }
     match errors[1] {
-        ReadError::MalformedLine(4, CodecError::UnterminatedQuote) => { }
-        _ => { assert!(false); }
+        ReadError::MalformedLine(4, CodecError::UnterminatedQuote) => {}
+        _ => {
+            assert!(false);
+        }
     }
     assert!(rows[0].id == "39945b2fed".to_string());
 }
@@ -671,7 +766,9 @@ fn replace_annotation_replaces_by_appending_and_the_last_wins_fold_sees_the_new_
         }
     }
     match replaced {
-        None => { assert!(false); }
+        None => {
+            assert!(false);
+        }
         Some(row) => {
             assert!(row.r#ref == "39945b2fed".to_string());
             assert!(row.confidence == 0.9);
@@ -696,7 +793,14 @@ fn replace_annotation_unknown_names_no_base_match_and_skips_the_byte_identical_l
     // SKIPPED (pinned): the LAST stored matching row is byte-identical to the
     // candidate's render — the row parsed back from the fixture re-renders
     // exactly that line, so the text stays byte for byte what it was.
-    let same = from_parts("ann00000002".to_string(), "".to_string(), "unlinked PayPal note".to_string(), "".to_string(), "mail_paypal.mbox".to_string(), 0.4);
+    let same = from_parts(
+        "ann00000002".to_string(),
+        "".to_string(),
+        "unlinked PayPal note".to_string(),
+        "".to_string(),
+        "mail_paypal.mbox".to_string(),
+        0.4,
+    );
     let (same_text, same_outcome) = replace_annotation(ANNOTATION_FIXTURE, &same).unwrap();
     assert!(same_outcome == ReplaceOutcome::Skipped);
     assert!(same_text == ANNOTATION_FIXTURE);
@@ -705,8 +809,16 @@ fn replace_annotation_unknown_names_no_base_match_and_skips_the_byte_identical_l
     // byte identity is the WHOLE render, id included, so this candidate is a
     // replacement, not a skip. (An identical re-confirm sends the SAME id it
     // got from `list-pending`, which is the stored row's id, and skips.)
-    let suffixed = from_parts("ann00000002#2".to_string(), "".to_string(), "unlinked PayPal note".to_string(), "".to_string(), "mail_paypal.mbox".to_string(), 0.4);
-    let (suffixed_text, suffixed_outcome) = replace_annotation(ANNOTATION_FIXTURE, &suffixed).unwrap();
+    let suffixed = from_parts(
+        "ann00000002#2".to_string(),
+        "".to_string(),
+        "unlinked PayPal note".to_string(),
+        "".to_string(),
+        "mail_paypal.mbox".to_string(),
+        0.4,
+    );
+    let (suffixed_text, suffixed_outcome) =
+        replace_annotation(ANNOTATION_FIXTURE, &suffixed).unwrap();
     assert!(suffixed_outcome == ReplaceOutcome::Replaced);
     assert!(suffixed_text.starts_with(ANNOTATION_FIXTURE));
     assert!(suffixed_text.ends_with("ann00000002#2;;unlinked PayPal note;;mail_paypal.mbox;0.4\n"));
@@ -719,8 +831,18 @@ fn replace_annotation_replaces_the_last_matching_row_only_and_survives_a_pipe_it
     // — byte-identical to the FIRST matching row — is still Replaced, because
     // the LAST matching row differs; only then is that candidate on file and
     // the same candidate again SKIPPED.
-    let base = format!("{}ann00000002;;older version;;mail_paypal.mbox;0.4\n", ANNOTATION_FIXTURE);
-    let identical = from_parts("ann00000002".to_string(), "".to_string(), "unlinked PayPal note".to_string(), "".to_string(), "mail_paypal.mbox".to_string(), 0.4);
+    let base = format!(
+        "{}ann00000002;;older version;;mail_paypal.mbox;0.4\n",
+        ANNOTATION_FIXTURE
+    );
+    let identical = from_parts(
+        "ann00000002".to_string(),
+        "".to_string(),
+        "unlinked PayPal note".to_string(),
+        "".to_string(),
+        "mail_paypal.mbox".to_string(),
+        0.4,
+    );
     let (text, outcome) = replace_annotation(&base, &identical).unwrap();
     assert!(outcome == ReplaceOutcome::Replaced);
     assert!(text.ends_with("ann00000002;;unlinked PayPal note;;mail_paypal.mbox;0.4\n"));
@@ -729,7 +851,14 @@ fn replace_annotation_replaces_the_last_matching_row_only_and_survives_a_pipe_it
     assert!(same_text == text);
     // An item list carrying a `|` renders through the T8 escaping and reads
     // back as ONE item — the replacement line is round-trip safe.
-    let pipe = Annotation { id: "ann00000002".to_string(), r#ref: "".to_string(), text: "note with a pipe item".to_string(), items: vec!["A|B".to_string(), "C".to_string()], source: "mail_paypal.mbox".to_string(), confidence: 0.4 };
+    let pipe = Annotation {
+        id: "ann00000002".to_string(),
+        r#ref: "".to_string(),
+        text: "note with a pipe item".to_string(),
+        items: vec!["A|B".to_string(), "C".to_string()],
+        source: "mail_paypal.mbox".to_string(),
+        confidence: 0.4,
+    };
     let (piped, piped_outcome) = replace_annotation(ANNOTATION_FIXTURE, &pipe).unwrap();
     assert!(piped_outcome == ReplaceOutcome::Replaced);
     assert!(piped.ends_with("ann00000002;;note with a pipe item;A\\|B|C;mail_paypal.mbox;0.4\n"));
@@ -743,7 +872,9 @@ fn replace_annotation_replaces_the_last_matching_row_only_and_survives_a_pipe_it
         }
     }
     match back {
-        None => { assert!(false); }
+        None => {
+            assert!(false);
+        }
         Some(row) => {
             assert!(row.items == vec!["A|B".to_string(), "C".to_string()]);
             // And the identity of THAT row is now byte-identical: replacing it
@@ -760,7 +891,8 @@ fn replace_annotation_replaces_the_last_matching_row_only_and_survives_a_pipe_it
 fn read_annotations_still_returns_duplicate_base_rows_unchanged_and_last_wins_folds_them() {
     // No implicit dedupe at the read level (kept that way on purpose): the
     // fold is a separate, explicit helper.
-    let duplicated = format!("{ANNOTATION_FIXTURE}ann00000001;newer;newer text;;mail_paypal.mbox;0.9\n");
+    let duplicated =
+        format!("{ANNOTATION_FIXTURE}ann00000001;newer;newer text;;mail_paypal.mbox;0.9\n");
     let (rows, errors) = read_annotations(&duplicated);
     assert!(errors.len() == 0);
     assert!(rows.len() == 4);
@@ -770,8 +902,16 @@ fn read_annotations_still_returns_duplicate_base_rows_unchanged_and_last_wins_fo
     // the surviving row keeps its file position (last here).
     let folded = last_wins_annotations(&rows);
     assert!(folded.len() == 3);
-    assert!(folded.iter().any(|row| row.text == "newer text".to_string()));
-    assert!(!folded.iter().any(|row| row.text == "REWE delivery note".to_string()));
+    assert!(
+        folded
+            .iter()
+            .any(|row| row.text == "newer text".to_string())
+    );
+    assert!(
+        !folded
+            .iter()
+            .any(|row| row.text == "REWE delivery note".to_string())
+    );
     // Order: ann00000002 (position 1), ann00000003 (position 2), the newer
     // ann00000001 (position 3).
     assert!(folded[0].id == "ann00000002".to_string());
@@ -786,7 +926,10 @@ const CATEGORY_FIXTURE: &str = "# Phin categories -- tree of parent:child names,
 
 #[cfg(test)]
 fn make_category(parent: &str, name: &str) -> Category {
-    return Category { parent: parent.to_string(), name: name.to_string() };
+    return Category {
+        parent: parent.to_string(),
+        name: name.to_string(),
+    };
 }
 
 #[test]
@@ -803,8 +946,12 @@ fn categories_fixture_round_trips_byte_identical_with_comments_and_order() {
     assert!(rows[6].parent == "finance".to_string() && rows[6].name == "expense".to_string());
     // Round trip byte-identical, comments included.
     match write_categories(&lines) {
-        Err(_) => { assert!(false, "fixture must render"); }
-        Ok(text) => { assert!(text == CATEGORY_FIXTURE); }
+        Err(_) => {
+            assert!(false, "fixture must render");
+        }
+        Ok(text) => {
+            assert!(text == CATEGORY_FIXTURE);
+        }
     }
 }
 
@@ -845,12 +992,16 @@ fn corrupt_category_line_yields_a_typed_error_with_its_line_number_and_the_rest_
     assert!(rows.len() == 2);
     assert!(errors.len() == 2);
     match errors[0] {
-        ReadError::WrongColumnCount(3, 4) => { }
-        _ => { assert!(false); }
+        ReadError::WrongColumnCount(3, 4) => {}
+        _ => {
+            assert!(false);
+        }
     }
     match errors[1] {
-        ReadError::MalformedLine(4, CodecError::UnterminatedQuote) => { }
-        _ => { assert!(false); }
+        ReadError::MalformedLine(4, CodecError::UnterminatedQuote) => {}
+        _ => {
+            assert!(false);
+        }
     }
     assert!(rows[0].parent == "".to_string() && rows[0].name == "food".to_string());
     assert!(rows[1].parent == "".to_string() && rows[1].name == "leisure".to_string());
@@ -862,12 +1013,20 @@ fn corrupt_category_line_yields_a_typed_error_with_its_line_number_and_the_rest_
 fn append_rejects_a_field_with_a_line_break_via_the_codec_error() {
     let broken = make_annotation("ann00000010", "", "TWO\nLINES", 0.5);
     match append_annotation(ANNOTATION_FIXTURE, &broken) {
-        Err(reason) => { assert!(reason == CodecError::NewlineInField); }
-        Ok(_) => { assert!(false); }
+        Err(reason) => {
+            assert!(reason == CodecError::NewlineInField);
+        }
+        Ok(_) => {
+            assert!(false);
+        }
     }
     let broken_override = make_override("39945b2fed", "food:super\nmarket", "reason");
     match append_override("# columns: id;category;reason\n", &broken_override) {
-        Err(reason) => { assert!(reason == CodecError::NewlineInField); }
-        Ok(_) => { assert!(false); }
+        Err(reason) => {
+            assert!(reason == CodecError::NewlineInField);
+        }
+        Ok(_) => {
+            assert!(false);
+        }
     }
 }

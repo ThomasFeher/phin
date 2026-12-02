@@ -73,9 +73,9 @@
 //! silently: adding one would change the pinned non-survival assertion.
 
 use crate::codec::CodecError;
+use crate::codec::Message;
 use crate::codec::decode_fields;
 use crate::codec::encode_frame;
-use crate::codec::Message;
 use crate::codec::read_version;
 use crate::command::Command;
 use crate::command::command_name;
@@ -164,9 +164,9 @@ pub enum LockIssue {
 /// fixes neither side, the doc is NOT edited here (the doc amendment is owed
 /// to the orchestrator), and the test of this module pins the refusal in both
 /// directions.
-pub fn parse_lock(text: &str) -> (Option::<LockRecord>, Vec::<LockIssue>) {
-    let mut address: Option::<String> = None;
-    let mut nonce: Option::<String> = None;
+pub fn parse_lock(text: &str) -> (Option<LockRecord>, Vec<LockIssue>) {
+    let mut address: Option<String> = None;
+    let mut nonce: Option<String> = None;
     let mut issues = Vec::<LockIssue>::new();
     let mut nonce_seen = false;
     let mut address_seen = false;
@@ -183,7 +183,7 @@ pub fn parse_lock(text: &str) -> (Option::<LockRecord>, Vec::<LockIssue>) {
             }
             Some(index) => {
                 let key = trimmed[..index].trim().to_string();
-                let value = trimmed[index + 1 ..].trim().to_string();
+                let value = trimmed[index + 1..].trim().to_string();
                 if key == LOCK_ADDRESS_KEY {
                     if address_seen {
                         issues.push(LockIssue::DuplicateKey(key));
@@ -230,8 +230,18 @@ pub fn parse_lock(text: &str) -> (Option::<LockRecord>, Vec::<LockIssue>) {
         return (None, issues);
     }
     match (address, nonce) {
-        (Some(address_value), Some(nonce_value)) => { return (Some(LockRecord { address: address_value, nonce: nonce_value }), issues); }
-        _ => { return (None, issues); }
+        (Some(address_value), Some(nonce_value)) => {
+            return (
+                Some(LockRecord {
+                    address: address_value,
+                    nonce: nonce_value,
+                }),
+                issues,
+            );
+        }
+        _ => {
+            return (None, issues);
+        }
     }
 }
 
@@ -273,10 +283,16 @@ pub fn is_wellformed_nonce(nonce: &str) -> bool {
         return false;
     }
     for character in nonce.chars() {
-        if character < '0' { return false; }
-        if character > 'f' { return false; }
+        if character < '0' {
+            return false;
+        }
+        if character > 'f' {
+            return false;
+        }
         // The gap between `9` and `a` holds no hex digit.
-        if character > '9' && character < 'a' { return false; }
+        if character > '9' && character < 'a' {
+            return false;
+        }
     }
     return true;
 }
@@ -310,8 +326,12 @@ pub fn version_request(nonce: &str) -> Command {
 /// string as "no handshake request", never send it.
 pub fn version_request_frame(nonce: &str) -> String {
     match encode_frame(&Message::Inbound(version_request(nonce))) {
-        Err(_reason) => { return String::new(); }
-        Ok(frame) => { return frame; }
+        Err(_reason) => {
+            return String::new();
+        }
+        Ok(frame) => {
+            return frame;
+        }
     }
 }
 
@@ -341,7 +361,7 @@ pub enum HandshakeCheck {
     NotHello(String),
     /// The answer line is not decodable by the codec of plan item 3.1: also
     /// "not our daemon".
-    UnreadableAnswer(CodecError)
+    UnreadableAnswer(CodecError),
 }
 
 /// What one answer line of the handshake can be read as, BEFORE the nonce
@@ -372,28 +392,32 @@ enum AnswerLine {
 fn read_answer_line(line: &str) -> AnswerLine {
     let parsed = serde_json::from_str::<Value>(line).map_err(|_| CodecError::UnparseableLine);
     match parsed {
-        Err(_) => { return AnswerLine::Unreadable(CodecError::UnparseableLine); }
-        Ok(mut held) => {
-            match held.as_object_mut() {
-                None => { return AnswerLine::Unreadable(CodecError::UnparseableLine); }
-                Some(mut fields) => {
-                    match read_version(&mut fields) {
-                        Err(reason) => {
-                            match reason {
-                                CodecError::UnsupportedVersion(read) => { return AnswerLine::RefusedVersion(read); }
-                                _ => { return AnswerLine::Unreadable(reason); }
-                            }
-                        }
-                        Ok(spoken) => {
-                            match decode_fields(&mut fields) {
-                                Err(reason) => { return AnswerLine::Unreadable(reason); }
-                                Ok(message) => { return AnswerLine::Read(spoken, message); }
-                            }
-                        }
-                    }
-                }
-            }
+        Err(_) => {
+            return AnswerLine::Unreadable(CodecError::UnparseableLine);
         }
+        Ok(mut held) => match held.as_object_mut() {
+            None => {
+                return AnswerLine::Unreadable(CodecError::UnparseableLine);
+            }
+            Some(mut fields) => match read_version(&mut fields) {
+                Err(reason) => match reason {
+                    CodecError::UnsupportedVersion(read) => {
+                        return AnswerLine::RefusedVersion(read);
+                    }
+                    _ => {
+                        return AnswerLine::Unreadable(reason);
+                    }
+                },
+                Ok(spoken) => match decode_fields(&mut fields) {
+                    Err(reason) => {
+                        return AnswerLine::Unreadable(reason);
+                    }
+                    Ok(message) => {
+                        return AnswerLine::Read(spoken, message);
+                    }
+                },
+            },
+        },
     }
 }
 
@@ -413,30 +437,39 @@ fn read_answer_line(line: &str) -> AnswerLine {
 /// may send no commands in either case.
 pub fn check_handshake_answer(nonce_sent: &str, line: &str) -> HandshakeCheck {
     match read_answer_line(line) {
-        AnswerLine::RefusedVersion(read) => { return HandshakeCheck::VersionMismatch(read, PROTOCOL_VERSION); }
-        AnswerLine::Unreadable(reason) => { return HandshakeCheck::UnreadableAnswer(reason); }
+        AnswerLine::RefusedVersion(read) => {
+            return HandshakeCheck::VersionMismatch(read, PROTOCOL_VERSION);
+        }
+        AnswerLine::Unreadable(reason) => {
+            return HandshakeCheck::UnreadableAnswer(reason);
+        }
         AnswerLine::Read(line_version, message) => {
             if line_version != PROTOCOL_VERSION {
                 return HandshakeCheck::VersionMismatch(line_version, PROTOCOL_VERSION);
             }
             match message {
-                Message::Outbound(event) => {
-                    match event {
-                        Event::Hello(nonce, _session, claimed) => {
-                            if nonce != nonce_sent.to_string() {
-                                return HandshakeCheck::NotEchoed(nonce_sent.to_string(), nonce.to_string());
-                            }
-                            if claimed != PROTOCOL_VERSION {
-                                return HandshakeCheck::VersionMismatch(claimed, PROTOCOL_VERSION);
-                            }
-                            return HandshakeCheck::Echoed;
+                Message::Outbound(event) => match event {
+                    Event::Hello(nonce, _session, claimed) => {
+                        if nonce != nonce_sent.to_string() {
+                            return HandshakeCheck::NotEchoed(
+                                nonce_sent.to_string(),
+                                nonce.to_string(),
+                            );
                         }
-                        _ => { return HandshakeCheck::NotHello(event_kind(&event).to_string()); }
+                        if claimed != PROTOCOL_VERSION {
+                            return HandshakeCheck::VersionMismatch(claimed, PROTOCOL_VERSION);
+                        }
+                        return HandshakeCheck::Echoed;
                     }
-                }
+                    _ => {
+                        return HandshakeCheck::NotHello(event_kind(&event).to_string());
+                    }
+                },
                 // An inbound line is what the interface writes, never what a
                 // daemon answers.
-                Message::Inbound(command) => { return HandshakeCheck::NotHello(command_name(&command).to_string()); }
+                Message::Inbound(command) => {
+                    return HandshakeCheck::NotHello(command_name(&command).to_string());
+                }
             }
         }
     }
@@ -452,8 +485,11 @@ pub fn check_handshake_answer(nonce_sent: &str, line: &str) -> HandshakeCheck {
 /// live — reviewer finding 5 on plan item 3.6 forbade a second copy of that
 /// body). This block is the contract [`render_lock`] is measured against.
 #[cfg(test)]
-fn doc_lock_block() -> Vec::<String> {
-    return crate::codec::fenced_block_after(&crate::codec::read_core_protocol_doc(), "Format (plain text");
+fn doc_lock_block() -> Vec<String> {
+    return crate::codec::fenced_block_after(
+        &crate::codec::read_core_protocol_doc(),
+        "Format (plain text",
+    );
 }
 
 #[test]
@@ -482,10 +518,11 @@ fn the_lock_text_is_rendered_exactly_as_the_doc_lock_block_line_by_line() {
     // nonce in both sections"; if a future doc wants the two sections to carry
     // DIFFERENT example values, that is a doc decision for the orchestrator,
     // and this assertion is where it would have to be stated, not worked around.
-    let (cross_ids, cross_examples) = crate::codec::doc_examples(&crate::codec::read_core_protocol_doc());
+    let (cross_ids, cross_examples) =
+        crate::codec::doc_examples(&crate::codec::read_core_protocol_doc());
     assert!(cross_ids.len() == cross_examples.len());
     let mut cross_request = String::new();
-    for index in 0 .. cross_ids.len() {
+    for index in 0..cross_ids.len() {
         if cross_ids[index].to_string() == "core-handshake-request".to_string() {
             cross_request = cross_examples[index].to_string();
         }
@@ -495,18 +532,22 @@ fn the_lock_text_is_rendered_exactly_as_the_doc_lock_block_line_by_line() {
     // plan item 3.1 rather than by matching a substring of the doc's line.
     let mut cross_nonce = String::new();
     match crate::codec::decode_line(&cross_request) {
-        Err(_) => { assert!(false); }
-        Ok(message) => {
-            match message {
-                crate::codec::Message::Inbound(command) => {
-                    match command {
-                        crate::command::Command::Version(nonce) => { cross_nonce = nonce.to_string(); }
-                        _ => { assert!(false); }
-                    }
-                }
-                crate::codec::Message::Outbound(_event) => { assert!(false); }
-            }
+        Err(_) => {
+            assert!(false);
         }
+        Ok(message) => match message {
+            crate::codec::Message::Inbound(command) => match command {
+                crate::command::Command::Version(nonce) => {
+                    cross_nonce = nonce.to_string();
+                }
+                _ => {
+                    assert!(false);
+                }
+            },
+            crate::codec::Message::Outbound(_event) => {
+                assert!(false);
+            }
+        },
     }
     assert!(cross_nonce.len() == NONCE_HEX_CHARS);
     let mut doc_text = String::new();
@@ -517,7 +558,9 @@ fn the_lock_text_is_rendered_exactly_as_the_doc_lock_block_line_by_line() {
     let (from_doc, issues) = parse_lock(&doc_text);
     assert!(issues.len() == 0);
     match from_doc {
-        None => { assert!(false); }
+        None => {
+            assert!(false);
+        }
         Some(record) => {
             let rendered = render_lock(&record);
             let (lines, tail) = crate::codec::split_lines(&rendered);
@@ -525,7 +568,7 @@ fn the_lock_text_is_rendered_exactly_as_the_doc_lock_block_line_by_line() {
             assert!(tail.len() == 0);
             assert!(lines.len() == block.len());
             let mut mismatches = Vec::<String>::new();
-            for index in 0 .. lines.len() {
+            for index in 0..lines.len() {
                 if lines[index] != block[index] {
                     let rendered_line = lines[index].to_string();
                     let doc_line = block[index].to_string();
@@ -558,9 +601,11 @@ fn the_docs_lock_example_nonce_is_pinned_by_exact_value_not_substring() {
     assert!(block.len() == 2);
     let nonce_line = block[1].to_string();
     match nonce_line.find("=") {
-        None => { assert!(false); }
+        None => {
+            assert!(false);
+        }
         Some(index) => {
-            let value = nonce_line[index + 1 ..].to_string();
+            let value = nonce_line[index + 1..].to_string();
             assert!(value.len() == NONCE_HEX_CHARS);
             assert!(is_wellformed_nonce(&value));
             // One character longer or shorter than the doc example is refused.
@@ -597,21 +642,37 @@ fn the_nonce_shape_this_module_validates_is_a_recorded_invention() {
 
 #[test]
 fn a_lock_record_round_trips_and_comments_and_blank_lines_are_allowed() {
-    let record = LockRecord { address: "127.0.0.1:47623".to_string(), nonce: "6f2c1a48e0b7d9c3".to_string() };
+    let record = LockRecord {
+        address: "127.0.0.1:47623".to_string(),
+        nonce: "6f2c1a48e0b7d9c3".to_string(),
+    };
     let rendered = render_lock(&record);
     let (back, issues) = parse_lock(&rendered);
     match back {
-        Some(held) => { assert!(held == record); }
-        None => { assert!(false); }
+        Some(held) => {
+            assert!(held == record);
+        }
+        None => {
+            assert!(false);
+        }
     }
     assert!(issues.len() == 0);
     // Comments and blank lines, as the format section allows, before and after.
-    let parts = ["# written at start-up\n\n".to_string(), rendered, "# removed on exit\n".to_string()].to_vec();
+    let parts = [
+        "# written at start-up\n\n".to_string(),
+        rendered,
+        "# removed on exit\n".to_string(),
+    ]
+    .to_vec();
     let commented = parts.join("");
     let (back2, issues2) = parse_lock(&commented);
     match back2 {
-        Some(held) => { assert!(held == record); }
-        None => { assert!(false); }
+        Some(held) => {
+            assert!(held == record);
+        }
+        None => {
+            assert!(false);
+        }
     }
     assert!(issues2.len() == 0);
     // FINDING 3 of the review of plan item 3.6a cycle 3: `render_lock` writes
@@ -632,7 +693,10 @@ fn a_lock_record_round_trips_and_comments_and_blank_lines_are_allowed() {
     // there). No escaping is invented here — `core-protocol.md:18-28` fixes
     // none — and if a future item DID add one, this pinned non-survival is where
     // that protocol change would have to be stated, not worked around.
-    let written = LockRecord { address: "127.0.0.1:47623\naddress=127.0.0.1:2".to_string(), nonce: "6f2c1a48e0b7d9c3".to_string() };
+    let written = LockRecord {
+        address: "127.0.0.1:47623\naddress=127.0.0.1:2".to_string(),
+        nonce: "6f2c1a48e0b7d9c3".to_string(),
+    };
     let (read_back, read_issues) = parse_lock(&render_lock(&written));
     match read_back {
         Some(held) => {
@@ -647,7 +711,9 @@ fn a_lock_record_round_trips_and_comments_and_blank_lines_are_allowed() {
             assert!(held.address == "127.0.0.1:2".to_string());
             assert!(held.nonce == "6f2c1a48e0b7d9c3".to_string());
         }
-        None => { assert!(false); }
+        None => {
+            assert!(false);
+        }
     }
     assert!(read_issues.contains(&LockIssue::DuplicateKey("address".to_string())));
 }
@@ -663,10 +729,17 @@ fn a_lock_file_the_protocol_cannot_read_is_reported_not_guessed() {
     // An unknown key is reported but does not hide an otherwise complete record:
     // a newer core's extra key must not make our daemon invisible.
     let (newer, issues_b) = parse_lock("address=127.0.0.1:1\nnonce=6f2c1a48e0b7d9c3\npid=4242\n");
-    let same = LockRecord { address: "127.0.0.1:1".to_string(), nonce: "6f2c1a48e0b7d9c3".to_string() };
+    let same = LockRecord {
+        address: "127.0.0.1:1".to_string(),
+        nonce: "6f2c1a48e0b7d9c3".to_string(),
+    };
     match newer {
-        Some(held) => { assert!(held == same); }
-        None => { assert!(false); }
+        Some(held) => {
+            assert!(held == same);
+        }
+        None => {
+            assert!(false);
+        }
     }
     assert!(issues_b.contains(&LockIssue::UnknownKey("pid".to_string())));
     // A line that is neither a comment nor `key=value` is malformed, not guessed
@@ -739,8 +812,12 @@ fn an_empty_value_of_either_lock_key_is_a_typed_issue_and_no_record() {
     let (still, issues_d) = parse_lock("address=  127.0.0.1:47623  \nnonce=  6f2c1a48e0b7d9c3  \n");
     assert!(issues_d.len() == 0);
     match still {
-        Some(record) => { assert!(record.address == "127.0.0.1:47623".to_string()); }
-        None => { assert!(false); }
+        Some(record) => {
+            assert!(record.address == "127.0.0.1:47623".to_string());
+        }
+        None => {
+            assert!(false);
+        }
     }
 }
 
@@ -749,21 +826,34 @@ fn whitespace_around_a_key_and_a_repeated_key_are_pinned_lock_edges() {
     // The doc fixes neither; they are PINNED rather than left free (precedent:
     // 3.3's amendment row). Whitespace around the key, around `=` and around
     // the value is trimmed, so an indented lock file still reads.
-    let (spaced, issues_a) = parse_lock("  address = 127.0.0.1:47623  \n\tnonce=  6f2c1a48e0b7d9c3  \n");
+    let (spaced, issues_a) =
+        parse_lock("  address = 127.0.0.1:47623  \n\tnonce=  6f2c1a48e0b7d9c3  \n");
     assert!(issues_a.len() == 0);
-    let wanted = LockRecord { address: "127.0.0.1:47623".to_string(), nonce: "6f2c1a48e0b7d9c3".to_string() };
+    let wanted = LockRecord {
+        address: "127.0.0.1:47623".to_string(),
+        nonce: "6f2c1a48e0b7d9c3".to_string(),
+    };
     match spaced {
-        Some(held) => { assert!(held == wanted); }
-        None => { assert!(false); }
+        Some(held) => {
+            assert!(held == wanted);
+        }
+        None => {
+            assert!(false);
+        }
     }
     // A key written twice reports DuplicateKey, and the LAST value wins — which
     // is how `state/markers.csv` reads a repeated path (core/src/technical/state
     // .rs), so the two files of `state/` agree.
-    let (twice, issues_b) = parse_lock("address=127.0.0.1:1\nnonce=6f2c1a48e0b7d9c3\naddress=127.0.0.1:2\n");
+    let (twice, issues_b) =
+        parse_lock("address=127.0.0.1:1\nnonce=6f2c1a48e0b7d9c3\naddress=127.0.0.1:2\n");
     assert!(issues_b.contains(&LockIssue::DuplicateKey("address".to_string())));
     match twice {
-        Some(held) => { assert!(held.address == "127.0.0.1:2".to_string()); }
-        None => { assert!(false); }
+        Some(held) => {
+            assert!(held.address == "127.0.0.1:2".to_string());
+        }
+        None => {
+            assert!(false);
+        }
     }
     // FINDING 1 of the review of plan item 3.6a cycle 3 (THE BLOCKER): the
     // SAME edge on the OTHER key was UNPINNED — the reviewer's mutants
@@ -776,7 +866,8 @@ fn whitespace_around_a_key_and_a_repeated_key_are_pinned_lock_edges() {
     // `nonce=` REPORTS `LockIssue.DuplicateKey("nonce")` AND the LAST value
     // wins, the same last-wins rule `state/markers.csv` reads a repeated path
     // with, and the complaint does NOT swallow the record the good lines wrote.
-    let (twice_nonce, issues_e) = parse_lock("address=127.0.0.1:47623\nnonce=6f2c1a48e0b7d9c3\nnonce=6f2c1a48e0b7d9c4\n");
+    let (twice_nonce, issues_e) =
+        parse_lock("address=127.0.0.1:47623\nnonce=6f2c1a48e0b7d9c3\nnonce=6f2c1a48e0b7d9c4\n");
     assert!(issues_e.contains(&LockIssue::DuplicateKey("nonce".to_string())));
     match twice_nonce {
         Some(held) => {
@@ -785,15 +876,21 @@ fn whitespace_around_a_key_and_a_repeated_key_are_pinned_lock_edges() {
             // by it, so the outcome is exactly "last value wins, reported".
             assert!(held.address == "127.0.0.1:47623".to_string());
         }
-        None => { assert!(false); }
+        None => {
+            assert!(false);
+        }
     }
     // A malformed key (no `=`) is reported as such and keeps the record the
     // two good lines wrote.
     let (stray, issues_c) = parse_lock("address=127.0.0.1:47623\nnonce=6f2c1a48e0b7d9c3\noops\n");
     assert!(issues_c.contains(&LockIssue::MalformedLine("oops".to_string())));
     match stray {
-        Some(held) => { assert!(held == wanted); }
-        None => { assert!(false); }
+        Some(held) => {
+            assert!(held == wanted);
+        }
+        None => {
+            assert!(false);
+        }
     }
 }
 
@@ -808,39 +905,51 @@ fn the_handshake_pair_of_this_module_is_the_docs_test_example_as_a_value() {
     let (ids, examples) = crate::codec::doc_examples(&crate::codec::read_core_protocol_doc());
     let mut request = String::new();
     let mut answer = String::new();
-    for index in 0 .. ids.len() {
+    for index in 0..ids.len() {
         let id = ids[index].to_string();
-        if id == "core-handshake-request".to_string() { request = examples[index].to_string(); }
-        if id == "core-handshake-response".to_string() { answer = examples[index].to_string(); }
+        if id == "core-handshake-request".to_string() {
+            request = examples[index].to_string();
+        }
+        if id == "core-handshake-response".to_string() {
+            answer = examples[index].to_string();
+        }
     }
     assert!(request.len() > 0);
     assert!(answer.len() > 0);
     // The nonce the doc's request carries, read with proto's decoder.
     let mut sent = String::new();
     match crate::codec::decode_line(&request) {
-        Err(_) => { assert!(false); }
-        Ok(message) => {
-            match message {
-                crate::codec::Message::Inbound(command) => {
-                    match command {
-                        crate::command::Command::Version(nonce) => { sent = nonce.to_string(); }
-                        _ => { assert!(false); }
-                    }
-                }
-                crate::codec::Message::Outbound(_event) => { assert!(false); }
-            }
+        Err(_) => {
+            assert!(false);
         }
+        Ok(message) => match message {
+            crate::codec::Message::Inbound(command) => match command {
+                crate::command::Command::Version(nonce) => {
+                    sent = nonce.to_string();
+                }
+                _ => {
+                    assert!(false);
+                }
+            },
+            crate::codec::Message::Outbound(_event) => {
+                assert!(false);
+            }
+        },
     }
     assert!(is_wellformed_nonce(&sent));
     // This module's frame decodes to the same message as the doc's line.
     match crate::codec::decode_line(&version_request_frame(&sent)) {
-        Err(_) => { assert!(false); }
-        Ok(written) => {
-            match crate::codec::decode_line(&request) {
-                Err(_) => { assert!(false); }
-                Ok(documented) => { assert!(written == documented); }
-            }
+        Err(_) => {
+            assert!(false);
         }
+        Ok(written) => match crate::codec::decode_line(&request) {
+            Err(_) => {
+                assert!(false);
+            }
+            Ok(documented) => {
+                assert!(written == documented);
+            }
+        },
     }
     // The doc's answer, checked against the nonce the doc's request carries.
     assert!(check_handshake_answer(&sent, &answer) == HandshakeCheck::Echoed);
@@ -858,17 +967,36 @@ fn a_hello_answer_at_another_protocol_version_is_a_version_mismatch() {
     // A hello answering at the version this build speaks, through the sanctioned
     // 3.5 route (`crate::codec::encode_frame` of the hello event — this module
     // writes no hello line of its own).
-    let own_answer = crate::codec::encode_frame(&crate::codec::Message::Outbound(crate::event::Event::Hello(sent.to_string(), session.to_string(), crate::commands::PROTOCOL_VERSION)));
+    let own_answer = crate::codec::encode_frame(&crate::codec::Message::Outbound(
+        crate::event::Event::Hello(
+            sent.to_string(),
+            session.to_string(),
+            crate::commands::PROTOCOL_VERSION,
+        ),
+    ));
     match own_answer {
-        Err(_) => { assert!(false); }
+        Err(_) => {
+            assert!(false);
+        }
         Ok(own_frame) => {
             assert!(check_handshake_answer(&sent, &own_frame) == HandshakeCheck::Echoed);
             // The same event with the payload version of another build.
-            let others = crate::codec::encode_frame(&crate::codec::Message::Outbound(crate::event::Event::Hello(sent.to_string(), session.to_string(), crate::commands::PROTOCOL_VERSION + 1)));
+            let others = crate::codec::encode_frame(&crate::codec::Message::Outbound(
+                crate::event::Event::Hello(
+                    sent.to_string(),
+                    session.to_string(),
+                    crate::commands::PROTOCOL_VERSION + 1,
+                ),
+            ));
             match others {
-                Err(_) => { assert!(false); }
+                Err(_) => {
+                    assert!(false);
+                }
                 Ok(other_frame) => {
-                    let wanted = HandshakeCheck::VersionMismatch(crate::commands::PROTOCOL_VERSION + 1, crate::commands::PROTOCOL_VERSION);
+                    let wanted = HandshakeCheck::VersionMismatch(
+                        crate::commands::PROTOCOL_VERSION + 1,
+                        crate::commands::PROTOCOL_VERSION,
+                    );
                     assert!(check_handshake_answer(&sent, &other_frame) == wanted);
                 }
             }
@@ -881,14 +1009,33 @@ fn a_hello_answer_at_another_protocol_version_is_a_version_mismatch() {
     // [`HandshakeCheck.UnreadableAnswer`], which is for a line that is not one
     // JSON object at all.
     let mut fields = serde_json::Map::<String, Value>::new();
-    crate::codec::put_number(&mut fields, crate::commands::PROTOCOL_FIELD, crate::commands::PROTOCOL_VERSION + 1);
-    crate::codec::put_text(&mut fields, crate::commands::EVENT_FIELD, &crate::event::event_kind(&crate::event::Event::Hello(sent.to_string(), session.to_string(), crate::commands::PROTOCOL_VERSION)));
+    crate::codec::put_number(
+        &mut fields,
+        crate::commands::PROTOCOL_FIELD,
+        crate::commands::PROTOCOL_VERSION + 1,
+    );
+    crate::codec::put_text(
+        &mut fields,
+        crate::commands::EVENT_FIELD,
+        &crate::event::event_kind(&crate::event::Event::Hello(
+            sent.to_string(),
+            session.to_string(),
+            crate::commands::PROTOCOL_VERSION,
+        )),
+    );
     crate::codec::put_text(&mut fields, crate::commands::HELLO_NONCE_FIELD, &sent);
     crate::codec::put_text(&mut fields, crate::commands::HELLO_SESSION_FIELD, &session);
-    crate::codec::put_number(&mut fields, crate::commands::HELLO_VERSION_FIELD, crate::commands::PROTOCOL_VERSION);
+    crate::codec::put_number(
+        &mut fields,
+        crate::commands::HELLO_VERSION_FIELD,
+        crate::commands::PROTOCOL_VERSION,
+    );
     let rebuilt = serde_json::Value::Object(fields);
     let line = rebuilt.to_string();
-    let wanted_refused = HandshakeCheck::VersionMismatch(crate::commands::PROTOCOL_VERSION + 1, crate::commands::PROTOCOL_VERSION);
+    let wanted_refused = HandshakeCheck::VersionMismatch(
+        crate::commands::PROTOCOL_VERSION + 1,
+        crate::commands::PROTOCOL_VERSION,
+    );
     assert!(check_handshake_answer(&sent, &line) == wanted_refused);
     // THE ANSWER-LINE GATE ITSELF, NOT THE CODEC IN FRONT OF IT:
     // `codec::read_version` accepts ANY `v <= PROTOCOL_VERSION`, so an answer
@@ -907,17 +1054,35 @@ fn a_hello_answer_at_another_protocol_version_is_a_version_mismatch() {
     // `UnreadableAnswer`.
     let mut low_fields = serde_json::Map::<String, Value>::new();
     crate::codec::put_number(&mut low_fields, crate::commands::PROTOCOL_FIELD, 0);
-    crate::codec::put_text(&mut low_fields, crate::commands::EVENT_FIELD, &crate::event::event_kind(&crate::event::Event::Hello(sent.to_string(), session.to_string(), crate::commands::PROTOCOL_VERSION)));
+    crate::codec::put_text(
+        &mut low_fields,
+        crate::commands::EVENT_FIELD,
+        &crate::event::event_kind(&crate::event::Event::Hello(
+            sent.to_string(),
+            session.to_string(),
+            crate::commands::PROTOCOL_VERSION,
+        )),
+    );
     crate::codec::put_text(&mut low_fields, crate::commands::HELLO_NONCE_FIELD, &sent);
-    crate::codec::put_text(&mut low_fields, crate::commands::HELLO_SESSION_FIELD, &session);
-    crate::codec::put_number(&mut low_fields, crate::commands::HELLO_VERSION_FIELD, crate::commands::PROTOCOL_VERSION);
+    crate::codec::put_text(
+        &mut low_fields,
+        crate::commands::HELLO_SESSION_FIELD,
+        &session,
+    );
+    crate::codec::put_number(
+        &mut low_fields,
+        crate::commands::HELLO_VERSION_FIELD,
+        crate::commands::PROTOCOL_VERSION,
+    );
     let low_line = serde_json::Value::Object(low_fields).to_string();
     // The line IS decodable: the codec reads `v:0` and hands the `hello` through,
     // so the outcome below can only come from this module's own comparison.
     let decodable = crate::codec::decode_line(&low_line);
     match decodable {
-        Err(_) => { assert!(false); }
-        Ok(_) => { }
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
     }
     let wanted_low = HandshakeCheck::VersionMismatch(0, crate::commands::PROTOCOL_VERSION);
     assert!(check_handshake_answer(&sent, &low_line) == wanted_low);
@@ -928,15 +1093,42 @@ fn a_hello_answer_at_another_protocol_version_is_a_version_mismatch() {
     // A peer that answers a command line, or a different event, is "not our
     // daemon" and is named by what it answered.
     let answered_command = check_handshake_answer(&sent, &version_request_frame(&sent));
-    assert!(answered_command == HandshakeCheck::NotHello(crate::command::command_name(&crate::command::Command::Version(sent.to_string())).to_string()));
-    let answered_event = check_handshake_answer(&sent, "{\"v\":1,\"event\":\"log\",\"level\":\"info\",\"text\":\"hi\"}\n");
-    assert!(answered_event == HandshakeCheck::NotHello(crate::event::event_kind(&crate::event::Event::Log("info".to_string(), "hi".to_string())).to_string()));
+    assert!(
+        answered_command
+            == HandshakeCheck::NotHello(
+                crate::command::command_name(&crate::command::Command::Version(sent.to_string()))
+                    .to_string()
+            )
+    );
+    let answered_event = check_handshake_answer(
+        &sent,
+        "{\"v\":1,\"event\":\"log\",\"level\":\"info\",\"text\":\"hi\"}\n",
+    );
+    assert!(
+        answered_event
+            == HandshakeCheck::NotHello(
+                crate::event::event_kind(&crate::event::Event::Log(
+                    "info".to_string(),
+                    "hi".to_string()
+                ))
+                .to_string()
+            )
+    );
     // A hello echoing another nonce says so with both nonces.
-    let other_nonce = crate::codec::encode_frame(&crate::codec::Message::Outbound(crate::event::Event::Hello("0000000000000000".to_string(), session.to_string(), crate::commands::PROTOCOL_VERSION)));
+    let other_nonce = crate::codec::encode_frame(&crate::codec::Message::Outbound(
+        crate::event::Event::Hello(
+            "0000000000000000".to_string(),
+            session.to_string(),
+            crate::commands::PROTOCOL_VERSION,
+        ),
+    ));
     match other_nonce {
-        Err(_) => { assert!(false); }
+        Err(_) => {
+            assert!(false);
+        }
         Ok(echoed_other) => {
-            let wanted_echo = HandshakeCheck::NotEchoed(sent.to_string(), "0000000000000000".to_string());
+            let wanted_echo =
+                HandshakeCheck::NotEchoed(sent.to_string(), "0000000000000000".to_string());
             assert!(check_handshake_answer(&sent, &echoed_other) == wanted_echo);
         }
     }
@@ -958,9 +1150,19 @@ fn the_session_id_of_a_daemon_carries_its_lock_nonce() {
     assert!(first != "core-1".to_string());
     // And the check does not care, which is what makes the deviation harmless
     // to the doc's example pair.
-    let answer = crate::codec::encode_frame(&crate::codec::Message::Outbound(crate::event::Event::Hello("6f2c1a48e0b7d9c3".to_string(), "core-1".to_string(), crate::commands::PROTOCOL_VERSION)));
+    let answer = crate::codec::encode_frame(&crate::codec::Message::Outbound(
+        crate::event::Event::Hello(
+            "6f2c1a48e0b7d9c3".to_string(),
+            "core-1".to_string(),
+            crate::commands::PROTOCOL_VERSION,
+        ),
+    ));
     match answer {
-        Err(_) => { assert!(false); }
-        Ok(frame) => { assert!(check_handshake_answer("6f2c1a48e0b7d9c3", &frame) == HandshakeCheck::Echoed); }
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(frame) => {
+            assert!(check_handshake_answer("6f2c1a48e0b7d9c3", &frame) == HandshakeCheck::Echoed);
+        }
     }
 }

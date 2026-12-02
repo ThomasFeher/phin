@@ -38,24 +38,24 @@ use std::path::Path;
 use serde_json::Map;
 use serde_json::Value;
 
-use crate::domain::transaction::from_stored;
 use crate::domain::transaction::Transaction;
+use crate::domain::transaction::from_stored;
 use crate::technical::id::source_basename;
 use crate::technical::id::transaction_base_id;
-use crate::technical::parse_bank_a::parse_bank_a;
 use crate::technical::parse_bank_a::ParseReport;
+use crate::technical::parse_bank_a::parse_bank_a;
 use crate::technical::parse_bank_b::parse_bank_b;
-use crate::technical::pdf_text::extract_text;
 use crate::technical::pdf_text::PdfTextError;
+use crate::technical::pdf_text::extract_text;
 use crate::technical::plugin_proc;
 use crate::technical::plugin_proc::LineRead;
 use crate::technical::plugin_proc::ProcessHandle;
 use crate::technical::plugin_proc::RunError;
 use crate::technical::plugin_proc::Summary;
+use crate::technical::transport_cfg::ConfigIssue;
 use crate::technical::transport_cfg::plugin_program_issue;
 use crate::technical::transport_cfg::plugin_program_path;
 use crate::technical::transport_cfg::plugins_from_config;
-use crate::technical::transport_cfg::ConfigIssue;
 
 /// The `kind` a `probe` request of `doc/architecture/plugin-protocol.md`
 /// carries for statement importers (`bank-statement`); an importer of another
@@ -100,7 +100,8 @@ const MBOX_NO_TRANSACTIONS: &str = "mail importers never yield transactions (R00
 /// `{"event":"annotation"}` from a plugin importer is the typed failure the
 /// task pins, NOT a translation into `Extracted`. One constant for the refusal
 /// the host returns and the test asserts on, so the two cannot drift.
-const ANNOTATION_REFUSAL: &str = "annotation events not supported for plugin importers yet (Phase 7)";
+const ANNOTATION_REFUSAL: &str =
+    "annotation events not supported for plugin importers yet (Phase 7)";
 
 /// Content marker identifying a bank A statement (same marker the parser of
 /// plan item 4.2 checks); probed on the FIRST line, where the statement header
@@ -202,8 +203,10 @@ impl Importer for BuiltInBankA {
     fn extract_transactions(&self, path: &Path) -> Result<Extracted, ImportError> {
         let source = import_source(path);
         let report = match parse_bank_a(path, &source) {
-            Err(reason) => { return Err(import_error_of(reason)); }
-            Ok(report) => { report }
+            Err(reason) => {
+                return Err(import_error_of(reason));
+            }
+            Ok(report) => report,
         };
         return Ok(extracted_of(report));
     }
@@ -221,8 +224,10 @@ impl Importer for BuiltInBankB {
     fn extract_transactions(&self, path: &Path) -> Result<Extracted, ImportError> {
         let source = import_source(path);
         let report = match parse_bank_b(path, &source) {
-            Err(reason) => { return Err(import_error_of(reason)); }
-            Ok(report) => { report }
+            Err(reason) => {
+                return Err(import_error_of(reason));
+            }
+            Ok(report) => report,
         };
         return Ok(extracted_of(report));
     }
@@ -261,7 +266,10 @@ impl Importer for BuiltInMbox {
     fn extract_transactions(&self, _path: &Path) -> Result<Extracted, ImportError> {
         // R002, pinned: a mailbox has no transactions to extract, and the one
         // warning is what plan item 4.8 can log about WHY nothing came.
-        return Ok(Extracted { transactions: Vec::new(), warnings: vec![MBOX_NO_TRANSACTIONS.to_string()] });
+        return Ok(Extracted {
+            transactions: Vec::new(),
+            warnings: vec![MBOX_NO_TRANSACTIONS.to_string()],
+        });
     }
 }
 
@@ -359,7 +367,12 @@ impl ExecImporter {
     /// Build one plugin importer from its three configured parts; the private
     /// child cell starts empty and lives only during a file-run.
     pub fn new(argv: Vec<String>, name: String, timeout_secs: u64) -> ExecImporter {
-        return ExecImporter { argv, name, timeout_secs, child: RefCell::new(None) };
+        return ExecImporter {
+            argv,
+            name,
+            timeout_secs,
+            child: RefCell::new(None),
+        };
     }
 }
 
@@ -374,16 +387,20 @@ impl Importer for ExecImporter {
         // extract from) is reaped BEFORE the next probe, so one probe never
         // holds two children and no file is spawned twice.
         match self.child.borrow_mut().take() {
-            None => { }
-            Some(mut stale) => { let _ = stale.finish(); }
+            None => {}
+            Some(mut stale) => {
+                let _ = stale.finish();
+            }
         }
         let mut process = match plugin_proc::start(&self.argv, &self.name, self.timeout_secs) {
             // The `Importer` contract forbids a failing probe: a plugin that
             // cannot even be started DECLINES, its spawn failure surfacing
             // nowhere (the trait's own rule; the run keeps its other
             // importers).
-            Err(_reason) => { return ProbeKind::Unsupported; }
-            Ok(process) => { process }
+            Err(_reason) => {
+                return ProbeKind::Unsupported;
+            }
+            Ok(process) => process,
         };
         let request = plugin_request_line("probe", path, KIND_BANK_STATEMENT);
         match process.send(&request) {
@@ -391,7 +408,7 @@ impl Importer for ExecImporter {
                 let _ = process.finish();
                 return ProbeKind::Unsupported;
             }
-            Ok(_) => { }
+            Ok(_) => {}
         }
         match process.read_line() {
             LineRead::Text(text) => {
@@ -403,7 +420,11 @@ impl Importer for ExecImporter {
                         // resolved dialect: `reported_kind` must never stay
                         // empty, or the `extract` request would go out with
                         // `"kind":""` while the host logged a different one.
-                        let dialect = if kind.len() > 0 { kind } else { self.name.clone() };
+                        let dialect = if kind.len() > 0 {
+                            kind
+                        } else {
+                            self.name.clone()
+                        };
                         process.set_reported(&dialect);
                         *self.child.borrow_mut() = Some(process);
                         return ProbeKind::Dialect(dialect);
@@ -434,9 +455,12 @@ impl Importer for ExecImporter {
         // extract without a just-probed child has no process to speak to.
         let mut process = match self.child.borrow_mut().take() {
             None => {
-                return Err(ImportError::Failed(format!("plugin importer {} was asked to extract without a supporting probe for this file", self.name)));
+                return Err(ImportError::Failed(format!(
+                    "plugin importer {} was asked to extract without a supporting probe for this file",
+                    self.name
+                )));
             }
-            Some(process) => { process }
+            Some(process) => process,
         };
         // `plugin-protocol.md`: the `kind` of the extract request is the one
         // the plugin reported in its probe answer.
@@ -445,18 +469,26 @@ impl Importer for ExecImporter {
         match process.send(&request) {
             Err(RunError::Io(reason)) => {
                 let died = process.finish();
-                return Err(plugin_child_failure(&self.name, &format!("its input was closed before the extract request ({reason})"), died));
+                return Err(plugin_child_failure(
+                    &self.name,
+                    &format!("its input was closed before the extract request ({reason})"),
+                    died,
+                ));
             }
             Err(RunError::Closed) => {
                 let died = process.finish();
-                return Err(plugin_child_failure(&self.name, "its input was closed before the extract request", died));
+                return Err(plugin_child_failure(
+                    &self.name,
+                    "its input was closed before the extract request",
+                    died,
+                ));
             }
-            Ok(_) => { }
+            Ok(_) => {}
         }
         let mut transactions: Vec<Transaction> = Vec::new();
         loop {
             let line = match process.read_line() {
-                LineRead::Text(line) => { line }
+                LineRead::Text(line) => line,
                 LineRead::TimedOut => {
                     // Planning decision 11: kill, reap, and name the window.
                     // The number named is the CONFIGURED window, never the
@@ -465,28 +497,45 @@ impl Importer for ExecImporter {
                     // `plugin-protocol.md:24-25`: "kills a plugin after a
                     // configurable timeout ... reports it as `plugin-failed`".
                     let _ = process.finish();
-                    return Err(ImportError::Failed(format!("plugin {} timed out after {} s", self.name, self.timeout_secs.to_string())));
+                    return Err(ImportError::Failed(format!(
+                        "plugin {} timed out after {} s",
+                        self.name,
+                        self.timeout_secs.to_string()
+                    )));
                 }
                 // `plugin-protocol.md:20-23`: a plugin that crashes or leaves
                 // its stdout early is reported NAMING the plugin.
                 LineRead::Closed => {
                     let died = process.finish();
-                    return Err(plugin_child_failure(&self.name, "closed its output before the end terminator", died));
+                    return Err(plugin_child_failure(
+                        &self.name,
+                        "closed its output before the end terminator",
+                        died,
+                    ));
                 }
                 LineRead::Io(reason) => {
                     let died = process.finish();
-                    return Err(plugin_child_failure(&self.name, &format!("its output could not be read ({reason})"), died));
+                    return Err(plugin_child_failure(
+                        &self.name,
+                        &format!("its output could not be read ({reason})"),
+                        died,
+                    ));
                 }
             };
             let held = match parse_plugin_line(&line) {
                 None => {
                     let _ = process.finish();
-                    return Err(ImportError::Failed(format!("invalid line from {}", self.name)));
+                    return Err(ImportError::Failed(format!(
+                        "invalid line from {}",
+                        self.name
+                    )));
                 }
-                Some(held) => { held }
+                Some(held) => held,
             };
             match event_text(&held) {
-                Some("end") => { break; }
+                Some("end") => {
+                    break;
+                }
                 Some("annotation") => {
                     // Planning decision 17: an annotation object on the
                     // plugin wire has no Phase-4 story (R002 keeps mail
@@ -498,9 +547,12 @@ impl Importer for ExecImporter {
                     let built = match transaction_of_plugin_line(&held) {
                         None => {
                             let _ = process.finish();
-                            return Err(ImportError::Failed(format!("invalid line from {}", self.name)));
+                            return Err(ImportError::Failed(format!(
+                                "invalid line from {}",
+                                self.name
+                            )));
                         }
-                        Some(built) => { built }
+                        Some(built) => built,
                     };
                     transactions.push(built);
                 }
@@ -509,25 +561,35 @@ impl Importer for ExecImporter {
                     // the plugin; the core re-names it with the CONFIGURED
                     // name so plan item 4.8 can point at the right plugin.
                     let reported = match held.get("text").and_then(Value::as_str) {
-                        None => { format!("error line: [{line}]") }
-                        Some(text) => { text.to_string() }
+                        None => {
+                            format!("error line: [{line}]")
+                        }
+                        Some(text) => text.to_string(),
                     };
                     let _ = process.finish();
-                    return Err(ImportError::Failed(format!("plugin {} reported: {reported}", self.name)));
+                    return Err(ImportError::Failed(format!(
+                        "plugin {} reported: {reported}",
+                        self.name
+                    )));
                 }
                 _ => {
                     let _ = process.finish();
-                    return Err(ImportError::Failed(format!("invalid line from {}", self.name)));
+                    return Err(ImportError::Failed(format!(
+                        "invalid line from {}",
+                        self.name
+                    )));
                 }
             }
         }
         // The file-run ends at its terminator: decision 15 gives the NEXT
         // file a fresh child, so this one is killed and reaped HERE.
         let _ = process.finish();
-        return Ok(Extracted { transactions, warnings: Vec::new() });
+        return Ok(Extracted {
+            transactions,
+            warnings: Vec::new(),
+        });
     }
 }
-
 
 /// The one request object of the framing as one JSON line,
 /// `{"v":1,"cmd":"probe"|"extract","file":...,"kind":...}`
@@ -538,13 +600,19 @@ fn plugin_request_line(cmd: &str, path: &Path, kind: &str) -> String {
     let mut fields = Map::new();
     fields.insert("v".to_string(), Value::from(1));
     fields.insert("cmd".to_string(), Value::from(cmd));
-    fields.insert("file".to_string(), Value::from(path.to_string_lossy().to_string()));
+    fields.insert(
+        "file".to_string(),
+        Value::from(path.to_string_lossy().to_string()),
+    );
     fields.insert("kind".to_string(), Value::from(kind));
     match serde_json::to_string(&Value::Object(fields)) {
-        Err(_) => { return String::new(); }
-        Ok(text) => { return text; }
+        Err(_) => {
+            return String::new();
+        }
+        Ok(text) => {
+            return text;
+        }
     }
-
 }
 
 /// Decode one plugin stdout line to a JSON OBJECT, [`None`] when it is not
@@ -554,14 +622,16 @@ fn plugin_request_line(cmd: &str, path: &Path, kind: &str) -> String {
 /// `Failed("invalid line from <name>")` of `plugin-protocol.md:20-23`.
 fn parse_plugin_line(text: &str) -> Option<Value> {
     let held = match serde_json::from_str::<Value>(text) {
-        Err(_) => { return None; }
-        Ok(held) => { held }
+        Err(_) => {
+            return None;
+        }
+        Ok(held) => held,
     };
     if !held.is_object() {
         return None;
     }
     match held.get("v") {
-        None => { }
+        None => {}
         Some(version) => {
             if version.as_i64() != Some(1) {
                 return None;
@@ -574,8 +644,8 @@ fn parse_plugin_line(text: &str) -> Option<Value> {
 /// The `event` text of a decoded plugin line, [`None`] when there is none.
 fn event_text(held: &Value) -> Option<&str> {
     return match held.get("event") {
-        None => { None }
-        Some(value) => { value.as_str() }
+        None => None,
+        Some(value) => value.as_str(),
     };
 }
 
@@ -594,32 +664,50 @@ enum ProbeAnswer {
 
 fn decode_probe_answer(text: &str) -> ProbeAnswer {
     let held = match parse_plugin_line(text) {
-        None => { return ProbeAnswer::Invalid; }
-        Some(held) => { held }
+        None => {
+            return ProbeAnswer::Invalid;
+        }
+        Some(held) => held,
     };
     match event_text(&held) {
-        Some("error") => { return ProbeAnswer::Declined; }
-        Some("probe") => { }
-        _ => { return ProbeAnswer::Invalid; }
+        Some("error") => {
+            return ProbeAnswer::Declined;
+        }
+        Some("probe") => {}
+        _ => {
+            return ProbeAnswer::Invalid;
+        }
     }
     match held.get("supported") {
-        None => { return ProbeAnswer::Invalid; }
-        Some(answer) => {
-            match answer.as_bool() {
-                None => { return ProbeAnswer::Invalid; }
-                Some(true) => { }
-                Some(false) => { return ProbeAnswer::NotSupported; }
-            }
+        None => {
+            return ProbeAnswer::Invalid;
         }
+        Some(answer) => match answer.as_bool() {
+            None => {
+                return ProbeAnswer::Invalid;
+            }
+            Some(true) => {}
+            Some(false) => {
+                return ProbeAnswer::NotSupported;
+            }
+        },
     }
     match held.get("kind") {
-        None => { return ProbeAnswer::Supported { kind: String::new() }; }
-        Some(value) => {
-            match value.as_str() {
-                None => { return ProbeAnswer::Invalid; }
-                Some(kind) => { return ProbeAnswer::Supported { kind: kind.to_string() }; }
-            }
+        None => {
+            return ProbeAnswer::Supported {
+                kind: String::new(),
+            };
         }
+        Some(value) => match value.as_str() {
+            None => {
+                return ProbeAnswer::Invalid;
+            }
+            Some(kind) => {
+                return ProbeAnswer::Supported {
+                    kind: kind.to_string(),
+                };
+            }
+        },
     }
 }
 
@@ -636,36 +724,86 @@ fn decode_probe_answer(text: &str) -> ProbeAnswer {
 /// core computes the content-hash id"): any `id` on the line is DISCARDED and
 /// the id set is [`transaction_base_id`] of the built record — the occurrence
 /// suffix stays the store's job (plan item 4.8).
-fn transaction_of_plugin_line(held: &Value) -> Option::<Transaction> {
+fn transaction_of_plugin_line(held: &Value) -> Option<Transaction> {
     let date = match held.get("date") {
-        None => { return None; }
-        Some(value) => { match value.as_str() { None => { return None; } Some(text) => { text } } }
+        None => {
+            return None;
+        }
+        Some(value) => match value.as_str() {
+            None => {
+                return None;
+            }
+            Some(text) => text,
+        },
     };
     let amount = match held.get("amount") {
         // An INTEGER of minor units on the wire; a float or a string is an
         // invalid line, never a guess.
-        None => { return None; }
-        Some(value) => { match value.as_i64() { None => { return None; } Some(count) => { count } } }
+        None => {
+            return None;
+        }
+        Some(value) => match value.as_i64() {
+            None => {
+                return None;
+            }
+            Some(count) => count,
+        },
     };
     let currency = match held.get("currency") {
-        None => { return None; }
-        Some(value) => { match value.as_str() { None => { return None; } Some(text) => { text } } }
+        None => {
+            return None;
+        }
+        Some(value) => match value.as_str() {
+            None => {
+                return None;
+            }
+            Some(text) => text,
+        },
     };
     let description = match held.get("description") {
-        None => { return None; }
-        Some(value) => { match value.as_str() { None => { return None; } Some(text) => { text } } }
+        None => {
+            return None;
+        }
+        Some(value) => match value.as_str() {
+            None => {
+                return None;
+            }
+            Some(text) => text,
+        },
     };
     let source = match held.get("source") {
-        None => { return None; }
-        Some(value) => { match value.as_str() { None => { return None; } Some(text) => { text } } }
+        None => {
+            return None;
+        }
+        Some(value) => match value.as_str() {
+            None => {
+                return None;
+            }
+            Some(text) => text,
+        },
     };
     let counterparty = match held.get("counterparty") {
-        None => { "" }
-        Some(value) => { match value.as_str() { None => { return None; } Some(text) => { text } } }
+        None => "",
+        Some(value) => match value.as_str() {
+            None => {
+                return None;
+            }
+            Some(text) => text,
+        },
     };
-    let mut built = match from_stored("", date, amount, currency, description, counterparty, source) {
-        Err(_) => { return None; }
-        Ok(built) => { built }
+    let mut built = match from_stored(
+        "",
+        date,
+        amount,
+        currency,
+        description,
+        counterparty,
+        source,
+    ) {
+        Err(_) => {
+            return None;
+        }
+        Ok(built) => built,
     };
     built.id = transaction_base_id(&built);
     return Some(built);
@@ -682,7 +820,7 @@ fn plugin_child_failure(name: &str, what: &str, died: Summary) -> ImportError {
         text.push_str(&died.stderr_text);
     }
     match died.status {
-        None => { }
+        None => {}
         Some(status) => {
             text.push_str("; exit status: ");
             text.push_str(&status.to_string());
@@ -722,13 +860,13 @@ fn plugin_child_failure(name: &str, what: &str, died: Summary) -> ImportError {
 ///   Entries that PASS that check stay importers even when they cannot be
 ///   started, so one broken path never costs the run the other plugins.
 /// * The timeout is [`DEFAULT_PLUGIN_TIMEOUT_SECS`] (planning decision 11).
-pub fn exec_importers(data_dir: &Path) -> (Vec::<Box<dyn Importer>>, Vec::<ConfigIssue>) {
+pub fn exec_importers(data_dir: &Path) -> (Vec<Box<dyn Importer>>, Vec<ConfigIssue>) {
     let (paths, issues) = plugins_from_config(data_dir);
     if issues.len() > 0 {
         return (Vec::<Box<dyn Importer>>::new(), issues);
     }
-    let mut importers: Vec::<Box<dyn Importer>> = Vec::new();
-    let mut complaints: Vec::<ConfigIssue> = Vec::new();
+    let mut importers: Vec<Box<dyn Importer>> = Vec::new();
+    let mut complaints: Vec<ConfigIssue> = Vec::new();
     for configured in paths {
         // The resolved executable is CHECKED HERE, at discovery time, through
         // the ONE shared check of [`transport_cfg`]: a typo in `plugins` must
@@ -802,7 +940,7 @@ pub fn import_file(host: &Host, path: &Path) -> FileOutcome {
     let mut supporters: Vec<&dyn Importer> = Vec::new();
     for importer in &host.importers {
         match importer.probe(path) {
-            ProbeKind::Unsupported => { }
+            ProbeKind::Unsupported => {}
             ProbeKind::Dialect(dialect) => {
                 accepted_by.push((importer.name(), dialect));
                 supporters.push(importer.as_ref());
@@ -817,7 +955,9 @@ pub fn import_file(host: &Host, path: &Path) -> FileOutcome {
     for index in 0..supporters.len() {
         let importer = supporters[index];
         match importer.extract_transactions(path) {
-            Err(reason) => { failed.push((importer.name(), reason)); }
+            Err(reason) => {
+                failed.push((importer.name(), reason));
+            }
             Ok(got) => {
                 transactions.extend(got.transactions);
                 warnings.extend(got.warnings);
@@ -825,7 +965,12 @@ pub fn import_file(host: &Host, path: &Path) -> FileOutcome {
         }
     }
 
-    return FileOutcome { accepted_by, transactions, warnings, failed };
+    return FileOutcome {
+        accepted_by,
+        transactions,
+        warnings,
+        failed,
+    };
 }
 
 /// The `source` provenance an import run stores for a file: the file NAME, never
@@ -845,9 +990,9 @@ fn import_source(path: &Path) -> String {
 /// the extract pass is the one place it surfaces.
 fn import_error_of(reason: PdfTextError) -> ImportError {
     return match reason {
-        PdfTextError::ToolMissing => { ImportError::ConverterMissing }
-        PdfTextError::Io(text) => { ImportError::Unreadable(text) }
-        PdfTextError::Failed(text) => { ImportError::Failed(text) }
+        PdfTextError::ToolMissing => ImportError::ConverterMissing,
+        PdfTextError::Io(text) => ImportError::Unreadable(text),
+        PdfTextError::Failed(text) => ImportError::Failed(text),
     };
 }
 
@@ -858,7 +1003,10 @@ fn extracted_of(report: ParseReport) -> Extracted {
     for warning in report.warnings {
         warnings.push(format!("line {}: {}", warning.line, warning.text));
     }
-    return Extracted { transactions: report.transactions, warnings };
+    return Extracted {
+        transactions: report.transactions,
+        warnings,
+    };
 }
 
 /// Cheap-first probe of a PDF-ish file: reject anything that is not a PDF
@@ -874,12 +1022,16 @@ fn probe_pdf_marker(path: &Path, marker: &str, dialect: &str) -> ProbeKind {
         return ProbeKind::Unsupported;
     }
     let text = match extract_text(path) {
-        Err(_) => { return ProbeKind::Unsupported; }
-        Ok(text) => { text }
+        Err(_) => {
+            return ProbeKind::Unsupported;
+        }
+        Ok(text) => text,
     };
     let first_line = match text.lines().next() {
-        None => { return ProbeKind::Unsupported; }
-        Some(line) => { line }
+        None => {
+            return ProbeKind::Unsupported;
+        }
+        Some(line) => line,
     };
     if first_line.contains(marker) {
         return ProbeKind::Dialect(dialect.to_string());
@@ -891,8 +1043,8 @@ fn probe_pdf_marker(path: &Path, marker: &str, dialect: &str) -> ProbeKind {
 /// (`None.pdf`, `a.PDF`, `statement.pdf` all match `pdf`; `a.txt` does not).
 fn extension_is(path: &Path, expected: &str) -> bool {
     return match path.extension() {
-        None => { false }
-        Some(extension) => { extension.to_string_lossy().to_ascii_lowercase() == expected }
+        None => false,
+        Some(extension) => extension.to_string_lossy().to_ascii_lowercase() == expected,
     };
 }
 
@@ -909,10 +1061,18 @@ fn find_testdata_dir() -> std::path::PathBuf {
     let mut dir = start;
     loop {
         let candidate = dir.join("testdata");
-        if candidate.is_dir() { return candidate; }
+        if candidate.is_dir() {
+            return candidate;
+        }
         match dir.parent() {
-            None => { panic!("importer_host tests cannot find testdata relative to the test's working directory"); }
-            Some(parent) => { dir = parent.to_path_buf(); }
+            None => {
+                panic!(
+                    "importer_host tests cannot find testdata relative to the test's working directory"
+                );
+            }
+            Some(parent) => {
+                dir = parent.to_path_buf();
+            }
         }
     }
 }
@@ -947,7 +1107,9 @@ impl Importer for FailImporter {
         return ProbeKind::Dialect("broken".to_string());
     }
     fn extract_transactions(&self, _path: &Path) -> Result<Extracted, ImportError> {
-        return Err(ImportError::Failed("this importer always fails".to_string()));
+        return Err(ImportError::Failed(
+            "this importer always fails".to_string(),
+        ));
     }
 }
 
@@ -975,7 +1137,10 @@ impl Importer for StubImporter {
         for warning in report.warnings {
             warnings.push(format!("line {}: {}", warning.line, warning.text));
         }
-        return Ok(Extracted { transactions: report.transactions, warnings });
+        return Ok(Extracted {
+            transactions: report.transactions,
+            warnings,
+        });
     }
 }
 
@@ -996,7 +1161,10 @@ impl Importer for DecliningImporter {
     }
     fn extract_transactions(&self, _path: &Path) -> Result<Extracted, ImportError> {
         self.extracts.set(self.extracts.get() + 1);
-        return Ok(Extracted { transactions: Vec::new(), warnings: Vec::new() });
+        return Ok(Extracted {
+            transactions: Vec::new(),
+            warnings: Vec::new(),
+        });
     }
 }
 
@@ -1006,13 +1174,17 @@ impl Importer for DecliningImporter {
 fn scratch_file(sub: &str, name: &str, bytes: &[u8]) -> std::path::PathBuf {
     let dir = std::path::PathBuf::from(SCRATCH_PARENT).join(sub);
     match std::fs::create_dir_all(&dir) {
-        Err(reason) => { panic!("cannot create the importer_host scratch directory: {reason}"); }
-        Ok(_) => { }
+        Err(reason) => {
+            panic!("cannot create the importer_host scratch directory: {reason}");
+        }
+        Ok(_) => {}
     }
     let path = dir.join(name);
     match std::fs::write(&path, bytes) {
-        Err(reason) => { panic!("cannot write the scratch file {}: {reason}", path.display()); }
-        Ok(_) => { }
+        Err(reason) => {
+            panic!("cannot write the scratch file {}: {reason}", path.display());
+        }
+        Ok(_) => {}
     }
     return path;
 }
@@ -1023,33 +1195,70 @@ fn scratch_file(sub: &str, name: &str, bytes: &[u8]) -> std::path::PathBuf {
 #[cfg(test)]
 fn remove_scratch(sub: &str) {
     let dir = std::path::PathBuf::from(SCRATCH_PARENT).join(sub);
-    match std::fs::remove_dir_all(&dir) { Err(_) => { } Ok(_) => { } }
-    match std::fs::remove_dir(std::path::PathBuf::from(SCRATCH_PARENT)) { Err(_) => { } Ok(_) => { } }
+    match std::fs::remove_dir_all(&dir) {
+        Err(_) => {}
+        Ok(_) => {}
+    }
+    match std::fs::remove_dir(std::path::PathBuf::from(SCRATCH_PARENT)) {
+        Err(_) => {}
+        Ok(_) => {}
+    }
 }
 
 #[test]
 fn bank_a_file_picked_by_bank_a_only() {
-    let host = Host { importers: builtin_importers() };
+    let host = Host {
+        importers: builtin_importers(),
+    };
     let path = find_testdata_dir().join("bank_a.pdf");
     let outcome = import_file(&host, &path);
 
     // Exactly the bank A built-in accepted it, with the bank A dialect.
     let accepted: Vec<(String, String)> = outcome.accepted_by.clone();
-    assert!(accepted == [("built-in-bank-a".to_string(), "bank_a".to_string())], "accepted_by: {accepted:?}");
+    assert!(
+        accepted == [("built-in-bank-a".to_string(), "bank_a".to_string())],
+        "accepted_by: {accepted:?}"
+    );
     for (name, _) in &outcome.accepted_by {
-        assert!(name != NAME_BUILT_IN_BANK_B, "the bank B built-in must not claim a bank A file: {name}");
+        assert!(
+            name != NAME_BUILT_IN_BANK_B,
+            "the bank B built-in must not claim a bank A file: {name}"
+        );
     }
 
     // The six rows of the fixture came out of the built-in, with provenance and
     // empty counterparty as the parsers of plan items 4.2/4.3 store them.
-    assert!(outcome.failed.is_empty(), "no built-in may fail on the fixture: {:?}", outcome.failed);
-    assert!(outcome.warnings.is_empty(), "the fixture is clean, warnings: {:?}", outcome.warnings);
-    assert!(outcome.transactions.len() == 6, "expected six rows, got {:?}", outcome.transactions);
+    assert!(
+        outcome.failed.is_empty(),
+        "no built-in may fail on the fixture: {:?}",
+        outcome.failed
+    );
+    assert!(
+        outcome.warnings.is_empty(),
+        "the fixture is clean, warnings: {:?}",
+        outcome.warnings
+    );
+    assert!(
+        outcome.transactions.len() == 6,
+        "expected six rows, got {:?}",
+        outcome.transactions
+    );
     let amounts: Vec<i64> = outcome.transactions.iter().map(|row| row.amount).collect();
-    assert!(amounts == [-3999, -5990, 42000, -1847, -123456, -12990], "amounts: {amounts:?}");
+    assert!(
+        amounts == [-3999, -5990, 42000, -1847, -123456, -12990],
+        "amounts: {amounts:?}"
+    );
     for row in &outcome.transactions {
-        assert!(row.source == "bank_a.pdf", "source must be the file name: {:?}", row.source);
-        assert!(row.counterparty == *"", "counterparty stays empty in Phase 4: {:?}", row);
+        assert!(
+            row.source == "bank_a.pdf",
+            "source must be the file name: {:?}",
+            row.source
+        );
+        assert!(
+            row.counterparty == *"",
+            "counterparty stays empty in Phase 4: {:?}",
+            row
+        );
     }
 }
 
@@ -1057,17 +1266,37 @@ fn bank_a_file_picked_by_bank_a_only() {
 fn bank_b_file_picked_by_bank_b_only() {
     // Each built-in accepts ONLY its own content marker: bank A's built-in
     // answers `Unsupported` for a bank B statement (decision 13).
-    let host = Host { importers: builtin_importers() };
+    let host = Host {
+        importers: builtin_importers(),
+    };
     let path = find_testdata_dir().join("bank_b1.pdf");
     let outcome = import_file(&host, &path);
 
     let accepted: Vec<(String, String)> = outcome.accepted_by.clone();
-    assert!(accepted == [("built-in-bank-b".to_string(), "bank_b".to_string())], "accepted_by: {accepted:?}");
-    assert!(outcome.failed.is_empty(), "no built-in may fail on the fixture: {:?}", outcome.failed);
-    assert!(outcome.warnings.is_empty(), "the fixture is clean, warnings: {:?}", outcome.warnings);
-    assert!(outcome.transactions.len() == 4, "expected four rows, got {:?}", outcome.transactions);
+    assert!(
+        accepted == [("built-in-bank-b".to_string(), "bank_b".to_string())],
+        "accepted_by: {accepted:?}"
+    );
+    assert!(
+        outcome.failed.is_empty(),
+        "no built-in may fail on the fixture: {:?}",
+        outcome.failed
+    );
+    assert!(
+        outcome.warnings.is_empty(),
+        "the fixture is clean, warnings: {:?}",
+        outcome.warnings
+    );
+    assert!(
+        outcome.transactions.len() == 4,
+        "expected four rows, got {:?}",
+        outcome.transactions
+    );
     let amounts: Vec<i64> = outcome.transactions.iter().map(|row| row.amount).collect();
-    assert!(amounts == [-8990, -2500, 85000, -3456], "amounts: {amounts:?}");
+    assert!(
+        amounts == [-8990, -2500, 85000, -3456],
+        "amounts: {amounts:?}"
+    );
     assert!(outcome.transactions[1].description == "TAXI AIRPORT; NIGHT");
 }
 
@@ -1078,23 +1307,43 @@ fn broken_importer_does_not_break_run() {
     // whole run", doc/architecture/plugin-protocol.md).
     let host = Host {
         importers: vec![
-            Box::new(StubImporter { importer_name: "stub-importer", dialect: "stub", text: STUB_STATEMENT }),
+            Box::new(StubImporter {
+                importer_name: "stub-importer",
+                dialect: "stub",
+                text: STUB_STATEMENT,
+            }),
             Box::new(FailImporter),
         ],
     };
     let path = std::path::Path::new("nothing-is-read-by-the-stubs.stub");
     let outcome = import_file(&host, &path);
 
-    assert!(outcome.failed.len() == 1, "exactly one failure expected, got {:?}", outcome.failed);
-    assert!(outcome.failed[0].0 == *"fail-importer", "the failure must name the importer: {:?}", outcome.failed[0]);
+    assert!(
+        outcome.failed.len() == 1,
+        "exactly one failure expected, got {:?}",
+        outcome.failed
+    );
+    assert!(
+        outcome.failed[0].0 == *"fail-importer",
+        "the failure must name the importer: {:?}",
+        outcome.failed[0]
+    );
     assert!(outcome.failed[0].1 == ImportError::Failed("this importer always fails".to_string()));
-    assert!(outcome.transactions.len() == 1, "the healthy importer's rows survive: {:?}", outcome.transactions);
+    assert!(
+        outcome.transactions.len() == 1,
+        "the healthy importer's rows survive: {:?}",
+        outcome.transactions
+    );
     assert!(outcome.transactions[0].amount == -3999);
     let accepted: Vec<(String, String)> = outcome.accepted_by.clone();
-    assert!(accepted == [
-        ("stub-importer".to_string(), "stub".to_string()),
-        ("fail-importer".to_string(), "broken".to_string()),
-    ], "accepted_by: {accepted:?}");
+    assert!(
+        accepted
+            == [
+                ("stub-importer".to_string(), "stub".to_string()),
+                ("fail-importer".to_string(), "broken".to_string()),
+            ],
+        "accepted_by: {accepted:?}"
+    );
 }
 
 #[test]
@@ -1104,15 +1353,29 @@ fn probe_false_never_extract() {
     let extracts = std::rc::Rc::new(std::cell::Cell::<usize>::new(0));
     let host = Host {
         importers: vec![
-            Box::new(DecliningImporter { extracts: extracts.clone() }),
-            Box::new(StubImporter { importer_name: "stub-importer", dialect: "stub", text: STUB_STATEMENT }),
+            Box::new(DecliningImporter {
+                extracts: extracts.clone(),
+            }),
+            Box::new(StubImporter {
+                importer_name: "stub-importer",
+                dialect: "stub",
+                text: STUB_STATEMENT,
+            }),
         ],
     };
     let path = std::path::Path::new("nothing-is-read-by-the-stubs.stub");
     let outcome = import_file(&host, &path);
 
-    assert!(extracts.get() == 0, "a declining importer must never extract, attempts: {}", extracts.get());
-    assert!(outcome.accepted_by.len() == 1, "only the stub accepts: {:?}", outcome.accepted_by);
+    assert!(
+        extracts.get() == 0,
+        "a declining importer must never extract, attempts: {}",
+        extracts.get()
+    );
+    assert!(
+        outcome.accepted_by.len() == 1,
+        "only the stub accepts: {:?}",
+        outcome.accepted_by
+    );
     assert!(outcome.transactions.len() == 1);
 }
 
@@ -1123,11 +1386,15 @@ fn builtin_importers_order_is_stable() {
     // The mailbox importer of plan item 4.5 sits in this list right after the
     // two built-in statement readers; the order is what makes runs
     // deterministic.
-    assert!(names == [
-        NAME_BUILT_IN_BANK_A.to_string(),
-        NAME_BUILT_IN_BANK_B.to_string(),
-        NAME_BUILT_IN_MBOX.to_string(),
-    ], "names: {names:?}");
+    assert!(
+        names
+            == [
+                NAME_BUILT_IN_BANK_A.to_string(),
+                NAME_BUILT_IN_BANK_B.to_string(),
+                NAME_BUILT_IN_MBOX.to_string(),
+            ],
+        "names: {names:?}"
+    );
 }
 
 #[test]
@@ -1141,14 +1408,31 @@ fn mbox_file_is_accepted_by_the_mbox_builtin_only_and_yields_no_transactions() {
         "thread.mbox",
         b"From anna@example.com Mon Apr 01 12:00:00 2024\nFrom: anna@example.com\nSubject: hi\n\nhello\n",
     );
-    let host = Host { importers: builtin_importers() };
+    let host = Host {
+        importers: builtin_importers(),
+    };
     let outcome = import_file(&host, &mbox);
 
     let accepted: Vec<(String, String)> = outcome.accepted_by.clone();
-    assert!(accepted == [(NAME_BUILT_IN_MBOX.to_string(), DIALECT_MBOX.to_string())], "accepted_by: {accepted:?}");
-    assert!(outcome.failed.is_empty(), "the mailbox entry must not fail here: {:?}", outcome.failed);
-    assert!(outcome.transactions.is_empty(), "R002: a mailbox never yields transactions: {:?}", outcome.transactions);
-    assert!(outcome.warnings == [MBOX_NO_TRANSACTIONS.to_string()], "the R002 warning: {:?}", outcome.warnings);
+    assert!(
+        accepted == [(NAME_BUILT_IN_MBOX.to_string(), DIALECT_MBOX.to_string())],
+        "accepted_by: {accepted:?}"
+    );
+    assert!(
+        outcome.failed.is_empty(),
+        "the mailbox entry must not fail here: {:?}",
+        outcome.failed
+    );
+    assert!(
+        outcome.transactions.is_empty(),
+        "R002: a mailbox never yields transactions: {:?}",
+        outcome.transactions
+    );
+    assert!(
+        outcome.warnings == [MBOX_NO_TRANSACTIONS.to_string()],
+        "the R002 warning: {:?}",
+        outcome.warnings
+    );
 
     // The extension probe is case-insensitive, and it is ONLY the mbox entry:
     // bank A and bank B decline a .mbox, the mbox entry claims a .MBOX, and it
@@ -1156,11 +1440,23 @@ fn mbox_file_is_accepted_by_the_mbox_builtin_only_and_yields_no_transactions() {
     let mbox_importer = BuiltInMbox;
     let bank_a = BuiltInBankA;
     let bank_b = BuiltInBankB;
-    assert!(bank_a.probe(&mbox) == ProbeKind::Unsupported, "bank A must not claim a mailbox");
-    assert!(bank_b.probe(&mbox) == ProbeKind::Unsupported, "bank B must not claim a mailbox");
+    assert!(
+        bank_a.probe(&mbox) == ProbeKind::Unsupported,
+        "bank A must not claim a mailbox"
+    );
+    assert!(
+        bank_b.probe(&mbox) == ProbeKind::Unsupported,
+        "bank B must not claim a mailbox"
+    );
     let upper = scratch_file("mbox_host", "THREAD.MBOX", b"From a@b\n\n\n");
-    assert!(mbox_importer.probe(&upper) == ProbeKind::Dialect(DIALECT_MBOX.to_string()), "the extension probe is case-insensitive");
-    assert!(mbox_importer.probe(&std::path::Path::new("statement.pdf")) == ProbeKind::Unsupported, "the mbox entry claims no PDF");
+    assert!(
+        mbox_importer.probe(&upper) == ProbeKind::Dialect(DIALECT_MBOX.to_string()),
+        "the extension probe is case-insensitive"
+    );
+    assert!(
+        mbox_importer.probe(&std::path::Path::new("statement.pdf")) == ProbeKind::Unsupported,
+        "the mbox entry claims no PDF"
+    );
 
     remove_scratch("mbox_host");
 }
@@ -1184,20 +1480,38 @@ fn builtin_probing_is_by_content_not_by_name() {
 fn a_non_pdf_file_is_accepted_by_nobody() {
     // A text file is `Unsupported` for every built-in without reading it, so the
     // outcome is empty: no transactions, no warnings, and above all no error.
-    let path = scratch_file("non_pdf", "notes.txt", b"03.01.2024 REWE MARKT 12 -39,99 EUR\n");
-    let host = Host { importers: builtin_importers() };
+    let path = scratch_file(
+        "non_pdf",
+        "notes.txt",
+        b"03.01.2024 REWE MARKT 12 -39,99 EUR\n",
+    );
+    let host = Host {
+        importers: builtin_importers(),
+    };
     let outcome = import_file(&host, &path);
 
-    assert!(outcome.accepted_by.is_empty(), "a .txt file is nobody's: {:?}", outcome.accepted_by);
+    assert!(
+        outcome.accepted_by.is_empty(),
+        "a .txt file is nobody's: {:?}",
+        outcome.accepted_by
+    );
     assert!(outcome.transactions.is_empty());
     assert!(outcome.warnings.is_empty());
-    assert!(outcome.failed.is_empty(), "no supporter means no failure: {:?}", outcome.failed);
+    assert!(
+        outcome.failed.is_empty(),
+        "no supporter means no failure: {:?}",
+        outcome.failed
+    );
 
     // The extension check is case-insensitive, so `.PDF` is the converter's
     // turn; these bytes are not a PDF, and that is a swallowed probe failure.
     let upper = scratch_file("non_pdf", "notes.PDF", b"Bank A AG -- not really a PDF\n");
     let outcome = import_file(&host, &upper);
-    assert!(outcome.accepted_by.is_empty(), "junk bytes never support anything: {:?}", outcome.accepted_by);
+    assert!(
+        outcome.accepted_by.is_empty(),
+        "junk bytes never support anything: {:?}",
+        outcome.accepted_by
+    );
     assert!(outcome.failed.is_empty());
 
     remove_scratch("non_pdf");
@@ -1209,7 +1523,11 @@ fn probe_never_panics_on_a_junk_pdf() {
     // `Unsupported`, even though it shells out to the converter.
     let bank_a = BuiltInBankA;
     let bank_b = BuiltInBankB;
-    let path = scratch_file("junk_pdf", "junk.pdf", b"this is not a PDF at all\x00\x01\x02");
+    let path = scratch_file(
+        "junk_pdf",
+        "junk.pdf",
+        b"this is not a PDF at all\x00\x01\x02",
+    );
     assert!(bank_a.probe(&path) == ProbeKind::Unsupported);
     assert!(bank_b.probe(&path) == ProbeKind::Unsupported);
 
@@ -1230,18 +1548,44 @@ fn two_supporters_extract_in_host_order() {
     // `technical::store_transactions`).
     let host = Host {
         importers: vec![
-            Box::new(StubImporter { importer_name: "second-importer", dialect: "stub_b", text: STUB_STATEMENT }),
-            Box::new(StubImporter { importer_name: "first-importer", dialect: "stub_a", text: STUB_STATEMENT }),
+            Box::new(StubImporter {
+                importer_name: "second-importer",
+                dialect: "stub_b",
+                text: STUB_STATEMENT,
+            }),
+            Box::new(StubImporter {
+                importer_name: "first-importer",
+                dialect: "stub_a",
+                text: STUB_STATEMENT,
+            }),
         ],
     };
     let path = std::path::Path::new("claimed-by-two.stub");
     let outcome = import_file(&host, &path);
 
-    let accepted: Vec<String> = outcome.accepted_by.iter().map(|(name, _)| name.clone()).collect();
-    assert!(accepted == ["second-importer", "first-importer"], "probe order is host order: {accepted:?}");
-    assert!(outcome.transactions.len() == 2, "both extractions land: {:?}", outcome.transactions);
-    let sources: Vec<String> = outcome.transactions.iter().map(|row| row.source.clone()).collect();
-    assert!(sources == ["claimed-by-two.stub", "claimed-by-two.stub"], "sources: {sources:?}");
+    let accepted: Vec<String> = outcome
+        .accepted_by
+        .iter()
+        .map(|(name, _)| name.clone())
+        .collect();
+    assert!(
+        accepted == ["second-importer", "first-importer"],
+        "probe order is host order: {accepted:?}"
+    );
+    assert!(
+        outcome.transactions.len() == 2,
+        "both extractions land: {:?}",
+        outcome.transactions
+    );
+    let sources: Vec<String> = outcome
+        .transactions
+        .iter()
+        .map(|row| row.source.clone())
+        .collect();
+    assert!(
+        sources == ["claimed-by-two.stub", "claimed-by-two.stub"],
+        "sources: {sources:?}"
+    );
 }
 
 #[test]
@@ -1249,19 +1593,29 @@ fn warnings_of_the_extractors_are_merged_as_text() {
     // The parser's typed line warnings become the human-readable text a `log`
     // event of plan item 4.8 carries, in host order.
     let host = Host {
-        importers: vec![
-            Box::new(StubImporter {
-                importer_name: "unrecognized-importer",
-                dialect: "stub",
-                text: "Some document without a marker\n03.01.2024 REWE MARKT 12 -39,99 EUR\n",
-            }),
-        ],
+        importers: vec![Box::new(StubImporter {
+            importer_name: "unrecognized-importer",
+            dialect: "stub",
+            text: "Some document without a marker\n03.01.2024 REWE MARKT 12 -39,99 EUR\n",
+        })],
     };
     let outcome = import_file(&host, std::path::Path::new("unrecognized.stub"));
 
-    assert!(outcome.transactions.len() == 1, "the row is still parsed: {:?}", outcome.transactions);
-    assert!(outcome.warnings.len() == 1, "the missing marker is reported: {:?}", outcome.warnings);
-    assert!(outcome.warnings[0].starts_with("line 0: "), "warning text: {:?}", outcome.warnings[0]);
+    assert!(
+        outcome.transactions.len() == 1,
+        "the row is still parsed: {:?}",
+        outcome.transactions
+    );
+    assert!(
+        outcome.warnings.len() == 1,
+        "the missing marker is reported: {:?}",
+        outcome.warnings
+    );
+    assert!(
+        outcome.warnings[0].starts_with("line 0: "),
+        "warning text: {:?}",
+        outcome.warnings[0]
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -1278,10 +1632,18 @@ fn find_fixture_dir() -> std::path::PathBuf {
     let mut dir = start;
     loop {
         let candidate = dir.join("tests").join("fixtures");
-        if candidate.is_dir() { return candidate; }
+        if candidate.is_dir() {
+            return candidate;
+        }
         match dir.parent() {
-            None => { panic!("importer_host tests cannot find tests/fixtures relative to the test's working directory"); }
-            Some(parent) => { dir = parent.to_path_buf(); }
+            None => {
+                panic!(
+                    "importer_host tests cannot find tests/fixtures relative to the test's working directory"
+                );
+            }
+            Some(parent) => {
+                dir = parent.to_path_buf();
+            }
         }
     }
 }
@@ -1289,10 +1651,15 @@ fn find_fixture_dir() -> std::path::PathBuf {
 /// The argv of an [`ExecImporter`] running the fake plugin in one behavior
 /// mode: `python3 core/tests/fixtures/fake_importer.py <mode> [extra…]`.
 #[cfg(test)]
-fn fake_plugin_argv(mode: &str, extra: &Vec::<String>) -> Vec::<String> {
-    let mut argv: Vec::<String> = Vec::new();
+fn fake_plugin_argv(mode: &str, extra: &Vec<String>) -> Vec<String> {
+    let mut argv: Vec<String> = Vec::new();
     argv.push("python3".to_string());
-    argv.push(find_fixture_dir().join("fake_importer.py").to_string_lossy().to_string());
+    argv.push(
+        find_fixture_dir()
+            .join("fake_importer.py")
+            .to_string_lossy()
+            .to_string(),
+    );
     argv.push(mode.to_string());
     for one in extra {
         argv.push(one.to_string());
@@ -1308,14 +1675,16 @@ fn fake_plugin_probe_false_never_extracts() {
     // this test's own sub-directory of the module-private scratch parent.
     let dir = std::path::PathBuf::from(SCRATCH_PARENT).join("fake_plugin");
     match std::fs::create_dir_all(&dir) {
-        Err(reason) => { panic!("cannot create the fake plugin scratch directory: {reason}"); }
-        Ok(_) => { }
+        Err(reason) => {
+            panic!("cannot create the fake plugin scratch directory: {reason}");
+        }
+        Ok(_) => {}
     }
     let marker = dir.join("extract_marker.txt");
     // No leftovers from a failed earlier run.
     match std::fs::remove_file(&marker) {
-        Err(_) => { }
-        Ok(_) => { }
+        Err(_) => {}
+        Ok(_) => {}
     }
 
     let host = Host {
@@ -1325,7 +1694,11 @@ fn fake_plugin_probe_false_never_extracts() {
                 "fake-probe-false-plugin".to_string(),
                 30,
             )),
-            Box::new(StubImporter { importer_name: "stub-importer", dialect: "stub", text: STUB_STATEMENT }),
+            Box::new(StubImporter {
+                importer_name: "stub-importer",
+                dialect: "stub",
+                text: STUB_STATEMENT,
+            }),
         ],
     };
     let path = std::path::Path::new("nothing-is-read-by-the-fake-plugin.stub");
@@ -1333,16 +1706,36 @@ fn fake_plugin_probe_false_never_extracts() {
 
     // The plugin WAS probed (its line was requested), answered `false`, and
     // the host — its contract, `import_file`'s own order — never asked it on.
-    let accepted: Vec::<String> = outcome.accepted_by.iter().map(|(name, _)| name.clone()).collect();
-    assert!(accepted == ["stub-importer".to_string()], "the probe-false plugin is no supporter: {accepted:?}");
-    assert!(outcome.transactions.len() == 1, "the stub's row survives: {:?}", outcome.transactions);
-    assert!(outcome.failed.is_empty(), "a plugin simply declining is not a failure: {:?}", outcome.failed);
+    let accepted: Vec<String> = outcome
+        .accepted_by
+        .iter()
+        .map(|(name, _)| name.clone())
+        .collect();
+    assert!(
+        accepted == ["stub-importer".to_string()],
+        "the probe-false plugin is no supporter: {accepted:?}"
+    );
+    assert!(
+        outcome.transactions.len() == 1,
+        "the stub's row survives: {:?}",
+        outcome.transactions
+    );
+    assert!(
+        outcome.failed.is_empty(),
+        "a plugin simply declining is not a failure: {:?}",
+        outcome.failed
+    );
 
     // THE marker assertion (the mechanism the brief names): the file appears
     // only if the plugin ever saw an `extract` request.
     match std::fs::exists(&marker) {
-        Ok(true) => { assert!(false, "the probe-false plugin received an extract request (the marker was written)"); }
-        _ => { }
+        Ok(true) => {
+            assert!(
+                false,
+                "the probe-false plugin received an extract request (the marker was written)"
+            );
+        }
+        _ => {}
     }
     remove_scratch("fake_plugin");
 }
@@ -1357,33 +1750,74 @@ fn fake_plugin_nonzero_exit_names_plugin_others_run() {
     // the plugin and carrying its stderr/exit status).
     let host = Host {
         importers: vec![
-            Box::new(ExecImporter::new(fake_plugin_argv("exit-after-probe", &Vec::new()), "fake-exiting-plugin".to_string(), 30)),
-            Box::new(StubImporter { importer_name: "stub-importer", dialect: "stub", text: STUB_STATEMENT }),
+            Box::new(ExecImporter::new(
+                fake_plugin_argv("exit-after-probe", &Vec::new()),
+                "fake-exiting-plugin".to_string(),
+                30,
+            )),
+            Box::new(StubImporter {
+                importer_name: "stub-importer",
+                dialect: "stub",
+                text: STUB_STATEMENT,
+            }),
         ],
     };
     let path = std::path::Path::new("nothing-is-read-by-the-fake-plugin.stub");
     let outcome = import_file(&host, &path);
 
-    assert!(outcome.accepted_by.len() == 2, "the probe said true, so it WAS a supporter: {:?}", outcome.accepted_by);
-    assert!(outcome.failed.len() == 1, "exactly one failure: {:?}", outcome.failed);
-    assert!(outcome.failed[0].0 == *"fake-exiting-plugin", "the failure names the plugin: {:?}", outcome.failed[0]);
+    assert!(
+        outcome.accepted_by.len() == 2,
+        "the probe said true, so it WAS a supporter: {:?}",
+        outcome.accepted_by
+    );
+    assert!(
+        outcome.failed.len() == 1,
+        "exactly one failure: {:?}",
+        outcome.failed
+    );
+    assert!(
+        outcome.failed[0].0 == *"fake-exiting-plugin",
+        "the failure names the plugin: {:?}",
+        outcome.failed[0]
+    );
     match &outcome.failed[0].1 {
         ImportError::Failed(text) => {
-            assert!(text.contains("fake-exiting-plugin"), "the failure text names the plugin: {text}");
+            assert!(
+                text.contains("fake-exiting-plugin"),
+                "the failure text names the plugin: {text}"
+            );
         }
-        other => { assert!(false, "the plugin exit must be a Failed, got {other:?}"); }
+        other => {
+            assert!(false, "the plugin exit must be a Failed, got {other:?}");
+        }
     }
-    assert!(outcome.transactions.len() == 1, "the healthy stub's row survives: {:?}", outcome.transactions);
+    assert!(
+        outcome.transactions.len() == 1,
+        "the healthy stub's row survives: {:?}",
+        outcome.transactions
+    );
     assert!(outcome.transactions[0].amount == -3999);
 
     // A plugin that cannot even be SPAWNED is simply `Unsupported` — the
     // `Importer` contract forbids a failing probe — never a panic.
     let missing_host = Host {
-        importers: vec![Box::new(ExecImporter::new(vec!["definitely-not-a-plugin-xyz".to_string()], "missing-plugin".to_string(), 5))],
+        importers: vec![Box::new(ExecImporter::new(
+            vec!["definitely-not-a-plugin-xyz".to_string()],
+            "missing-plugin".to_string(),
+            5,
+        ))],
     };
     let outcome = import_file(&missing_host, path);
-    assert!(outcome.accepted_by.is_empty(), "an unspawnable plugin declines: {:?}", outcome.accepted_by);
-    assert!(outcome.failed.is_empty(), "declining is not failing: {:?}", outcome.failed);
+    assert!(
+        outcome.accepted_by.is_empty(),
+        "an unspawnable plugin declines: {:?}",
+        outcome.accepted_by
+    );
+    assert!(
+        outcome.failed.is_empty(),
+        "declining is not failing: {:?}",
+        outcome.failed
+    );
 }
 
 #[test]
@@ -1393,29 +1827,61 @@ fn fake_plugin_timeout_killed() {
     // bounds every read by `timeout_secs` (1 here), kills and reaps the
     // child, and refuses with a `timed out` text — the wall clock proving the
     // bound, not the fixture's sleep.
-    let importer = ExecImporter::new(fake_plugin_argv("sleep-after-probe", &Vec::new()), "fake-sleeping-plugin".to_string(), 1);
+    let importer = ExecImporter::new(
+        fake_plugin_argv("sleep-after-probe", &Vec::new()),
+        "fake-sleeping-plugin".to_string(),
+        1,
+    );
     let path = std::path::Path::new("nothing-is-read-by-the-fake-plugin.stub");
     let started = std::time::Instant::now();
     let probe = importer.probe(path);
-    assert!(probe == ProbeKind::Dialect("sleepy".to_string()), "the fake plugin supports and names its dialect: {probe:?}");
+    assert!(
+        probe == ProbeKind::Dialect("sleepy".to_string()),
+        "the fake plugin supports and names its dialect: {probe:?}"
+    );
     let got = importer.extract_transactions(path);
     let elapsed = started.elapsed();
 
     match got {
         Err(ImportError::Failed(text)) => {
-            assert!(text.contains("timed out"), "the refusal says timed out: {text}");
-            assert!(text.contains("fake-sleeping-plugin"), "the refusal names the plugin: {text}");
+            assert!(
+                text.contains("timed out"),
+                "the refusal says timed out: {text}"
+            );
+            assert!(
+                text.contains("fake-sleeping-plugin"),
+                "the refusal names the plugin: {text}"
+            );
             assert!(text.contains("1 s"), "the refusal names the window: {text}");
         }
-        other => { assert!(false, "a plugin that never answers must fail, got {other:?}"); }
+        other => {
+            assert!(
+                false,
+                "a plugin that never answers must fail, got {other:?}"
+            );
+        }
     }
-    assert!(elapsed.as_secs() < 5, "the 1 s window bounded the run, but it took {seconds} s", seconds = elapsed.as_secs_f64().to_string());
+    assert!(
+        elapsed.as_secs() < 5,
+        "the 1 s window bounded the run, but it took {seconds} s",
+        seconds = elapsed.as_secs_f64().to_string()
+    );
 
     // Decision 15: the killed child is GONE; a second extract on the same
     // instance is refused WITHOUT spawning a second child for the file-run.
     match importer.extract_transactions(path) {
-        Err(ImportError::Failed(text)) => { assert!(text.contains("fake-sleeping-plugin"), "the refusal names the importer: {text}"); }
-        other => { assert!(false, "no second child for the same file-run, got {other:?}"); }
+        Err(ImportError::Failed(text)) => {
+            assert!(
+                text.contains("fake-sleeping-plugin"),
+                "the refusal names the importer: {text}"
+            );
+        }
+        other => {
+            assert!(
+                false,
+                "no second child for the same file-run, got {other:?}"
+            );
+        }
     }
 }
 
@@ -1429,20 +1895,41 @@ fn reaping_a_child_whose_stdout_a_grandchild_holds_stays_bounded() {
     // ([`REAPER_GRACE_SECS`]) and detaches the thread instead; the failure
     // still lands, still names the plugin, and the wall clock keeps the bound
     // pinned. The grandchild sleeps 5 s, comfortably past the grace window.
-    let importer = ExecImporter::new(fake_plugin_argv("grandchild-holds-stdout", &Vec::new()), "leaky-stdout-plugin".to_string(), 1);
+    let importer = ExecImporter::new(
+        fake_plugin_argv("grandchild-holds-stdout", &Vec::new()),
+        "leaky-stdout-plugin".to_string(),
+        1,
+    );
     let path = std::path::Path::new("statement.pdf");
     let probe = importer.probe(path);
-    assert!(probe == ProbeKind::Dialect("leaky".to_string()), "the plugin supports the file before it disappears: {probe:?}");
+    assert!(
+        probe == ProbeKind::Dialect("leaky".to_string()),
+        "the plugin supports the file before it disappears: {probe:?}"
+    );
 
     let started = std::time::Instant::now();
     let got = importer.extract_transactions(path);
     let elapsed = started.elapsed();
 
     match got {
-        Err(ImportError::Failed(text)) => { assert!(text.contains("leaky-stdout-plugin"), "the failure still names the plugin: {text}"); }
-        other => { assert!(false, "a child a grandchild outlives must fail, not hand back {other:?}"); }
+        Err(ImportError::Failed(text)) => {
+            assert!(
+                text.contains("leaky-stdout-plugin"),
+                "the failure still names the plugin: {text}"
+            );
+        }
+        other => {
+            assert!(
+                false,
+                "a child a grandchild outlives must fail, not hand back {other:?}"
+            );
+        }
     }
-    assert!(elapsed.as_secs() < 5, "the reap of the stuck reader took {seconds} s, so the wait stayed bounded", seconds = elapsed.as_secs_f64().to_string());
+    assert!(
+        elapsed.as_secs() < 5,
+        "the reap of the stuck reader took {seconds} s, so the wait stayed bounded",
+        seconds = elapsed.as_secs_f64().to_string()
+    );
 }
 
 #[test]
@@ -1453,10 +1940,17 @@ fn chatty_stderr_does_not_time_out() {
     // stderr pipe mid-write, nothing more arrived on stdout, and the host
     // called the run a `timed out`. Now the host pumps stderr from the spawn
     // on, the child never blocks, and the transactions land.
-    let importer = ExecImporter::new(fake_plugin_argv("chatty-stderr", &Vec::new()), "chatty-stderr-plugin".to_string(), 30);
+    let importer = ExecImporter::new(
+        fake_plugin_argv("chatty-stderr", &Vec::new()),
+        "chatty-stderr-plugin".to_string(),
+        30,
+    );
     let path = std::path::Path::new("statement.pdf");
     let probe = importer.probe(path);
-    assert!(probe == ProbeKind::Dialect("chatty".to_string()), "the chatty plugin supports the file: {probe:?}");
+    assert!(
+        probe == ProbeKind::Dialect("chatty".to_string()),
+        "the chatty plugin supports the file: {probe:?}"
+    );
 
     let started = std::time::Instant::now();
     let got = importer.extract_transactions(path);
@@ -1464,16 +1958,33 @@ fn chatty_stderr_does_not_time_out() {
 
     match got {
         Ok(got) => {
-            assert!(got.transactions.len() == 1, "the answer lands across 200 KB of stderr: {:?}", got.transactions);
-            assert!(got.transactions[0].amount == -3999, "the row decodes intact: {:?}", got.transactions[0]);
+            assert!(
+                got.transactions.len() == 1,
+                "the answer lands across 200 KB of stderr: {:?}",
+                got.transactions
+            );
+            assert!(
+                got.transactions[0].amount == -3999,
+                "the row decodes intact: {:?}",
+                got.transactions[0]
+            );
         }
-        Err(reason) => { assert!(false, "a chatty plugin must not be reported failed, least of all as a timeout: {reason:?}"); }
+        Err(reason) => {
+            assert!(
+                false,
+                "a chatty plugin must not be reported failed, least of all as a timeout: {reason:?}"
+            );
+        }
     }
     // The wall clock pins it: Ok already excludes the timeout route, but a run
     // that had to WAIT out the window would be reported here instead. The
     // margin is deliberately generous (the Phase-3d lesson: never tighter
     // than the honest bound plus slack).
-    assert!(elapsed.as_secs() < 20, "the answer arrived long before the 30 s window, extract took {seconds} s", seconds = elapsed.as_secs_f64().to_string());
+    assert!(
+        elapsed.as_secs() < 20,
+        "the answer arrived long before the 30 s window, extract took {seconds} s",
+        seconds = elapsed.as_secs_f64().to_string()
+    );
 }
 
 #[test]
@@ -1484,17 +1995,35 @@ fn dropped_stderr_is_named() {
     // ("bytes of stderr dropped"), and that marker rides the typed failure
     // together with the CONFIGURED plugin name. The fake floods 400 KB of
     // stderr after its supported probe and exits 1.
-    let importer = ExecImporter::new(fake_plugin_argv("huge-stderr", &Vec::new()), "huge-stderr-plugin".to_string(), 30);
+    let importer = ExecImporter::new(
+        fake_plugin_argv("huge-stderr", &Vec::new()),
+        "huge-stderr-plugin".to_string(),
+        30,
+    );
     let path = std::path::Path::new("statement.pdf");
     let probe = importer.probe(path);
-    assert!(probe == ProbeKind::Dialect("huge".to_string()), "the plugin supports before its stderr flood: {probe:?}");
+    assert!(
+        probe == ProbeKind::Dialect("huge".to_string()),
+        "the plugin supports before its stderr flood: {probe:?}"
+    );
 
     match importer.extract_transactions(path) {
         Err(ImportError::Failed(text)) => {
-            assert!(text.contains("bytes of stderr dropped"), "the bounded buffer says which bytes it lost: {text}");
-            assert!(text.contains("huge-stderr-plugin"), "the failure names the plugin: {text}");
+            assert!(
+                text.contains("bytes of stderr dropped"),
+                "the bounded buffer says which bytes it lost: {text}"
+            );
+            assert!(
+                text.contains("huge-stderr-plugin"),
+                "the failure names the plugin: {text}"
+            );
         }
-        other => { assert!(false, "a plugin that floods stderr and exits 1 must fail, got {other:?}"); }
+        other => {
+            assert!(
+                false,
+                "a plugin that floods stderr and exits 1 must fail, got {other:?}"
+            );
+        }
     }
 }
 
@@ -1506,10 +2035,17 @@ fn total_budget_ends_a_slow_chatter() {
     // only sends the `end` terminator after 10 s. With a 2 s total budget the
     // run must end at that budget with the pinned timeout text — naming the
     // CONFIGURED window, not the leftover of it.
-    let importer = ExecImporter::new(fake_plugin_argv("slow-lines", &Vec::new()), "slow-chatter-plugin".to_string(), 2);
+    let importer = ExecImporter::new(
+        fake_plugin_argv("slow-lines", &Vec::new()),
+        "slow-chatter-plugin".to_string(),
+        2,
+    );
     let path = std::path::Path::new("statement.pdf");
     let probe = importer.probe(path);
-    assert!(probe == ProbeKind::Dialect("slow".to_string()), "the slow plugin supports the file: {probe:?}");
+    assert!(
+        probe == ProbeKind::Dialect("slow".to_string()),
+        "the slow plugin supports the file: {probe:?}"
+    );
 
     let started = std::time::Instant::now();
     let got = importer.extract_transactions(path);
@@ -1517,14 +2053,29 @@ fn total_budget_ends_a_slow_chatter() {
 
     match got {
         Err(ImportError::Failed(text)) => {
-            assert!(text.contains("timed out after 2 s"), "the timeout text names the 2 s CONFIGURED window: {text}");
-            assert!(text.contains("slow-chatter-plugin"), "the failure names the plugin: {text}");
+            assert!(
+                text.contains("timed out after 2 s"),
+                "the timeout text names the 2 s CONFIGURED window: {text}"
+            );
+            assert!(
+                text.contains("slow-chatter-plugin"),
+                "the failure names the plugin: {text}"
+            );
         }
-        other => { assert!(false, "a plugin that dribbles lines forever must be cut off by the total budget, got {other:?}"); }
+        other => {
+            assert!(
+                false,
+                "a plugin that dribbles lines forever must be cut off by the total budget, got {other:?}"
+            );
+        }
     }
     // Generous margin only (the Phase-3d lesson): the budget, not the fixture's
     // 10 s, bounded the run. Nothing tighter than that.
-    assert!(elapsed.as_secs() < 6, "the total budget ended the run, extract took {seconds} s", seconds = elapsed.as_secs_f64().to_string());
+    assert!(
+        elapsed.as_secs() < 6,
+        "the total budget ended the run, extract took {seconds} s",
+        seconds = elapsed.as_secs_f64().to_string()
+    );
 }
 
 #[test]
@@ -1535,33 +2086,88 @@ fn fake_plugin_transactions_decoded() {
     // canonical `YYYY-MM-DD` text, the text fields carried through.
     // Decision 16: the CORE computes the id and DISCARDS any wire id — the
     // fixture sends a bogus `"id":"deadbeef"` on the first line.
-    let importer = ExecImporter::new(fake_plugin_argv("transactions", &Vec::new()), "fake-transaction-plugin".to_string(), 30);
+    let importer = ExecImporter::new(
+        fake_plugin_argv("transactions", &Vec::new()),
+        "fake-transaction-plugin".to_string(),
+        30,
+    );
     let path = std::path::Path::new("statement.pdf");
     assert!(importer.probe(path) == ProbeKind::Dialect("bank_x".to_string()));
     let got = match importer.extract_transactions(path) {
-        Err(reason) => { assert!(false, "the fake plugin's rows must decode, got {reason:?}"); return; }
-        Ok(got) => { got }
+        Err(reason) => {
+            assert!(false, "the fake plugin's rows must decode, got {reason:?}");
+            return;
+        }
+        Ok(got) => got,
     };
-    assert!(got.warnings.is_empty(), "the fake plugin says nothing else: {:?}", got.warnings);
-    assert!(got.transactions.len() == 2, "two rows and the terminator: {:?}", got.transactions);
+    assert!(
+        got.warnings.is_empty(),
+        "the fake plugin says nothing else: {:?}",
+        got.warnings
+    );
+    assert!(
+        got.transactions.len() == 2,
+        "two rows and the terminator: {:?}",
+        got.transactions
+    );
 
     let first = &got.transactions[0];
-    assert!(first.date == "2024-01-03".to_string(), "the wire's canonical date carries through: {first:?}");
-    assert!(first.amount == -3999, "the wire's integer is already minor units, no re-scaling: {first:?}");
+    assert!(
+        first.date == "2024-01-03".to_string(),
+        "the wire's canonical date carries through: {first:?}"
+    );
+    assert!(
+        first.amount == -3999,
+        "the wire's integer is already minor units, no re-scaling: {first:?}"
+    );
     assert!(first.currency == "EUR".to_string(), "currency: {first:?}");
-    assert!(first.description == "REWE MARKT 12".to_string(), "description: {first:?}");
-    assert!(first.counterparty == "REWE MARKET".to_string(), "counterparty: {first:?}");
-    assert!(first.source == "statement.pdf".to_string(), "source: {first:?}");
+    assert!(
+        first.description == "REWE MARKT 12".to_string(),
+        "description: {first:?}"
+    );
+    assert!(
+        first.counterparty == "REWE MARKET".to_string(),
+        "counterparty: {first:?}"
+    );
+    assert!(
+        first.source == "statement.pdf".to_string(),
+        "source: {first:?}"
+    );
 
     // Decision 16, pinned: the id equals the CORE-computed base id even
     // though the plugin sent `"id":"deadbeef"`.
-    let expected = crate::technical::id::base_id("2024-01-03", -3999, "EUR", "REWE MARKT 12", "REWE MARKET", "statement.pdf");
-    assert!(first.id == expected, "the core-computed id wins over the wire id: [{}] != [{expected}]", first.id);
+    let expected = crate::technical::id::base_id(
+        "2024-01-03",
+        -3999,
+        "EUR",
+        "REWE MARKT 12",
+        "REWE MARKET",
+        "statement.pdf",
+    );
+    assert!(
+        first.id == expected,
+        "the core-computed id wins over the wire id: [{}] != [{expected}]",
+        first.id
+    );
 
     let second = &got.transactions[1];
-    assert!(second.date == "2024-01-09".to_string() && second.amount == -5990, "the second row decodes exactly: {second:?}");
-    let expected_second = crate::technical::id::base_id("2024-01-09", -5990, "EUR", "DINNER ZUR LEITZ", "ZUR LEITZ", "statement.pdf");
-    assert!(second.id == expected_second, "the id is computed even for a line without any id: [{}] != [{expected_second}]", second.id);
+    assert!(
+        second.date == "2024-01-09".to_string() && second.amount == -5990,
+        "the second row decodes exactly: {second:?}"
+    );
+    let expected_second = crate::technical::id::base_id(
+        "2024-01-09",
+        -5990,
+        "EUR",
+        "DINNER ZUR LEITZ",
+        "ZUR LEITZ",
+        "statement.pdf",
+    );
+    assert!(
+        second.id == expected_second,
+        "the id is computed even for a line without any id: [{}] != [{expected_second}]",
+        second.id
+    );
 }
 
 #[test]
@@ -1575,10 +2181,22 @@ fn a_missing_converter_is_the_typed_converter_missing_variant() {
     let path = find_testdata_dir().join("bank_a.pdf");
     match crate::technical::pdf_text::extract_text_with("definitely-not-pdftotext-xyz", &path) {
         Err(reason) => {
-            assert!(reason == PdfTextError::ToolMissing, "the injected program cannot exist, so the tool is missing: {reason:?}");
-            assert!(import_error_of(reason) == ImportError::ConverterMissing, "the host maps the missing converter to the typed ConverterMissing variant, never to a Failed string");
+            assert!(
+                reason == PdfTextError::ToolMissing,
+                "the injected program cannot exist, so the tool is missing: {reason:?}"
+            );
+            assert!(
+                import_error_of(reason) == ImportError::ConverterMissing,
+                "the host maps the missing converter to the typed ConverterMissing variant, never to a Failed string"
+            );
         }
-        Ok(text) => { assert!(false, "the injected program cannot exist, yet the extract handed back {chars} characters", chars = text.len().to_string()); }
+        Ok(text) => {
+            assert!(
+                false,
+                "the injected program cannot exist, yet the extract handed back {chars} characters",
+                chars = text.len().to_string()
+            );
+        }
     }
 }
 
@@ -1592,16 +2210,23 @@ fn a_missing_converter_is_the_typed_converter_missing_variant() {
 fn scratch_data_dir(sub: &str) -> std::path::PathBuf {
     let dir = std::path::PathBuf::from(SCRATCH_PARENT).join(sub);
     match std::fs::remove_dir_all(&dir) {
-        Err(_) => { }
-        Ok(_) => { }
+        Err(_) => {}
+        Ok(_) => {}
     }
     match std::fs::create_dir_all(&dir) {
-        Err(reason) => { panic!("cannot create the exec_importers scratch directory [{}]: {reason}", dir.display()); }
-        Ok(_) => { }
+        Err(reason) => {
+            panic!(
+                "cannot create the exec_importers scratch directory [{}]: {reason}",
+                dir.display()
+            );
+        }
+        Ok(_) => {}
     }
     let cwd = match std::env::current_dir() {
-        Err(reason) => { panic!("the exec_importers test cannot find its working directory: {reason}"); }
-        Ok(cwd) => { cwd }
+        Err(reason) => {
+            panic!("the exec_importers test cannot find its working directory: {reason}");
+        }
+        Ok(cwd) => cwd,
     };
     return cwd.join(&dir);
 }
@@ -1609,9 +2234,14 @@ fn scratch_data_dir(sub: &str) -> std::path::PathBuf {
 /// Write one `plugins` key into the scratch data directory's `phin.toml`.
 #[cfg(test)]
 fn write_plugins_key(dir: &Path, text: &str) {
-    match std::fs::write(&dir.join(crate::technical::transport_cfg::CONFIG_FILE_NAME.to_string()), text.to_string()) {
-        Err(reason) => { panic!("cannot write the exec_importers scratch phin.toml: {reason}"); }
-        Ok(_) => { }
+    match std::fs::write(
+        &dir.join(crate::technical::transport_cfg::CONFIG_FILE_NAME.to_string()),
+        text.to_string(),
+    ) {
+        Err(reason) => {
+            panic!("cannot write the exec_importers scratch phin.toml: {reason}");
+        }
+        Ok(_) => {}
     }
 }
 
@@ -1623,17 +2253,25 @@ fn write_plugins_key(dir: &Path, text: &str) {
 fn scratch_plugin_file(dir: &Path, relative: &str) -> std::path::PathBuf {
     let path = dir.join(relative);
     match path.parent() {
-        None => { }
-        Some(parent) => {
-            match std::fs::create_dir_all(parent) {
-                Err(reason) => { panic!("cannot create the scratch plugin directory [{}]: {reason}", parent.display()); }
-                Ok(_) => { }
+        None => {}
+        Some(parent) => match std::fs::create_dir_all(parent) {
+            Err(reason) => {
+                panic!(
+                    "cannot create the scratch plugin directory [{}]: {reason}",
+                    parent.display()
+                );
             }
-        }
+            Ok(_) => {}
+        },
     }
     match std::fs::write(&path, "#!/bin/sh\nexit 0\n".to_string()) {
-        Err(reason) => { panic!("cannot write the scratch plugin [{}]: {reason}", path.display()); }
-        Ok(_) => { }
+        Err(reason) => {
+            panic!(
+                "cannot write the scratch plugin [{}]: {reason}",
+                path.display()
+            );
+        }
+        Ok(_) => {}
     }
     return path;
 }
@@ -1649,8 +2287,13 @@ fn scratch_plugin_file(dir: &Path, relative: &str) -> std::path::PathBuf {
 fn scratch_executable(path: &Path) {
     use std::os::unix::fs::PermissionsExt;
     match std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)) {
-        Err(reason) => { panic!("cannot set the executable bit on the scratch plugin [{}]: {reason}", path.display()); }
-        Ok(_) => { }
+        Err(reason) => {
+            panic!(
+                "cannot set the executable bit on the scratch plugin [{}]: {reason}",
+                path.display()
+            );
+        }
+        Ok(_) => {}
     }
 }
 
@@ -1669,25 +2312,65 @@ fn exec_importers_resolves_relative_paths_against_the_data_dir() {
     let absolute_path = scratch_plugin_file(&dir, "importers/bank-y");
     // Both entries must PASS the issue-#2 discovery check (executable bit,
     // planning decision 29) to become importers at all.
-    #[cfg(unix)] scratch_executable(&relative_path);
-    #[cfg(unix)] scratch_executable(&absolute_path);
-    write_plugins_key(&dir, &format!("plugins = [\"{relative}\", \"{absolute_entry}\"]\n"));
+    #[cfg(unix)]
+    scratch_executable(&relative_path);
+    #[cfg(unix)]
+    scratch_executable(&absolute_path);
+    write_plugins_key(
+        &dir,
+        &format!("plugins = [\"{relative}\", \"{absolute_entry}\"]\n"),
+    );
 
     let (importers, issues) = exec_importers(&dir);
-    assert!(issues.is_empty(), "a well-shaped plugins key of existing executables is clean: {issues:?}");
-    assert!(importers.len() == 2, "one importer per configured path: {:?}", importers.len());
-    assert!(importers[0].name() == relative.to_string(), "the name is the configured path string: {:?}", importers[0].name());
-    assert!(importers[1].name() == absolute_entry.clone(), "absolute paths keep their name: {:?}", importers[1].name());
+    assert!(
+        issues.is_empty(),
+        "a well-shaped plugins key of existing executables is clean: {issues:?}"
+    );
+    assert!(
+        importers.len() == 2,
+        "one importer per configured path: {:?}",
+        importers.len()
+    );
+    assert!(
+        importers[0].name() == relative.to_string(),
+        "the name is the configured path string: {:?}",
+        importers[0].name()
+    );
+    assert!(
+        importers[1].name() == absolute_entry.clone(),
+        "absolute paths keep their name: {:?}",
+        importers[1].name()
+    );
 
     // THE wiring, through the helper `exec_importers` boxes: `argv[0]` is the
     // RESOLVED executable path, not the configured text.
     let wired = exec_importer_for(relative, &dir);
-    assert!(wired.argv.len() == 1, "a `plugins` entry is one executable, no arguments: {:?}", wired.argv);
-    assert!(Path::new(&wired.argv[0]) == dir.join(relative).as_path(), "a RELATIVE entry resolves against the data directory {dir:?}, got [{}]", wired.argv[0]);
-    assert!(wired.name == relative.to_string(), "the name is the configured text, not the resolved path: {:?}", wired.name);
+    assert!(
+        wired.argv.len() == 1,
+        "a `plugins` entry is one executable, no arguments: {:?}",
+        wired.argv
+    );
+    assert!(
+        Path::new(&wired.argv[0]) == dir.join(relative).as_path(),
+        "a RELATIVE entry resolves against the data directory {dir:?}, got [{}]",
+        wired.argv[0]
+    );
+    assert!(
+        wired.name == relative.to_string(),
+        "the name is the configured text, not the resolved path: {:?}",
+        wired.name
+    );
     let wired_absolute = exec_importer_for(&absolute_entry, &dir);
-    assert!(wired_absolute.argv.len() == 1, "a `plugins` entry is one executable, no arguments: {:?}", wired_absolute.argv);
-    assert!(Path::new(&wired_absolute.argv[0]) == Path::new(&absolute_entry), "an ABSOLUTE entry is kept as given, got [{}]", wired_absolute.argv[0]);
+    assert!(
+        wired_absolute.argv.len() == 1,
+        "a `plugins` entry is one executable, no arguments: {:?}",
+        wired_absolute.argv
+    );
+    assert!(
+        Path::new(&wired_absolute.argv[0]) == Path::new(&absolute_entry),
+        "an ABSOLUTE entry is kept as given, got [{}]",
+        wired_absolute.argv[0]
+    );
 
     // Executable, but answering NOTHING: this fixture exits 0 without a
     // probe answer, so it still supports nothing — the `Importer` contract
@@ -1695,8 +2378,16 @@ fn exec_importers_resolves_relative_paths_against_the_data_dir() {
     // — it never reaches the run as a failure and never panics.
     let host = Host { importers };
     let outcome = import_file(&host, std::path::Path::new("nothing-is-not-spawned.stub"));
-    assert!(outcome.accepted_by.is_empty(), "a plugin that answers nothing supports nothing: {:?}", outcome.accepted_by);
-    assert!(outcome.failed.is_empty(), "a declining plugin is not a failing one: {:?}", outcome.failed);
+    assert!(
+        outcome.accepted_by.is_empty(),
+        "a plugin that answers nothing supports nothing: {:?}",
+        outcome.accepted_by
+    );
+    assert!(
+        outcome.failed.is_empty(),
+        "a declining plugin is not a failing one: {:?}",
+        outcome.failed
+    );
     remove_scratch("exec_importers");
 }
 
@@ -1711,27 +2402,55 @@ fn exec_importers_reports_a_configured_plugin_that_does_not_exist() {
     let present_path = scratch_plugin_file(&dir, "./present");
     // The healthy entry must PASS the issue-#2 discovery check (executable
     // bit) to be the importer this test keeps.
-    #[cfg(unix)] scratch_executable(&present_path);
-    write_plugins_key(&dir, "plugins = [\"./present\", \"./absent\", \"/opt/phin/importers/nowhere\"]\n");
+    #[cfg(unix)]
+    scratch_executable(&present_path);
+    write_plugins_key(
+        &dir,
+        "plugins = [\"./present\", \"./absent\", \"/opt/phin/importers/nowhere\"]\n",
+    );
     let (importers, issues) = exec_importers(&dir);
 
-    assert!(importers.len() == 1, "only the existing executables become importers: got {}", importers.len().to_string());
-    assert!(importers[0].name() == "./present".to_string(), "the healthy entry survives: {:?}", importers[0].name());
-    assert!(issues.len() == 2, "one typed complaint per missing executable: {issues:?}");
-    let named: Vec::<String> = issues.iter().map(|issue| {
-        match issue {
-            ConfigIssue::PluginNotFound(configured) => { configured.clone() }
-            other => { format!("unexpected {other:?}") }
-        }
-    }).collect();
-    assert!(named == ["./absent".to_string(), "/opt/phin/importers/nowhere".to_string()], "the complaint names the CONFIGURED path verbatim and is of the documented variant: {named:?}");
+    assert!(
+        importers.len() == 1,
+        "only the existing executables become importers: got {}",
+        importers.len().to_string()
+    );
+    assert!(
+        importers[0].name() == "./present".to_string(),
+        "the healthy entry survives: {:?}",
+        importers[0].name()
+    );
+    assert!(
+        issues.len() == 2,
+        "one typed complaint per missing executable: {issues:?}"
+    );
+    let named: Vec<String> = issues
+        .iter()
+        .map(|issue| match issue {
+            ConfigIssue::PluginNotFound(configured) => configured.clone(),
+            other => {
+                format!("unexpected {other:?}")
+            }
+        })
+        .collect();
+    assert!(
+        named
+            == [
+                "./absent".to_string(),
+                "/opt/phin/importers/nowhere".to_string()
+            ],
+        "the complaint names the CONFIGURED path verbatim and is of the documented variant: {named:?}"
+    );
 
     // The `Importer` probe contract stays intact: what IS handed out only ever
     // declines (this scratch plugin exits 0 without an answer), it never
     // fails a run.
     let host = Host { importers };
     let outcome = import_file(&host, std::path::Path::new("nothing-is-not-spawned.stub"));
-    assert!(outcome.accepted_by.is_empty() && outcome.failed.is_empty(), "a probe cannot fail, and a plugin answering nothing declines quietly: {outcome:?}");
+    assert!(
+        outcome.accepted_by.is_empty() && outcome.failed.is_empty(),
+        "a probe cannot fail, and a plugin answering nothing declines quietly: {outcome:?}"
+    );
     remove_scratch("exec_importers_missing_plugin");
 }
 
@@ -1749,13 +2468,25 @@ fn configured_plugin_without_exec_bit_is_named() {
     // The pinned 0o644: readable, NOT executable.
     use std::os::unix::fs::PermissionsExt;
     match std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)) {
-        Err(reason) => { panic!("cannot pin the scratch plugin at 0o644 [{}]: {reason}", path.display()); }
-        Ok(_) => { }
+        Err(reason) => {
+            panic!(
+                "cannot pin the scratch plugin at 0o644 [{}]: {reason}",
+                path.display()
+            );
+        }
+        Ok(_) => {}
     }
     write_plugins_key(&dir, "plugins = [\"./imp\"]\n");
     let (importers, issues) = exec_importers(&dir);
-    assert!(importers.is_empty(), "a non-executable entry hands out NO importer: {:?}", importers.len());
-    assert!(issues == [ConfigIssue::PluginNotExecutable("./imp".to_string())], "the complaint is the typed PluginNotExecutable naming the CONFIGURED path: {issues:?}");
+    assert!(
+        importers.is_empty(),
+        "a non-executable entry hands out NO importer: {:?}",
+        importers.len()
+    );
+    assert!(
+        issues == [ConfigIssue::PluginNotExecutable("./imp".to_string())],
+        "the complaint is the typed PluginNotExecutable naming the CONFIGURED path: {issues:?}"
+    );
     remove_scratch("configured_plugin_without_exec_bit_is_named");
 }
 
@@ -1768,8 +2499,15 @@ fn missing_configured_plugin_still_plugin_not_found() {
     let dir = scratch_data_dir("missing_configured_plugin_still_plugin_not_found");
     write_plugins_key(&dir, "plugins = [\"./absent\"]\n");
     let (importers, issues) = exec_importers(&dir);
-    assert!(importers.is_empty(), "a nowhere entry hands out no importer: {:?}", importers.len());
-    assert!(issues == [ConfigIssue::PluginNotFound("./absent".to_string())], "the missing entry keeps its documented variant: {issues:?}");
+    assert!(
+        importers.is_empty(),
+        "a nowhere entry hands out no importer: {:?}",
+        importers.len()
+    );
+    assert!(
+        issues == [ConfigIssue::PluginNotFound("./absent".to_string())],
+        "the missing entry keeps its documented variant: {issues:?}"
+    );
     remove_scratch("missing_configured_plugin_still_plugin_not_found");
 }
 
@@ -1784,7 +2522,11 @@ fn executable_plugin_passes_the_check() {
     write_plugins_key(&dir, "plugins = [\"./imp\"]\n");
     let (importers, issues) = exec_importers(&dir);
     assert!(issues.is_empty(), "a 0o755 entry is clean: {issues:?}");
-    assert!(importers.len() == 1, "one configured plugin: {:?}", importers.len());
+    assert!(
+        importers.len() == 1,
+        "one configured plugin: {:?}",
+        importers.len()
+    );
     remove_scratch("executable_plugin_passes_the_check");
 }
 
@@ -1796,16 +2538,34 @@ fn fake_plugin_probe_that_omits_kind_extracts_with_the_resolved_dialect() {
     // a host logging one dialect while sending `"kind":""`). The fake plugin
     // echoes the request's `kind` into a transaction's `description`, so what
     // this asserts is the byte the plugin actually received.
-    let importer = ExecImporter::new(fake_plugin_argv("probe-no-kind", &Vec::new()), "fake-name-only-plugin".to_string(), 30);
+    let importer = ExecImporter::new(
+        fake_plugin_argv("probe-no-kind", &Vec::new()),
+        "fake-name-only-plugin".to_string(),
+        30,
+    );
     let path = std::path::Path::new("statement.pdf");
     let probe = importer.probe(path);
-    assert!(probe == ProbeKind::Dialect("fake-name-only-plugin".to_string()), "a kind-less supported probe falls back to the configured identity: {probe:?}");
+    assert!(
+        probe == ProbeKind::Dialect("fake-name-only-plugin".to_string()),
+        "a kind-less supported probe falls back to the configured identity: {probe:?}"
+    );
     let got = match importer.extract_transactions(path) {
-        Err(reason) => { assert!(false, "the echo line must decode, got {reason:?}"); return; }
-        Ok(got) => { got }
+        Err(reason) => {
+            assert!(false, "the echo line must decode, got {reason:?}");
+            return;
+        }
+        Ok(got) => got,
     };
-    assert!(got.transactions.len() == 1, "one echoed row and the terminator: {:?}", got.transactions);
-    assert!(got.transactions[0].description == "kind=[fake-name-only-plugin]".to_string(), "the extract request carried the RESOLVED dialect, neither an empty kind nor no kind at all: got [{desc}]", desc = got.transactions[0].description);
+    assert!(
+        got.transactions.len() == 1,
+        "one echoed row and the terminator: {:?}",
+        got.transactions
+    );
+    assert!(
+        got.transactions[0].description == "kind=[fake-name-only-plugin]".to_string(),
+        "the extract request carried the RESOLVED dialect, neither an empty kind nor no kind at all: got [{desc}]",
+        desc = got.transactions[0].description
+    );
 }
 
 #[test]
@@ -1817,18 +2577,38 @@ fn fake_plugin_annotation_event_is_the_pinned_refusal() {
     // followed by the `end` terminator. Phase 4 has no annotation-plugin story,
     // so the host refuses with the pinned typed text instead of handing records
     // back.
-    let importer = ExecImporter::new(fake_plugin_argv("annotation", &Vec::new()), "fake-annotation-plugin".to_string(), 30);
+    let importer = ExecImporter::new(
+        fake_plugin_argv("annotation", &Vec::new()),
+        "fake-annotation-plugin".to_string(),
+        30,
+    );
     let path = std::path::Path::new("mail_paypal.mbox");
     let probe = importer.probe(path);
-    assert!(probe == ProbeKind::Dialect("annotating".to_string()), "the fake plugin supports the mailbox: {probe:?}");
+    assert!(
+        probe == ProbeKind::Dialect("annotating".to_string()),
+        "the fake plugin supports the mailbox: {probe:?}"
+    );
     match importer.extract_transactions(path) {
         Err(reason) => {
             // The pinned literal of the task brief, word for word, held by the
             // SAME constant the host returns — the two cannot drift apart.
-            assert!(ANNOTATION_REFUSAL == "annotation events not supported for plugin importers yet (Phase 7)", "the pinned refusal text, verbatim: [{ANNOTATION_REFUSAL}]");
-            assert!(reason == ImportError::Failed(ANNOTATION_REFUSAL.to_string()), "the decision-17 refusal is what the run gets, got {reason:?}");
+            assert!(
+                ANNOTATION_REFUSAL
+                    == "annotation events not supported for plugin importers yet (Phase 7)",
+                "the pinned refusal text, verbatim: [{ANNOTATION_REFUSAL}]"
+            );
+            assert!(
+                reason == ImportError::Failed(ANNOTATION_REFUSAL.to_string()),
+                "the decision-17 refusal is what the run gets, got {reason:?}"
+            );
         }
-        Ok(got) => { assert!(false, "annotation plugins are Phase 7, yet the extract handed back {} records", got.transactions.len().to_string()); }
+        Ok(got) => {
+            assert!(
+                false,
+                "annotation plugins are Phase 7, yet the extract handed back {} records",
+                got.transactions.len().to_string()
+            );
+        }
     }
 }
 
@@ -1841,17 +2621,37 @@ fn exec_importers_hands_out_the_default_timeout() {
     let dir = scratch_data_dir("exec_importers_timeout");
     let imp_path = scratch_plugin_file(&dir, "./imp");
     // The entry must PASS the issue-#2 discovery check to be handed out.
-    #[cfg(unix)] scratch_executable(&imp_path);
+    #[cfg(unix)]
+    scratch_executable(&imp_path);
     write_plugins_key(&dir, "plugins = [\"./imp\"]\n");
     let (importers, issues) = exec_importers(&dir);
     assert!(issues.is_empty(), "clean key: {issues:?}");
-    assert!(importers.len() == 1, "one configured plugin: {:?}", importers.len());
-    assert!(importers[0].name() == "./imp".to_string(), "the name is the configured string: {:?}", importers[0].name());
+    assert!(
+        importers.len() == 1,
+        "one configured plugin: {:?}",
+        importers.len()
+    );
+    assert!(
+        importers[0].name() == "./imp".to_string(),
+        "the name is the configured string: {:?}",
+        importers[0].name()
+    );
 
     let wired = exec_importer_for("./imp", &dir);
-    assert!(wired.timeout_secs == DEFAULT_PLUGIN_TIMEOUT_SECS, "the plugin the host builds carries the default window, got [{}]", wired.timeout_secs.to_string());
-    assert!(wired.argv.len() == 1 && Path::new(&wired.argv[0]) == dir.join("./imp").as_path(), "and it is the resolved executable the child is started as, got [{}]", wired.argv[0]);
-    assert!(DEFAULT_PLUGIN_TIMEOUT_SECS == 60, "the plugin timeout default is 60 s, got {DEFAULT_PLUGIN_TIMEOUT_SECS}");
+    assert!(
+        wired.timeout_secs == DEFAULT_PLUGIN_TIMEOUT_SECS,
+        "the plugin the host builds carries the default window, got [{}]",
+        wired.timeout_secs.to_string()
+    );
+    assert!(
+        wired.argv.len() == 1 && Path::new(&wired.argv[0]) == dir.join("./imp").as_path(),
+        "and it is the resolved executable the child is started as, got [{}]",
+        wired.argv[0]
+    );
+    assert!(
+        DEFAULT_PLUGIN_TIMEOUT_SECS == 60,
+        "the plugin timeout default is 60 s, got {DEFAULT_PLUGIN_TIMEOUT_SECS}"
+    );
     remove_scratch("exec_importers_timeout");
 }
 
@@ -1862,19 +2662,35 @@ fn a_config_plugin_list_that_is_malformed_refuses_importers_typed() {
     // EMPTY importer list — no half-read list, no plugin started, no panic.
     let dir = std::path::PathBuf::from(SCRATCH_PARENT).join("exec_importers_malformed");
     match std::fs::create_dir_all(&dir) {
-        Err(reason) => { panic!("cannot create the exec_importers scratch directory: {reason}"); }
-        Ok(_) => { }
+        Err(reason) => {
+            panic!("cannot create the exec_importers scratch directory: {reason}");
+        }
+        Ok(_) => {}
     }
-    match std::fs::write(&dir.join(crate::technical::transport_cfg::CONFIG_FILE_NAME.to_string()), "plugins = 3\n".to_string()) {
-        Err(reason) => { panic!("cannot write the scratch phin.toml: {reason}"); }
-        Ok(_) => { }
+    match std::fs::write(
+        &dir.join(crate::technical::transport_cfg::CONFIG_FILE_NAME.to_string()),
+        "plugins = 3\n".to_string(),
+    ) {
+        Err(reason) => {
+            panic!("cannot write the scratch phin.toml: {reason}");
+        }
+        Ok(_) => {}
     }
     let (importers, issues) = exec_importers(&dir);
-    assert!(importers.is_empty(), "a malformed list hands out NO importers: {:?}", importers.len());
+    assert!(
+        importers.is_empty(),
+        "a malformed list hands out NO importers: {:?}",
+        importers.len()
+    );
     assert!(issues.len() == 1, "exactly the typed complaint: {issues:?}");
     match &issues[0] {
-        ConfigIssue::PluginsNotStrings(_) => { }
-        other => { assert!(false, "the refusal must stay PluginsNotStrings, got {other:?}"); }
+        ConfigIssue::PluginsNotStrings(_) => {}
+        other => {
+            assert!(
+                false,
+                "the refusal must stay PluginsNotStrings, got {other:?}"
+            );
+        }
     }
     remove_scratch("exec_importers_malformed");
 }

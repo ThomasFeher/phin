@@ -65,6 +65,11 @@ use proto::event::ErrorReason;
 use serde_json::Map;
 use serde_json::Value;
 
+#[cfg(test)]
+use super::analysis_work::AnalysisWork;
+use super::interpret;
+use super::writer;
+use super::writer::EventSink;
 use crate::domain::category;
 use crate::domain::classify::Override;
 use crate::domain::learn;
@@ -72,11 +77,6 @@ use crate::technical::analyse_categories;
 use crate::technical::fs_atomic;
 use crate::technical::store_sidefiles;
 use crate::technical::store_transactions;
-#[cfg(test)]
-use super::analysis_work::AnalysisWork;
-use super::interpret;
-use super::writer;
-use super::writer::EventSink;
 
 /// The store file of `doc/architecture/data-files.md` holding the overrides
 /// (columns `id;category;reason`). No shared constant names it: `import_work.rs`
@@ -125,7 +125,7 @@ pub struct RefineWork {
     /// hands `AnnotationWork::new(data_dir, AnalysisWork::new(data_dir))` as
     /// this fallback, and any other verb's refusal table stays the contract it
     /// is.
-    fallback: Box::<dyn interpret::Work>,
+    fallback: Box<dyn interpret::Work>,
 }
 
 impl RefineWork {
@@ -133,7 +133,10 @@ impl RefineWork {
     /// `data_dir`; every other verb goes to the [`interpret::Work`] `fallback`
     /// (in production the chain's next layer, `AnnotationWork`).
     pub fn new<F: interpret::Work + 'static>(data_dir: PathBuf, fallback: F) -> RefineWork {
-        return RefineWork { data_dir: data_dir, fallback: Box::new(fallback) };
+        return RefineWork {
+            data_dir: data_dir,
+            fallback: Box::new(fallback),
+        };
     }
 }
 
@@ -152,8 +155,12 @@ impl interpret::Work for RefineWork {
         // `interpret::serve` states for the seam).
         let verb = command_name(&command);
         match command {
-            Command::SetCategory(id, category, reason) => { return self.run_set_category(&verb, &id, &category, &reason, sink); }
-            other => { return self.fallback.as_mut().do_command(other, sink); }
+            Command::SetCategory(id, category, reason) => {
+                return self.run_set_category(&verb, &id, &category, &reason, sink);
+            }
+            other => {
+                return self.fallback.as_mut().do_command(other, sink);
+            }
         }
     }
 }
@@ -168,7 +175,14 @@ impl RefineWork {
     /// the rule is learned, so a correction the user made is never lost because
     /// [`learn`] found nothing to generalize (R004's "stored as an override
     /// *and* teaches a rule" — the "and" is a conjunction, not a precondition).
-    fn run_set_category(&self, verb: &str, id: &str, category: &str, reason: &str, sink: &mut dyn EventSink) -> interpret::Answered {
+    fn run_set_category(
+        &self,
+        verb: &str,
+        id: &str,
+        category: &str,
+        reason: &str,
+        sink: &mut dyn EventSink,
+    ) -> interpret::Answered {
         let mut stream = writer::start(verb.to_string(), ITEMS_OF_A_CORRECTION);
         // (1) The transactions of the store, as TEXT (the store helpers are text
         // in / text out). A file that is NOT there is the empty store the way
@@ -180,13 +194,18 @@ impl RefineWork {
                 end_with_io(&mut stream, sink, complaint);
                 return interpret::Answered::EndedWith;
             }
-            Ok(held) => { held }
+            Ok(held) => held,
         };
         let (rows, read_errors) = store_transactions::read(&text);
         // Corrupt lines are a `warn` log event and the command continues on the
         // rows that DID parse (`import_work.rs`'s treatment of a broken store).
         for failure in read_errors.iter() {
-            log_line(&mut stream, sink, LEVEL_WARN.to_string(), format!("transactions.csv: {failure:?}"));
+            log_line(
+                &mut stream,
+                sink,
+                LEVEL_WARN.to_string(),
+                format!("transactions.csv: {failure:?}"),
+            );
         }
         // (2) The seed: EXACT id equality, no base matching (an override names
         // one occurrence of a duplicate pair, and `classify` matches the same
@@ -194,14 +213,22 @@ impl RefineWork {
         // NOTHING.
         let mut position = None;
         for index in 0..rows.len() {
-            if rows[index].id == id { position = Some(index); break; }
+            if rows[index].id == id {
+                position = Some(index);
+                break;
+            }
         }
         let seed = match position {
             None => {
-                end_with_reason(&mut stream, sink, ErrorReason::Other("unknown-transaction".to_string()), format!("no transaction with id [{id}] is stored"));
+                end_with_reason(
+                    &mut stream,
+                    sink,
+                    ErrorReason::Other("unknown-transaction".to_string()),
+                    format!("no transaction with id [{id}] is stored"),
+                );
                 return interpret::Answered::EndedWith;
             }
-            Some(found) => { found }
+            Some(found) => found,
         };
         // (3) The category has to name a node of the tree of `categories.csv`
         // (decision D6). A missing, unreadable or unparseable `categories.csv`
@@ -210,10 +237,20 @@ impl RefineWork {
         // logged first.
         let (tree, complaints) = analyse_categories::category_tree_at(&self.data_dir);
         for complaint in complaints.iter() {
-            log_line(&mut stream, sink, LEVEL_WARN.to_string(), complaint.to_string());
+            log_line(
+                &mut stream,
+                sink,
+                LEVEL_WARN.to_string(),
+                complaint.to_string(),
+            );
         }
         if !category::is_valid(&tree, category) {
-            end_with_reason(&mut stream, sink, ErrorReason::Other("unknown-category".to_string()), format!("the category [{category}] is not a node of the tree of categories.csv"));
+            end_with_reason(
+                &mut stream,
+                sink,
+                ErrorReason::Other("unknown-category".to_string()),
+                format!("the category [{category}] is not a node of the tree of categories.csv"),
+            );
             return interpret::Answered::EndedWith;
         }
         // (4) THE OVERRIDE FIRST, and only then the rule (R004). The append is
@@ -225,14 +262,18 @@ impl RefineWork {
         // a `reason` carrying a line break is what makes `csv::render_record`
         // refuse the record. The refusal happens IN MEMORY, before any
         // `write_store_text`, so this error path writes nothing either.
-        let entry = Override { id: id.to_string(), category: category.to_string(), reason: reason.to_string() };
+        let entry = Override {
+            id: id.to_string(),
+            category: category.to_string(),
+            reason: reason.to_string(),
+        };
         let overrides_path = self.data_dir.join(OVERRIDES_FILE);
         let existing = match read_store_text(&overrides_path) {
             Err(complaint) => {
                 end_with_io(&mut stream, sink, complaint);
                 return interpret::Answered::EndedWith;
             }
-            Ok(held) => { held }
+            Ok(held) => held,
         };
         let (new_text, outcome) = match store_sidefiles::append_override(&existing, &entry) {
             Err(codec) => {
@@ -247,10 +288,15 @@ impl RefineWork {
                 // row of `transactions.csv` and `category` a node of the tree of
                 // `categories.csv`, and neither store format expresses a line
                 // break, so `reason` is the only one that can get here.
-                end_with_reason(&mut stream, sink, ErrorReason::Other("invalid-parameter".to_string()), parameter_refusal_text(&codec, id));
+                end_with_reason(
+                    &mut stream,
+                    sink,
+                    ErrorReason::Other("invalid-parameter".to_string()),
+                    parameter_refusal_text(&codec, id),
+                );
                 return interpret::Answered::EndedWith;
             }
-            Ok(pair) => { pair }
+            Ok(pair) => pair,
         };
         if outcome == store_sidefiles::AppendOutcome::Appended {
             match write_store_text(&overrides_path, &new_text) {
@@ -258,7 +304,7 @@ impl RefineWork {
                     end_with_io(&mut stream, sink, complaint);
                     return interpret::Answered::EndedWith;
                 }
-                Ok(_) => { }
+                Ok(_) => {}
             }
         }
         // (5) The rule: `learn` proposes, this module writes (learn.rs: the
@@ -266,7 +312,7 @@ impl RefineWork {
         // above already fixed that transaction — and reports `affected` 0.
         let proposal = learn::propose_rule(&rows[seed], category, &rows);
         let affected = match proposal {
-            learn::Proposal::Refused(_) => { 0 }
+            learn::Proposal::Refused(_) => 0,
             learn::Proposal::Accepted(rule, count) => {
                 // The count needs no error branch (cycle-2 review decision I2
                 // deleted the dead one): it is AT MOST the number of rows
@@ -284,17 +330,20 @@ impl RefineWork {
                         end_with_io(&mut stream, sink, complaint);
                         return interpret::Answered::EndedWith;
                     }
-                    Ok(()) => { }
+                    Ok(()) => {}
                 }
                 number
             }
         };
         // (6) The terminal event: the doc's `core-event-result-affected` line.
         let mut payload = Map::<String, Value>::new();
-        payload.insert("affected".to_string(), Value::Number(serde_json::Number::from(affected)));
+        payload.insert(
+            "affected".to_string(),
+            Value::Number(serde_json::Number::from(affected)),
+        );
         match writer::succeed(&mut stream, sink, &payload) {
-            Err(_) => { }
-            Ok(_) => { }
+            Err(_) => {}
+            Ok(_) => {}
         }
         return interpret::Answered::EndedWith;
     }
@@ -311,11 +360,13 @@ impl RefineWork {
 /// The file is read, the line appended in memory, and the whole text written
 /// atomically; the `rules/` directory is created by [`fs_atomic::write_atomic`]
 /// itself when the data directory has none.
-fn append_learned_rule(data_dir: &Path, line: &str) -> Result::<(), String> {
+fn append_learned_rule(data_dir: &Path, line: &str) -> Result<(), String> {
     let path = data_dir.join(RULES_DIR).join(LEARNED_RULES_FILE);
     let existing = match read_store_text(&path) {
-        Err(complaint) => { return Err(complaint); }
-        Ok(held) => { held }
+        Err(complaint) => {
+            return Err(complaint);
+        }
+        Ok(held) => held,
     };
     if holds_line(&existing, line) {
         return Ok(());
@@ -336,10 +387,12 @@ fn append_learned_rule(data_dir: &Path, line: &str) -> Result::<(), String> {
 fn holds_line(text: &str, line: &str) -> bool {
     for raw in text.split("\n") {
         let held = match raw.strip_suffix("\r") {
-            None => { raw }
-            Some(short) => { short }
+            None => raw,
+            Some(short) => short,
         };
-        if held == line { return true; }
+        if held == line {
+            return true;
+        }
     }
     return false;
 }
@@ -347,24 +400,37 @@ fn holds_line(text: &str, line: &str) -> bool {
 /// The whole text of `path`, empty when it is NOT there (an unwritten store
 /// file is an empty store, the rule `technical::view::read_optional` applies
 /// too), and the complaint when it is there-but-unreadable.
-fn read_store_text(path: &Path) -> Result::<String, String> {
+fn read_store_text(path: &Path) -> Result<String, String> {
     match std::fs::read_to_string(path) {
         Err(reason) => {
             if reason.kind() == std::io::ErrorKind::NotFound {
                 return Ok(String::new());
             }
-            return Err(format!("[{}] could not be read: {reason}", path.to_string_lossy()));
+            return Err(format!(
+                "[{}] could not be read: {reason}",
+                path.to_string_lossy()
+            ));
         }
-        Ok(text) => { return Ok(text); }
+        Ok(text) => {
+            return Ok(text);
+        }
     }
 }
 
 /// One [`fs_atomic::write_atomic`] of one store text. A failure is the complaint
 /// the caller ends its command with.
-fn write_store_text(path: &Path, text: &str) -> Result::<(), String> {
+fn write_store_text(path: &Path, text: &str) -> Result<(), String> {
     match fs_atomic::write_atomic(path, text) {
-        Err(reason) => { return Err(format!("[{}] could not be written: {}", path.to_string_lossy(), write_failure_text(&reason))); }
-        Ok(_) => { return Ok(()); }
+        Err(reason) => {
+            return Err(format!(
+                "[{}] could not be written: {}",
+                path.to_string_lossy(),
+                write_failure_text(&reason)
+            ));
+        }
+        Ok(_) => {
+            return Ok(());
+        }
     }
 }
 
@@ -373,11 +439,36 @@ fn write_store_text(path: &Path, text: &str) -> Result::<(), String> {
 /// function `import_work.rs` documents for the same variants).
 fn write_failure_text(reason: &fs_atomic::WriteError) -> String {
     match reason {
-        fs_atomic::WriteError::DirectoryRejected(dir, kind, message) => { return format!("the directory [{}] was refused ({kind}): {message}", dir.to_string_lossy()); }
-        fs_atomic::WriteError::PreviousUnreadable(target, kind, message) => { return format!("the previous version of [{}] could not be read ({kind}): {message}", target.to_string_lossy()); }
-        fs_atomic::WriteError::TempWriteFailed(target, kind, message) => { return format!("the temporary file [{}] could not be written ({kind}): {message}", target.to_string_lossy()); }
-        fs_atomic::WriteError::BackupWriteFailed(target, kind, message) => { return format!("the backup [{}] could not be written ({kind}): {message}", target.to_string_lossy()); }
-        fs_atomic::WriteError::RenameFailed(target, kind, message) => { return format!("[{}] could not be renamed into place ({kind}): {message}", target.to_string_lossy()); }
+        fs_atomic::WriteError::DirectoryRejected(dir, kind, message) => {
+            return format!(
+                "the directory [{}] was refused ({kind}): {message}",
+                dir.to_string_lossy()
+            );
+        }
+        fs_atomic::WriteError::PreviousUnreadable(target, kind, message) => {
+            return format!(
+                "the previous version of [{}] could not be read ({kind}): {message}",
+                target.to_string_lossy()
+            );
+        }
+        fs_atomic::WriteError::TempWriteFailed(target, kind, message) => {
+            return format!(
+                "the temporary file [{}] could not be written ({kind}): {message}",
+                target.to_string_lossy()
+            );
+        }
+        fs_atomic::WriteError::BackupWriteFailed(target, kind, message) => {
+            return format!(
+                "the backup [{}] could not be written ({kind}): {message}",
+                target.to_string_lossy()
+            );
+        }
+        fs_atomic::WriteError::RenameFailed(target, kind, message) => {
+            return format!(
+                "[{}] could not be renamed into place ({kind}): {message}",
+                target.to_string_lossy()
+            );
+        }
     }
 }
 
@@ -398,29 +489,59 @@ fn write_failure_text(reason: &fs_atomic::WriteError) -> String {
 /// honestly tell.
 fn parameter_refusal_text(reason: &crate::technical::csv::CodecError, id: &str) -> String {
     match reason {
-        crate::technical::csv::CodecError::NewlineInField => { return format!("the parameter [reason] of the correction of id [{id}] must not contain a line break, which no line of {OVERRIDES_FILE} can hold"); }
-        crate::technical::csv::CodecError::EmptyRecord => { return format!("the correction of id [{id}] holds no field that {OVERRIDES_FILE} could hold"); }
-        crate::technical::csv::CodecError::UnterminatedQuote => { return format!("a parameter of the correction of id [{id}] names an unbalanced quote no line of {OVERRIDES_FILE} can hold"); }
-        crate::technical::csv::CodecError::StrayQuote => { return format!("a parameter of the correction of id [{id}] names a stray quote no line of {OVERRIDES_FILE} can hold"); }
-        crate::technical::csv::CodecError::NotARecord => { return format!("a parameter of the correction of id [{id}] is not a record line of {OVERRIDES_FILE}"); }
+        crate::technical::csv::CodecError::NewlineInField => {
+            return format!(
+                "the parameter [reason] of the correction of id [{id}] must not contain a line break, which no line of {OVERRIDES_FILE} can hold"
+            );
+        }
+        crate::technical::csv::CodecError::EmptyRecord => {
+            return format!(
+                "the correction of id [{id}] holds no field that {OVERRIDES_FILE} could hold"
+            );
+        }
+        crate::technical::csv::CodecError::UnterminatedQuote => {
+            return format!(
+                "a parameter of the correction of id [{id}] names an unbalanced quote no line of {OVERRIDES_FILE} can hold"
+            );
+        }
+        crate::technical::csv::CodecError::StrayQuote => {
+            return format!(
+                "a parameter of the correction of id [{id}] names a stray quote no line of {OVERRIDES_FILE} can hold"
+            );
+        }
+        crate::technical::csv::CodecError::NotARecord => {
+            return format!(
+                "a parameter of the correction of id [{id}] is not a record line of {OVERRIDES_FILE}"
+            );
+        }
     }
 }
 
 /// One `log` event of the running command; a refusal of the stream (already
 /// ended, or a cancel seen) is not a second failure this command could report
 /// anywhere (the same treatment `analysis_work.rs` and `import_work.rs` give).
-fn log_line(stream: &mut writer::CommandStream, sink: &mut dyn EventSink, level: String, text: String) {
+fn log_line(
+    stream: &mut writer::CommandStream,
+    sink: &mut dyn EventSink,
+    level: String,
+    text: String,
+) {
     match writer::log(stream, sink, level, text) {
-        Err(_) => { }
-        Ok(_) => { }
+        Err(_) => {}
+        Ok(_) => {}
     }
 }
 
 /// End the command with the ONE `error` event of the given code and text.
-fn end_with_reason(stream: &mut writer::CommandStream, sink: &mut dyn EventSink, reason: ErrorReason, text: String) {
+fn end_with_reason(
+    stream: &mut writer::CommandStream,
+    sink: &mut dyn EventSink,
+    reason: ErrorReason,
+    text: String,
+) {
     match writer::fail(stream, sink, reason, text) {
-        Err(_) => { }
-        Ok(_) => { }
+        Err(_) => {}
+        Ok(_) => {}
     }
 }
 
@@ -444,9 +565,9 @@ use super::interpret::Work;
 #[cfg(test)]
 use crate::domain::classify;
 #[cfg(test)]
-use crate::domain::transaction::Transaction;
-#[cfg(test)]
 use crate::domain::transaction;
+#[cfg(test)]
+use crate::domain::transaction::Transaction;
 #[cfg(test)]
 use crate::technical::view;
 
@@ -463,14 +584,16 @@ const SCRATCH_PARENT: &str = "test-scratch-refine-work";
 /// run left it behind and created anew.
 #[cfg(test)]
 fn scratch(name: String) -> std::path::PathBuf {
-    let dir = std::path::PathBuf::from(SCRATCH_PARENT).join(name).to_path_buf();
+    let dir = std::path::PathBuf::from(SCRATCH_PARENT)
+        .join(name)
+        .to_path_buf();
     match std::fs::remove_dir_all(&dir) {
-        Err(_) => { }
-        Ok(_) => { }
+        Err(_) => {}
+        Ok(_) => {}
     }
     match std::fs::create_dir_all(&dir) {
-        Err(_) => { }
-        Ok(_) => { }
+        Err(_) => {}
+        Ok(_) => {}
     }
     return dir;
 }
@@ -479,12 +602,12 @@ fn scratch(name: String) -> std::path::PathBuf {
 #[cfg(test)]
 fn scratch_release(dir: &std::path::PathBuf) {
     match std::fs::remove_dir_all(dir) {
-        Err(_) => { }
-        Ok(_) => { }
+        Err(_) => {}
+        Ok(_) => {}
     }
     match std::fs::remove_dir(std::path::PathBuf::from(SCRATCH_PARENT)) {
-        Err(_) => { }
-        Ok(_) => { }
+        Err(_) => {}
+        Ok(_) => {}
     }
 }
 
@@ -493,17 +616,19 @@ fn scratch_release(dir: &std::path::PathBuf) {
 fn write_file(store: &std::path::PathBuf, rel: &str, text: &str) {
     let path = store.join(rel);
     match path.parent() {
-        None => { }
-        Some(parent) => {
-            match std::fs::create_dir_all(parent) {
-                Err(reason) => { panic!("cannot create a refine-work fixture directory: {reason}"); }
-                Ok(_) => { }
+        None => {}
+        Some(parent) => match std::fs::create_dir_all(parent) {
+            Err(reason) => {
+                panic!("cannot create a refine-work fixture directory: {reason}");
             }
-        }
+            Ok(_) => {}
+        },
     }
     match std::fs::write(&path, text) {
-        Err(reason) => { panic!("cannot write a refine-work fixture: {reason}"); }
-        Ok(_) => { }
+        Err(reason) => {
+            panic!("cannot write a refine-work fixture: {reason}");
+        }
+        Ok(_) => {}
     }
 }
 
@@ -511,8 +636,12 @@ fn write_file(store: &std::path::PathBuf, rel: &str, text: &str) {
 #[cfg(test)]
 fn read_text(path: &std::path::PathBuf) -> String {
     match std::fs::read_to_string(path) {
-        Err(_) => { return String::new(); }
-        Ok(held) => { return held; }
+        Err(_) => {
+            return String::new();
+        }
+        Ok(held) => {
+            return held;
+        }
     }
 }
 
@@ -520,8 +649,12 @@ fn read_text(path: &std::path::PathBuf) -> String {
 #[cfg(test)]
 fn exists(path: &std::path::PathBuf) -> bool {
     match std::fs::metadata(path) {
-        Err(_) => { return false; }
-        Ok(_) => { return true; }
+        Err(_) => {
+            return false;
+        }
+        Ok(_) => {
+            return true;
+        }
     }
 }
 
@@ -539,23 +672,57 @@ const FIXTURE_CATEGORIES_TEXT: &str = "# refine-work categories\n;general\ngener
 #[cfg(test)]
 fn fixture_transactions_text() -> String {
     let mut text = String::new();
-    for holder in ["SUPERMARKET NORTHS 01", "SUPERMARKET NORTHS 02", "SUPERMARKET NORTHS 03"].iter() {
-        let row = match transaction::from_stored("unused", "2024-01-03", -100, "EUR", holder, "MART", "test") {
-            Err(reason) => { panic!("the refine-work fixture row is rejected: {reason:?}"); }
-            Ok(held) => { held }
+    for holder in [
+        "SUPERMARKET NORTHS 01",
+        "SUPERMARKET NORTHS 02",
+        "SUPERMARKET NORTHS 03",
+    ]
+    .iter()
+    {
+        let row = match transaction::from_stored(
+            "unused",
+            "2024-01-03",
+            -100,
+            "EUR",
+            holder,
+            "MART",
+            "test",
+        ) {
+            Err(reason) => {
+                panic!("the refine-work fixture row is rejected: {reason:?}");
+            }
+            Ok(held) => held,
         };
         match store_transactions::append(&text, &row) {
-            Err(reason) => { panic!("the refine-work fixture row cannot be appended: {reason:?}"); }
-            Ok(pair) => { text = pair.0; }
+            Err(reason) => {
+                panic!("the refine-work fixture row cannot be appended: {reason:?}");
+            }
+            Ok(pair) => {
+                text = pair.0;
+            }
         }
     }
-    let unrelated = match transaction::from_stored("unused", "2024-01-04", -200, "EUR", "BOOKS ONLINE", "THONIX", "test") {
-        Err(reason) => { panic!("the refine-work fixture row is rejected: {reason:?}"); }
-        Ok(held) => { held }
+    let unrelated = match transaction::from_stored(
+        "unused",
+        "2024-01-04",
+        -200,
+        "EUR",
+        "BOOKS ONLINE",
+        "THONIX",
+        "test",
+    ) {
+        Err(reason) => {
+            panic!("the refine-work fixture row is rejected: {reason:?}");
+        }
+        Ok(held) => held,
     };
     match store_transactions::append(&text, &unrelated) {
-        Err(reason) => { panic!("the refine-work fixture row cannot be appended: {reason:?}"); }
-        Ok(pair) => { text = pair.0; }
+        Err(reason) => {
+            panic!("the refine-work fixture row cannot be appended: {reason:?}");
+        }
+        Ok(pair) => {
+            text = pair.0;
+        }
     }
     return text;
 }
@@ -564,7 +731,7 @@ fn fixture_transactions_text() -> String {
 /// `overrides.csv` and NO `rules/` directory — the store a fresh daemon leaves.
 /// The rows of `transactions.csv` are read back through the store's own reader.
 #[cfg(test)]
-fn fixture_store(name: String) -> (std::path::PathBuf, Vec::<Transaction>) {
+fn fixture_store(name: String) -> (std::path::PathBuf, Vec<Transaction>) {
     let store = scratch(name);
     write_file(&store, "categories.csv", FIXTURE_CATEGORIES_TEXT);
     let text = fixture_transactions_text();
@@ -579,12 +746,14 @@ fn fixture_store(name: String) -> (std::path::PathBuf, Vec::<Transaction>) {
 /// read back with [`proto::codec::decode_line`] so no test compares bytes.
 #[cfg(test)]
 struct Frames {
-    pub frames: Vec::<String>
+    pub frames: Vec<String>,
 }
 
 #[cfg(test)]
 fn collecting() -> Frames {
-    return Frames { frames: Vec::<String>::new() };
+    return Frames {
+        frames: Vec::<String>::new(),
+    };
 }
 
 #[cfg(test)]
@@ -596,12 +765,19 @@ impl EventSink for Frames {
 
 /// The typed events of the collected frames.
 #[cfg(test)]
-fn events_of(frames: &Vec::<String>) -> Vec::<proto::event::Event> {
+fn events_of(frames: &Vec<String>) -> Vec<proto::event::Event> {
     let mut events = Vec::<proto::event::Event>::new();
     for index in 0..frames.len() {
         match proto::codec::decode_line(&frames[index]) {
-            Ok(proto::codec::Message::Outbound(event)) => { events.push(event); }
-            _ => { panic!("the frame [{frame}] of the refine work does not read back as one event of the protocol", frame = frames[index].to_string()); }
+            Ok(proto::codec::Message::Outbound(event)) => {
+                events.push(event);
+            }
+            _ => {
+                panic!(
+                    "the frame [{frame}] of the refine work does not read back as one event of the protocol",
+                    frame = frames[index].to_string()
+                );
+            }
         }
     }
     assert!(events.len() == frames.len());
@@ -609,7 +785,7 @@ fn events_of(frames: &Vec::<String>) -> Vec::<proto::event::Event> {
 }
 
 #[cfg(test)]
-fn kinds_of(events: &Vec::<proto::event::Event>) -> Vec::<String> {
+fn kinds_of(events: &Vec<proto::event::Event>) -> Vec<String> {
     let mut names = Vec::<String>::new();
     for index in 0..events.len() {
         names.push(proto::event::event_kind(&events[index]).to_string());
@@ -619,11 +795,13 @@ fn kinds_of(events: &Vec::<proto::event::Event>) -> Vec::<String> {
 
 /// The `code` of the ONE `error` event; empty when the session wrote none.
 #[cfg(test)]
-fn code_of(events: &Vec::<proto::event::Event>) -> String {
+fn code_of(events: &Vec<proto::event::Event>) -> String {
     for event in events.iter() {
         match event {
-            proto::event::Event::Error(_, reason, _) => { return proto::event::reason_name(reason); }
-            _ => { }
+            proto::event::Event::Error(_, reason, _) => {
+                return proto::event::reason_name(reason);
+            }
+            _ => {}
         }
     }
     return String::new();
@@ -631,11 +809,13 @@ fn code_of(events: &Vec::<proto::event::Event>) -> String {
 
 /// The `text` of the ONE `error` event; empty when the session wrote none.
 #[cfg(test)]
-fn error_text_of(events: &Vec::<proto::event::Event>) -> String {
+fn error_text_of(events: &Vec<proto::event::Event>) -> String {
     for event in events.iter() {
         match event {
-            proto::event::Event::Error(_, _, text) => { return text.to_string(); }
-            _ => { }
+            proto::event::Event::Error(_, _, text) => {
+                return text.to_string();
+            }
+            _ => {}
         }
     }
     return String::new();
@@ -643,12 +823,14 @@ fn error_text_of(events: &Vec::<proto::event::Event>) -> String {
 
 /// The `level`s of every `log` event.
 #[cfg(test)]
-fn levels_of(events: &Vec::<proto::event::Event>) -> Vec::<String> {
+fn levels_of(events: &Vec<proto::event::Event>) -> Vec<String> {
     let mut levels = Vec::<String>::new();
     for event in events.iter() {
         match event {
-            proto::event::Event::Log(level, _) => { levels.push(level.to_string()); }
-            _ => { }
+            proto::event::Event::Log(level, _) => {
+                levels.push(level.to_string());
+            }
+            _ => {}
         }
     }
     return levels;
@@ -656,21 +838,23 @@ fn levels_of(events: &Vec::<proto::event::Event>) -> Vec::<String> {
 
 /// The `affected` of the ONE `result` event, `-1` when there is none.
 #[cfg(test)]
-fn affected_of(events: &Vec::<proto::event::Event>) -> i64 {
+fn affected_of(events: &Vec<proto::event::Event>) -> i64 {
     for event in events.iter() {
         match event {
-            proto::event::Event::Result(_, payload) => {
-                match payload.get("affected") {
-                    None => { return -1; }
-                    Some(held) => {
-                        match held.as_i64() {
-                            None => { return -1; }
-                            Some(number) => { return number; }
-                        }
-                    }
+            proto::event::Event::Result(_, payload) => match payload.get("affected") {
+                None => {
+                    return -1;
                 }
-            }
-            _ => { }
+                Some(held) => match held.as_i64() {
+                    None => {
+                        return -1;
+                    }
+                    Some(number) => {
+                        return number;
+                    }
+                },
+            },
+            _ => {}
         }
     }
     return -1;
@@ -680,7 +864,12 @@ fn affected_of(events: &Vec::<proto::event::Event>) -> i64 {
 /// (`RefineWork::new(store, AnalysisWork::new(store))`) and return the decoded
 /// events.
 #[cfg(test)]
-fn drive(store: &std::path::PathBuf, id: String, category: String, reason: String) -> Vec::<proto::event::Event> {
+fn drive(
+    store: &std::path::PathBuf,
+    id: String,
+    category: String,
+    reason: String,
+) -> Vec<proto::event::Event> {
     let mut work = RefineWork::new(store.to_path_buf(), AnalysisWork::new(store.to_path_buf()));
     let mut out = collecting();
     let answered = work.do_command(Command::SetCategory(id, category, reason), &mut out);
@@ -690,23 +879,35 @@ fn drive(store: &std::path::PathBuf, id: String, category: String, reason: Strin
 
 /// The rows of `data_dir`/overrides.csv, and the orphans and read failures.
 #[cfg(test)]
-fn override_rows(store: &std::path::PathBuf) -> (Vec::<classify::Override>, Vec::<classify::Override>, Vec::<store_sidefiles::ReadError>) {
+fn override_rows(
+    store: &std::path::PathBuf,
+) -> (
+    Vec<classify::Override>,
+    Vec<classify::Override>,
+    Vec<store_sidefiles::ReadError>,
+) {
     let mut known = Vec::<String>::new();
     let (rows, _) = store_transactions::read(&read_text(&store.join("transactions.csv")));
-    for row in rows.iter() { known.push(row.id.to_string()); }
+    for row in rows.iter() {
+        known.push(row.id.to_string());
+    }
     return store_sidefiles::read_overrides(&read_text(&store.join("overrides.csv")), &known);
 }
 
 /// The category of one id in the read view of `store`, `None` when no entry
 /// carries it.
 #[cfg(test)]
-fn category_in_view(store: &std::path::PathBuf, id: &str) -> Option::<String> {
+fn category_in_view(store: &std::path::PathBuf, id: &str) -> Option<String> {
     let view = view::read_view(store);
     for entry in view.entries.iter() {
         if entry.transaction.id == id {
             match &entry.category {
-                classify::Classification::Category(path) => { return Some(path.to_string()); }
-                classify::Classification::Unknown => { return None; }
+                classify::Classification::Category(path) => {
+                    return Some(path.to_string());
+                }
+                classify::Classification::Unknown => {
+                    return None;
+                }
             }
         }
     }
@@ -718,24 +919,39 @@ fn a_correction_stores_an_override_and_learns_a_rule() {
     // R004 in one command: the override row AND the learned rule land, and the
     // result names the transactions the rule now covers (the 3 SUPERMARKET
     // NORTHS rows; the `learn` affected count includes the seed).
-    let (store, rows) = fixture_store("a_correction_stores_an_override_and_learns_a_rule".to_string());
+    let (store, rows) =
+        fixture_store("a_correction_stores_an_override_and_learns_a_rule".to_string());
     let seed = rows[0].id.to_string();
-    let events = drive(&store, seed.to_string(), "general:dining".to_string(), "user".to_string());
+    let events = drive(
+        &store,
+        seed.to_string(),
+        "general:dining".to_string(),
+        "user".to_string(),
+    );
     assert!(kinds_of(&events) == ["result".to_string()].to_vec());
     assert!(affected_of(&events) == 3);
     // overrides.csv: exactly one row, the pinned triple.
     let (rows, orphans, errors) = override_rows(&store);
     assert!(errors.len() == 0 && orphans.len() == 0);
     assert!(rows.len() == 1);
-    assert!(rows[0] == classify::Override { id: seed.to_string(), category: "general:dining".to_string(), reason: "user".to_string() });
+    assert!(
+        rows[0]
+            == classify::Override {
+                id: seed.to_string(),
+                category: "general:dining".to_string(),
+                reason: "user".to_string()
+            }
+    );
     // rules/90-learned.txt: exists, parses, exactly one line, and that line is
     // the canonical proposal `learn` renders.
     let learned_path = store.join("rules").join("90-learned.txt");
     assert!(exists(&learned_path));
     let text = read_text(&learned_path);
     let parsed = match crate::domain::rule::parse_rules(&text) {
-        Err(reason) => { panic!("the learned rule file does not parse: {reason:?}"); }
-        Ok(held) => { held }
+        Err(reason) => {
+            panic!("the learned rule file does not parse: {reason:?}");
+        }
+        Ok(held) => held,
     };
     assert!(parsed.len() == 1);
     assert!(parsed[0].category == "general:dining".to_string());
@@ -748,22 +964,36 @@ fn a_correction_stores_an_override_and_learns_a_rule() {
 fn the_learned_rule_reapplies_on_next_read_and_transactions_csv_stays_byte_identical() {
     // architecture.md:322: nothing stores a category — the store gains a RULE,
     // never a category column, and the transactions keep their bytes.
-    let (store, rows) = fixture_store("the_learned_rule_reapplies_on_next_read_and_transactions_csv_stays_byte_identical".to_string());
+    let (store, rows) = fixture_store(
+        "the_learned_rule_reapplies_on_next_read_and_transactions_csv_stays_byte_identical"
+            .to_string(),
+    );
     let before = read_text(&store.join("transactions.csv"));
     let seed = rows[0].id.to_string();
-    let events = drive(&store, seed.to_string(), "general:dining".to_string(), "user".to_string());
+    let events = drive(
+        &store,
+        seed.to_string(),
+        "general:dining".to_string(),
+        "user".to_string(),
+    );
     assert!(affected_of(&events) == 3);
     // The seed is fixed by the override, the other two by the rule; all three
     // read back as `general:dining`, and the unrelated row is untouched.
     for index in 0..3 {
         match category_in_view(&store, &rows[index].id) {
-            None => { panic!("row {} lost its category in the view", rows[index].id); }
-            Some(held) => { assert!(held == "general:dining".to_string()); }
+            None => {
+                panic!("row {} lost its category in the view", rows[index].id);
+            }
+            Some(held) => {
+                assert!(held == "general:dining".to_string());
+            }
         }
     }
     match category_in_view(&store, &rows[3].id) {
-        None => { }
-        Some(held) => { panic!("the unrelated row gained a category {held}"); }
+        None => {}
+        Some(held) => {
+            panic!("the unrelated row gained a category {held}");
+        }
     }
     assert!(read_text(&store.join("transactions.csv")) == before);
     scratch_release(&store);
@@ -775,19 +1005,40 @@ fn override_beats_learned_rule() {
     // though the first learned rule still matches that transaction.
     let (store, rows) = fixture_store("override_beats_learned_rule".to_string());
     let seed = rows[0].id.to_string();
-    let events = drive(&store, seed.to_string(), "general:dining".to_string(), "user".to_string());
+    let events = drive(
+        &store,
+        seed.to_string(),
+        "general:dining".to_string(),
+        "user".to_string(),
+    );
     assert!(affected_of(&events) == 3);
-    let events = drive(&store, seed.to_string(), "general".to_string(), "user".to_string());
+    let events = drive(
+        &store,
+        seed.to_string(),
+        "general".to_string(),
+        "user".to_string(),
+    );
     assert!(kinds_of(&events) == ["result".to_string()].to_vec());
     assert!(affected_of(&events) == 3);
     // Both override rows survive (append-only), and the LAST one wins.
     let (rows, orphans, errors) = override_rows(&store);
     assert!(errors.len() == 0 && orphans.len() == 0);
     assert!(rows.len() == 2);
-    assert!(rows[1] == classify::Override { id: seed.to_string(), category: "general".to_string(), reason: "user".to_string() });
+    assert!(
+        rows[1]
+            == classify::Override {
+                id: seed.to_string(),
+                category: "general".to_string(),
+                reason: "user".to_string()
+            }
+    );
     match category_in_view(&store, &seed) {
-        None => { panic!("the seed lost its category"); }
-        Some(held) => { assert!(held == "general".to_string()); }
+        None => {
+            panic!("the seed lost its category");
+        }
+        Some(held) => {
+            assert!(held == "general".to_string());
+        }
     }
     scratch_release(&store);
 }
@@ -799,16 +1050,32 @@ fn refused_learning_still_stores_the_override() {
     // override on file — and no rule file appears at all.
     let (store, rows) = fixture_store("refused_learning_still_stores_the_override".to_string());
     let unrelated = rows[3].id.to_string();
-    let events = drive(&store, unrelated.to_string(), "general".to_string(), "user".to_string());
+    let events = drive(
+        &store,
+        unrelated.to_string(),
+        "general".to_string(),
+        "user".to_string(),
+    );
     assert!(kinds_of(&events) == ["result".to_string()].to_vec());
     assert!(affected_of(&events) == 0);
     assert!(exists(&store.join("rules").join("90-learned.txt")) == false);
     let (rows, orphans, errors) = override_rows(&store);
     assert!(errors.len() == 0 && orphans.len() == 0 && rows.len() == 1);
-    assert!(rows[0] == classify::Override { id: unrelated.to_string(), category: "general".to_string(), reason: "user".to_string() });
+    assert!(
+        rows[0]
+            == classify::Override {
+                id: unrelated.to_string(),
+                category: "general".to_string(),
+                reason: "user".to_string()
+            }
+    );
     match category_in_view(&store, &unrelated) {
-        None => { panic!("the override did not classify the row"); }
-        Some(held) => { assert!(held == "general".to_string()); }
+        None => {
+            panic!("the override did not classify the row");
+        }
+        Some(held) => {
+            assert!(held == "general".to_string());
+        }
     }
     scratch_release(&store);
 }
@@ -816,17 +1083,21 @@ fn refused_learning_still_stores_the_override() {
 /// A snapshot of every file below `dir` as `(relative path, text)` pairs, plus
 /// the byte-comparable listing of what the command must not change.
 #[cfg(test)]
-fn snapshot(dir: &std::path::PathBuf) -> Vec::<(String, String)> {
+fn snapshot(dir: &std::path::PathBuf) -> Vec<(String, String)> {
     let mut held = Vec::<(String, String)>::new();
     let mut left = vec![dir.to_path_buf()];
     while left.len() > 0 {
         let current = left.remove(0);
         match std::fs::read_dir(&current) {
-            Err(_) => { continue; }
+            Err(_) => {
+                continue;
+            }
             Ok(entries) => {
                 for entry in entries {
                     match entry {
-                        Err(_) => { continue; }
+                        Err(_) => {
+                            continue;
+                        }
                         Ok(handle) => {
                             let path = handle.path();
                             if path.is_dir() {
@@ -849,9 +1120,15 @@ fn snapshot(dir: &std::path::PathBuf) -> Vec::<(String, String)> {
 fn unknown_transaction_id_is_reported_and_nothing_is_written() {
     // Decision D6: the pinned code, and BEFORE/AFTER byte snapshots of the whole
     // data directory show no new and no changed file.
-    let (store, rows) = fixture_store("unknown_transaction_id_is_reported_and_nothing_is_written".to_string());
+    let (store, rows) =
+        fixture_store("unknown_transaction_id_is_reported_and_nothing_is_written".to_string());
     let before = snapshot(&store);
-    let events = drive(&store, "0000000000".to_string(), "general:dining".to_string(), "user".to_string());
+    let events = drive(
+        &store,
+        "0000000000".to_string(),
+        "general:dining".to_string(),
+        "user".to_string(),
+    );
     assert!(kinds_of(&events) == ["error".to_string()].to_vec());
     assert!(code_of(&events) == "unknown-transaction".to_string());
     assert!(error_text_of(&events).contains("0000000000"));
@@ -869,10 +1146,16 @@ fn unknown_category_is_reported_and_nothing_is_written() {
     // `categories.csv`, so `general` (a root) is fine and `general:cinema` is
     // not — and the transaction id is found FIRST, which is why the id naming
     // in the text of THIS error still names the category, not the id.
-    let (store, rows) = fixture_store("unknown_category_is_reported_and_nothing_is_written".to_string());
+    let (store, rows) =
+        fixture_store("unknown_category_is_reported_and_nothing_is_written".to_string());
     let seed = rows[0].id.to_string();
     let before = snapshot(&store);
-    let events = drive(&store, seed.to_string(), "general:cinema".to_string(), "user".to_string());
+    let events = drive(
+        &store,
+        seed.to_string(),
+        "general:cinema".to_string(),
+        "user".to_string(),
+    );
     assert!(kinds_of(&events) == ["error".to_string()].to_vec());
     assert!(code_of(&events) == "unknown-category".to_string());
     assert!(error_text_of(&events).contains("general:cinema"));
@@ -894,14 +1177,20 @@ fn line_break_in_the_reason_refuses_and_writes_nothing() {
     // code. `reason` is the only free-form parameter of the verb: `id` matched a
     // row of `transactions.csv` and `category` a node of the tree, and neither
     // store format expresses a line break.
-    let (store, rows) = fixture_store("line_break_in_the_reason_refuses_and_writes_nothing".to_string());
+    let (store, rows) =
+        fixture_store("line_break_in_the_reason_refuses_and_writes_nothing".to_string());
     let seed = rows[0].id.to_string();
     let transactions_before = read_text(&store.join("transactions.csv"));
     let before = snapshot(&store);
     // `char::from` so no escape of the test source is needed.
     for break_char in [char::from(10), char::from(13)].iter() {
         let reason = format!("a{break_char}b");
-        let events = drive(&store, seed.to_string(), "general:dining".to_string(), reason.to_string());
+        let events = drive(
+            &store,
+            seed.to_string(),
+            "general:dining".to_string(),
+            reason.to_string(),
+        );
         assert!(kinds_of(&events) == ["error".to_string()].to_vec());
         assert!(code_of(&events) == "invalid-parameter".to_string());
         // The text names the offending parameter and says what is wrong with it.
@@ -926,17 +1215,33 @@ fn second_identical_set_category_is_idempotent() {
     // `affected`.
     let (store, rows) = fixture_store("second_identical_set_category_is_idempotent".to_string());
     let seed = rows[0].id.to_string();
-    let first = drive(&store, seed.to_string(), "general:dining".to_string(), "user".to_string());
+    let first = drive(
+        &store,
+        seed.to_string(),
+        "general:dining".to_string(),
+        "user".to_string(),
+    );
     let overrides_first = read_text(&store.join("overrides.csv"));
     let learned_first = read_text(&store.join("rules").join("90-learned.txt"));
-    let second = drive(&store, seed.to_string(), "general:dining".to_string(), "user".to_string());
+    let second = drive(
+        &store,
+        seed.to_string(),
+        "general:dining".to_string(),
+        "user".to_string(),
+    );
     assert!(affected_of(&first) == affected_of(&second));
     assert!(affected_of(&second) == 3);
     assert!(read_text(&store.join("overrides.csv")) == overrides_first);
     assert!(read_text(&store.join("rules").join("90-learned.txt")) == learned_first);
     let (rows, _, errors) = override_rows(&store);
     assert!(errors.len() == 0 && rows.len() == 1);
-    assert!(read_text(&store.join("rules").join("90-learned.txt")).split("\n").filter(|line| line.len() > 0).count() == 1);
+    assert!(
+        read_text(&store.join("rules").join("90-learned.txt"))
+            .split("\n")
+            .filter(|line| line.len() > 0)
+            .count()
+            == 1
+    );
     scratch_release(&store);
 }
 
@@ -944,12 +1249,19 @@ fn second_identical_set_category_is_idempotent() {
 fn corrupt_transaction_lines_are_logged_and_the_command_carries_on() {
     // The store stays readable to the last row that parses: a broken line is a
     // `warn` log event of the running command, never a failure of the command.
-    let (store, rows) = fixture_store("corrupt_transaction_lines_are_logged_and_the_command_carries_on".to_string());
+    let (store, rows) = fixture_store(
+        "corrupt_transaction_lines_are_logged_and_the_command_carries_on".to_string(),
+    );
     let text = read_text(&store.join("transactions.csv"));
     let broken = format!("{text}this line has too few columns\n");
     write_file(&store, "transactions.csv", &broken);
     let seed = rows[0].id.to_string();
-    let events = drive(&store, seed.to_string(), "general:dining".to_string(), "user".to_string());
+    let events = drive(
+        &store,
+        seed.to_string(),
+        "general:dining".to_string(),
+        "user".to_string(),
+    );
     assert!(levels_of(&events) == ["warn".to_string()].to_vec());
     assert!(kinds_of(&events) == ["log".to_string(), "result".to_string()].to_vec());
     assert!(affected_of(&events) == 3);
@@ -961,9 +1273,15 @@ fn a_store_without_categories_or_transactions_refuses_the_id_first() {
     // An empty data directory names no transaction, so the `unknown-transaction`
     // code answers before the empty category tree is ever reached — and nothing
     // is created.
-    let store = scratch("a_store_without_categories_or_transactions_refuses_the_id_first".to_string());
+    let store =
+        scratch("a_store_without_categories_or_transactions_refuses_the_id_first".to_string());
     let before = snapshot(&store);
-    let events = drive(&store, "3f9a1c7e".to_string(), "general:dining".to_string(), "user".to_string());
+    let events = drive(
+        &store,
+        "3f9a1c7e".to_string(),
+        "general:dining".to_string(),
+        "user".to_string(),
+    );
     assert!(kinds_of(&events) == ["error".to_string()].to_vec());
     assert!(code_of(&events) == "unknown-transaction".to_string());
     assert!(snapshot(&store) == before);
@@ -975,7 +1293,8 @@ fn every_other_verb_falls_through_to_the_untouched_chain() {
     // Decision D5: the wrapper changes NOTHING about the verbs it does not own.
     // `list-pending` is still refused by `interpret::WiredNowhere` with the
     // `io` code naming plan item 6.3 (the refusal table D7 pins).
-    let (store, _) = fixture_store("every_other_verb_falls_through_to_the_untouched_chain".to_string());
+    let (store, _) =
+        fixture_store("every_other_verb_falls_through_to_the_untouched_chain".to_string());
     let mut work = RefineWork::new(store.to_path_buf(), AnalysisWork::new(store.to_path_buf()));
     let mut out = collecting();
     let answered = work.do_command(Command::ListPending, &mut out);
@@ -986,16 +1305,25 @@ fn every_other_verb_falls_through_to_the_untouched_chain() {
             assert!(proto::event::reason_name(&reason) == "io".to_string());
             assert!(text.contains("plan item 6.3"));
         }
-        interpret::Answered::EndedWith => { panic!("list-pending was answered by a stream this build never opened"); }
+        interpret::Answered::EndedWith => {
+            panic!("list-pending was answered by a stream this build never opened");
+        }
     }
     assert!(out.frames.len() == 0);
     // `set-category` is NO LONGER refused by that fallback: the store of the
     // SAME chain is what answers it now (tested above), and D7 pins that the
     // refusal table of `WiredNowhere` itself stays untouched.
-    let refused = work.do_command(Command::ConfirmAnnotation("a1b2c3".to_string(), proto::command::ConfirmTarget::Reject), &mut out);
+    let refused = work.do_command(
+        Command::ConfirmAnnotation("a1b2c3".to_string(), proto::command::ConfirmTarget::Reject),
+        &mut out,
+    );
     match refused {
-        interpret::Answered::AnswerWith(reason, _) => { assert!(proto::event::reason_name(&reason) == "io".to_string()); }
-        interpret::Answered::EndedWith => { panic!("confirm-annotation is wired by a later task, and this test names 6.3"); }
+        interpret::Answered::AnswerWith(reason, _) => {
+            assert!(proto::event::reason_name(&reason) == "io".to_string());
+        }
+        interpret::Answered::EndedWith => {
+            panic!("confirm-annotation is wired by a later task, and this test names 6.3");
+        }
     }
     scratch_release(&store);
 }

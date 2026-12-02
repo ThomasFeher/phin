@@ -45,7 +45,7 @@ pub struct Annotation {
     pub text: String,
     /// Purchased items, one per entry; may be empty. The CSV form joins them
     /// with `|`, escaping a literal `|` as `\|` and a literal `\` as `\\`.
-    pub items: Vec::<String>,
+    pub items: Vec<String>,
     /// Provenance: the mbox file and folder the annotation came from.
     pub source: String,
     /// Link confidence, clamped to `0…1`. Low confidence means the link stays
@@ -83,12 +83,21 @@ pub fn clamp_confidence(value: f64) -> f64 {
 /// `\` before any other character decodes as a literal `\` and that character
 /// keeps its meaning (so `\x` reads as `\x`, and a lone trailing `\` reads as
 /// `\`). No error is ever produced for a malformed escape.
-pub fn from_parts(id: String, ref_id: String, text: String, items_joined: String, source: String, confidence: f64) -> Annotation {
+pub fn from_parts(
+    id: String,
+    ref_id: String,
+    text: String,
+    items_joined: String,
+    source: String,
+    confidence: f64,
+) -> Annotation {
     let mut items = Vec::<String>::new();
     if items_joined.len() != 0 {
         for item in split_items(&items_joined) {
             let item = item.trim();
-            if item.len() != 0 { items.push(item.to_string()); }
+            if item.len() != 0 {
+                items.push(item.to_string());
+            }
         }
     }
     return Annotation {
@@ -112,10 +121,12 @@ pub fn from_parts(id: String, ref_id: String, text: String, items_joined: String
 /// contains no `\` and no `|` renders EXACTLY as a plain `"|"` join would —
 /// byte for byte — which keeps every existing `annotations.csv` row and every
 /// annotation id unchanged (GitHub issue #6).
-pub fn items_to_text(items: Vec::<String>) -> String {
+pub fn items_to_text(items: Vec<String>) -> String {
     let mut text = "".to_string();
     for item in items.iter() {
-        if text.len() != 0 { text += "|"; }
+        if text.len() != 0 {
+            text += "|";
+        }
         text += &escape_item(item);
     }
     return text;
@@ -125,7 +136,9 @@ pub fn items_to_text(items: Vec::<String>) -> String {
 fn escape_item(item: &str) -> String {
     let mut escaped = String::new();
     for c in item.chars() {
-        if c == '\\' || c == '|' { escaped.push('\\'); }
+        if c == '\\' || c == '|' {
+            escaped.push('\\');
+        }
         escaped.push(c);
     }
     return escaped;
@@ -136,7 +149,7 @@ fn escape_item(item: &str) -> String {
 /// The segments are returned decoded, untrimmed and unfiltered;
 /// [`domain::annotation::from_parts`] does the trimming and drops the empty
 /// ones. A `\` before anything other than `|` or `\` stays a literal `\`.
-fn split_items(items_joined: &str) -> Vec::<String> {
+fn split_items(items_joined: &str) -> Vec<String> {
     let mut segments = Vec::<String>::new();
     let mut current = String::new();
     let mut chars = items_joined.chars();
@@ -145,7 +158,10 @@ fn split_items(items_joined: &str) -> Vec::<String> {
             match chars.next() {
                 Some('|') => current.push('|'),
                 Some('\\') => current.push('\\'),
-                Some(other) => { current.push('\\'); current.push(other); }
+                Some(other) => {
+                    current.push('\\');
+                    current.push(other);
+                }
                 None => current.push('\\'),
             }
         } else if c == '|' {
@@ -161,17 +177,19 @@ fn split_items(items_joined: &str) -> Vec::<String> {
 
 /// The pre-issue-#6 rendering, reproduced for the byte-identity assertion.
 #[cfg(test)]
-fn plain_join(items: &Vec::<String>) -> String {
+fn plain_join(items: &Vec<String>) -> String {
     let mut text = String::new();
     for item in items.iter() {
-        if text.len() != 0 { text += "|"; }
+        if text.len() != 0 {
+            text += "|";
+        }
         text += item;
     }
     return text;
 }
 
 #[cfg(test)]
-fn two_items() -> Vec::<String> {
+fn two_items() -> Vec<String> {
     let mut items = Vec::<String>::new();
     items.push("1x book".to_string());
     items.push("1x ebook".to_string());
@@ -179,7 +197,7 @@ fn two_items() -> Vec::<String> {
 }
 
 #[cfg(test)]
-fn two_trimmed_items() -> Vec::<String> {
+fn two_trimmed_items() -> Vec<String> {
     let mut items = Vec::<String>::new();
     items.push("a".to_string());
     items.push("b".to_string());
@@ -200,7 +218,16 @@ fn confidence_is_clamped_into_range() {
 
 #[test]
 fn confidence_clamping_never_panics() {
-    let nasty = [0.0 / 0.0, -(0.0 / 0.0), 0.0, -0.0, 1.0, -1.0, 1.0e300, -1.0e300];
+    let nasty = [
+        0.0 / 0.0,
+        -(0.0 / 0.0),
+        0.0,
+        -0.0,
+        1.0,
+        -1.0,
+        1.0e300,
+        -1.0e300,
+    ];
     for value in nasty.iter() {
         let clamped = clamp_confidence(*value);
         assert!(clamped >= 0.0);
@@ -210,7 +237,14 @@ fn confidence_clamping_never_panics() {
 
 #[test]
 fn annotation_referring_to_unknown_transaction_is_representable() {
-    let annotation = from_parts("abc123".to_string(), "deadbeef0000".to_string(), "PayPal payment to Amazon Services".to_string(), "1x book|1x ebook".to_string(), "mail_paypal.mbox".to_string(), 0.9);
+    let annotation = from_parts(
+        "abc123".to_string(),
+        "deadbeef0000".to_string(),
+        "PayPal payment to Amazon Services".to_string(),
+        "1x book|1x ebook".to_string(),
+        "mail_paypal.mbox".to_string(),
+        0.9,
+    );
     assert_eq!(annotation.r#ref, "deadbeef0000".to_string());
     assert_eq!(annotation.items, two_items());
     assert_eq!(annotation.confidence, 0.9);
@@ -218,24 +252,59 @@ fn annotation_referring_to_unknown_transaction_is_representable() {
 
 #[test]
 fn annotation_with_empty_ref_is_representable() {
-    let annotation = from_parts("abc123".to_string(), "".to_string(), "PayPal payment to Amazon Services".to_string(), "1x book|1x ebook".to_string(), "mail_paypal.mbox".to_string(), 0.9);
+    let annotation = from_parts(
+        "abc123".to_string(),
+        "".to_string(),
+        "PayPal payment to Amazon Services".to_string(),
+        "1x book|1x ebook".to_string(),
+        "mail_paypal.mbox".to_string(),
+        0.9,
+    );
     assert_eq!(annotation.r#ref, "".to_string());
 }
 
 #[test]
 fn empty_items_text_yields_empty_item_list() {
-    let annotation = from_parts("abc123".to_string(), "deadbeef0000".to_string(), "text".to_string(), "".to_string(), "mail_paypal.mbox".to_string(), 0.5);
+    let annotation = from_parts(
+        "abc123".to_string(),
+        "deadbeef0000".to_string(),
+        "text".to_string(),
+        "".to_string(),
+        "mail_paypal.mbox".to_string(),
+        0.5,
+    );
     assert_eq!(annotation.items, Vec::<String>::new());
 }
 
 #[test]
 fn items_split_on_pipe_and_trimmed() {
-    let annotation = from_parts("abc123".to_string(), "deadbeef0000".to_string(), "text".to_string(), "1x book|1x ebook".to_string(), "mail_paypal.mbox".to_string(), 0.5);
+    let annotation = from_parts(
+        "abc123".to_string(),
+        "deadbeef0000".to_string(),
+        "text".to_string(),
+        "1x book|1x ebook".to_string(),
+        "mail_paypal.mbox".to_string(),
+        0.5,
+    );
     assert_eq!(annotation.items, two_items());
-    let trailing = from_parts("abc123".to_string(), "".to_string(), "text".to_string(), "a|".to_string(), "mail_paypal.mbox".to_string(), 0.5);
+    let trailing = from_parts(
+        "abc123".to_string(),
+        "".to_string(),
+        "text".to_string(),
+        "a|".to_string(),
+        "mail_paypal.mbox".to_string(),
+        0.5,
+    );
     assert_eq!(trailing.items.len(), 1);
     assert_eq!(trailing.items[0], "a".to_string());
-    let padded = from_parts("abc123".to_string(), "".to_string(), "text".to_string(), " a | b ".to_string(), "mail_paypal.mbox".to_string(), 0.5);
+    let padded = from_parts(
+        "abc123".to_string(),
+        "".to_string(),
+        "text".to_string(),
+        " a | b ".to_string(),
+        "mail_paypal.mbox".to_string(),
+        0.5,
+    );
     assert_eq!(padded.items, two_trimmed_items());
 }
 
@@ -243,17 +312,41 @@ fn items_split_on_pipe_and_trimmed() {
 fn items_round_trip_through_text() {
     let text = items_to_text(two_items());
     assert_eq!(text, "1x book|1x ebook".to_string());
-    let annotation = from_parts("abc123".to_string(), "deadbeef0000".to_string(), "t".to_string(), text, "mail_paypal.mbox".to_string(), 0.5);
+    let annotation = from_parts(
+        "abc123".to_string(),
+        "deadbeef0000".to_string(),
+        "t".to_string(),
+        text,
+        "mail_paypal.mbox".to_string(),
+        0.5,
+    );
     assert_eq!(annotation.items, two_items());
     assert_eq!(items_to_text(Vec::<String>::new()), "".to_string());
-    let empty = from_parts("abc123".to_string(), "".to_string(), "t".to_string(), items_to_text(Vec::<String>::new()), "mail_paypal.mbox".to_string(), 0.5);
+    let empty = from_parts(
+        "abc123".to_string(),
+        "".to_string(),
+        "t".to_string(),
+        items_to_text(Vec::<String>::new()),
+        "mail_paypal.mbox".to_string(),
+        0.5,
+    );
     assert_eq!(empty.items, Vec::<String>::new());
 }
 
 #[test]
 fn fixture_annotation_from_plugin_protocol_survives_construction() {
-    let annotation = from_parts("abc123".to_string(), "deadbeef0000".to_string(), "PayPal payment to Amazon Services".to_string(), "1x book|1x ebook".to_string(), "mail_paypal.mbox".to_string(), 0.9);
-    assert_eq!(annotation.text, "PayPal payment to Amazon Services".to_string());
+    let annotation = from_parts(
+        "abc123".to_string(),
+        "deadbeef0000".to_string(),
+        "PayPal payment to Amazon Services".to_string(),
+        "1x book|1x ebook".to_string(),
+        "mail_paypal.mbox".to_string(),
+        0.9,
+    );
+    assert_eq!(
+        annotation.text,
+        "PayPal payment to Amazon Services".to_string()
+    );
     assert_eq!(annotation.r#ref, "deadbeef0000".to_string());
     assert_eq!(annotation.source, "mail_paypal.mbox".to_string());
     assert_eq!(annotation.items, two_items());
@@ -268,11 +361,25 @@ fn items_with_a_pipe_survive_the_round_trip() {
     let text = items_to_text(items.clone());
     // `A|B` becomes `A\|B`, then the separator: `A\|B|C`.
     assert_eq!(text, "A\\|B|C".to_string());
-    let annotation = from_parts("abc123".to_string(), "deadbeef0000".to_string(), "t".to_string(), text, "mail_x.mbox".to_string(), 0.5);
+    let annotation = from_parts(
+        "abc123".to_string(),
+        "deadbeef0000".to_string(),
+        "t".to_string(),
+        text,
+        "mail_x.mbox".to_string(),
+        0.5,
+    );
     assert_eq!(annotation.items, items);
     // a single item never gains a separator of its own
     assert_eq!(items_to_text(vec!["A|B".to_string()]), "A\\|B".to_string());
-    let single = from_parts("abc123".to_string(), "".to_string(), "t".to_string(), items_to_text(vec!["A|B".to_string()]), "mail_x.mbox".to_string(), 0.5);
+    let single = from_parts(
+        "abc123".to_string(),
+        "".to_string(),
+        "t".to_string(),
+        items_to_text(vec!["A|B".to_string()]),
+        "mail_x.mbox".to_string(),
+        0.5,
+    );
     assert_eq!(single.items, vec!["A|B".to_string()]);
 }
 
@@ -283,12 +390,31 @@ fn items_with_a_backslash_survive_the_round_trip() {
     items.push("C\\D".to_string());
     let text = items_to_text(items.clone());
     assert_eq!(text, "A\\|B|C\\\\D".to_string());
-    let annotation = from_parts("abc123".to_string(), "deadbeef0000".to_string(), "t".to_string(), text, "mail_x.mbox".to_string(), 0.5);
+    let annotation = from_parts(
+        "abc123".to_string(),
+        "deadbeef0000".to_string(),
+        "t".to_string(),
+        text,
+        "mail_x.mbox".to_string(),
+        0.5,
+    );
     assert_eq!(annotation.items, items);
     // a trailing lone backslash, and a backslash-escaped pipe as the only item
-    for tricky in ["tail\\".to_string(), "\\".to_string(), "\\|".to_string(), "a\\\\|b".to_string()] {
+    for tricky in [
+        "tail\\".to_string(),
+        "\\".to_string(),
+        "\\|".to_string(),
+        "a\\\\|b".to_string(),
+    ] {
         let rendered = items_to_text(vec![tricky.clone()]);
-        let back = from_parts("id".to_string(), "".to_string(), "t".to_string(), rendered, "mail_x.mbox".to_string(), 0.5);
+        let back = from_parts(
+            "id".to_string(),
+            "".to_string(),
+            "t".to_string(),
+            rendered,
+            "mail_x.mbox".to_string(),
+            0.5,
+        );
         assert_eq!(back.items, vec![tricky]);
     }
 }
@@ -296,10 +422,24 @@ fn items_with_a_backslash_survive_the_round_trip() {
 #[test]
 fn a_malformed_escape_decodes_as_a_literal_backslash() {
     // `\x` denotes itself: the backslash survives, `x` keeps its meaning.
-    let annotation = from_parts("abc123".to_string(), "".to_string(), "t".to_string(), "a\\xb|c".to_string(), "mail_x.mbox".to_string(), 0.5);
+    let annotation = from_parts(
+        "abc123".to_string(),
+        "".to_string(),
+        "t".to_string(),
+        "a\\xb|c".to_string(),
+        "mail_x.mbox".to_string(),
+        0.5,
+    );
     assert_eq!(annotation.items, vec!["a\\xb".to_string(), "c".to_string()]);
     // a lone backslash followed by nothing survives the split as well
-    let lone = from_parts("abc123".to_string(), "".to_string(), "t".to_string(), "x|\\".to_string(), "mail_x.mbox".to_string(), 0.5);
+    let lone = from_parts(
+        "abc123".to_string(),
+        "".to_string(),
+        "t".to_string(),
+        "x|\\".to_string(),
+        "mail_x.mbox".to_string(),
+        0.5,
+    );
     assert_eq!(lone.items, vec!["x".to_string(), "\\".to_string()]);
 }
 
@@ -310,16 +450,31 @@ fn escape_free_items_render_byte_identically_to_the_old_join() {
     let mut fixture_items = Vec::<String>::new();
     fixture_items.push("1x book".to_string());
     fixture_items.push("1x ebook".to_string());
-    assert_eq!(items_to_text(fixture_items.clone()), plain_join(&fixture_items));
-    assert_eq!(items_to_text(fixture_items.clone()), "1x book|1x ebook".to_string());
+    assert_eq!(
+        items_to_text(fixture_items.clone()),
+        plain_join(&fixture_items)
+    );
+    assert_eq!(
+        items_to_text(fixture_items.clone()),
+        "1x book|1x ebook".to_string()
+    );
     let mut with_odd_characters = Vec::<String>::new();
     with_odd_characters.push("2 x REWE; Markt #7".to_string());
     with_odd_characters.push("Gutschein \u{e}ber".to_string());
     with_odd_characters.push("a,b:c&d".to_string());
-    assert_eq!(items_to_text(with_odd_characters.clone()), plain_join(&with_odd_characters));
-    assert_eq!(items_to_text(Vec::<String>::new()), plain_join(&Vec::<String>::new()));
+    assert_eq!(
+        items_to_text(with_odd_characters.clone()),
+        plain_join(&with_odd_characters)
+    );
+    assert_eq!(
+        items_to_text(Vec::<String>::new()),
+        plain_join(&Vec::<String>::new())
+    );
     // one item, no separator, exactly as before
-    assert_eq!(items_to_text(vec!["1x book".to_string()]), plain_join(&vec!["1x book".to_string()]));
+    assert_eq!(
+        items_to_text(vec!["1x book".to_string()]),
+        plain_join(&vec!["1x book".to_string()])
+    );
 }
 
 #[test]
@@ -327,20 +482,54 @@ fn a_mail_subject_with_a_pipe_stays_one_item() {
     // the issue #6 example: a subject containing `|` must not split in two
     let subject = "PayPal | Payment initiated: #111-2222-3333".to_string();
     let text = items_to_text(vec![subject.clone()]);
-    assert_eq!(text, "PayPal \\| Payment initiated: #111-2222-3333".to_string());
-    let annotation = from_parts("abc123".to_string(), "deadbeef0000".to_string(), "PayPal payment to Amazon Services".to_string(), text, "mail_paypal.mbox".to_string(), 0.9);
+    assert_eq!(
+        text,
+        "PayPal \\| Payment initiated: #111-2222-3333".to_string()
+    );
+    let annotation = from_parts(
+        "abc123".to_string(),
+        "deadbeef0000".to_string(),
+        "PayPal payment to Amazon Services".to_string(),
+        text,
+        "mail_paypal.mbox".to_string(),
+        0.9,
+    );
     assert_eq!(annotation.items, vec![subject]);
     // the escaping touches `items` only: `text` and `source` are read back as-is
-    assert_eq!(annotation.text, "PayPal payment to Amazon Services".to_string());
+    assert_eq!(
+        annotation.text,
+        "PayPal payment to Amazon Services".to_string()
+    );
     assert_eq!(annotation.source, "mail_paypal.mbox".to_string());
 }
 
 #[test]
 fn out_of_range_confidence_clamps_on_construction() {
-    let low = from_parts("abc123".to_string(), "".to_string(), "t".to_string(), "".to_string(), "mail_paypal.mbox".to_string(), -0.5);
+    let low = from_parts(
+        "abc123".to_string(),
+        "".to_string(),
+        "t".to_string(),
+        "".to_string(),
+        "mail_paypal.mbox".to_string(),
+        -0.5,
+    );
     assert_eq!(low.confidence, 0.0);
-    let high = from_parts("abc123".to_string(), "".to_string(), "t".to_string(), "".to_string(), "mail_paypal.mbox".to_string(), 1.5);
+    let high = from_parts(
+        "abc123".to_string(),
+        "".to_string(),
+        "t".to_string(),
+        "".to_string(),
+        "mail_paypal.mbox".to_string(),
+        1.5,
+    );
     assert_eq!(high.confidence, 1.0);
-    let nan = from_parts("abc123".to_string(), "".to_string(), "t".to_string(), "".to_string(), "mail_paypal.mbox".to_string(), 0.0 / 0.0);
+    let nan = from_parts(
+        "abc123".to_string(),
+        "".to_string(),
+        "t".to_string(),
+        "".to_string(),
+        "mail_paypal.mbox".to_string(),
+        0.0 / 0.0,
+    );
     assert_eq!(nan.confidence, 0.0);
 }

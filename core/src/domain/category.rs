@@ -55,31 +55,33 @@ pub enum PathError {
     /// names the leaf itself and the leaf's siblings instead. Only a path into
     /// a tree that holds no node at all can carry an empty list, since there
     /// is then no name to suggest.
-    UnknownCategory(String, Vec::<String>),
+    UnknownCategory(String, Vec<String>),
 }
 
 /// The category tree: node names in file order, each with its parent index
 /// (`NO_PARENT` for a root) and its child indices in file order.
 #[derive(Debug)]
 pub struct Tree {
-    names: Vec::<String>,
-    parent: Vec::<usize>,
-    children: Vec::<Vec::<usize>>,
+    names: Vec<String>,
+    parent: Vec<usize>,
+    children: Vec<Vec<usize>>,
 }
 
 const NO_PARENT: usize = usize::MAX;
 
 /// Index of `name` in `names`, or `NO_PARENT` when absent.
-fn index_of(names: &Vec::<String>, name: &str) -> usize {
+fn index_of(names: &Vec<String>, name: &str) -> usize {
     let found = names.iter().position(|candidate| *candidate == name);
     return found.unwrap_or(NO_PARENT);
 }
 
 /// Root node indices, in file order.
-fn root_indices(tree: &Tree) -> Vec::<usize> {
+fn root_indices(tree: &Tree) -> Vec<usize> {
     let mut found = Vec::<usize>::new();
     for (index, parent_index) in tree.parent.iter().enumerate() {
-        if *parent_index == NO_PARENT { found.push(index); }
+        if *parent_index == NO_PARENT {
+            found.push(index);
+        }
     }
     return found;
 }
@@ -88,15 +90,19 @@ fn root_indices(tree: &Tree) -> Vec::<usize> {
 /// the first segment, the children of `reached` for any later one. `reached`
 /// is a valid node index whenever `position` is past the first segment, so the
 /// child lookup never indexes out of range.
-fn options_at(tree: &Tree, reached: usize, position: usize) -> Vec::<usize> {
-    if position == 0 { return root_indices(tree); }
+fn options_at(tree: &Tree, reached: usize, position: usize) -> Vec<usize> {
+    if position == 0 {
+        return root_indices(tree);
+    }
     return tree.children[reached].clone();
 }
 
 /// Names of the nodes at `indices`, in the same order.
-fn names_at(tree: &Tree, indices: &Vec::<usize>) -> Vec::<String> {
+fn names_at(tree: &Tree, indices: &Vec<usize>) -> Vec<String> {
     let mut found = Vec::<String>::new();
-    for index in indices.iter() { found.push(tree.names[*index].clone()); }
+    for index in indices.iter() {
+        found.push(tree.names[*index].clone());
+    }
     return found;
 }
 
@@ -104,9 +110,11 @@ fn names_at(tree: &Tree, indices: &Vec::<usize>) -> Vec::<String> {
 /// itself and its siblings, that is the children of its parent, or the root
 /// names when the reached node is itself a root. The list always contains
 /// `reached`, so it is never empty.
-fn fallback_names(tree: &Tree, reached: usize) -> Vec::<String> {
+fn fallback_names(tree: &Tree, reached: usize) -> Vec<String> {
     let parent_index = tree.parent[reached];
-    if parent_index == NO_PARENT { return names_at(tree, &root_indices(tree)); }
+    if parent_index == NO_PARENT {
+        return names_at(tree, &root_indices(tree));
+    }
     return names_at(tree, &tree.children[parent_index]);
 }
 
@@ -114,25 +122,36 @@ fn fallback_names(tree: &Tree, reached: usize) -> Vec::<String> {
 /// relations form a forest. Iterative white/grey/black colouring: every node is
 /// entered at most once and left at most once, so the walk is bounded by the
 /// node count and cyclic input terminates instead of chasing parents forever.
-fn first_cycle_node(parent: &Vec::<usize>) -> Option::<usize> {
+fn first_cycle_node(parent: &Vec<usize>) -> Option<usize> {
     const UNVISITED: usize = 0;
     const ON_PATH: usize = 1;
     const DONE: usize = 2;
     let mut state = Vec::<usize>::new();
-    for _ in parent.iter() { state.push(UNVISITED); }
+    for _ in parent.iter() {
+        state.push(UNVISITED);
+    }
     for start in 0..parent.len() {
-        if state[start] != UNVISITED { continue; }
+        if state[start] != UNVISITED {
+            continue;
+        }
         let mut path = Vec::<usize>::new();
         let mut current = start;
         let mut reached_root = false;
         while state[current] == UNVISITED {
             state[current] = ON_PATH;
             path.push(current);
-            if parent[current] == NO_PARENT { reached_root = true; break; }
+            if parent[current] == NO_PARENT {
+                reached_root = true;
+                break;
+            }
             current = parent[current];
         }
-        if !reached_root && state[current] == ON_PATH { return Some(current); }
-        for node in path.iter() { state[*node] = DONE; }
+        if !reached_root && state[current] == ON_PATH {
+            return Some(current);
+        }
+        for node in path.iter() {
+            state[*node] = DONE;
+        }
     }
     return None;
 }
@@ -147,43 +166,66 @@ fn first_cycle_node(parent: &Vec::<usize>) -> Option::<usize> {
 /// references are allowed: parents are resolved once the whole text has been
 /// read. A cycle in the `parent` relations is a typed [`BuildError.Cycle`],
 /// detected by a colouring walk that terminates on cyclic input.
-pub fn from_csv(text: &str) -> Result::<Tree, BuildError> {
+pub fn from_csv(text: &str) -> Result<Tree, BuildError> {
     let mut parent_names = Vec::<String>::new();
     let mut names = Vec::<String>::new();
     for (number, line) in text.lines().enumerate() {
-        if line.len() == 0 || line.starts_with("#") { continue; }
-        let columns: Vec::<&str> = line.split(';').collect();
-        if columns.len() != 2 || columns[1].len() == 0 { return Err(BuildError::MalformedRow(number + 1)); }
-        if index_of(&names, columns[1]) != NO_PARENT { return Err(BuildError::DuplicateName(columns[1].to_string())); }
+        if line.len() == 0 || line.starts_with("#") {
+            continue;
+        }
+        let columns: Vec<&str> = line.split(';').collect();
+        if columns.len() != 2 || columns[1].len() == 0 {
+            return Err(BuildError::MalformedRow(number + 1));
+        }
+        if index_of(&names, columns[1]) != NO_PARENT {
+            return Err(BuildError::DuplicateName(columns[1].to_string()));
+        }
         parent_names.push(columns[0].to_string());
         names.push(columns[1].to_string());
     }
     let mut parent = Vec::<usize>::new();
     for parent_name in parent_names.iter() {
-        if parent_name.len() == 0 { parent.push(NO_PARENT); continue; }
+        if parent_name.len() == 0 {
+            parent.push(NO_PARENT);
+            continue;
+        }
         let found = index_of(&names, parent_name);
-        if found == NO_PARENT { return Err(BuildError::MissingParent(parent_name.clone())); }
+        if found == NO_PARENT {
+            return Err(BuildError::MissingParent(parent_name.clone()));
+        }
         parent.push(found);
     }
-    let mut children = Vec::<Vec::<usize>>::new();
-    for _ in names.iter() { children.push(Vec::<usize>::new()); }
-    for (position, parent_index) in parent.iter().enumerate() {
-        if *parent_index != NO_PARENT { children[*parent_index].push(position); }
+    let mut children = Vec::<Vec<usize>>::new();
+    for _ in names.iter() {
+        children.push(Vec::<usize>::new());
     }
-    if let Some(index) = first_cycle_node(&parent) { return Err(BuildError::Cycle(names[index].clone())); }
-    return Ok(Tree { names, parent, children });
+    for (position, parent_index) in parent.iter().enumerate() {
+        if *parent_index != NO_PARENT {
+            children[*parent_index].push(position);
+        }
+    }
+    if let Some(index) = first_cycle_node(&parent) {
+        return Err(BuildError::Cycle(names[index].clone()));
+    }
+    return Ok(Tree {
+        names,
+        parent,
+        children,
+    });
 }
 
 /// Root category names, in file order.
-pub fn roots(tree: &Tree) -> Vec::<String> {
+pub fn roots(tree: &Tree) -> Vec<String> {
     return names_at(tree, &root_indices(tree));
 }
 
 /// Child category names of `name`, in file order; empty for a leaf or a name
 /// the tree does not contain.
-pub fn children(tree: &Tree, name: &str) -> Vec::<String> {
+pub fn children(tree: &Tree, name: &str) -> Vec<String> {
     let position = index_of(&tree.names, name);
-    if position == NO_PARENT { return Vec::<String>::new(); }
+    if position == NO_PARENT {
+        return Vec::<String>::new();
+    }
     return names_at(tree, &tree.children[position]);
 }
 
@@ -196,19 +238,28 @@ pub fn children(tree: &Tree, name: &str) -> Vec::<String> {
 /// yields [`PathError.UnknownCategory`] carrying that segment and the names
 /// that were available at that point, so the message can suggest what the
 /// caller meant.
-pub fn validate(tree: &Tree, path: &str) -> Result::<String, PathError> {
-    if path.len() == 0 { return Err(PathError::EmptyPath); }
+pub fn validate(tree: &Tree, path: &str) -> Result<String, PathError> {
+    if path.len() == 0 {
+        return Err(PathError::EmptyPath);
+    }
     let mut reached = NO_PARENT;
     for (position, segment) in path.split(':').enumerate() {
-        if segment.len() == 0 { return Err(PathError::EmptySegment); }
+        if segment.len() == 0 {
+            return Err(PathError::EmptySegment);
+        }
         let options = options_at(tree, reached, position);
         let mut found = NO_PARENT;
         for candidate in options.iter() {
-            if tree.names[*candidate] == *segment { found = *candidate; break; }
+            if tree.names[*candidate] == *segment {
+                found = *candidate;
+                break;
+            }
         }
         if found == NO_PARENT {
             let mut candidates = names_at(tree, &options);
-            if candidates.len() == 0 && position > 0 { candidates = fallback_names(tree, reached); }
+            if candidates.len() == 0 && position > 0 {
+                candidates = fallback_names(tree, reached);
+            }
             return Err(PathError::UnknownCategory(segment.to_string(), candidates));
         }
         reached = found;
@@ -224,8 +275,8 @@ pub fn is_valid(tree: &Tree, path: &str) -> bool {
 /// Test helper: a comma-separated list of names as the `Vec::<String>` the
 /// assertions compare against. Test-only, never part of the production code.
 #[cfg(test)]
-fn names_of(catalog: &str) -> Vec::<String> {
-    let found: Vec::<String> = catalog.split(',').map(|name| name.to_string()).collect();
+fn names_of(catalog: &str) -> Vec<String> {
+    let found: Vec<String> = catalog.split(',').map(|name| name.to_string()).collect();
     return found;
 }
 
@@ -291,7 +342,9 @@ fn unknown_category_error_lists_candidates() {
             assert!(candidates.len() > 0);
             assert!(candidates == children(&tree, "food"));
         }
-        _ => { assert!(false, "expected UnknownCategory with candidates"); }
+        _ => {
+            assert!(false, "expected UnknownCategory with candidates");
+        }
     }
     let at_root = validate(&tree, "travel").unwrap_err();
     match at_root {
@@ -299,7 +352,9 @@ fn unknown_category_error_lists_candidates() {
             assert!(segment == "travel");
             assert!(candidates == roots(&tree));
         }
-        _ => { assert!(false, "expected UnknownCategory with root candidates"); }
+        _ => {
+            assert!(false, "expected UnknownCategory with root candidates");
+        }
     }
     let deep = validate(&tree, "finance:expense:holiday").unwrap_err();
     match deep {
@@ -307,7 +362,9 @@ fn unknown_category_error_lists_candidates() {
             assert!(segment == "holiday");
             assert!(candidates == children(&tree, "expense"));
         }
-        _ => { assert!(false, "expected UnknownCategory with child candidates"); }
+        _ => {
+            assert!(false, "expected UnknownCategory with child candidates");
+        }
     }
 }
 
@@ -324,7 +381,9 @@ fn unknown_segment_below_a_leaf_still_names_candidates() {
             assert!(candidates.len() > 0);
             assert!(candidates == children(&tree, "expense"));
         }
-        _ => { assert!(false, "expected UnknownCategory with fallback candidates"); }
+        _ => {
+            assert!(false, "expected UnknownCategory with fallback candidates");
+        }
     }
     // A leaf that is also a root: the fallback names the root itself.
     let only_root = from_csv(";solo\n").unwrap();
@@ -334,7 +393,9 @@ fn unknown_segment_below_a_leaf_still_names_candidates() {
             assert!(segment == "more");
             assert!(candidates == roots(&only_root));
         }
-        _ => { assert!(false, "expected UnknownCategory naming the root leaf"); }
+        _ => {
+            assert!(false, "expected UnknownCategory naming the root leaf");
+        }
     }
 }
 
@@ -343,37 +404,61 @@ fn cycle_in_parent_relations_is_a_typed_error() {
     // Two-node cycle: the walk terminates, it does not chase parents.
     let swapped = from_csv("a;b\nb;a\n").unwrap_err();
     match swapped {
-        BuildError::Cycle(node) => { assert!(node == "b"); }
-        _ => { assert!(false, "expected Cycle"); }
+        BuildError::Cycle(node) => {
+            assert!(node == "b");
+        }
+        _ => {
+            assert!(false, "expected Cycle");
+        }
     }
     // Self-parent: a node that is its own parent.
     let self_parent = from_csv("a;a\n").unwrap_err();
     match self_parent {
-        BuildError::Cycle(node) => { assert!(node == "a"); }
-        _ => { assert!(false, "expected Cycle"); }
+        BuildError::Cycle(node) => {
+            assert!(node == "a");
+        }
+        _ => {
+            assert!(false, "expected Cycle");
+        }
     }
     // A two-node cycle grafted onto the fixture, whose other rows stay a
     // well-formed tree: the new rows point at each other.
     let grafted = fixture() + "beta;alpha\nalpha;beta\n";
     match from_csv(&grafted).unwrap_err() {
-        BuildError::Cycle(node) => { assert!(node == "alpha"); }
-        _ => { assert!(false, "expected Cycle"); }
+        BuildError::Cycle(node) => {
+            assert!(node == "alpha");
+        }
+        _ => {
+            assert!(false, "expected Cycle");
+        }
     }
 }
 
 #[test]
 fn malformed_rows_report_the_line_number() {
     match from_csv("food;supermarket;extra\n") {
-        Err(BuildError::MalformedRow(number)) => { assert!(number == 1); }
-        _ => { assert!(false, "expected MalformedRow"); }
+        Err(BuildError::MalformedRow(number)) => {
+            assert!(number == 1);
+        }
+        _ => {
+            assert!(false, "expected MalformedRow");
+        }
     }
     match from_csv("# comment\n\nnoparentcolumn\n") {
-        Err(BuildError::MalformedRow(number)) => { assert!(number == 3); }
-        _ => { assert!(false, "expected MalformedRow"); }
+        Err(BuildError::MalformedRow(number)) => {
+            assert!(number == 3);
+        }
+        _ => {
+            assert!(false, "expected MalformedRow");
+        }
     }
     match from_csv(";\n") {
-        Err(BuildError::MalformedRow(number)) => { assert!(number == 1); }
-        _ => { assert!(false, "expected MalformedRow"); }
+        Err(BuildError::MalformedRow(number)) => {
+            assert!(number == 1);
+        }
+        _ => {
+            assert!(false, "expected MalformedRow");
+        }
     }
 }
 
@@ -381,13 +466,21 @@ fn malformed_rows_report_the_line_number() {
 fn unknown_parent_reference_is_a_typed_error() {
     let error = from_csv(";food\nshop;market\n").unwrap_err();
     match error {
-        BuildError::MissingParent(name) => { assert!(name == "shop"); }
-        _ => { assert!(false, "expected MissingParent"); }
+        BuildError::MissingParent(name) => {
+            assert!(name == "shop");
+        }
+        _ => {
+            assert!(false, "expected MissingParent");
+        }
     }
     let broken = from_csv("b;a\n;c\n").unwrap_err();
     match broken {
-        BuildError::MissingParent(name) => { assert!(name == "b"); }
-        _ => { assert!(false, "expected MissingParent for b"); }
+        BuildError::MissingParent(name) => {
+            assert!(name == "b");
+        }
+        _ => {
+            assert!(false, "expected MissingParent for b");
+        }
     }
     // Forward references are fine: the parent is defined further down.
     let forward = from_csv("child;parent\n;child\n").unwrap();
@@ -402,12 +495,20 @@ fn duplicate_node_name_is_ambiguous_and_rejected() {
     // a node, so a name defined twice makes the reference ambiguous.
     let error = from_csv(";food\n;finance\nfood;dup\nfinance;dup\n").unwrap_err();
     match error {
-        BuildError::DuplicateName(name) => { assert!(name == "dup"); }
-        _ => { assert!(false, "expected DuplicateName"); }
+        BuildError::DuplicateName(name) => {
+            assert!(name == "dup");
+        }
+        _ => {
+            assert!(false, "expected DuplicateName");
+        }
     }
     match from_csv(";food\n;food\n") {
-        Err(BuildError::DuplicateName(name)) => { assert!(name == "food"); }
-        _ => { assert!(false, "expected DuplicateName"); }
+        Err(BuildError::DuplicateName(name)) => {
+            assert!(name == "food");
+        }
+        _ => {
+            assert!(false, "expected DuplicateName");
+        }
     }
 }
 
@@ -443,14 +544,20 @@ fn empty_path_and_empty_segment_are_typed_errors() {
     let tree = from_csv(&fixture()).unwrap();
     match validate(&tree, "").unwrap_err() {
         PathError::EmptyPath => {}
-        _ => { assert!(false, "expected EmptyPath"); }
+        _ => {
+            assert!(false, "expected EmptyPath");
+        }
     }
     match validate(&tree, "food:").unwrap_err() {
         PathError::EmptySegment => {}
-        _ => { assert!(false, "expected EmptySegment"); }
+        _ => {
+            assert!(false, "expected EmptySegment");
+        }
     }
     match validate(&tree, "food::supermarket").unwrap_err() {
         PathError::EmptySegment => {}
-        _ => { assert!(false, "expected EmptySegment"); }
+        _ => {
+            assert!(false, "expected EmptySegment");
+        }
     }
 }
