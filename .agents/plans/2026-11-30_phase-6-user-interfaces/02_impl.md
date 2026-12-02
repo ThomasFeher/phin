@@ -11,7 +11,7 @@ VCS: git | branch: main | base: 3a03a607dbccb1a665f3f8997e81fe6a2fa54ce3 | plan 
 | T9 | TODO | 0 | |
 | T10 | TODO | 0 | |
 | T3 | DONE | 2 | 95d7793 |
-| T4 | DONE | 2 | pending (see below) |
+| T4 | DONE | 2 | 3a5876f |
 | T5 | TODO | 0 | |
 | T6 | TODO | 0 | |
 | T7 | DONE | 1 | ec8de35 |
@@ -109,3 +109,9 @@ VCS: git | branch: main | base: 3a03a607dbccb1a665f3f8997e81fe6a2fa54ce3 | plan 
 
 ## Decision log (implementation)
 | I4 | The workspace adopts plain rustfmt (default settings, edition 2024) as THE formatting; the historical non-rustfmt "house style" is retired | (a) keep house style, restyle new files; (b) switch to rustfmt globally | user: custom formatting was never requested; the mixed-format detour is not worth the churn | T4 committed with mixed formatting; FOLLOW-UP commit runs `cargo fmt --all` across the workspace and adds an AGENTS.md note pinning rustfmt; `cargo fmt` is now CORRECT to run (it was the earlier accidents' tool only because the standard was then house style); future tasks: stage the reformat commit separately from task commits |
+
+### Follow-up commit c7d9fd8 — workspace reformat (user decision I4)
+- `cargo fmt --all` across the whole workspace (54 files), AGENTS.md pins rustfmt (default settings, edition 2024) as THE formatting; reformat commits stay separate from task commits.
+- Two forced adjustments rode this commit: the transport flush-latch SOURCE-SCAN test now scans formatting-agnostically (same pinning intent: Err arm within two lines of the flush call, latch within two lines of the arm opener); the dead `exists` test helper in annotation_work.rs was removed.
+- Gate at this commit: `cargo fmt --all -- --check` clean; workspace cargo test 488 passed / 0 failed / 0 warnings.
+- EFFECT ON ALL LATER TASKS: the tree is rustfmt-clean; task briefs replace the "non-rustfmt house style" instruction with "format with cargo fmt --all before finishing; commit must keep cargo fmt --check clean". Turbofish convention (plan §style) unchanged.
