@@ -579,7 +579,9 @@ just a note, no money involved
     #[test]
     fn paypal_fixture_yields_annotations_with_items_and_confidence() {
         let facts = annotate_mbox_text(&fixture_text("mail_paypal.mbox"), "mail_paypal.mbox");
-        assert!(facts.len() == 8, "mail_paypal.mbox must yield 8 annotations, got {}", facts.len());
+        // Nine annotations since GitHub issue #9: the January receipt joins
+        // the eight April ones, in message order, as the NINTH.
+        assert!(facts.len() == 9, "mail_paypal.mbox must yield 9 annotations, got {}", facts.len());
 
         // The first fact, exactly as amendment A5 pins it: the PRINTED sign of
         // `Betrag: 25,99` is KEPT, so +2599 (the plan's -2599 is retired).
@@ -589,9 +591,13 @@ just a note, no money involved
         assert!(first.counterparty_hint == "LEGO STORE DE", "hint: {}", first.counterparty_hint);
         assert!(first.annotation.confidence == CONF_EXTRACT, "confidence: {}", first.annotation.confidence);
 
-        // All eight amounts in message order: every `Betrag:` as printed.
+        // All nine amounts in message order: every `Betrag:` as printed (the
+        // ninth is the issue #9 receipt, printed "-39,99 EUR").
         let amounts: Vec<i64> = facts.iter().map(|fact| fact.amount).collect();
-        assert!(amounts == [2599, -1999, 899, -4500, 12000, -799, 3450, -2999], "amounts: {amounts:?}");
+        assert!(amounts == [2599, -1999, 899, -4500, 12000, -799, 3450, -2999, -3999], "amounts: {amounts:?}");
+        // The issue #9 fact: the January date of its Date header, canonical.
+        assert!(facts[8].date == "2024-01-05", "issue #9 fact date: {}", facts[8].date);
+        assert!(facts[8].counterparty_hint == "REWE MARKT 12", "issue #9 hint: {}", facts[8].counterparty_hint);
 
         // The `;` of the SUPERMARKET hint survives verbatim (the task's edge
         // case), and the annotation text names the Grund.
@@ -644,7 +650,7 @@ just a note, no money involved
         let _locked = lock_invoice_extraction();
         let mut facts = annotate_mbox_text(&fixture_text("mail_paypal.mbox"), "mail_paypal.mbox");
         facts.extend(annotate_mbox_text(&fixture_text("mail_with_pdf.mbox"), "mail_with_pdf.mbox"));
-        assert!(facts.len() == 9);
+        assert!(facts.len() == 10);
         for fact in &facts {
             assert!(fact.annotation.confidence == 0.9, "extraction confidence 0.9 until 4.7: {:?}", fact.annotation);
         }
@@ -768,7 +774,7 @@ just a note, no money involved
         let text = fixture_text("mail_paypal.mbox");
         let bare = annotate_mbox_text(&text, "mail_paypal.mbox");
         let via_path = annotate_mbox_text(&text, "/data/mail/mail_paypal.mbox");
-        assert!(bare.len() == 8 && via_path.len() == bare.len(), "same number of annotations: {} vs {}", via_path.len(), bare.len());
+        assert!(bare.len() == 9 && via_path.len() == bare.len(), "same number of annotations: {} vs {}", via_path.len(), bare.len());
         // one = the basename run, other = the path-like run: every field of an
         // annotation and of the fact must be identical, the id included.
         for (one, other) in bare.iter().zip(via_path.iter()) {

@@ -454,13 +454,12 @@ fn import_lifecycle_check(dir: &PathBuf) -> Vec::<String> {
     // The rendered `result` event of the import, and the counters of these
     // fixtures. `added` is pinned exactly; `annotations` and `linked` are
     // pinned WITH THEIR NUMBERS, as T2's acceptance words it (`added=14`,
-    // `annotations>=9`, `linked=0`-shaped render): the mail fixtures annotate
-    // AT LEAST nine facts, and at this HEAD NOTHING links (the April mail
-    // never falls inside the +-3-day window of a January-to-March statement),
-    // so `linked` is exactly 0. Task T4 extends the fixtures per GitHub issue
-    // #9 to a real linked case; `linked` becomes a number nothing here should
-    // re-pin, and THIS assertion is updated then, exactly as the core-side
-    // pins of `core/tests/import_lifecycle.rs` are.
+    // `annotations>=10`, `linked=1`-shaped render): the mail fixtures
+    // annotate AT LEAST ten facts, and GitHub issue #9's January receipt of
+    // mail_paypal.mbox is the ONE annotation that links (it fell inside the
+    // +-3-day window of the 2024-01-03 REWE row), so `linked` is exactly 1.
+    // THIS is the update T2's comment anticipated for task T4, made here
+    // together with the core-side pins of `core/tests/import_lifecycle.rs`.
     let import_line = shown.lines().find(|line| line.starts_with("import:"));
     if import_line.is_none() {
         complaints.push(format!("the import result line is missing: {shown}"));
@@ -472,16 +471,16 @@ fn import_lifecycle_check(dir: &PathBuf) -> Vec::<String> {
         match rendered_value(line, "annotations") {
             None => { complaints.push(format!("the import result line names no readable numeric annotation counter: {line:?}")); }
             Some(count) => {
-                if count < 9 {
-                    complaints.push(format!("the mail fixtures annotate at least nine facts, this line says {count}: {line:?}"));
+                if count < 10 {
+                    complaints.push(format!("the mail fixtures annotate at least ten facts, this line says {count}: {line:?}"));
                 }
             }
         }
         match rendered_value(line, "linked") {
             None => { complaints.push(format!("the import result line names no readable numeric linking counter: {line:?}")); }
             Some(count) => {
-                if count != 0 {
-                    complaints.push(format!("no fixture of this HEAD links anything, this line says linked={count}: {line:?}"));
+                if count != 1 {
+                    complaints.push(format!("the issue #9 fixture links exactly one annotation, this line says linked={count}: {line:?}"));
                 }
             }
         }

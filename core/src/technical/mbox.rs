@@ -977,10 +977,12 @@ mod tests {
     }
 
     #[test]
-    fn fixture_paypal_yields_exactly_8_messages() {
+    fn fixture_paypal_yields_exactly_9_messages() {
+        // GitHub issue #9 added a ninth message (the January receipt that
+        // links); the count of the fixture is 9 from that HEAD on.
         let text = fixture_text("mail_paypal.mbox");
         let messages = split_messages(&text);
-        assert!(messages.len() == 8, "mail_paypal.mbox must yield 8 messages, got {}", messages.len());
+        assert!(messages.len() == 9, "mail_paypal.mbox must yield 9 messages, got {}", messages.len());
         assert_offsets_are_exact(&messages, &text);
         // Every message carries a Date header of the pinned RFC 822 form.
         for message in &messages {
@@ -1049,11 +1051,11 @@ mod tests {
     fn x_mozilla_status_read() {
         let text = fixture_text("mail_paypal.mbox");
         let messages = split_messages(&text);
-        assert!(messages.len() == 8);
+        assert!(messages.len() == 9);
         // Message 3 of the fixture is stored UNREAD (0001 ⇒ flag 1), and every
-        // other message is stored read (0000 ⇒ flag 0).
+        // other message — the ninth one of issue #9 included — is stored read.
         let statuses: Vec<Option<u32>> = messages.iter().map(x_mozilla_status).collect();
-        let expected: Vec<Option<u32>> = vec![Some(0), Some(0), Some(1), Some(0), Some(0), Some(0), Some(0), Some(0)];
+        let expected: Vec<Option<u32>> = vec![Some(0), Some(0), Some(1), Some(0), Some(0), Some(0), Some(0), Some(0), Some(0)];
         assert!(statuses == expected, "X-Mozilla-Status flags: {statuses:?}");
         // Inline: the header name is case-insensitive and a 0x prefix is
         // tolerated…

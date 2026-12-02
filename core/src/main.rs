@@ -8,12 +8,16 @@
 //! the sink of `core/src/protocol/writer.rs` (plan item 3.3) — here, stdout, flushed
 //! after every line, which is what lets the interface watch `progress` and `log`
 //! WHILE a command runs. Which verbs do any work at all is the injected
-//! [`interpret::Work`] seam: from plan item 4.8 that work is
-//! [`core::protocol::analysis_work::AnalysisWork`], which wires `analyze` and
-//! `report`, hands `import` to [`core::protocol::import_work::ImportWork`], and
-//! delegates EVERY other verb of the table to
-//! [`interpret::WiredNowhere`] unchanged, so those commands still answer the
-//! `error` event of the documented code naming the plan item that wires them.
+//! [`interpret::Work`] seam: the chain of decision D5 —
+//! `core::protocol::refine_work::RefineWork` (plan item 6.2, `set-category`)
+//! over `core::protocol::annotation_work::AnnotationWork` (plan item 6.3,
+//! `list-pending` and `confirm-annotation`) over
+//! [`core::protocol::analysis_work::AnalysisWork`] (plan item 4.8, `analyze`
+//! and `report`), which hands `import` to
+//! [`core::protocol::import_work::ImportWork`] — delegates EVERY other verb of
+//! the table to [`interpret::WiredNowhere`] unchanged, so those commands still
+//! answer the `error` event of the documented code naming the plan item that
+//! wires them.
 //!
 //! THIS binary does exactly two pieces of I/O, and only because writing the
 //! events to stdout and reading the commands from stdin is what the row of plan
@@ -37,6 +41,7 @@
 //! the stream it is failing to write is the only channel it could be told in.
 
 use core::protocol::analysis_work::AnalysisWork;
+use core::protocol::annotation_work::AnnotationWork;
 use core::protocol::interpret;
 use core::protocol::refine_work;
 use core::protocol::writer::EventSink;
@@ -284,9 +289,10 @@ fn daemon_status(args: Vec::<String>) -> i32 {
                     // `state/markers.csv` of `data-files.md` are read and
                     // written and where the generated `report/` documents land.
                     // Decision D5: the outermost layer is the refine work of
-                    // plan item 6.2, wrapping the analysis work exactly as the
+                    // plan item 6.2; under it sits the annotation work of plan
+                    // item 6.3, wrapping the analysis work exactly as the
                     // analysis work wraps the import work.
-                    let mut refine_work = refine_work::RefineWork::new(settings.data_dir.clone(), AnalysisWork::new(settings.data_dir.clone()));
+                    let mut refine_work = refine_work::RefineWork::new(settings.data_dir.clone(), AnnotationWork::new(settings.data_dir.clone(), AnalysisWork::new(settings.data_dir.clone())));
                     let exit = transport::serve_daemon(&handle.listener, &settings.data_dir, settings.idle_seconds, &mut refine_work, handle.session);
                     match exit {
                         // The two DOCUMENTED clean exits; a lock left BEHIND
@@ -320,7 +326,8 @@ fn daemon_status(args: Vec::<String>) -> i32 {
 
 /// The data directory of the pipe session of [`main`], as DATA for the OUTERMOST
 /// work the session hands the interpreter — [`refine_work::RefineWork::new`],
-/// which wraps [`AnalysisWork::new`] for every verb but `set-category` (decision
+/// which wraps [`AnnotationWork::new`] (plan item 6.3) over
+/// [`AnalysisWork::new`] for every verb but `set-category` (decision
 /// D5): the `--data-dir=` flag when the caller handed one (the
 /// very same flag `transport::daemon_settings` parses for the `--serve`
 /// branch, `transport::DATA_DIR_FLAG`), otherwise the CURRENT DIRECTORY of
@@ -365,9 +372,10 @@ fn main() {
     // this pipe session of plan item 3.4 is the other one. Every verb but
     // `import`, `analyze`, `report` and `set-category` is still refused by the
     // untouched `interpret::wired_nowhere()` fallback. Decision D5 applies here
-    // identically: one new outermost layer, the rest of the chain untouched.
+    // identically: one new outermost layer, the rest of the chain untouched —
+    // the annotation work of plan item 6.3 under the refine work here too.
     let pipe_dir = pipe_data_dir(&args);
-    let mut refine_work = refine_work::RefineWork::new(pipe_dir.clone(), AnalysisWork::new(pipe_dir.clone()));
+    let mut refine_work = refine_work::RefineWork::new(pipe_dir.clone(), AnnotationWork::new(pipe_dir.clone(), AnalysisWork::new(pipe_dir.clone())));
     let how = interpret::run(&mut input, &mut sink, &mut refine_work);
     std::process::exit(exit_code(how, sink.broken));
 }

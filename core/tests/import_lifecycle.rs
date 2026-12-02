@@ -570,17 +570,20 @@ fn scenario_import_directory(dir: &PathBuf, daemon: &mut DaemonChild) -> Option:
         return Some(format!("the added counter is {}, not the 14 of the three fixture statements", counter_of(&events, "added")));
     }
     // Not an exact count on purpose: the two fixtures produce AT LEAST the
-    // eight PayPal receipts and the one attached-invoice annotation. The
-    // annotation counter is not what the linking counts, so a fixture
-    // regeneration must not break this test over a number nothing pins.
-    if counter_of(&events, "annotations") < 9 {
-        return Some(format!("the annotations counter is {}, below the 9 of the mail fixtures", counter_of(&events, "annotations")));
+    // nine PayPal receipts (the ninth of them the January one GitHub issue
+    // #9 added) and the one attached-invoice annotation. The annotation
+    // counter is not what the linking counts, so a fixture regeneration must
+    // not break this test over a number nothing pins.
+    if counter_of(&events, "annotations") < 10 {
+        return Some(format!("the annotations counter is {}, below the 10 of the mail fixtures", counter_of(&events, "annotations")));
     }
-    // Amendment A5's own conclusion: no PayPal fact and no invoice fact can
-    // match a bank row of THESE fixtures (mail dates April, statement dates
-    // January to March, the window is +-3 days), so `linked` is exactly 0.
-    if counter_of(&events, "linked") != 0 {
-        return Some(format!("the linked counter is {}, expected 0 for these fixtures", counter_of(&events, "linked")));
+    // GitHub issue #9's own conclusion: the January `REWE MARKT 12` receipt
+    // of mail_paypal.mbox falls inside the +-3-day window of the 2024-01-03
+    // bank row of the SAME amount and counterparty, and no other stored row
+    // does, so exactly ONE annotation ends `LinkStatus::Linked` — the first
+    // real `linked == 1` end-to-end case, plan item 6.3's dependency.
+    if counter_of(&events, "linked") != 1 {
+        return Some(format!("the linked counter is {}, expected the 1 of the issue #9 fixture", counter_of(&events, "linked")));
     }
     // The `progress` events name every file of the walked directory and carry
     // the total the walk promised (never passed).
@@ -618,8 +621,31 @@ fn scenario_import_directory(dir: &PathBuf, daemon: &mut DaemonChild) -> Option:
             return Some(format!("R002: the row {} names the mailbox source {}", row.id, row.source));
         }
     }
-    if store.annotations.len() < 9 {
-        return Some(format!("annotations.csv holds {} rows, below the 9 of the mail fixtures", store.annotations.len()));
+    if store.annotations.len() < 10 {
+        return Some(format!("annotations.csv holds {} rows, below the 10 of the mail fixtures", store.annotations.len()));
+    }
+    // The store read-back of the ONE linked annotation (issue #9): among the
+    // annotation rows, the replacement of the January receipt carries a
+    // NON-empty ref — one of the 14 ids the store pins — and the confidence
+    // `link::auto_link` gives a unique candidate.
+    let mut linked_rows = 0;
+    let pinned_ids = expected_ids();
+    for row in store.annotations.iter() {
+        if row.r#ref.len() > 0 && row.confidence == 0.9 {
+            let mut known = false;
+            for held in pinned_ids.iter() {
+                if *held == row.r#ref {
+                    known = true;
+                }
+            }
+            if !known {
+                return Some(format!("the linked annotation {} names the unknown transaction {}", row.id, row.r#ref));
+            }
+            linked_rows = linked_rows + 1;
+        }
+    }
+    if linked_rows != 1 {
+        return Some(format!("annotations.csv holds {linked_rows} linked rows at confidence 0.9, expected exactly the 1 of the issue #9 fixture"));
     }
 
     // The documented end of a session: `shutdown`, and the lock goes with it.

@@ -230,3 +230,32 @@ Content-Type: text/html; charset=UTF-8
 <html><body><p>Payment received. Fixture only.</p></body></html>
 --PayPalBoundary0002--
 
+From payments@example.com Fri Jan 05 12:00:00 2024
+From: PAYPAL *NameOfPayee <payments@example.com>
+To: tobias@example.com
+Subject: Your PayPal payment receipt
+Date: 05 Jan 2024 12:00:00 +0100
+Content-Type: multipart/mixed; boundary=PayPalBoundary0002
+X-Mozilla-Status: 0000
+
+--PayPalBoundary0002
+Content-Type: text/plain; charset=UTF-8
+
+Hello Tobias,
+
+Wir haben erhalten Ihre Zahlung.
+
+Betrag: -39,99 EUR
+Grund: REWE MARKT 12
+Payment-Provider: PAYPAL *NAMEOFPAYEE
+Details: Einzeluebersicht
+
+Bitte fragen uns, falls es Fragen.
+PayPal
+
+--PayPalBoundary0002
+Content-Type: text/html; charset=UTF-8
+
+<html><body><p>Payment received. Fixture only.</p></body></html>
+--PayPalBoundary0002--
+

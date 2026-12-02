@@ -53,6 +53,19 @@ PAYPAL = [
     ("2024-04-26", -2999, "TAXI AIRPORT; NIGHT", "TAXI BERLIN"),
 ]
 
+# GitHub issue #9 -- ONE January receipt that links. Its date AND amount fall
+# inside the +-3-day window of the 2024-01-03 "REWE MARKT 12" bank row (bank_a
+# layout) and no other stored row shares that amount, so exactly ONE candidate
+# transaction matches: the link comes out LinkStatus::Linked with confidence
+# 0.9, which gives plan item 6.3's `import` a real `linked == 1` end-to-end
+# case. This feeds mail_paypal.mbox ONLY: it is deliberately NOT part of
+# `all_tx` below, because mail never creates a transaction (R002) and
+# `transactions.csv` stays byte-identical -- the message matches an EXISTING
+# bank row.
+PAYPAL_LINKED = [
+    ("2024-01-05", -3999, "REWE MARKT 12", "REWE MARKET"),
+]
+
 # Index (0-based) of the plain message whose body carries a raw "From " line.
 # build_mbox() escapes that line to ">From ", which is what the mbox reader
 # (plan item 4.5) must un-escape WITHOUT treating it as a message separator.
@@ -366,7 +379,7 @@ def main():
     write("mail_with_pdf.mbox", build_mbox(msgs).encode("utf-8"))
 
     paypal_msgs = []
-    for index, row in enumerate(PAYPAL):
+    for index, row in enumerate(PAYPAL + PAYPAL_LINKED):
         date, minor, what, party = row[0], row[1], row[2], row[3]
         paypal_msgs.append({
             "sender_email": "payments@example.com",

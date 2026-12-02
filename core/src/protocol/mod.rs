@@ -12,6 +12,7 @@
 //! finished line to the [`writer::EventSink`] it was given.
 
 pub mod analysis_work;
+pub mod annotation_work;
 pub mod import_work;
 pub mod interpret;
 pub mod refine_work;

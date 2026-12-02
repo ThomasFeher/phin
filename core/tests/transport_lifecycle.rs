@@ -880,8 +880,14 @@ fn two_live_interfaces_on_one_spawned_daemon_interleave_whole_command_by_whole_c
             // one of A's blocks: the exact shape
             // `whole_command_interleaving_never_line_interleaving` pins
             // for MULTI-LINE blocks, at the CHILD's one-line granularity.
+            // Plan item 6.3 wired `list-pending` into the CHILD's OWN
+            // production chain (`RefineWork → AnnotationWork → …`), so on
+            // the child's EMPTY scratch store it answers one `result`, not
+            // the `io` refusal of `WiredNowhere` that pinned this shape
+            // until then — the `import` of the un-existent `the-garage`
+            // path is still the one `error`.
             let a_shape = shape_of_lines(drain_lines(connection_a.text.reader));
-            if a_shape != "error:import|error:list-pending".to_string() {
+            if a_shape != "error:import|result".to_string() {
                 cleanup(&dir);
                 assert!(false);
             }

@@ -111,10 +111,18 @@ Commands are verb first. All known commands:
 | `cancel` | – | Cancel the command currently running. |
 | `shutdown` | – | Exit the daemon and remove the lock file. |
 
-Draft, not yet accepted: the exact parameter names of `confirm-annotation`
-and `list-pending` are fixed here for the first time; architecture.md only
-requires that pending links are "listed by the UI so the user can confirm or
-reject them".
+The parameter names of `confirm-annotation` and `list-pending` are fixed here;
+architecture.md only requires that pending links are "listed by the UI so the
+user can confirm or reject them". `list-pending` reads the annotation rows of
+`annotations.csv` through the last-wins fold of the append-only file and lists
+the rows whose `ref` is empty **and** whose `confidence` is exactly the
+automatic-link pending value (`0.4`): the annotations linking is waiting on.
+`confirm-annotation` answers each of them: the `id` alternative writes the
+link — the annotation keeps its `id` and text and becomes a replacement row
+with the target transaction's `id` as `ref` and the link confidence (`0.9`),
+appended to the file while the superseded row stays in it — and the `reject`
+alternative keeps the annotation stored but orphan: empty `ref`, confidence
+`0.0`. Re-listing shows neither of them any more.
 
 Import example (`path` names one file, or a directory whose files are imported
 one by one; re-importing a file or a directory whose content was already
@@ -132,6 +140,20 @@ appended that ended linked.
 <!-- test-example id=core-event-result-import -->
 ```json
 {"v":1,"event":"result","cmd":"import","added":12,"annotations":3,"linked":2}
+```
+
+`list-pending` takes no parameter and answers one `result` whose `pending` is
+the list of the pending annotation links; each entry carries the annotation's
+`annotation` (its id), `text`, `source` and `confidence` — exactly the fields
+a UI needs to name the annotation and let the user decide.
+
+<!-- test-example id=core-command-list-pending -->
+```json
+{"v":1,"cmd":"list-pending"}
+```
+<!-- test-example id=core-event-result-pending -->
+```json
+{"v":1,"event":"result","cmd":"list-pending","pending":[{"annotation":"ann00000001","text":"PayPal payment to SUPERMARKET; DELICATES","source":"mail_paypal.mbox","confidence":0.4}]}
 ```
 
 ## Events
@@ -193,6 +215,24 @@ analyses.
 {"v":1,"event":"result","cmd":"analyze","name":"biggest-spendings","year":2024,"tables":[{"name":"biggest spendings 2024","columns":["date","description","amount"],"column_types":["date","text","money"],"rows":[["2024-01-24","MEGA MART 04",-123456]]}]}
 ```
 
+`confirm-annotation` answers one `result` naming the confirmed `annotation`
+and the `ref` the annotation now carries (empty for a `reject`); the plan's
+re-listing of `list-pending` then no longer holds it.
+
+<!-- test-example id=core-command-confirm-annotation -->
+```json
+{"v":1,"cmd":"confirm-annotation","annotation":"ann00000001","id":"3f9a1c7e"}
+```
+<!-- test-example id=core-event-result-confirm -->
+```json
+{"v":1,"event":"result","cmd":"confirm-annotation","annotation":"ann00000001","ref":"3f9a1c7e"}
+```
+
+<!-- test-example id=core-command-confirm-annotation-reject -->
+```json
+{"v":1,"cmd":"confirm-annotation","annotation":"ann00000002","reject":true}
+```
+
 Error:
 
 <!-- test-example id=core-event-error -->
@@ -212,6 +252,14 @@ stored transaction), `unknown-category` (the `category` names no node of the
 carries a line break, which no line of `overrides.csv` can hold) as the `code`
 of its `error` event; every one of those refusals leaves every data file
 untouched.
+
+`confirm-annotation` may additionally report `unknown-annotation` (no stored
+annotation row names the given `annotation` id, the fold included) or
+`unknown-transaction` (the `id` alternative names no stored transaction) as
+the `code` of its `error` event; both refusals leave every data file
+untouched. A confirmation that changes nothing — the stored annotation row
+already carries exactly that `ref` and confidence — answers the same
+`result`, writing nothing.
 
 ## Cancellation
 

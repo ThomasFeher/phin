@@ -12,7 +12,7 @@
 //! wired-phase precedent `interpret.rs` pins — `writer::start`, [`writer::log`],
 //! [`writer::succeed`], [`writer::fail`], returning
 //! [`interpret::Answered::EndedWith`] so the interpreter writes nothing more),
-//! and delegates EVERY other verb to the untouched [`AnalysisWork`] (decision
+//! and delegates EVERY other verb to the `fallback` [`interpret::Work`] (decision
 //! D5: one new layer per plan item, so the chain is
 //! `RefineWork → AnalysisWork → ImportWork → interpret::WiredNowhere` and the
 //! refusal table of that fallback stays the contract it is). The
@@ -72,6 +72,7 @@ use crate::technical::analyse_categories;
 use crate::technical::fs_atomic;
 use crate::technical::store_sidefiles;
 use crate::technical::store_transactions;
+#[cfg(test)]
 use super::analysis_work::AnalysisWork;
 use super::interpret;
 use super::writer;
@@ -105,7 +106,7 @@ const LEVEL_WARN: &str = "warn";
 const ITEMS_OF_A_CORRECTION: i64 = 1;
 
 /// The work behind the `set-category` verb of the command table, plus the whole
-/// rest of the command table (`analyze`/`report` through [`AnalysisWork`],
+/// rest of the command table (`analyze`/`report` through [`super::analysis_work::AnalysisWork`],
 /// `import` through `ImportWork`, everything else through
 /// [`interpret::WiredNowhere`]).
 ///
@@ -119,21 +120,27 @@ pub struct RefineWork {
     data_dir: PathBuf,
     /// Every verb but `set-category` (decision D5: the wrapper keeps the
     /// existing chain intact and changes one line at each injection site).
-    fallback: AnalysisWork,
+    /// Typed as the [`interpret::Work`] TRAIT, not as `AnalysisWork`, because
+    /// plan item 6.3 grew the chain one layer deeper: `core/src/main.rs` now
+    /// hands `AnnotationWork::new(data_dir, AnalysisWork::new(data_dir))` as
+    /// this fallback, and any other verb's refusal table stays the contract it
+    /// is.
+    fallback: Box::<dyn interpret::Work>,
 }
 
 impl RefineWork {
     /// The refine work reading from and writing to the data directory
-    /// `data_dir`; every other verb goes to the `AnalysisWork` `fallback`.
-    pub fn new(data_dir: PathBuf, fallback: AnalysisWork) -> RefineWork {
-        return RefineWork { data_dir: data_dir, fallback: fallback };
+    /// `data_dir`; every other verb goes to the [`interpret::Work`] `fallback`
+    /// (in production the chain's next layer, `AnnotationWork`).
+    pub fn new<F: interpret::Work + 'static>(data_dir: PathBuf, fallback: F) -> RefineWork {
+        return RefineWork { data_dir: data_dir, fallback: Box::new(fallback) };
     }
 }
 
 /// The whole answer of [`interpret::Work`] for this type: `set-category` is
 /// driven through plan 3.3's stream by [`RefineWork::run_set_category`] (the
 /// wired-phase precedent of `interpret.rs`), and EVERY other verb falls through
-/// to [`AnalysisWork`] verbatim — which in turn falls through to `ImportWork`
+/// to the `fallback` [`super::analysis_work::AnalysisWork`] verbatim — which in turn falls through to `ImportWork`
 /// and to [`interpret::WiredNowhere`] — so the codes, the `cmd` fields and the
 /// plan-item-naming texts of those refusals are exactly what the pinned tests
 /// of those types already assert.
@@ -146,7 +153,7 @@ impl interpret::Work for RefineWork {
         let verb = command_name(&command);
         match command {
             Command::SetCategory(id, category, reason) => { return self.run_set_category(&verb, &id, &category, &reason, sink); }
-            other => { return self.fallback.do_command(other, sink); }
+            other => { return self.fallback.as_mut().do_command(other, sink); }
         }
     }
 }
