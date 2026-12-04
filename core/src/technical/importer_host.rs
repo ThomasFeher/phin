@@ -1083,6 +1083,150 @@ fn find_testdata_dir() -> std::path::PathBuf {
 #[cfg(test)]
 const SCRATCH_PARENT: &str = "test-scratch-importer-host";
 
+/// The scratch ROOT of one test PROCESS: `test-scratch-importer-host
+/// /p<process id>`. The module-private parent alone is NOT collision-proof:
+/// `cargo test` runs the test binary with the PACKAGE directory as its
+/// working directory, so TWO concurrent `cargo test` runs of this workspace
+/// (GitHub issue #11) read and write the SAME `test-scratch-importer-host
+/// /<sub>`; the PROCESS ID segment is what no other run can name. It sits
+/// BELOW the module's own parent, so the module-private-parent rule and the
+/// hygiene gate both hold.
+#[cfg(test)]
+fn scratch_root() -> std::path::PathBuf {
+    return std::path::PathBuf::from(SCRATCH_PARENT).join(format!("p{}", std::process::id()));
+}
+
+/// The scratch MACHINERY of this module — its OWN copy, like every other
+/// module's, so no module's test setup depends on another module's file: a
+/// DEAD-PID SWEEP of the scratch parent plus a creation that is ROBUST and,
+/// if it cannot be made robust, FAILS LOUD. Both exist because of the flake
+/// the cycle-2 review reproduced under genuinely concurrent
+/// `cargo test --workspace` runs of GitHub issue #11.
+
+/// How many times [`create_scratch_dir`] tries to build its directory, and
+/// how many milliseconds it waits between two attempts. The retry SHAPE is
+/// the one `transport_cfg.rs`'s `scratch_dir` proved against the
+/// parent-level race of the review of plan item 3.6b; the VERIFICATION of
+/// the leaf after every attempt and the fail-loud at the end are what the
+/// cycle-2 review of GitHub issue #11 added. FIVE attempts BOUND the loop
+/// so a genuine failure cannot spin, and the sleep sits ONLY between two
+/// attempts.
+#[cfg(test)]
+const SCRATCH_CREATE_ATTEMPTS: u64 = 5;
+
+/// Milliseconds [`create_scratch_dir`] waits before it retries.
+#[cfg(test)]
+const SCRATCH_CREATE_SLEEP_MS: u64 = 20;
+
+/// Sweep this module's scratch PARENT down to the `p<pid>` segments of
+/// processes that are GONE (GitHub issue #11, cycle-2 review). A run that
+/// crashed or was killed never runs its own cleanup, so its whole segment
+/// stays below the parent forever and the hygiene gate (`find . -name
+/// 'test-scratch*'` reads EMPTY) remains broken until someone deletes the
+/// residue by hand. The sweep therefore runs at the entry of EVERY creation
+/// of this module. It removes NOTHING but an entry whose WHOLE name is
+/// `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before
+/// the removal, so the segment of a LIVE process (another concurrent
+/// `cargo test` run of this workspace, or this very process's own segment)
+/// is never reachable. If `/proc` cannot be read at all, liveness cannot be
+/// told and the sweep does NOTHING rather than guess.
+#[cfg(test)]
+fn sweep_dead_scratch_segments() {
+    match std::fs::metadata("/proc") {
+        Err(_) => return,
+        Ok(_) => {}
+    }
+    let siblings: Vec<std::path::PathBuf> =
+        match std::fs::read_dir(std::path::PathBuf::from(SCRATCH_PARENT)) {
+            Err(_) => return,
+            Ok(entries) => {
+                let mut paths = Vec::<std::path::PathBuf>::new();
+                for entry in entries {
+                    match entry {
+                        Err(_) => {}
+                        Ok(one) => paths.push(one.path()),
+                    }
+                }
+                paths
+            }
+        };
+    for path in siblings.into_iter() {
+        let name = match path.file_name() {
+            None => continue,
+            Some(given) => given.to_string_lossy().to_string(),
+        };
+        // ONLY the whole name `p<digits>` is a candidate: a stray file
+        // or the name of an older layout in this parent is left exactly
+        // where it is.
+        let digits = match name.strip_prefix("p") {
+            None => continue,
+            Some(rest) => rest,
+        };
+        if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        let pid = match digits.parse::<u32>() {
+            Err(_) => continue,
+            Ok(number) => number,
+        };
+        if pid == std::process::id() {
+            continue;
+        }
+        // `/proc/<pid>` read again IMMEDIATELY before the removal: only a
+        // pid with NO entry ANY MORE counts as dead. The window in
+        // which the kernel hands that exact pid NUMBER to a new process
+        // between this check and the removal cannot be closed from user
+        // space and is inherited by any pid-based sweep on Linux — which
+        // is exactly why this sweep is a HYGIENE mechanism (reclaiming
+        // crash residue) and NEVER something a test's correctness
+        // depends on.
+        match std::fs::metadata(format!("/proc/{pid}")) {
+            Ok(_) => continue,
+            Err(_) => {}
+        }
+        match std::fs::remove_dir_all(&path) {
+            Err(_) => {}
+            Ok(_) => {}
+        }
+    }
+}
+
+/// Create `dir` TOGETHER WITH every missing segment above it, VERIFY the
+/// leaf after every attempt, retry BOUNDED, and FAIL LOUD if it never
+/// appears — the fix of the reproduced cycle-2 flake of GitHub issue #11. A
+/// SIBLING test's cleanup does an EMPTY-CHECK-then-remove of the
+/// TRANSIENTLY EMPTY `p<pid>` root (and then of the parent) while this test
+/// sits INSIDE `create_dir_all`, so the segment under our feet vanishes
+/// mid-call and the child creation dies with ENOENT. The swallowed
+/// `Err(_) => {}` of the creation helper turned that into the failure the
+/// reviewer saw: the test RAN WITH NO DIRECTORY AT ALL and failed its own
+/// read-back. `create_dir_all` RECREATES the missing segments, so ONE MORE
+/// ATTEMPT succeeds; at most [`SCRATCH_CREATE_ATTEMPTS`] attempts BOUND the
+/// loop, [`SCRATCH_CREATE_SLEEP_MS`] milliseconds separate them, the leaf is
+/// CHECKED after every attempt, and a leaf still missing at the end PANICS
+/// naming the directory — so no test of this module can run against a
+/// scratch directory that is not there.
+#[cfg(test)]
+fn create_scratch_dir(dir: &std::path::Path) {
+    sweep_dead_scratch_segments();
+    let mut tries: u64 = 0;
+    while tries < SCRATCH_CREATE_ATTEMPTS {
+        match std::fs::create_dir_all(dir) {
+            Err(_) => {}
+            Ok(_) => {}
+        }
+        if dir.is_dir() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(SCRATCH_CREATE_SLEEP_MS));
+        tries += 1;
+    }
+    panic!(
+        "cannot create the importer_host test scratch directory after {SCRATCH_CREATE_ATTEMPTS} attempts: {}",
+        dir.display()
+    );
+}
+
 /// The pure statement parser the in-memory stub importers of these tests wrap:
 /// the stubs hand out a fixed text so they never need a readable file.
 #[cfg(test)]
@@ -1172,13 +1316,8 @@ impl Importer for DecliningImporter {
 /// its path.
 #[cfg(test)]
 fn scratch_file(sub: &str, name: &str, bytes: &[u8]) -> std::path::PathBuf {
-    let dir = std::path::PathBuf::from(SCRATCH_PARENT).join(sub);
-    match std::fs::create_dir_all(&dir) {
-        Err(reason) => {
-            panic!("cannot create the importer_host scratch directory: {reason}");
-        }
-        Ok(_) => {}
-    }
+    let dir = scratch_root().join(sub);
+    create_scratch_dir(&dir);
     let path = dir.join(name);
     match std::fs::write(&path, bytes) {
         Err(reason) => {
@@ -1194,8 +1333,15 @@ fn scratch_file(sub: &str, name: &str, bytes: &[u8]) -> std::path::PathBuf {
 /// module still has a sub-directory in it.
 #[cfg(test)]
 fn remove_scratch(sub: &str) {
-    let dir = std::path::PathBuf::from(SCRATCH_PARENT).join(sub);
+    let dir = scratch_root().join(sub);
     match std::fs::remove_dir_all(&dir) {
+        Err(_) => {}
+        Ok(_) => {}
+    }
+    // The process segment first, then the module's own EMPTY parent: both
+    // best effort (a sibling test of this module still running keeps them
+    // non-empty, so the removal is simply REFUSED).
+    match std::fs::remove_dir(scratch_root()) {
         Err(_) => {}
         Ok(_) => {}
     }
@@ -1673,13 +1819,8 @@ fn fake_plugin_probe_false_never_extracts() {
     // writes the marker file ONLY if it ever receives an `extract` request,
     // and this test asserts that file was NEVER created. The marker sits in
     // this test's own sub-directory of the module-private scratch parent.
-    let dir = std::path::PathBuf::from(SCRATCH_PARENT).join("fake_plugin");
-    match std::fs::create_dir_all(&dir) {
-        Err(reason) => {
-            panic!("cannot create the fake plugin scratch directory: {reason}");
-        }
-        Ok(_) => {}
-    }
+    let dir = scratch_root().join("fake_plugin");
+    create_scratch_dir(&dir);
     let marker = dir.join("extract_marker.txt");
     // No leftovers from a failed earlier run.
     match std::fs::remove_file(&marker) {
@@ -2208,20 +2349,12 @@ fn a_missing_converter_is_the_typed_converter_missing_variant() {
 /// `SCRATCH_PARENT` of this module is used instead.
 #[cfg(test)]
 fn scratch_data_dir(sub: &str) -> std::path::PathBuf {
-    let dir = std::path::PathBuf::from(SCRATCH_PARENT).join(sub);
+    let dir = scratch_root().join(sub);
     match std::fs::remove_dir_all(&dir) {
         Err(_) => {}
         Ok(_) => {}
     }
-    match std::fs::create_dir_all(&dir) {
-        Err(reason) => {
-            panic!(
-                "cannot create the exec_importers scratch directory [{}]: {reason}",
-                dir.display()
-            );
-        }
-        Ok(_) => {}
-    }
+    create_scratch_dir(&dir);
     let cwd = match std::env::current_dir() {
         Err(reason) => {
             panic!("the exec_importers test cannot find its working directory: {reason}");
@@ -2660,13 +2793,8 @@ fn a_config_plugin_list_that_is_malformed_refuses_importers_typed() {
     // The typed refusal, host-side: `plugins = 3` reaches [`exec_importers`] as
     // the typed [`ConfigIssue::PluginsNotStrings`] of `transport_cfg` with an
     // EMPTY importer list — no half-read list, no plugin started, no panic.
-    let dir = std::path::PathBuf::from(SCRATCH_PARENT).join("exec_importers_malformed");
-    match std::fs::create_dir_all(&dir) {
-        Err(reason) => {
-            panic!("cannot create the exec_importers scratch directory: {reason}");
-        }
-        Ok(_) => {}
-    }
+    let dir = scratch_root().join("exec_importers_malformed");
+    create_scratch_dir(&dir);
     match std::fs::write(
         &dir.join(crate::technical::transport_cfg::CONFIG_FILE_NAME.to_string()),
         "plugins = 3\n".to_string(),

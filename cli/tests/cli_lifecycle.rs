@@ -44,6 +44,7 @@ use std::process::Command;
 use std::process::Stdio;
 
 use core::technical::store_transactions;
+use core::technical::transport_cfg;
 use proto::handshake::parse_lock;
 
 /// The MODULE-PRIVATE scratch parent of this suite, below the package
@@ -57,6 +58,132 @@ fn scratch_root() -> PathBuf {
     return PathBuf::from(SCRATCH_PARENT).join(format!("p{}", std::process::id()));
 }
 
+/// The scratch MACHINERY of this module — its OWN copy, like every other
+/// module's, so no module's test setup depends on another module's file: a
+/// DEAD-PID SWEEP of the scratch parent plus a creation that is ROBUST and,
+/// if it cannot be made robust, FAILS LOUD. Both exist because of the flake
+/// the cycle-2 review reproduced under genuinely concurrent
+/// `cargo test --workspace` runs of GitHub issue #11.
+
+/// How many times [`create_scratch_dir`] tries to build its directory, and
+/// how many milliseconds it waits between two attempts. The retry SHAPE is
+/// the one `transport_cfg.rs`'s `scratch_dir` proved against the
+/// parent-level race of the review of plan item 3.6b; the VERIFICATION of
+/// the leaf after every attempt and the fail-loud at the end are what the
+/// cycle-2 review of GitHub issue #11 added. FIVE attempts BOUND the loop
+/// so a genuine failure cannot spin, and the sleep sits ONLY between two
+/// attempts.
+const SCRATCH_CREATE_ATTEMPTS: u64 = 5;
+
+/// Milliseconds [`create_scratch_dir`] waits before it retries.
+const SCRATCH_CREATE_SLEEP_MS: u64 = 20;
+
+/// Sweep this module's scratch PARENT down to the `p<pid>` segments of
+/// processes that are GONE (GitHub issue #11, cycle-2 review). A run that
+/// crashed or was killed never runs its own cleanup, so its whole segment
+/// stays below the parent forever and the hygiene gate (`find . -name
+/// 'test-scratch*'` reads EMPTY) remains broken until someone deletes the
+/// residue by hand. The sweep therefore runs at the entry of EVERY creation
+/// of this module. It removes NOTHING but an entry whose WHOLE name is
+/// `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before
+/// the removal, so the segment of a LIVE process (another concurrent
+/// `cargo test` run of this workspace, or this very process's own segment)
+/// is never reachable. If `/proc` cannot be read at all, liveness cannot be
+/// told and the sweep does NOTHING rather than guess.
+fn sweep_dead_scratch_segments() {
+    match std::fs::metadata("/proc") {
+        Err(_) => return,
+        Ok(_) => {}
+    }
+    let siblings: Vec<std::path::PathBuf> = match std::fs::read_dir(PathBuf::from(SCRATCH_PARENT)) {
+        Err(_) => return,
+        Ok(entries) => {
+            let mut paths = Vec::<std::path::PathBuf>::new();
+            for entry in entries {
+                match entry {
+                    Err(_) => {}
+                    Ok(one) => paths.push(one.path()),
+                }
+            }
+            paths
+        }
+    };
+    for path in siblings.into_iter() {
+        let name = match path.file_name() {
+            None => continue,
+            Some(given) => given.to_string_lossy().to_string(),
+        };
+        // ONLY the whole name `p<digits>` is a candidate: a stray file
+        // or the name of an older layout in this parent is left exactly
+        // where it is.
+        let digits = match name.strip_prefix("p") {
+            None => continue,
+            Some(rest) => rest,
+        };
+        if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        let pid = match digits.parse::<u32>() {
+            Err(_) => continue,
+            Ok(number) => number,
+        };
+        if pid == std::process::id() {
+            continue;
+        }
+        // `/proc/<pid>` read again IMMEDIATELY before the removal: only a
+        // pid with NO entry ANY MORE counts as dead. The window in
+        // which the kernel hands that exact pid NUMBER to a new process
+        // between this check and the removal cannot be closed from user
+        // space and is inherited by any pid-based sweep on Linux — which
+        // is exactly why this sweep is a HYGIENE mechanism (reclaiming
+        // crash residue) and NEVER something a test's correctness
+        // depends on.
+        match std::fs::metadata(format!("/proc/{pid}")) {
+            Ok(_) => continue,
+            Err(_) => {}
+        }
+        match std::fs::remove_dir_all(&path) {
+            Err(_) => {}
+            Ok(_) => {}
+        }
+    }
+}
+
+/// Create `dir` TOGETHER WITH every missing segment above it, VERIFY the
+/// leaf after every attempt, retry BOUNDED, and FAIL LOUD if it never
+/// appears — the fix of the reproduced cycle-2 flake of GitHub issue #11. A
+/// SIBLING test's cleanup does an EMPTY-CHECK-then-remove of the
+/// TRANSIENTLY EMPTY `p<pid>` root (and then of the parent) while this test
+/// sits INSIDE `create_dir_all`, so the segment under our feet vanishes
+/// mid-call and the child creation dies with ENOENT. The swallowed
+/// `Err(_) => {}` of the creation helper turned that into the failure the
+/// reviewer saw: the test RAN WITH NO DIRECTORY AT ALL and failed its own
+/// read-back. `create_dir_all` RECREATES the missing segments, so ONE MORE
+/// ATTEMPT succeeds; at most [`SCRATCH_CREATE_ATTEMPTS`] attempts BOUND the
+/// loop, [`SCRATCH_CREATE_SLEEP_MS`] milliseconds separate them, the leaf is
+/// CHECKED after every attempt, and a leaf still missing at the end PANICS
+/// naming the directory — so no test of this module can run against a
+/// scratch directory that is not there.
+fn create_scratch_dir(dir: &std::path::Path) {
+    sweep_dead_scratch_segments();
+    let mut tries: u64 = 0;
+    while tries < SCRATCH_CREATE_ATTEMPTS {
+        match std::fs::create_dir_all(dir) {
+            Err(_) => {}
+            Ok(_) => {}
+        }
+        if dir.is_dir() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(SCRATCH_CREATE_SLEEP_MS));
+        tries += 1;
+    }
+    panic!(
+        "cannot create the scratch directory of a cli lifecycle test after {SCRATCH_CREATE_ATTEMPTS} attempts: {}",
+        dir.display()
+    );
+}
+
 /// A scratch data directory below this process's root, removed first if a
 /// failed run left it behind, and ABSOLUTE because the daemon child reads the
 /// `--data-dir` and the import path through its OWN process.
@@ -66,12 +193,7 @@ fn scratch(name: &str) -> PathBuf {
         Err(_reason) => {}
         Ok(_) => {}
     }
-    match std::fs::create_dir_all(&dir) {
-        Err(reason) => {
-            panic!("cannot create the scratch data dir of a cli lifecycle test: {reason}");
-        }
-        Ok(_) => {}
-    }
+    create_scratch_dir(&dir);
     match std::fs::canonicalize(&dir) {
         Err(reason) => {
             panic!("cannot make the scratch data dir absolute: {reason}");
@@ -122,23 +244,41 @@ fn write_data_config(dir: &PathBuf, port: i64) {
 }
 
 /// A port NO listener holds, asked of the OS (`bind` on port `0`, read back
-/// with `TcpListener::local_addr`): the OS never hands the same number to two
-/// concurrent probes, which is what GitHub issue #11 could not say about
-/// probing a fixed base range.
+/// with `TcpListener::local_addr`). The old fixed-base probing of GitHub
+/// issue #11 reliably collided; the OS-assigned probe makes that RARE but
+/// NOT impossible — the probe listener drops before the caller's daemon
+/// binds, so a concurrent run can still be handed the same number in that
+/// window (RESIDUAL race, recorded for a follow-up issue). The probe is
+/// REPEATED while it names `transport_cfg::DEFAULT_PORT` (47623 sits INSIDE
+/// this host's ephemeral range 32768-60999, the exclusion `transport.rs`
+/// applies for the same reason); the loop is BOUNDED — a host that keeps
+/// handing out the default port is reported by the caller's own bind.
 fn free_port() -> i64 {
-    match std::net::TcpListener::bind(("127.0.0.1", 0)) {
-        Err(reason) => {
-            panic!("cannot learn a free port from the OS: {reason}");
-        }
-        Ok(listener) => match listener.local_addr() {
+    let mut tries: i64 = 0;
+    let mut last: i64 = 0;
+    while tries < 20 {
+        match std::net::TcpListener::bind(("127.0.0.1", 0)) {
             Err(reason) => {
-                panic!("cannot read back the free port: {reason}");
+                panic!("cannot learn a free port from the OS: {reason}");
             }
-            Ok(address) => {
-                return address.port() as i64;
-            }
-        },
+            Ok(listener) => match listener.local_addr() {
+                Err(reason) => {
+                    panic!("cannot read back the free port: {reason}");
+                }
+                Ok(address) => {
+                    last = address.port() as i64;
+                    if last != transport_cfg::DEFAULT_PORT {
+                        return last;
+                    }
+                }
+            },
+        }
+        tries += 1;
     }
+    // The bounded probe kept naming the default port: hand back it anyway
+    // and let the caller's OWN bind report the clash (no spin).
+    eprintln!("note: the free-port probe kept naming {last}");
+    return last;
 }
 
 /// The `cli` executable of THIS build (`CARGO_BIN_EXE_cli`, the spawn seam's

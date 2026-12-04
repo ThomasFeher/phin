@@ -8,7 +8,7 @@ VCS: git | branch: main | base: 3a03a607dbccb1a665f3f8997e81fe6a2fa54ce3 | plan 
 |----|-------------------------------|--------|--------------|
 | T1 | DONE | 2 | 38ce2e1 |
 | T2 | DONE | 2 | b3743a5 |
-| T9 | TODO | 0 | |
+| T9 | DONE | 2 | pending-see-below |
 | T10 | TODO | 0 | |
 | T3 | DONE | 2 | 95d7793 |
 | T4 | DONE | 2 | 3a5876f |
@@ -120,3 +120,12 @@ VCS: git | branch: main | base: 3a03a607dbccb1a665f3f8997e81fe6a2fa54ce3 | plan 
 - [BLOCKER|HIGH] `import_work.rs scratch/scratch_release`: parent-level race — `scratch()` swallows ENOENT and runs on with a missing dir when a sibling's empty-check-then-rm of the transiently-empty `p<pid>` root races its `create_dir_all`; reviewer reproduced 2 failures in 6 genuinely-overlapping concurrent rounds (separate CARGO_TARGET_DIRs!). Fix: robust creation (bounded retry loop like transport_cfg.rs:1039-1070, or fail-fast when the leaf is missing after create_dir_all) at ALL 19 sites; plus a dead-pid sweep of sibling `p<pid>` dirs at scratch() entry (also reclaims crash residue — the hygiene gate otherwise stays broken until manual rm; reviewer-verified residue).
 - [moderate] lifecycle `free_port`: OS-assigned port not checked against DEFAULT_PORT 47623 (inside this host's 32768-60999 range — the new comment's claim is false); adopt transport.rs's `port != DEFAULT_PORT` retry.
 - [info] GATE HARNESS LESSON: two concurrent `cargo test --workspace` in ONE target dir serialize behind the build lock — the concurrent gate MUST use separate CARGO_TARGET_DIRs to measure real overlap (implementer's "instrumented overlap" run was same-target — invalid).
+
+## Implementation handoff — T9 (issue #11: concurrency-safe test suite)
+- 22 files (all test-only except mail_annotate's temp name): p<pid> segments under EVERY module-private scratch parent (18 modules + 4 lifecycle tests + the three T2 sites extended in cycle 2, deviation ACCEPTED — they are #11 sites too, test-only); helper pair `create_scratch_dir` (sweep -> <=5 bounded create attempts with leaf VERIFY -> fail-loud panic) + `sweep_dead_scratch_segments` (/proc-liveness-checked, whole-name `p<digits>` only, own pid skipped, no-/proc no-op) at 24 creation sites; OS-assigned `free_port` with bounded `!= transport_cfg::DEFAULT_PORT` retry in all FIVE lifecycle files (cli_lifecycle's retry added in the fix-up); honest probe-TOCTOU comments (the cycle-1 texts claimed the race was gone — reviewer measured 7/600 same-port hand-offs, comments now say RARE-but-present, RESIDUAL recorded for a follow-up issue).
+- mail_annotate (production, allowed by A3): `phin-invoice-<hash16>-p<pid>.pdf`; docs+test updated; TEMP_FILE_LOCK kept.
+- Gates (reviewer-measured): serial 515/0, 0 warnings; 3+1 rounds x 2 TRULY-overlapping concurrent workspace runs (separate CARGO_TARGET_DIRs, per-binary overlap proven) all 515/0; per-binary concurrent pairs of all 5 lifecycle binaries x3 green; hygiene find empty after serial AND concurrent; fmt clean. Orchestrator re-ran one concurrent pair after the fix-up: both exit 0, 15/15 ok-targets each, hygiene 0.
+- CYCLE LOG: cycle 1 REQUEST_CHANGES (import_work parent race 2/6 flake reproduced; DEFAULT_PORT gap; residue; target-dir gate lesson) -> cycle 2 APPROVE (reviewer's own gates above).
+
+## Findings appended (T9 residuals -> follow-up issue)
+- [residual] bind(:0) probe -> daemon-bind window: two concurrent runs can still be handed the same ephemeral port (measured 7/600 probes). Not #11's mechanism (fixed-base collisions ARE gone) — file as a follow-up GitHub issue (fix: bounded daemon-bind retry, or hold the probe socket open across the bind).

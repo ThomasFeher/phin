@@ -17,9 +17,12 @@
 //!   negative would turn a client payment into an expense.
 //! * **Invoice attachments**: a message with a file attachment gets an
 //!   annotation carrying the attachment's statement rows as items. The bytes
-//!   are written to a TEMP file named by their content hash (decision 20: a
-//!   unique, collision-free name under `std::env::temp_dir()`; `pdftotext`
-//!   needs a file path), run through [`crate::technical::pdf_text`] and
+//!   are written to a TEMP file named by their content hash plus the
+//!   PROCESS ID (decision 20: a unique, collision-free name under
+//!   `std::env::temp_dir()`; `pdftotext` needs a file path; the process id
+//!   is what GitHub issue #11 added — two processes hashing the SAME
+//!   attachment bytes still name DIFFERENT files), run through
+//!   [`crate::technical::pdf_text`] and
 //!   [`crate::technical::parse_bank_b`], and the temp file is deleted again on
 //!   every path — including the failing ones. An attachment whose extraction
 //!   fails still yields the annotation, just with EMPTY items.
@@ -141,8 +144,12 @@ pub fn annotate_mbox_text(text: &str, source: &str) -> Vec<AnnotatedMail> {
 /// item strings `"<date> <description> <display-form amount>"` (the DISPLAY
 /// form of [`crate::domain::money::print`], never a minor-unit integer).
 ///
-/// The bytes are written to `std::env::temp_dir()/phin-invoice-<hash>.pdf`
-/// named by the SHA-256 of the bytes themselves (decision 20), extracted with
+/// The bytes are written to
+/// `std::env::temp_dir()/phin-invoice-<hash>-p<process id>.pdf` named by the
+/// SHA-256 of the bytes themselves plus the process id (decision 20 extended
+/// by GitHub issue #11: the hash names the CONTENT, the process id keeps two
+/// processes reading the same attachment from naming ONE shared file),
+/// extracted with
 /// [`crate::technical::pdf_text`] and parsed with
 /// [`crate::technical::parse_bank_b`]; the temp file is removed on EVERY path.
 /// Any failure — not a PDF, not a bank B statement, an unreadable temp file —
@@ -335,15 +342,22 @@ fn invoice_rows(bytes: &[u8], source_note: &str) -> Option<Vec<InvoiceRow>> {
     return Some(rows);
 }
 
-/// The pinned temp file name of decision 20: `phin-invoice-<hash>[0..16].pdf`
-/// with the hash over the CONTENT BYTES of the attachment (the same digest
-/// `id::sha256_hex` computes, but over bytes, since an attachment is not a
-/// `&str`), so concurrent or repeated runs of the same attachment name the
-/// same file and a different attachment never collides with it.
+/// The pinned temp file name of decision 20 (extended by GitHub issue #11):
+/// `phin-invoice-<hash>[0..16]-p<process id>.pdf` with the hash over the
+/// CONTENT BYTES of the attachment (the same digest `id::sha256_hex`
+/// computes, but over bytes, since an attachment is not a `&str`) and the
+/// PROCESS ID appended — within one process the same attachment bytes name
+/// the same file (idempotent, removable), and a different attachment never
+/// collides with it; across PROCESSES the content hash alone was the
+/// collision issue #11 recorded (two concurrent runs of the same fixture
+/// named ONE /tmp file and one run's cleanup deleted the other's file while
+/// `pdftotext` still read it), so the process id is what no other process
+/// can name.
 fn temp_invoice_name(bytes: &[u8]) -> String {
     return format!(
-        "phin-invoice-{}.pdf",
-        id::first_chars(&sha256_hex_of(bytes), TEMP_HASH_CHARS)
+        "phin-invoice-{}-p{}.pdf",
+        id::first_chars(&sha256_hex_of(bytes), TEMP_HASH_CHARS),
+        std::process::id()
     );
 }
 
@@ -361,9 +375,10 @@ fn sha256_hex_of(bytes: &[u8]) -> String {
 }
 
 /// Remove the invoice temp file, ignoring the one error that could mean it is
-/// already gone: the name is content-hash-unique, so a concurrent reader of
-/// the SAME bytes may have deleted it first; either way this is not a failure
-/// worth a complaint.
+/// already gone: within one PROCESS the name is content-hash-unique, so a
+/// concurrent reader of the SAME bytes may have deleted it first; across
+/// PROCESSES the name carries this process's id, so no other run's file can
+/// ever be reached here. Either way this is not a failure worth a complaint.
 fn remove_temp(path: &Path) {
     match std::fs::remove_file(path) {
         Ok(()) => {}
@@ -544,10 +559,14 @@ mod tests {
         return hex;
     }
 
-    /// The temp file path the module derives for `bytes` (decision 20).
+    /// The temp file path the module derives for `bytes` (decision 20,
+    /// extended by GitHub issue #11: content hash PLUS this process's id —
+    /// the module's own helper, rebuilt here rather than called, so the test
+    /// proves the NAME rather than trusting the code that made it).
     fn temp_invoice_path(bytes: &[u8]) -> std::path::PathBuf {
         let hex = sha256_hex_of(bytes);
         let stem = &hex[0..16];
+        let stem = format!("{stem}-p{}", std::process::id());
         return std::env::temp_dir().join(format!("phin-invoice-{stem}.pdf"));
     }
 
@@ -871,10 +890,11 @@ just a note, no money involved
     }
 
     #[test]
-    fn temp_file_is_named_by_content_hash_and_removed() {
+    fn temp_file_is_named_by_content_hash_and_process_id_and_removed() {
         let _locked = lock_invoice_extraction();
-        // Decision 20 on the success path: the fixture's own bytes name the
-        // temp file, and it is gone again afterwards.
+        // Decision 20 (extended by issue #11) on the success path: the
+        // fixture's own bytes AND this process name the temp file, and it is
+        // gone again afterwards.
         let pdf = fixture_bytes("bank_b1.pdf");
         let items = items_from_invoice_bytes(&pdf, "bank_b1.pdf");
         assert!(
@@ -891,8 +911,16 @@ just a note, no money involved
             "the content-hash temp file must be deleted after use: {}",
             path.display()
         );
-        // And the same bytes always name the same (removable, idempotent) path.
+        // And the same bytes within THIS process always name the same
+        // (removable, idempotent) path — the process-id segment is the same
+        // for every call of one process, and is what keeps a CONCURRENT
+        // other run off this name.
         assert!(temp_invoice_path(&pdf) == temp_invoice_path(&fixture_bytes("bank_b1.pdf")));
+        assert!(
+            temp_invoice_path(&pdf)
+                .to_string_lossy()
+                .contains(&format!("-p{}.", std::process::id()))
+        );
     }
 
     #[test]

@@ -1019,8 +1019,9 @@ pub fn mint_nonce(seed: &str) -> String {
 // Tests
 // ============================================================================
 
-/// A CWD-relative scratch directory under `test-scratch-transport-cfg/<name>`,
-/// REMOVED FIRST if left behind by a FAILED run, CREATED for this run WITH A
+/// A CWD-relative scratch directory under
+/// `test-scratch-transport-cfg/<process id>/<name>`, REMOVED FIRST if left
+/// behind by a FAILED run, CREATED for this run WITH A
 /// BOUNDED RETRY (the race documented by the review of plan item 3.6b: a
 /// SIBLING test's cleanup removes the shared scratch PARENT while this test is
 /// INSIDE `create_dir_all`; AT MOST FIVE creation attempts bound the loop), and
@@ -1031,11 +1032,17 @@ pub fn mint_nonce(seed: &str) -> String {
 /// reads EMPTY. Every test of this module uses a name of its OWN — `cargo test`
 /// runs the tests of one binary on PARALLEL threads, so DISTINCT directories
 /// (and DISTINCT FREE PORTS, see [`free_port`]) make the tests unable to collide.
+///
+/// THE PROCESS SEGMENT (GitHub issue #11): `cargo test` runs a test binary with
+/// the PACKAGE directory as its working directory, so TWO concurrent
+/// `cargo test` runs of this workspace land on the SAME
+/// `test-scratch-transport-cfg/<test name>` — one run's cleanup deletes files
+/// the other is still reading back. The PROCESS ID segment is what no other
+/// run can name, and it sits BELOW the module's own parent, exactly as
+/// `transport.rs` and `fs_atomic.rs` now do.
 #[cfg(test)]
 fn scratch_dir(name: String) -> std::path::PathBuf {
-    let dir = std::path::PathBuf::from("test-scratch-transport-cfg")
-        .join(name)
-        .to_path_buf();
+    let dir = scratch_root().join(name).to_path_buf();
     match std::fs::exists(&dir) {
         Ok(true) => match std::fs::remove_dir_all(&dir) {
             Err(_) => {}
@@ -1044,28 +1051,163 @@ fn scratch_dir(name: String) -> std::path::PathBuf {
         Ok(false) => {}
         Err(_) => {}
     }
-    // BOUNDED RETRY of the creation: the race documented by the review of
-    // plan item 3.6b — a SIBLING test's cleanup removes the shared scratch
-    // PARENT while this test is INSIDE `create_dir_all`, so the parent vanishes
-    // mid-call and the CHILD creation dies with ENOENT. `create_dir_all`
-    // RECREATES the parent, so one more ATTEMPT SUCCEEDS; FIVE attempts
-    // BOUND the loop so a genuine failure cannot spin.
-    let mut tries: i64 = 0;
-    while tries < 5 {
-        match std::fs::create_dir_all(&dir) {
-            Ok(_) => {
-                break;
+    // The BOUNDED RETRY of the race the review of plan item 3.6b documented,
+    // now with the leaf VERIFICATION after every attempt and the FAIL-LOUD the
+    // cycle-2 review of GitHub issue #11 asked for — see [`create_scratch_dir`].
+    create_scratch_dir(&dir);
+    return dir;
+}
+
+/// The scratch ROOT of one test process: `test-scratch-transport-cfg
+/// /p<process id>` — see [`scratch_dir`] for WHY the process segment exists
+/// (GitHub issue #11).
+#[cfg(test)]
+fn scratch_root() -> std::path::PathBuf {
+    return std::path::PathBuf::from("test-scratch-transport-cfg")
+        .join(format!("p{}", std::process::id()));
+}
+
+/// The scratch MACHINERY of this module — its OWN copy, like every other
+/// module's, so no module's test setup depends on another module's file: a
+/// DEAD-PID SWEEP of the scratch parent plus a creation that is ROBUST and,
+/// if it cannot be made robust, FAILS LOUD. Both exist because of the flake
+/// the cycle-2 review reproduced under genuinely concurrent
+/// `cargo test --workspace` runs of GitHub issue #11.
+
+/// How many times [`create_scratch_dir`] tries to build its directory, and
+/// how many milliseconds it waits between two attempts. The retry SHAPE is
+/// the one `transport_cfg.rs`'s `scratch_dir` proved against the
+/// parent-level race of the review of plan item 3.6b; the VERIFICATION of
+/// the leaf after every attempt and the fail-loud at the end are what the
+/// cycle-2 review of GitHub issue #11 added. FIVE attempts BOUND the loop
+/// so a genuine failure cannot spin, and the sleep sits ONLY between two
+/// attempts.
+#[cfg(test)]
+const SCRATCH_CREATE_ATTEMPTS: u64 = 5;
+
+/// Milliseconds [`create_scratch_dir`] waits before it retries.
+#[cfg(test)]
+const SCRATCH_CREATE_SLEEP_MS: u64 = 20;
+
+/// Sweep this module's scratch PARENT down to the `p<pid>` segments of
+/// processes that are GONE (GitHub issue #11, cycle-2 review). A run that
+/// crashed or was killed never runs its own cleanup, so its whole segment
+/// stays below the parent forever and the hygiene gate (`find . -name
+/// 'test-scratch*'` reads EMPTY) remains broken until someone deletes the
+/// residue by hand. The sweep therefore runs at the entry of EVERY creation
+/// of this module. It removes NOTHING but an entry whose WHOLE name is
+/// `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before
+/// the removal, so the segment of a LIVE process (another concurrent
+/// `cargo test` run of this workspace, or this very process's own segment)
+/// is never reachable. If `/proc` cannot be read at all, liveness cannot be
+/// told and the sweep does NOTHING rather than guess.
+#[cfg(test)]
+fn sweep_dead_scratch_segments() {
+    match std::fs::metadata("/proc") {
+        Err(_) => return,
+        Ok(_) => {}
+    }
+    let siblings: Vec<std::path::PathBuf> =
+        match std::fs::read_dir(std::path::PathBuf::from("test-scratch-transport-cfg")) {
+            Err(_) => return,
+            Ok(entries) => {
+                let mut paths = Vec::<std::path::PathBuf>::new();
+                for entry in entries {
+                    match entry {
+                        Err(_) => {}
+                        Ok(one) => paths.push(one.path()),
+                    }
+                }
+                paths
             }
+        };
+    for path in siblings.into_iter() {
+        let name = match path.file_name() {
+            None => continue,
+            Some(given) => given.to_string_lossy().to_string(),
+        };
+        // ONLY the whole name `p<digits>` is a candidate: a stray file
+        // or the name of an older layout in this parent is left exactly
+        // where it is.
+        let digits = match name.strip_prefix("p") {
+            None => continue,
+            Some(rest) => rest,
+        };
+        if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        let pid = match digits.parse::<u32>() {
+            Err(_) => continue,
+            Ok(number) => number,
+        };
+        if pid == std::process::id() {
+            continue;
+        }
+        // `/proc/<pid>` read again IMMEDIATELY before the removal: only a
+        // pid with NO entry ANY MORE counts as dead. The window in
+        // which the kernel hands that exact pid NUMBER to a new process
+        // between this check and the removal cannot be closed from user
+        // space and is inherited by any pid-based sweep on Linux — which
+        // is exactly why this sweep is a HYGIENE mechanism (reclaiming
+        // crash residue) and NEVER something a test's correctness
+        // depends on.
+        match std::fs::metadata(format!("/proc/{pid}")) {
+            Ok(_) => continue,
             Err(_) => {}
         }
+        match std::fs::remove_dir_all(&path) {
+            Err(_) => {}
+            Ok(_) => {}
+        }
+    }
+}
+
+/// Create `dir` TOGETHER WITH every missing segment above it, VERIFY the
+/// leaf after every attempt, retry BOUNDED, and FAIL LOUD if it never
+/// appears — the fix of the reproduced cycle-2 flake of GitHub issue #11. A
+/// SIBLING test's cleanup does an EMPTY-CHECK-then-remove of the
+/// TRANSIENTLY EMPTY `p<pid>` root (and then of the parent) while this test
+/// sits INSIDE `create_dir_all`, so the segment under our feet vanishes
+/// mid-call and the child creation dies with ENOENT. The swallowed
+/// `Err(_) => {}` of the creation helper turned that into the failure the
+/// reviewer saw: the test RAN WITH NO DIRECTORY AT ALL and failed its own
+/// read-back. `create_dir_all` RECREATES the missing segments, so ONE MORE
+/// ATTEMPT succeeds; at most [`SCRATCH_CREATE_ATTEMPTS`] attempts BOUND the
+/// loop, [`SCRATCH_CREATE_SLEEP_MS`] milliseconds separate them, the leaf is
+/// CHECKED after every attempt, and a leaf still missing at the end PANICS
+/// naming the directory — so no test of this module can run against a
+/// scratch directory that is not there.
+#[cfg(test)]
+fn create_scratch_dir(dir: &std::path::Path) {
+    sweep_dead_scratch_segments();
+    let mut tries: u64 = 0;
+    while tries < SCRATCH_CREATE_ATTEMPTS {
+        match std::fs::create_dir_all(dir) {
+            Err(_) => {}
+            Ok(_) => {}
+        }
+        if dir.is_dir() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(SCRATCH_CREATE_SLEEP_MS));
         tries += 1;
     }
-    return dir;
+    panic!(
+        "cannot create the transport config test scratch directory after {SCRATCH_CREATE_ATTEMPTS} attempts: {}",
+        dir.display()
+    );
 }
 
 #[cfg(test)]
 fn cleanup_scratch(dir: &std::path::PathBuf) {
     match std::fs::remove_dir_all(dir) {
+        Err(_) => {}
+        Ok(_) => {}
+    }
+    // This run's OWN process segment of the parent, then the parent itself:
+    // both EMPTY, both best effort (a sibling test of the same run is still
+    // RUNNING inside the segment, so the removal is simply REFUSED).
+    match std::fs::remove_dir(scratch_root()) {
         Err(_) => {}
         Ok(_) => {}
     }

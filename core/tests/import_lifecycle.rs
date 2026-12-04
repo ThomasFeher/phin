@@ -32,7 +32,11 @@
 //
 // Scratch dirs live under the MODULE-PRIVATE parent
 // `test-scratch-import-lifecycle` (the pattern of `technical/view.rs`: no
-// shared parent, so no test's cleanup can delete another module's tree). EVERY
+// shared parent, so no test's cleanup can delete another module's tree), AND
+// below the PER-PROCESS segment `p<pid>` under that parent (GitHub issue #11,
+// the pattern of `core/src/technical/fs_atomic.rs`): two concurrent
+// `cargo test --workspace` runs share even the module-private parent, so the
+// process id is what no other run can name or remove. EVERY
 // wait is BOUNDED — a socket deadline on every read, a budgeted `try_wait`
 // poll on every child — and `teardown` runs on EVERY path, so no daemon child
 // outlives its test and no scratch dir is left behind.
@@ -77,16 +81,151 @@ fn scratch_parent() -> PathBuf {
 }
 
 #[cfg(test)]
+fn scratch_root() -> PathBuf {
+    // The scratch ROOT of one test PROCESS: `test-scratch-import-lifecycle
+    // /p<process id>` — see the file header for WHY the process segment
+    // exists (GitHub issue #11).
+    return scratch_parent().join(format!("p{}", std::process::id()));
+}
+
+/// The scratch MACHINERY of this module — its OWN copy, like every other
+/// module's, so no module's test setup depends on another module's file: a
+/// DEAD-PID SWEEP of the scratch parent plus a creation that is ROBUST and,
+/// if it cannot be made robust, FAILS LOUD. Both exist because of the flake
+/// the cycle-2 review reproduced under genuinely concurrent
+/// `cargo test --workspace` runs of GitHub issue #11.
+
+/// How many times [`create_scratch_dir`] tries to build its directory, and
+/// how many milliseconds it waits between two attempts. The retry SHAPE is
+/// the one `transport_cfg.rs`'s `scratch_dir` proved against the
+/// parent-level race of the review of plan item 3.6b; the VERIFICATION of
+/// the leaf after every attempt and the fail-loud at the end are what the
+/// cycle-2 review of GitHub issue #11 added. FIVE attempts BOUND the loop
+/// so a genuine failure cannot spin, and the sleep sits ONLY between two
+/// attempts.
+#[cfg(test)]
+const SCRATCH_CREATE_ATTEMPTS: u64 = 5;
+
+/// Milliseconds [`create_scratch_dir`] waits before it retries.
+#[cfg(test)]
+const SCRATCH_CREATE_SLEEP_MS: u64 = 20;
+
+/// Sweep this module's scratch PARENT down to the `p<pid>` segments of
+/// processes that are GONE (GitHub issue #11, cycle-2 review). A run that
+/// crashed or was killed never runs its own cleanup, so its whole segment
+/// stays below the parent forever and the hygiene gate (`find . -name
+/// 'test-scratch*'` reads EMPTY) remains broken until someone deletes the
+/// residue by hand. The sweep therefore runs at the entry of EVERY creation
+/// of this module. It removes NOTHING but an entry whose WHOLE name is
+/// `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before
+/// the removal, so the segment of a LIVE process (another concurrent
+/// `cargo test` run of this workspace, or this very process's own segment)
+/// is never reachable. If `/proc` cannot be read at all, liveness cannot be
+/// told and the sweep does NOTHING rather than guess.
+#[cfg(test)]
+fn sweep_dead_scratch_segments() {
+    match std::fs::metadata("/proc") {
+        Err(_) => return,
+        Ok(_) => {}
+    }
+    let siblings: Vec<std::path::PathBuf> = match std::fs::read_dir(scratch_parent()) {
+        Err(_) => return,
+        Ok(entries) => {
+            let mut paths = Vec::<std::path::PathBuf>::new();
+            for entry in entries {
+                match entry {
+                    Err(_) => {}
+                    Ok(one) => paths.push(one.path()),
+                }
+            }
+            paths
+        }
+    };
+    for path in siblings.into_iter() {
+        let name = match path.file_name() {
+            None => continue,
+            Some(given) => given.to_string_lossy().to_string(),
+        };
+        // ONLY the whole name `p<digits>` is a candidate: a stray file
+        // or the name of an older layout in this parent is left exactly
+        // where it is.
+        let digits = match name.strip_prefix("p") {
+            None => continue,
+            Some(rest) => rest,
+        };
+        if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        let pid = match digits.parse::<u32>() {
+            Err(_) => continue,
+            Ok(number) => number,
+        };
+        if pid == std::process::id() {
+            continue;
+        }
+        // `/proc/<pid>` read again IMMEDIATELY before the removal: only a
+        // pid with NO entry ANY MORE counts as dead. The window in
+        // which the kernel hands that exact pid NUMBER to a new process
+        // between this check and the removal cannot be closed from user
+        // space and is inherited by any pid-based sweep on Linux — which
+        // is exactly why this sweep is a HYGIENE mechanism (reclaiming
+        // crash residue) and NEVER something a test's correctness
+        // depends on.
+        match std::fs::metadata(format!("/proc/{pid}")) {
+            Ok(_) => continue,
+            Err(_) => {}
+        }
+        match std::fs::remove_dir_all(&path) {
+            Err(_) => {}
+            Ok(_) => {}
+        }
+    }
+}
+
+/// Create `dir` TOGETHER WITH every missing segment above it, VERIFY the
+/// leaf after every attempt, retry BOUNDED, and FAIL LOUD if it never
+/// appears — the fix of the reproduced cycle-2 flake of GitHub issue #11. A
+/// SIBLING test's cleanup does an EMPTY-CHECK-then-remove of the
+/// TRANSIENTLY EMPTY `p<pid>` root (and then of the parent) while this test
+/// sits INSIDE `create_dir_all`, so the segment under our feet vanishes
+/// mid-call and the child creation dies with ENOENT. The swallowed
+/// `Err(_) => {}` of the creation helper turned that into the failure the
+/// reviewer saw: the test RAN WITH NO DIRECTORY AT ALL and failed its own
+/// read-back. `create_dir_all` RECREATES the missing segments, so ONE MORE
+/// ATTEMPT succeeds; at most [`SCRATCH_CREATE_ATTEMPTS`] attempts BOUND the
+/// loop, [`SCRATCH_CREATE_SLEEP_MS`] milliseconds separate them, the leaf is
+/// CHECKED after every attempt, and a leaf still missing at the end PANICS
+/// naming the directory — so no test of this module can run against a
+/// scratch directory that is not there.
+#[cfg(test)]
+fn create_scratch_dir(dir: &std::path::Path) {
+    sweep_dead_scratch_segments();
+    let mut tries: u64 = 0;
+    while tries < SCRATCH_CREATE_ATTEMPTS {
+        match std::fs::create_dir_all(dir) {
+            Err(_) => {}
+            Ok(_) => {}
+        }
+        if dir.is_dir() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(SCRATCH_CREATE_SLEEP_MS));
+        tries += 1;
+    }
+    panic!(
+        "cannot create the import lifecycle test scratch directory after {SCRATCH_CREATE_ATTEMPTS} attempts: {}",
+        dir.display()
+    );
+}
+
+#[cfg(test)]
 fn scratch(name: String) -> PathBuf {
-    let dir = scratch_parent().join(name).to_path_buf();
+    let dir = scratch_root().join(name).to_path_buf();
     match std::fs::remove_dir_all(&dir) {
         Err(_) => {}
         Ok(_) => {}
     }
-    match std::fs::create_dir_all(&dir) {
-        Err(_) => {}
-        Ok(_) => {}
-    }
+    create_scratch_dir(&dir);
     return dir;
 }
 
@@ -96,8 +235,13 @@ fn cleanup(dir: &PathBuf) {
         Err(_) => {}
         Ok(_) => {}
     }
-    // The EMPTY parent goes too, best effort (a sibling test still running
-    // keeps it non-empty and this removal is simply REFUSED).
+    // The process segment first (a sibling test still running keeps it
+    // non-empty and the removal is simply REFUSED) — then the EMPTY parent
+    // goes too, best effort.
+    match std::fs::remove_dir(scratch_root()) {
+        Err(_) => {}
+        Ok(_) => {}
+    }
     match std::fs::remove_dir(scratch_parent()) {
         Err(_) => {}
         Ok(_) => {}
@@ -105,23 +249,57 @@ fn cleanup(dir: &PathBuf) {
 }
 
 #[cfg(test)]
-fn free_port(base: i64) -> i64 {
-    // A port NO listener holds: the FIRST port from a per-test BASE a fresh
-    // BIND succeeds on (the bind IS the proof; the probe listener dies at the
-    // end of the scope, releasing it). Every base here is DISTINCT and NONE
-    // touches the documented default 47623.
-    let mut candidate = base;
-    while candidate < base + 30 {
-        let short: u16 = candidate.try_into().unwrap_or(0);
-        match std::net::TcpListener::bind(("127.0.0.1", short)) {
-            Err(_) => {}
-            Ok(_) => {
-                return candidate;
+fn free_port() -> i64 {
+    // A port NO listener holds, ASKED OF THE OS (`bind` on the ephemeral
+    // port `0`, read back with `TcpListener::local_addr`): the old
+    // fixed-BASE scan reliably collided — TWO concurrent runs (GitHub
+    // issue #11) probed the SAME bases and grabbed one port between a
+    // run's probe and its daemon's bind. The OS-assigned probe makes that
+    // collision RARE but NOT impossible: the probe listener DROPS here
+    // before the caller's daemon binds, so a concurrent run can still be
+    // handed the same number in that window (measured: a few hand-offs per
+    // hundreds of probes) — a RESIDUAL race recorded for a follow-up issue
+    // (the daemon-bind-retry would close it), not a mechanism this probe
+    // can promise away. It IS vastly tighter than the fixed-base range was
+    // (the pattern of `transport.rs` and `cli/tests/cli_lifecycle.rs`).
+    // The probe is REPEATED until it names a port that is NOT the
+    // documented default: transport_cfg::DEFAULT_PORT (47623) sits INSIDE this host's ephemeral
+    // range, which its own `ip_local_port_range` reads as 32768-60999, so an
+    // OS-assigned port CAN land on the very port `data-files.md` fixes — an
+    // earlier comment here claimed the opposite, and was FALSE. THE SAME
+    // EXCLUSION `transport.rs`'s own `free_port` applies (`port !=
+    // DEFAULT_PORT`, the retry loop of that module): the probe runs again
+    // while it names the default. The probe listener is DROPPED before the
+    // next attempt either way, and the loop is BOUNDED — a host that keeps
+    // handing out the default port is reported by the caller's own bind, not
+    // spun on here.
+    let mut tries: i64 = 0;
+    let mut last: i64 = 0;
+    while tries < 20 {
+        match std::net::TcpListener::bind(("127.0.0.1", 0)) {
+            Err(_reason) => {
+                panic!("cannot learn a free port from the OS: {_reason}");
             }
+            Ok(listener) => match listener.local_addr() {
+                Err(_reason) => {
+                    panic!("cannot read back the free port: {_reason}");
+                }
+                Ok(address) => {
+                    last = address.port() as i64;
+                    // The probe listener DROPS here, releasing the port for
+                    // the caller's daemon to bind.
+                    drop(listener);
+                    if last != transport_cfg::DEFAULT_PORT {
+                        return last;
+                    }
+                }
+            },
         }
-        candidate += 1;
+        tries += 1;
     }
-    return base;
+    // BOUNDED, as every wait of these tests is: the port of the LAST probe
+    // is handed to the caller, whose own bind reports what is wrong.
+    return last;
 }
 
 #[cfg(test)]
@@ -1241,7 +1419,7 @@ fn import_directory_appends_exactly_expected() {
     // `annotations` at least the 9 of the two mailbox fixtures, `linked`
     // exactly 0, and NO row naming a `.mbox` source (R002).
     let dir = scratch("import_directory_appends_exactly_expected".to_string());
-    let port = free_port(41801);
+    let port = free_port();
     let mut daemon = start_daemon(&dir, "127.0.0.1".to_string(), port, 30);
     let complaint = scenario_import_directory(&dir, &mut daemon);
     match teardown(&mut daemon, &dir, complaint, true) {
@@ -1263,7 +1441,7 @@ fn second_import_appends_nothing() {
     // appended twice, and keeps the pair of the byte-identical bank B2 row from
     // inflating into a `#3`.
     let dir = scratch("second_import_appends_nothing".to_string());
-    let port = free_port(41831);
+    let port = free_port();
     let mut daemon = start_daemon(&dir, "127.0.0.1".to_string(), port, 40);
     let complaint = scenario_second_import(&dir, &mut daemon);
     match teardown(&mut daemon, &dir, complaint, true) {
@@ -1283,7 +1461,7 @@ fn cancel_leaves_files_valid() {
     // without a further write, and every store file the import left is valid
     // and parseable — zero `ReadError`, zero `MarkerWarning`.
     let dir = scratch("cancel_leaves_files_valid".to_string());
-    let port = free_port(41861);
+    let port = free_port();
     let mut daemon = start_daemon(&dir, "127.0.0.1".to_string(), port, 40);
     let complaint = scenario_cancel_leaves_files_valid(&dir, &mut daemon);
     match teardown(&mut daemon, &dir, complaint, true) {
@@ -1304,7 +1482,7 @@ fn un_handshaked_peer_cannot_import() {
     // without a store file on BOTH routes — the interface that cannot shake
     // hands, and the raw socket that would have driven `import` blindly.
     let dir = scratch("un_handshaked_peer_cannot_import".to_string());
-    let port = free_port(41891);
+    let port = free_port();
     let mut daemon = start_daemon(&dir, "127.0.0.1".to_string(), port, 30);
     let complaint = scenario_un_handshaked_peer(&dir, &mut daemon);
     match teardown(&mut daemon, &dir, complaint, true) {
