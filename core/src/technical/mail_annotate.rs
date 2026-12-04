@@ -435,15 +435,32 @@ fn from_display_name(message: &Message) -> String {
 // The annotation record itself
 // ---------------------------------------------------------------------------
 
+/// The ONE home of the annotation id formula: `sha256(source|text|items)` cut
+/// to `ANNOTATION_ID_CHARS` (10) lowercase hex characters (decision 8,
+/// `doc/architecture/data-files.md`).
+///
+/// `ref` and `confidence` are deliberately NOT part of the hash: relinking an
+/// annotation — `confirm-annotation`, or a rejection — changes both, and the id
+/// must survive that unchanged. `items` enter as the very text the
+/// `annotations.csv` column shows ([`items_to_text`]), so the same item list
+/// read back from the store hashes to the same id.
+///
+/// Both annotation paths use this ONE function: the mail annotation of
+/// `build_annotation` and a plugin's `annotation` event of
+/// [`crate::technical::importer_host`], whose id is recomputed here and never
+/// taken from the wire.
+pub fn annotation_id(source: &str, text: &str, items: &[String]) -> String {
+    let payload = format!("{source}|{text}|{}", items_to_text(items.to_vec()));
+    return id::first_chars(&id::sha256_hex(&payload), ANNOTATION_ID_CHARS);
+}
+
 /// Build the annotation record: the id of decision 8 is
-/// `sha256(source|text|items)[0..10]` — deliberately NOT hashing `ref` or
-/// `confidence`, because relinking changes both and the id must survive that
-/// (see `doc/architecture/data-files.md`). The `ref` stays EMPTY: linking is
-/// plan item 4.7; the confidence is [`CONF_EXTRACT`] clamped through
+/// `sha256(source|text|items)[0..10]` — see [`annotation_id`], the ONE home of
+/// that formula. The `ref` stays EMPTY: linking is plan item 4.7; the
+/// confidence is [`CONF_EXTRACT`] clamped through
 /// [`crate::domain::annotation::clamp_confidence`].
 fn build_annotation(source: &str, text: &str, items: Vec<String>) -> Annotation {
-    let payload = format!("{source}|{text}|{}", items_to_text(items.clone()));
-    let id = id::first_chars(&id::sha256_hex(&payload), ANNOTATION_ID_CHARS);
+    let id = annotation_id(source, text, &items);
     return Annotation {
         id: id,
         r#ref: String::new(),

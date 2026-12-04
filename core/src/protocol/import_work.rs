@@ -82,6 +82,7 @@ use serde_json::Value;
 use super::interpret;
 use super::writer;
 use super::writer::EventSink;
+use crate::domain::annotation::Annotation;
 use crate::domain::transaction::Transaction;
 use crate::technical::fs_atomic;
 use crate::technical::id;
@@ -752,23 +753,139 @@ fn process_one_file(
         true => {
             process_mbox_file(path, shown, stream, sink, store, counters);
         }
-        false => match append_transaction_rows(&store.transactions, &outcome.transactions) {
+        false => {
+            match append_transaction_rows(&store.transactions, &outcome.transactions) {
+                Err(reason) => {
+                    log_line(
+                        stream,
+                        sink,
+                        LEVEL_WARN.to_string(),
+                        format!("{shown}: a transaction row could not be rendered: {reason:?}"),
+                    );
+                }
+                Ok((new_text, appended)) => {
+                    if appended > 0 {
+                        store.transactions = new_text;
+                        store.transactions_dirty = true;
+                        counters.added = counters.added + appended;
+                    }
+                }
+            }
+            // Task T4 (plan item 7.6): the annotations a PLUGIN emitted for a
+            // NON-mail file land on the same store path as the transactions
+            // of that file — and NOWHERE near the linking of the mailbox path,
+            // which stays the only auto-link there.
+            append_plugin_annotations(&outcome.annotations, shown, stream, sink, store, counters);
+        }
+    }
+}
+
+/// True when one row already on file IS the given annotation: same id (the
+/// store's own last-wins fold of the rows read from the text) AND the same
+/// `ref`, `text`, `items`, `source` and `confidence`. `Annotation` carries no
+/// `PartialEq` (`domain/annotation.rs`), so the fields are compared one by one
+/// here.
+fn annotation_is_on_file(on_file: &[Annotation], candidate: &Annotation) -> bool {
+    for row in on_file.iter() {
+        if row.id != candidate.id {
+            continue;
+        }
+        if row.r#ref != candidate.r#ref {
+            continue;
+        }
+        if row.text != candidate.text {
+            continue;
+        }
+        if row.items != candidate.items {
+            continue;
+        }
+        if row.source != candidate.source {
+            continue;
+        }
+        if row.confidence != candidate.confidence {
+            continue;
+        }
+        return true;
+    }
+    return false;
+}
+
+/// The annotation half of a NON-mail file: what a plugin importer emitted
+/// through its `annotation` events (decision D14), appended to
+/// `annotations.csv` exactly as the mailbox path appends its own rows — and,
+/// unlike the mailbox path, WITHOUT any linking: the wire carries no date,
+/// amount or counterparty to link on, so the row lands pending at
+/// [`link::CONF_PENDING`] and the user decides through `confirm-annotation`.
+///
+/// The guard making a re-import a no-op: an annotation IDENTICAL to a last-wins
+/// row already on file is skipped outright, so `annotations.csv` stays
+/// byte-identical across a second import of the same file. The idempotence of
+/// [`store_sidefiles::append_annotation`] (skip a base id it knows) stays the
+/// safety net under that guard, never the mechanism of it: a CONFIRMED
+/// annotation carries the same id with another `ref` and confidence, and must
+/// not be re-appended either.
+///
+/// `counters.annotations` rises ONLY for an [`AppendOutcome::Appended`] row —
+/// the `result` payload of decision 23 counts what the store gained, not what
+/// a plugin happened to send.
+fn append_plugin_annotations(
+    annotations: &[Annotation],
+    shown: &String,
+    stream: &mut writer::CommandStream,
+    sink: &mut dyn EventSink,
+    store: &mut StoreTexts,
+    counters: &mut RunCounters,
+) {
+    if annotations.len() == 0 {
+        return;
+    }
+    let mut annotation_text = store.annotations.to_string();
+    let mut appended_here = 0;
+    for annotation in annotations.iter() {
+        // The fold of what is on file RIGHT NOW (the rows this very function
+        // appended a moment count: two supporters naming one annotation
+        // append exactly one row).
+        let (rows, _) = store_sidefiles::read_annotations(&annotation_text);
+        let on_file = store_sidefiles::last_wins_annotations(&rows);
+        if annotation_is_on_file(&on_file, annotation) {
+            log_line(
+                stream,
+                sink,
+                LEVEL_INFO.to_string(),
+                format!(
+                    "{shown}: annotation {} is already on file unchanged, so nothing is appended for it",
+                    annotation.id
+                ),
+            );
+            continue;
+        }
+        match store_sidefiles::append_annotation(&annotation_text, annotation) {
             Err(reason) => {
                 log_line(
                     stream,
                     sink,
                     LEVEL_WARN.to_string(),
-                    format!("{shown}: a transaction row could not be rendered: {reason:?}"),
+                    format!("an annotation could not be rendered: {reason:?}"),
                 );
             }
-            Ok((new_text, appended)) => {
-                if appended > 0 {
-                    store.transactions = new_text;
-                    store.transactions_dirty = true;
-                    counters.added = counters.added + appended;
+            Ok((new_text, outcome)) => {
+                match outcome {
+                    store_sidefiles::AppendOutcome::Appended => {
+                        annotation_text = new_text;
+                        appended_here = appended_here + 1;
+                        counters.annotations = counters.annotations + 1;
+                        // A plugin annotation is NEVER linked by this run
+                        // (decision D8): `counters.linked` stays untouched, and
+                        // the pending row is what `list-pending` shows.
+                    }
+                    store_sidefiles::AppendOutcome::Skipped => {}
                 }
             }
-        },
+        }
+    }
+    if appended_here > 0 {
+        store.annotations = annotation_text;
+        store.annotations_dirty = true;
     }
 }
 

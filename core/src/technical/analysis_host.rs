@@ -11,8 +11,8 @@
 //! every requested analysis name goes to EVERY configured plugin and a plugin
 //! that answers `end` with no table simply declines — no warning, no failure.
 //! A plugin that DOES answer `probe` is out of its contract and is refused by
-//! name ([`probe_refusal`], the same "pin the refusal" shape as Phase 4's
-//! `ANNOTATION_REFUSAL`).
+//! name ([`probe_refusal`] again NAMES the plugin, the way Phase 4 pinned its
+//! importer-side refusals).
 //!
 //! Two rules of plan item 5.5 hold this module together:
 //!
@@ -617,8 +617,8 @@ fn timeout_warning(plugin_name: &str, secs: u64) -> String {
 }
 
 /// The pinned refusal of a plugin that answers the importer verb `probe`
-/// instead of an analysis table (the shape Phase 4 pinned with
-/// `ANNOTATION_REFUSAL`: the text lives in ONE place, the host and the test
+/// instead of an analysis table (the shape Phase 4 pinned for its
+/// importer-side refusals: the text lives in ONE place, the host and the test
 /// cannot drift apart).
 fn probe_refusal(plugin_name: &str) -> String {
     return format!("{plugin_name} is not an analysis plugin: it answered probe");

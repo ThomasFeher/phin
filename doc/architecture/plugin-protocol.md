@@ -103,13 +103,23 @@ instead (mail never creates a transaction, R002):
 {"v":1,"event":"end"}
 ```
 
-Draft, not yet accepted: annotation objects on the wire carry no link yet;
-the core performs the automatic link (date, amount, counterparty) and
-assigns the final confidence. Fixed here (plan item 4.4b): a Phase-4 core does
-not accept this event from a plugin importer — it reports that plugin as
-failing instead, because Phase 4 has no annotation-plugin use case (the
-built-in mailbox importer is the only annotation source). Annotation plugins
-are Phase 7.
+Accepted (plan item 7.6): the core ACCEPTS an `annotation` event from a plugin
+importer and stores it as a pending annotation. `text` and `source` are
+required strings, `items` is an optional array of strings (absent means no
+item), `confidence` an optional number. The core RECOMPUTES the annotation id
+with the very formula a mail annotation uses — `sha256(source|text|items)` cut
+to 10 hex characters — and stores the row with an EMPTY `ref` and confidence
+`0.4` REGARDLESS of the number the plugin sent: the wire carries no link
+evidence, so the plugin's own confidence is read only to be rejected when it is
+not a number at all. `source` is reduced to the FILE NAME (the basename), which
+is what that id is computed from and what the `source` column of
+`annotations.csv` holds. A plugin annotation is NEVER linked automatically —
+the automatic link of the mailbox path needs date, amount and counterparty,
+none of which the wire carries — the user confirms or rejects it with
+`confirm-annotation`, and `list-pending` is what lists exactly these 0.4 rows.
+A malformed annotation object (a missing `text` or `source`, an `items` element
+that is no string, a `confidence` that is no number) reports that plugin as
+failing for the file, the same way an invalid transaction line does.
 
 ## `analyse` (analysis plugin)
 

@@ -1448,3 +1448,173 @@ fn the_rust_analysis_example_answers_an_unknown_command_and_survives() {
     let _ = process.finish();
     cleanup(&dir);
 }
+
+// ---------------------------------------------------------------------------
+// THE TWO TESTS of plan item 7.6 (task T4): the annotation event on the plugin
+// wire, seen THROUGH THE HARNESS. The annotation-emitting plugin here is the
+// test-only `fixtures/fake_importer.py` in its `annotation` mode, reached the
+// way a CONFIGURED plugin is reached — as the one argv element of a shell
+// wrapper — because the shipped examples are transaction-only and the shipped
+// fake fixture already documents the accepted event shape.
+// ---------------------------------------------------------------------------
+
+/// Write the `#!/bin/sh` wrapper of the fake importer's `annotation` mode below
+/// its own scratch directory and return its ABSOLUTE path ([`scratch`]
+/// canonicalizes): the entry `phin.toml` would carry, and the proof of the
+/// one-argv-element rule of `importer_host::exec_importer_for` — a plugin
+/// taking arguments is a wrapper, never an argv list.
+fn fake_annotation_wrapper(tag: &str) -> PathBuf {
+    let dir = scratch(&format!("{tag}-wrapper"));
+    let wrapper = dir.join("wrapper.sh");
+    let script = repo_file("core/tests/fixtures/fake_importer.py");
+    let text = format!(
+        "#!/bin/sh\nexec python3 \"{}\" annotation \"$@\"\n",
+        script.to_string_lossy()
+    );
+    match std::fs::write(&wrapper, text.as_bytes()) {
+        Err(reason) => {
+            cleanup(&dir);
+            panic!(
+                "cannot write the wrapper of the fake importer [{}]: {reason}",
+                wrapper.display()
+            );
+        }
+        Ok(_) => {}
+    }
+    // The exec bit `transport_cfg::plugin_program_issue` insists a plugin
+    // carries (unix; other targets stay existence-only).
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        match std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)) {
+            Err(reason) => {
+                cleanup(&dir);
+                panic!("cannot make the wrapper executable: {reason}");
+            }
+            Ok(_) => {}
+        }
+    }
+    return wrapper;
+}
+
+/// 1: the harness reports a plugin's annotation. `import_file` on the wrapper
+/// hands back the `annotation` event of the fake importer as ONE PENDING
+/// annotation — EMPTY `ref`, the confidence FORCED to the pending 0.4 whatever
+/// the 0.9 on the wire said, `source` reduced to the file name, id the mail
+/// formula the core recomputes — and no transaction at all (R002).
+#[test]
+fn the_contract_harness_reports_plugin_annotations() {
+    let wrapper = fake_annotation_wrapper("annotation-harness");
+    let dir = scratch("annotation-harness-input");
+    let input = dir.join("note.txt");
+    match std::fs::write(&input, "the plugin claims every file\n".as_bytes()) {
+        Err(reason) => {
+            cleanup_of(&wrapper);
+            cleanup(&dir);
+            panic!(
+                "cannot write the scratch input [{}]: {reason}",
+                input.display()
+            );
+        }
+        Ok(_) => {}
+    }
+    let host = host_argv(
+        &[wrapper.to_string_lossy().to_string()],
+        "fake-annotation-wrapper",
+    );
+    let outcome = importer_host::import_file(&host, &input);
+    cleanup(&dir);
+    cleanup_of(&wrapper);
+    assert!(
+        outcome.failed.is_empty(),
+        "an accepted annotation event is no failure: {:?}",
+        outcome.failed
+    );
+    assert!(
+        outcome.accepted_by.len() == 1,
+        "the wrapper claimed the file once: {:?}",
+        outcome.accepted_by
+    );
+    assert!(
+        outcome.transactions.is_empty(),
+        "an annotation-emitting plugin adds NO transaction (R002): {:?}",
+        outcome.transactions
+    );
+    assert!(
+        outcome.annotations.len() == 1,
+        "the one `annotation` event lands as exactly one record: {:?}",
+        outcome.annotations
+    );
+    let built = match outcome.annotations.first() {
+        None => {
+            panic!("the annotation vector holds nothing");
+        }
+        Some(held) => held,
+    };
+    // Verbatim out of the `annotation` mode of `fixtures/fake_importer.py`.
+    let text = "PayPal payment to a fake counterparty";
+    let items: Vec<String> = vec!["1x book, 1x ebook".to_string()];
+    let source = "mail_paypal.mbox";
+    assert!(
+        built.text == text.to_string(),
+        "the `text` is decoded verbatim: {built:?}"
+    );
+    assert!(
+        built.items == items,
+        "the `items` array is decoded verbatim: {built:?}"
+    );
+    assert!(
+        built.source == source.to_string(),
+        "`source` is the FILE NAME the plugin sent: {built:?}"
+    );
+    assert!(
+        built.r#ref.is_empty(),
+        "a plugin annotation lands with an EMPTY ref: {built:?}"
+    );
+    assert!(
+        built.confidence == core::technical::link::CONF_PENDING,
+        "the confidence is FORCED to the pending {}, never the 0.9 of the wire: {}",
+        core::technical::link::CONF_PENDING,
+        built.confidence
+    );
+    assert!(
+        built.id == core::technical::mail_annotate::annotation_id(source, text, &items),
+        "the id is the mail formula, recomputed by the core: {built:?}"
+    );
+}
+
+/// 2: the shipped example importers are transaction-only — the annotation
+/// channel of `FileOutcome` stays EMPTY for BOTH of them, so what a plugin
+/// example ever changes is the transaction store and nothing else.
+#[test]
+fn the_example_importers_emit_no_annotations() {
+    let cases: [(&str, Vec<String>, &str); 2] = [
+        (PLUGIN_NAME, example_argv(), RUST_EXAMPLE_DIR),
+        (
+            PYTHON_PLUGIN_NAME,
+            python_example_argv(),
+            PYTHON_EXAMPLE_DIR,
+        ),
+    ];
+    for (name, argv, example_dir) in cases {
+        let sample = sample_copy(&format!("no-annotations-{name}"), example_dir, SAMPLE_NAME);
+        let host = host_argv(&argv, name);
+        let outcome = importer_host::import_file(&host, &sample);
+        cleanup_of(&sample);
+        assert!(
+            outcome.failed.is_empty(),
+            "the example plugin [{name}] does not fail on its own sample: {:?}",
+            outcome.failed
+        );
+        assert!(
+            outcome.transactions.len() == 3,
+            "the example [{name}] prints three rows: {:?}",
+            outcome.transactions
+        );
+        assert!(
+            outcome.annotations.is_empty(),
+            "the shipped examples emit transactions, never annotations: {:?}",
+            outcome.annotations
+        );
+    }
+}

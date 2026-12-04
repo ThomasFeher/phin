@@ -1493,3 +1493,480 @@ fn un_handshaked_peer_cannot_import() {
         }
     }
 }
+
+// ----------------------------------------------------------------------------
+// Scenario 5 — plan item 7.6 (task T4): the annotation event of a PLUGIN
+// importer lands as a PENDING annotation through the daemon.
+//
+// WHY A SHEBANG WRAPPER: `phin.toml`'s `plugins` entry is ONE argv element
+// (`importer_host::exec_importer_for`), so a plugin needing arguments is the
+// documented shell wrapper — and that is exactly what this scenario writes, a
+// `#!/bin/sh` exec-ing the test-only fake importer in its `annotation` mode. It
+// therefore pins the one-argv-element rule on the way past.
+//
+// WHY THE STORE IS SEEDED FROM `testdata/`: `confirm-annotation --id` refuses a
+// target that is not a stored transaction (`unknown-transaction`), and a plugin
+// annotation adds NO transaction (R002), so the data dir needs rows to link
+// against. The two store files are copied VERBATIM from the read-only fixture
+// directory (the `copy_store` convention of `set_category_lifecycle.rs`); the
+// import source itself is a scratch directory holding ONE `.txt` file the
+// wrapper accepts and no built-in importer claims.
+// ----------------------------------------------------------------------------
+
+/// The absolute path of the test-only fake importer script (`cargo test` runs
+/// an integration test with the PACKAGE directory as its working directory, and
+/// the DAEMON child reads the wrapper's `exec` line through its OWN process, so
+/// the path written into the wrapper must be absolute).
+#[cfg(test)]
+fn fake_importer_script() -> Option<PathBuf> {
+    let start = match std::env::current_dir() {
+        Err(_) => {
+            return None;
+        }
+        Ok(held) => held,
+    };
+    let candidate = start
+        .join("tests")
+        .join("fixtures")
+        .join("fake_importer.py");
+    match std::fs::canonicalize(&candidate) {
+        Err(_) => None,
+        Ok(held) => Some(held),
+    }
+}
+
+/// Write the `#!/bin/sh` plugin wrapper of the scenario below the data
+/// directory, exec-ing the fake importer in its `annotation` mode, and give it
+/// the executable bit `transport_cfg::plugin_program_issue` insists on (on
+/// other targets the discovery check is existence-only, so no bit is needed).
+#[cfg(test)]
+fn write_plugin_wrapper(dir: &PathBuf) -> Option<PathBuf> {
+    let script = match fake_importer_script() {
+        None => {
+            return None;
+        }
+        Some(held) => held,
+    };
+    let wrapper = dir.join("wrapper.sh");
+    let text = format!(
+        "#!/bin/sh\nexec python3 \"{}\" annotation \"$@\"\n",
+        script.to_string_lossy()
+    );
+    match std::fs::write(&wrapper, text.as_bytes()) {
+        Err(_) => {
+            return None;
+        }
+        Ok(_) => {}
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        match std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)) {
+            Err(_) => {
+                return None;
+            }
+            Ok(_) => {}
+        }
+    }
+    return Some(wrapper);
+}
+
+/// Extend the `phin.toml` the daemon start wrote with the `plugins` key. The
+/// daemon reads `phin.toml` when an `import` RUNS, not at startup, so adding the
+/// key after the child came up is how this scenario keeps the start-time config
+/// of the shared harness untouched.
+#[cfg(test)]
+fn add_plugins_key(dir: &PathBuf, wrapper: &PathBuf) -> Option<String> {
+    let path = dir.join("phin.toml");
+    let mut text = match std::fs::read_to_string(&path) {
+        Err(reason) => {
+            return Some(format!("the daemon's phin.toml is not readable: {reason}"));
+        }
+        Ok(held) => held,
+    };
+    // The wrapper is named ABSOLUTELY: the scratch dir of this suite is
+    // relative to the package directory, and a relative `plugins` entry would
+    // resolve against the DATA DIRECTORY (a doubled path, `PluginNotFound`).
+    let wrapper = match std::fs::canonicalize(wrapper) {
+        Err(reason) => {
+            return Some(format!(
+                "the wrapper [{:?}] is not resolvable: {reason}",
+                wrapper
+            ));
+        }
+        Ok(held) => held,
+    };
+    if !text.ends_with("\n") {
+        text += "\n";
+    }
+    text += &format!("plugins = [\"{}\"]\n", wrapper.to_string_lossy());
+    match std::fs::write(&path, text.as_bytes()) {
+        Err(reason) => {
+            return Some(format!("the plugins key could not be written: {reason}"));
+        }
+        Ok(_) => {}
+    }
+    return None;
+}
+
+/// The entry list of a `list-pending` result: `(annotation id, confidence,
+/// source)` per entry, [`None`] when the result carries no `pending` array.
+#[cfg(test)]
+fn pending_entries(events: &Vec<Event>) -> Option<Vec<(String, f64, String)>> {
+    for event in events.iter() {
+        match event {
+            Event::Result(_, payload) => match payload.get("pending") {
+                None => {}
+                Some(held) => match held.as_array() {
+                    None => {}
+                    Some(rows) => {
+                        let mut listed = Vec::<(String, f64, String)>::new();
+                        for row in rows.iter() {
+                            let id = match row.get("annotation") {
+                                None => "".to_string(),
+                                Some(value) => match value.as_str() {
+                                    None => "".to_string(),
+                                    Some(text) => text.to_string(),
+                                },
+                            };
+                            let confidence = match row.get("confidence") {
+                                None => -1.0,
+                                Some(value) => match value.as_f64() {
+                                    None => -1.0,
+                                    Some(number) => number,
+                                },
+                            };
+                            let source = match row.get("source") {
+                                None => "".to_string(),
+                                Some(value) => match value.as_str() {
+                                    None => "".to_string(),
+                                    Some(text) => text.to_string(),
+                                },
+                            };
+                            listed.push((id, confidence, source));
+                        }
+                        return Some(listed);
+                    }
+                },
+            },
+            _ => {}
+        }
+    }
+    return None;
+}
+
+#[cfg(test)]
+fn scenario_plugin_annotation_lands(dir: &PathBuf, daemon: &mut DaemonChild) -> Option<String> {
+    let fixtures = fixture_dir();
+    if fixtures.to_string_lossy().len() == 0 {
+        return Some("the read-only testdata/ fixture directory was not findable".to_string());
+    }
+    // The seeded store: the fixture store files VERBATIM (read-only source), so
+    // `confirm-annotation --id` has a stored transaction to name.
+    for name in ["transactions.csv", "categories.csv"].iter() {
+        let held = match std::fs::read(&fixtures.join(name)) {
+            Err(reason) => {
+                return Some(format!(
+                    "the fixture store file [{name}] is not readable: {reason}"
+                ));
+            }
+            Ok(held) => held,
+        };
+        match std::fs::write(&dir.join(name), &held) {
+            Err(reason) => {
+                return Some(format!(
+                    "the store file [{name}] could not be seeded: {reason}"
+                ));
+            }
+            Ok(_) => {}
+        }
+    }
+    let wrapper = match write_plugin_wrapper(dir) {
+        None => {
+            return Some(
+                "the shell-wrapper plugin of this scenario could not be written".to_string(),
+            );
+        }
+        Some(held) => held,
+    };
+    match add_plugins_key(dir, &wrapper) {
+        None => {}
+        Some(why) => {
+            return Some(why);
+        }
+    }
+    // The import SOURCE: its own scratch directory with the ONE file the
+    // wrapper's probe claims and no built-in importer does.
+    let source_dir = match std::fs::canonicalize(scratch("plugin_annotation_source".to_string())) {
+        Err(reason) => {
+            return Some(format!("the import source dir is not resolvable: {reason}"));
+        }
+        Ok(held) => held,
+    };
+    match std::fs::write(&source_dir.join("note.txt"), "not a statement\n".as_bytes()) {
+        Err(reason) => {
+            cleanup(&source_dir);
+            return Some(format!("the scratch .txt could not be written: {reason}"));
+        }
+        Ok(_) => {}
+    }
+
+    let host = daemon.host.to_string();
+    let port = daemon.port;
+    let nonce = daemon.nonce.to_string();
+    if nonce.len() != 16 {
+        cleanup(&source_dir);
+        return Some("the daemon child never wrote its lock file".to_string());
+    }
+    let mut session = match handshaked_session(&host, port, &nonce) {
+        None => {
+            cleanup(&source_dir);
+            return Some(
+                "the handshake of the session did not answer with the nonce echoed".to_string(),
+            );
+        }
+        Some(held) => held,
+    };
+
+    // (1) The import of the plugin-annotated file: the annotation counter rises
+    // and R002 keeps `added` at zero — an annotation-emitting plugin adds NO
+    // transaction. And NO link happens on this path, so `linked` stays 0 too.
+    if !write_frame(&mut session.writer, &import_dir_command(&source_dir)) {
+        cleanup(&source_dir);
+        return Some("the import line could not be written".to_string());
+    }
+    if !read_until_terminal(&mut session) {
+        cleanup(&source_dir);
+        return Some(format!(
+            "the import never reached its terminal event, having read {:?}",
+            kinds_of(&session.events)
+        ));
+    }
+    if terminal_cmd(&session.events) != "import".to_string() {
+        cleanup(&source_dir);
+        return Some(format!(
+            "the import did not end with its result naming import: {:?}",
+            kinds_of(&session.events)
+        ));
+    }
+    if counter_of(&session.events, "added") != 0 {
+        cleanup(&source_dir);
+        return Some(format!(
+            "R002: the annotation plugin added {} transaction(s), expected none",
+            counter_of(&session.events, "added")
+        ));
+    }
+    if counter_of(&session.events, "annotations") < 1 {
+        cleanup(&source_dir);
+        return Some(format!(
+            "the plugin's annotation did not land: the annotations counter is {}",
+            counter_of(&session.events, "annotations")
+        ));
+    }
+    if counter_of(&session.events, "linked") != 0 {
+        cleanup(&source_dir);
+        return Some(format!(
+            "a plugin annotation is never linked automatically, yet the linked counter is {}",
+            counter_of(&session.events, "linked")
+        ));
+    }
+
+    // (2) The store row itself: pending — EMPTY `ref` at exactly the pending
+    // confidence — and `source` reduced to the file NAME the plugin sent.
+    let (rows, row_errors) =
+        store_sidefiles::read_annotations(&read_text(&dir.join("annotations.csv")));
+    if row_errors.len() != 0 {
+        cleanup(&source_dir);
+        return Some(format!(
+            "annotations.csv does not read clean: {row_errors:?}"
+        ));
+    }
+    let folded = store_sidefiles::last_wins_annotations(&rows);
+    let landed = match folded.len() {
+        1 => match folded.first() {
+            None => None,
+            Some(held) => Some(held),
+        },
+        _ => None,
+    };
+    let landed = match landed {
+        None => {
+            cleanup(&source_dir);
+            return Some(format!(
+                "the fold of annotations.csv holds {} rows, expected the plugin's one row",
+                folded.len()
+            ));
+        }
+        Some(held) => held,
+    };
+    if !landed.r#ref.is_empty() {
+        cleanup(&source_dir);
+        return Some(format!(
+            "a plugin annotation lands with an EMPTY ref, got [{:?}]",
+            landed.r#ref
+        ));
+    }
+    if landed.confidence != core::technical::link::CONF_PENDING {
+        cleanup(&source_dir);
+        return Some(format!(
+            "the confidence is forced to the pending {}, the plugin sent 0.9: got {}",
+            core::technical::link::CONF_PENDING,
+            landed.confidence
+        ));
+    }
+    if landed.source != "mail_paypal.mbox" {
+        cleanup(&source_dir);
+        return Some(format!(
+            "`source` is the file NAME the plugin sent, got [{}]",
+            landed.source
+        ));
+    }
+    let annotation_id = landed.id.to_string();
+
+    // (3) `list-pending` lists exactly that id, because forcing 0.4 is what
+    // makes a plugin annotation visible there.
+    session.events.clear();
+    if !write_frame(&mut session.writer, &frame_of(Command::ListPending)) {
+        cleanup(&source_dir);
+        return Some("the list-pending line could not be written".to_string());
+    }
+    if !read_until_terminal(&mut session) {
+        cleanup(&source_dir);
+        return Some("the list-pending never reached its terminal event".to_string());
+    }
+    if terminal_cmd(&session.events) != "list-pending".to_string() {
+        cleanup(&source_dir);
+        return Some(format!(
+            "the list-pending did not end with its result: {:?}",
+            kinds_of(&session.events)
+        ));
+    }
+    let listed = match pending_entries(&session.events) {
+        None => {
+            cleanup(&source_dir);
+            return Some("the list-pending result carries no pending key".to_string());
+        }
+        Some(held) => held,
+    };
+    if listed.len() != 1 || listed[0].0 != annotation_id {
+        cleanup(&source_dir);
+        return Some(format!(
+            "list-pending lists {listed:?}, expected exactly the plugin annotation [{annotation_id}]"
+        ));
+    }
+
+    // (4) `confirm-annotation` of that annotation onto a stored transaction of
+    // the seeded store, then re-listing shows NOTHING.
+    let (transactions, transaction_errors) =
+        store_transactions::read(&read_text(&dir.join("transactions.csv")));
+    if transaction_errors.len() != 0 {
+        cleanup(&source_dir);
+        return Some(format!(
+            "the seeded transactions.csv does not read clean: {transaction_errors:?}"
+        ));
+    }
+    let target = match transactions.first() {
+        None => {
+            cleanup(&source_dir);
+            return Some("the seeded store holds no transaction to link onto".to_string());
+        }
+        Some(held) => held.id.to_string(),
+    };
+    session.events.clear();
+    let confirm = Command::ConfirmAnnotation(
+        annotation_id.to_string(),
+        proto::command::ConfirmTarget::Id(target.to_string()),
+    );
+    if !write_frame(&mut session.writer, &frame_of(confirm)) {
+        cleanup(&source_dir);
+        return Some("the confirm-annotation line could not be written".to_string());
+    }
+    if !read_until_terminal(&mut session) {
+        cleanup(&source_dir);
+        return Some("the confirm-annotation never reached its terminal event".to_string());
+    }
+    if terminal_cmd(&session.events) != "confirm-annotation".to_string() {
+        cleanup(&source_dir);
+        return Some(format!(
+            "the confirm-annotation did not end with its result: {:?}",
+            kinds_of(&session.events)
+        ));
+    }
+    session.events.clear();
+    if !write_frame(&mut session.writer, &frame_of(Command::ListPending)) {
+        cleanup(&source_dir);
+        return Some("the second list-pending line could not be written".to_string());
+    }
+    if !read_until_terminal(&mut session) {
+        cleanup(&source_dir);
+        return Some("the second list-pending never reached its terminal event".to_string());
+    }
+    let listed = match pending_entries(&session.events) {
+        None => {
+            cleanup(&source_dir);
+            return Some("the second list-pending result carries no pending key".to_string());
+        }
+        Some(held) => held,
+    };
+    if listed.len() != 0 {
+        cleanup(&source_dir);
+        return Some(format!(
+            "after the confirmation, list-pending still lists {listed:?}"
+        ));
+    }
+
+    // (5) A SECOND import of the same file changes NOTHING on disk: the
+    // skip-if-identical guard keeps `annotations.csv` byte-identical.
+    let before = read_text(&dir.join("annotations.csv"));
+    session.events.clear();
+    if !write_frame(&mut session.writer, &import_dir_command(&source_dir)) {
+        cleanup(&source_dir);
+        return Some("the second import line could not be written".to_string());
+    }
+    if !read_until_terminal(&mut session) {
+        cleanup(&source_dir);
+        return Some("the second import never reached its terminal event".to_string());
+    }
+    if counter_of(&session.events, "annotations") != 0 {
+        cleanup(&source_dir);
+        return Some(format!(
+            "the second import appended annotations after all: the counter is {}",
+            counter_of(&session.events, "annotations")
+        ));
+    }
+    let after = read_text(&dir.join("annotations.csv"));
+    if before != after {
+        cleanup(&source_dir);
+        return Some(format!(
+            "a second import left annotations.csv different: [{before}] vs [{after}]"
+        ));
+    }
+
+    // The documented end of a session: `shutdown`, and the lock goes with it.
+    if !write_frame(&mut session.writer, &shutdown_command()) {
+        cleanup(&source_dir);
+        return Some("the shutdown line could not be written".to_string());
+    }
+    cleanup(&source_dir);
+    return None;
+}
+
+#[test]
+fn a_plugin_annotation_source_lands_as_a_pending_annotation() {
+    // Plan item 7.6 through the daemon: a plugin importer that emits an
+    // `annotation` event stores a PENDING annotation (empty `ref`, confidence
+    // 0.4, `source` the file name), adds no transaction (R002), shows up in
+    // `list-pending`, is confirmable onto an existing transaction, and a second
+    // import of the same file leaves `annotations.csv` byte-identical.
+    let dir = scratch("a_plugin_annotation_source_lands_as_a_pending_annotation".to_string());
+    let port = free_port();
+    let mut daemon = start_daemon(&dir, "127.0.0.1".to_string(), port, 30);
+    let complaint = scenario_plugin_annotation_lands(&dir, &mut daemon);
+    match teardown(&mut daemon, &dir, complaint, true) {
+        None => {}
+        Some(why) => {
+            println!("{why}");
+            assert!(false);
+        }
+    }
+}

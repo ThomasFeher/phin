@@ -38,10 +38,13 @@ use std::path::Path;
 use serde_json::Map;
 use serde_json::Value;
 
+use crate::domain::annotation::Annotation;
 use crate::domain::transaction::Transaction;
 use crate::domain::transaction::from_stored;
 use crate::technical::id::source_basename;
 use crate::technical::id::transaction_base_id;
+use crate::technical::link::CONF_PENDING;
+use crate::technical::mail_annotate::annotation_id;
 use crate::technical::parse_bank_a::ParseReport;
 use crate::technical::parse_bank_a::parse_bank_a;
 use crate::technical::parse_bank_b::parse_bank_b;
@@ -94,15 +97,6 @@ const NAME_BUILT_IN_MBOX: &str = "built-in-mbox";
 /// entry returns and the tests assert on, so the two cannot drift.
 const MBOX_NO_TRANSACTIONS: &str = "mail importers never yield transactions (R002)";
 
-/// The pinned refusal of an `annotation` event on the PLUGIN wire (planning
-/// decision 17): Phase 4 has no annotation-plugin story (R002 keeps mail
-/// annotation to the built-ins, Phase 7 owns the plugin side), so receiving
-/// `{"event":"annotation"}` from a plugin importer is the typed failure the
-/// task pins, NOT a translation into `Extracted`. One constant for the refusal
-/// the host returns and the test asserts on, so the two cannot drift.
-const ANNOTATION_REFUSAL: &str =
-    "annotation events not supported for plugin importers yet (Phase 7)";
-
 /// Content marker identifying a bank A statement (same marker the parser of
 /// plan item 4.2 checks); probed on the FIRST line, where the statement header
 /// of the fixture sits.
@@ -126,7 +120,11 @@ pub enum ProbeKind {
 
 /// What one importer's extract run produced: the records it read and the
 /// problems it wants the caller to report.
-#[derive(Debug, Eq, PartialEq)]
+///
+/// No `PartialEq`: `crate::domain::annotation::Annotation` has no equality of
+/// its own, and the host hands its annotations to the store instead of
+/// inventing one for them.
+#[derive(Debug)]
 pub struct Extracted {
     /// The transactions, in the order the source document prints them. No
     /// occurrence suffix is assigned here (that is the store's job, the
@@ -135,6 +133,9 @@ pub struct Extracted {
     pub transactions: Vec<Transaction>,
     /// Human readable problems, phrased for a `log` event of plan item 4.8.
     pub warnings: Vec<String>,
+    /// annotations a plugin emitted for this file; mail/plugin data never
+    /// becomes a transaction (R002)
+    pub annotations: Vec<Annotation>,
 }
 
 /// Why an importer could not deliver transactions for a file it claimed to
@@ -269,6 +270,7 @@ impl Importer for BuiltInMbox {
         return Ok(Extracted {
             transactions: Vec::new(),
             warnings: vec![MBOX_NO_TRANSACTIONS.to_string()],
+            annotations: Vec::new(),
         });
     }
 }
@@ -340,9 +342,12 @@ pub fn builtin_importers() -> Vec<Box<dyn Importer>> {
 /// A transaction line's `date` must already be the canonical `YYYY-MM-DD`
 /// form the wire example of `plugin-protocol.md` prints; a malformed or
 /// unusable line is the typed `Failed("invalid line from <name>")` of
-/// `plugin-protocol.md:20-23` ("answers with an invalid line"), and an
-/// `annotation` event is the typed refusal of planning decision 17 (no
-/// Phase-4 story for annotation plugins exists; Phase 7 owns that).
+/// `plugin-protocol.md:20-23` ("answers with an invalid line"). An
+/// `annotation` event is decoded into a PENDING annotation (decision D8): its
+/// `ref` is empty, its confidence is forced to [`CONF_PENDING`], its id is the
+/// mail formula of [`annotation_id`], and a malformed annotation object is the
+/// typed `Failed("plugin <name> sent an invalid annotation line")` — the same
+/// failure style as an invalid transaction line.
 pub struct ExecImporter {
     /// The command line that STARTS the plugin: `argv[0]` is the executable
     /// and the rest are its arguments (the fake plugin tests run
@@ -486,6 +491,7 @@ impl Importer for ExecImporter {
             Ok(_) => {}
         }
         let mut transactions: Vec<Transaction> = Vec::new();
+        let mut annotations: Vec<Annotation> = Vec::new();
         loop {
             let line = match process.read_line() {
                 LineRead::Text(line) => line,
@@ -537,11 +543,18 @@ impl Importer for ExecImporter {
                     break;
                 }
                 Some("annotation") => {
-                    // Planning decision 17: an annotation object on the
-                    // plugin wire has no Phase-4 story (R002 keeps mail
-                    // annotation to the built-ins); the refusal is typed.
-                    let _ = process.finish();
-                    return Err(ImportError::Failed(ANNOTATION_REFUSAL.to_string()));
+                    // Decision D8 of Phase 7: an annotation object on the
+                    // plugin wire becomes a PENDING annotation — an empty
+                    // `ref` at `link::CONF_PENDING`, the id recomputed with the
+                    // mail formula — and never a transaction (R002). A
+                    // malformed object is the typed failure naming the plugin.
+                    match annotation_of_plugin_line(&self.name, &held) {
+                        Err(problem) => {
+                            let _ = process.finish();
+                            return Err(ImportError::Failed(problem));
+                        }
+                        Ok(built) => annotations.push(built),
+                    }
                 }
                 Some("transactions") => {
                     let built = match transaction_of_plugin_line(&held) {
@@ -587,6 +600,7 @@ impl Importer for ExecImporter {
         return Ok(Extracted {
             transactions,
             warnings: Vec::new(),
+            annotations,
         });
     }
 }
@@ -809,6 +823,94 @@ fn transaction_of_plugin_line(held: &Value) -> Option<Transaction> {
     return Some(built);
 }
 
+/// Build one annotation from a decoded `annotation` line, the wire object of
+/// `plugin-protocol.md` ("Mail importers use the same `extract` shape but emit
+/// **annotation** objects"): `text` and `source` are required strings, `items`
+/// an optional array of strings (absent means NO item, a non-string element is
+/// invalid), `confidence` an optional number the core ACCEPTS AND IGNORES — it
+/// is read only to reject a `confidence` that is no number at all, because a
+/// typo must show up as a failure instead of silently becoming 0.
+///
+/// Decision D8: the annotation lands PENDING, so the confidence is
+/// [`CONF_PENDING`] whatever the plugin wrote, the `ref` stays EMPTY, and the
+/// id is the mail formula through [`annotation_id`] — `source` first reduced to
+/// the file NAME ([`source_basename`]), exactly as a stored annotation's source
+/// column holds it, so the same file read through another path yields the same
+/// id. Nothing here links anything: the wire carries no date, amount or
+/// counterparty to link on, so `link::auto_link` stays out of this path and the
+/// user decides through `confirm-annotation`.
+///
+/// The [`Err`] text is the pinned typed failure naming the CONFIGURED plugin —
+/// the caller wraps it in [`ImportError::Failed`], the same failure style an
+/// invalid transaction line gets.
+fn annotation_of_plugin_line(name: &str, line: &Value) -> Result<Annotation, String> {
+    let refusal = format!("plugin {name} sent an invalid annotation line");
+    let text = match line.get("text") {
+        None => {
+            return Err(refusal);
+        }
+        Some(value) => match value.as_str() {
+            None => {
+                return Err(refusal);
+            }
+            Some(text) => text.to_string(),
+        },
+    };
+    let source = match line.get("source") {
+        None => {
+            return Err(refusal);
+        }
+        Some(value) => match value.as_str() {
+            None => {
+                return Err(refusal);
+            }
+            Some(source) => source.to_string(),
+        },
+    };
+    // `items` is an optional STRING array; `[]` and an absent key both mean
+    // "no item", and no element is ever guessed from a number or an object.
+    let items: Vec<String> = match line.get("items") {
+        None => Vec::new(),
+        Some(value) => match value.as_array() {
+            None => {
+                return Err(refusal);
+            }
+            Some(rows) => {
+                let mut built: Vec<String> = Vec::new();
+                for row in rows {
+                    match row.as_str() {
+                        None => {
+                            return Err(refusal);
+                        }
+                        Some(item) => built.push(item.to_string()),
+                    }
+                }
+                built
+            }
+        },
+    };
+    // Accepted AND IGNORED, and only checked for its TYPE (see the method doc).
+    match line.get("confidence") {
+        None => {}
+        Some(value) => match value.as_f64() {
+            None => {
+                return Err(refusal);
+            }
+            Some(_) => {}
+        },
+    }
+    let source = source_basename(&source);
+    let id = annotation_id(&source, &text, &items);
+    return Ok(Annotation {
+        id,
+        r#ref: String::new(),
+        text,
+        items,
+        source,
+        confidence: CONF_PENDING,
+    });
+}
+
 /// The typed `Failed` for a plugin child that ended badly: it NAMES the
 /// configured plugin (`plugin-protocol.md:20-23`, an `error` event "naming
 /// the plugin"), states what the core observed, and carries the exit status
@@ -908,7 +1010,11 @@ fn exec_importer_for(configured: &str, data_dir: &Path) -> ExecImporter {
 ///
 /// Carries no protocol knowledge: plan item 4.8 turns it into events and into
 /// the `result` payload of `doc/architecture/core-protocol.md`.
-#[derive(Debug, Eq, PartialEq)]
+///
+/// No `PartialEq`: `crate::domain::annotation::Annotation` has no equality of
+/// its own, and the annotations of a run are kept to be appended, not to be
+/// compared.
+#[derive(Debug)]
 pub struct FileOutcome {
     /// `(importer name, dialect)` of every importer that accepted the file, in
     /// the order the host probed them.
@@ -919,6 +1025,10 @@ pub struct FileOutcome {
     pub transactions: Vec<Transaction>,
     /// Every warning of every supporter, in host order.
     pub warnings: Vec<String>,
+    /// The annotations of every supporter in host order, WITHOUT dedup —
+    /// dedup is the store's job (`store_sidefiles::append_annotation` skips a
+    /// base id it knows, and a re-import then appends nothing a second time).
+    pub annotations: Vec<Annotation>,
     /// `(importer name, reason)` for every supporter whose extraction failed;
     /// the run continued regardless.
     pub failed: Vec<(String, ImportError)>,
@@ -951,6 +1061,7 @@ pub fn import_file(host: &Host, path: &Path) -> FileOutcome {
     // Pass two: extract from the supporters only, in probe order.
     let mut transactions: Vec<Transaction> = Vec::new();
     let mut warnings: Vec<String> = Vec::new();
+    let mut annotations: Vec<Annotation> = Vec::new();
     let mut failed: Vec<(String, ImportError)> = Vec::new();
     for index in 0..supporters.len() {
         let importer = supporters[index];
@@ -961,6 +1072,11 @@ pub fn import_file(host: &Host, path: &Path) -> FileOutcome {
             Ok(got) => {
                 transactions.extend(got.transactions);
                 warnings.extend(got.warnings);
+                // The annotations of the supporters simply CONCATENATE in host
+                // order: two supporters of one file may well name the same
+                // annotation, and WHICH of the two rows survives is the store's
+                // last-wins rule, not a choice of this host.
+                annotations.extend(got.annotations);
             }
         }
     }
@@ -969,6 +1085,7 @@ pub fn import_file(host: &Host, path: &Path) -> FileOutcome {
         accepted_by,
         transactions,
         warnings,
+        annotations,
         failed,
     };
 }
@@ -1006,6 +1123,7 @@ fn extracted_of(report: ParseReport) -> Extracted {
     return Extracted {
         transactions: report.transactions,
         warnings,
+        annotations: Vec::new(),
     };
 }
 
@@ -1284,6 +1402,7 @@ impl Importer for StubImporter {
         return Ok(Extracted {
             transactions: report.transactions,
             warnings,
+            annotations: Vec::new(),
         });
     }
 }
@@ -1308,6 +1427,44 @@ impl Importer for DecliningImporter {
         return Ok(Extracted {
             transactions: Vec::new(),
             warnings: Vec::new(),
+            annotations: Vec::new(),
+        });
+    }
+}
+
+/// An importer handing out ONE annotation that names itself and NO
+/// transaction: the shape a plugin `annotation` event decodes to, so a test can
+/// see the ORDER the supporters' annotations arrive in (and assert R002: an
+/// annotation source contributes no transaction).
+#[cfg(test)]
+struct AnnotatingImporter {
+    importer_name: &'static str,
+}
+
+#[cfg(test)]
+impl Importer for AnnotatingImporter {
+    fn name(&self) -> String {
+        return self.importer_name.to_string();
+    }
+    fn probe(&self, _path: &Path) -> ProbeKind {
+        return ProbeKind::Dialect("annotating".to_string());
+    }
+    fn extract_transactions(&self, path: &Path) -> Result<Extracted, ImportError> {
+        let source = source_basename(&path.to_string_lossy());
+        let text = format!("annotation of {}", self.importer_name);
+        let items: Vec<String> = vec![format!("item of {}", self.importer_name)];
+        let id = crate::technical::mail_annotate::annotation_id(&source, &text, &items);
+        return Ok(Extracted {
+            transactions: Vec::new(),
+            warnings: Vec::new(),
+            annotations: vec![Annotation {
+                id,
+                r#ref: String::new(),
+                text,
+                items,
+                source,
+                confidence: CONF_PENDING,
+            }],
         });
     }
 }
@@ -1732,6 +1889,61 @@ fn two_supporters_extract_in_host_order() {
         sources == ["claimed-by-two.stub", "claimed-by-two.stub"],
         "sources: {sources:?}"
     );
+}
+
+#[test]
+fn annotations_from_two_supporters_are_concatenated_in_host_order() {
+    // Decision D14: `FileOutcome::annotations` merges the annotations of every
+    // supporter in HOST order, with no dedup and no sorting — dedup is the
+    // store's last-wins job, and which of two rows survives is its decision, not
+    // the host's. R002 holds through the same path: an annotation supporter
+    // contributes no transaction.
+    let host = Host {
+        importers: vec![
+            Box::new(AnnotatingImporter {
+                importer_name: "second-supporter",
+            }),
+            Box::new(AnnotatingImporter {
+                importer_name: "first-supporter",
+            }),
+        ],
+    };
+    let outcome = import_file(&host, std::path::Path::new("annotated-by-two.txt"));
+    assert!(
+        outcome.failed.is_empty(),
+        "neither supporter failed: {:?}",
+        outcome.failed
+    );
+    assert!(
+        outcome.annotations.len() == 2,
+        "both supporters' annotations land, not {}",
+        outcome.annotations.len()
+    );
+    let texts: Vec<String> = outcome
+        .annotations
+        .iter()
+        .map(|held| held.text.to_string())
+        .collect();
+    assert!(
+        texts
+            == [
+                "annotation of second-supporter",
+                "annotation of first-supporter"
+            ],
+        "the annotations follow the order of `accepted_by`: {texts:?}"
+    );
+    assert!(
+        outcome.transactions.is_empty(),
+        "an annotation-emitting supporter adds no transaction (R002): {:?}",
+        outcome.transactions
+    );
+    for held in outcome.annotations.iter() {
+        assert!(
+            held.r#ref.is_empty() && held.confidence == CONF_PENDING,
+            "a plugin-side annotation is PENDING: empty ref, {} — {held:?}",
+            CONF_PENDING
+        );
+    }
 }
 
 #[test]
@@ -2430,6 +2642,47 @@ fn scratch_executable(path: &Path) {
     }
 }
 
+/// The scratch plugin script of one malformed-shape case: it speaks the framing
+/// of `plugin-protocol.md` (supported `probe`, then the extract answer) and
+/// prints the ONE annotation line it is handed as argv[1] — the line the
+/// CALLING test passes to the child — so this module's tests can hand the host
+/// an annotation object of THEIR choosing without a new mode entering the shared
+/// `fixtures/fake_importer.py` fixture; that fixture's `annotation` mode stays
+/// the pin of the ACCEPTED shape.
+#[cfg(test)]
+fn scratch_plugin_script(sub: &str) -> std::path::PathBuf {
+    let script = r###"import json, sys
+
+line = sys.argv[1]
+for request in sys.stdin:
+    request = json.loads(request)
+    if request.get("cmd") == "probe":
+        print(json.dumps({"v": 1, "event": "probe", "supported": True,
+                          "kind": "annotating", "name": "shape-plugin"}), flush=True)
+    elif request.get("cmd") == "extract":
+        print(line, flush=True)
+        print(json.dumps({"v": 1, "event": "end"}), flush=True)
+"###;
+    let path = scratch_file(sub, "malformed_annotation.py", script.as_bytes());
+    // The script must SURVIVE being written: a silently truncated file answers
+    // nothing at all, and the test would then report a child failure instead of
+    // the malformed line it means to pin.
+    match std::fs::read_to_string(&path) {
+        Err(reason) => {
+            panic!(
+                "cannot read the scratch plugin script back [{:?}]: {reason}",
+                path
+            );
+        }
+        Ok(text) => {
+            if !text.contains("sys.argv[1]") {
+                panic!("the scratch plugin script of [{sub}] was not written whole: [{text}]");
+            }
+        }
+    }
+    return path;
+}
+
 #[test]
 fn exec_importers_resolves_relative_paths_against_the_data_dir() {
     // Plan item 4.4b, user decision G3 and task T5: the NAME is the configured
@@ -2702,14 +2955,14 @@ fn fake_plugin_probe_that_omits_kind_extracts_with_the_resolved_dialect() {
 }
 
 #[test]
-fn fake_plugin_annotation_event_is_the_pinned_refusal() {
-    // Planning decision 17, now EXERCISED end to end (so far the refusal existed
-    // while no plugin ever emitted the event): the fake plugin answers a
-    // supported probe and then sends the `annotation` event of
-    // `plugin-protocol.md` ("mail importers use the same `extract` shape")
-    // followed by the `end` terminator. Phase 4 has no annotation-plugin story,
-    // so the host refuses with the pinned typed text instead of handing records
-    // back.
+fn fake_plugin_annotation_event_lands_as_a_pending_annotation() {
+    // Decision D8, replacing the Phase-4 refusal this task deletes: the fake
+    // plugin answers a supported probe and then sends the `annotation` event of
+    // `plugin-protocol.md` ("Mail importers use the same `extract` shape but
+    // emit annotation objects") followed by the `end` terminator. The host
+    // decodes that into ONE PENDING annotation — EMPTY `ref`, confidence forced
+    // to the pending 0.4 whatever the plugin's own 0.9 said, `source` the file
+    // NAME, id the mail formula — and NO transaction (R002).
     let importer = ExecImporter::new(
         fake_plugin_argv("annotation", &Vec::new()),
         "fake-annotation-plugin".to_string(),
@@ -2721,27 +2974,136 @@ fn fake_plugin_annotation_event_is_the_pinned_refusal() {
         probe == ProbeKind::Dialect("annotating".to_string()),
         "the fake plugin supports the mailbox: {probe:?}"
     );
-    match importer.extract_transactions(path) {
+    let got = match importer.extract_transactions(path) {
         Err(reason) => {
-            // The pinned literal of the task brief, word for word, held by the
-            // SAME constant the host returns — the two cannot drift apart.
-            assert!(
-                ANNOTATION_REFUSAL
-                    == "annotation events not supported for plugin importers yet (Phase 7)",
-                "the pinned refusal text, verbatim: [{ANNOTATION_REFUSAL}]"
-            );
-            assert!(
-                reason == ImportError::Failed(ANNOTATION_REFUSAL.to_string()),
-                "the decision-17 refusal is what the run gets, got {reason:?}"
-            );
-        }
-        Ok(got) => {
             assert!(
                 false,
-                "annotation plugins are Phase 7, yet the extract handed back {} records",
-                got.transactions.len().to_string()
+                "a well-formed annotation event is no failure, got {reason:?}"
             );
+            return;
         }
+        Ok(got) => got,
+    };
+    assert!(
+        got.transactions.is_empty(),
+        "an annotation-emitting plugin adds NO transaction (R002), got {:?}",
+        got.transactions
+    );
+    assert!(
+        got.annotations.len() == 1,
+        "the one annotation event lands as exactly one record: {:?}",
+        got.annotations
+    );
+    let built = match got.annotations.first() {
+        None => {
+            return;
+        }
+        Some(held) => held,
+    };
+    // What the fake plugin sent, verbatim out of `fixtures/fake_importer.py`
+    // (`annotation` mode), so the decoded fields are checked against THEIR
+    // SOURCE and nothing else.
+    let text = "PayPal payment to a fake counterparty".to_string();
+    let items: Vec<String> = vec!["1x book, 1x ebook".to_string()];
+    let source = "mail_paypal.mbox";
+    assert!(
+        built.text == text,
+        "the `text` is decoded verbatim: {built:?}"
+    );
+    assert!(
+        built.items == items,
+        "the `items` array is decoded verbatim: {built:?}"
+    );
+    assert!(
+        built.source == source.to_string(),
+        "`source` is the file NAME of what the plugin sent: {built:?}"
+    );
+    assert!(
+        built.r#ref.is_empty(),
+        "a plugin annotation carries NO ref of its own: {built:?}"
+    );
+    assert!(
+        built.confidence == CONF_PENDING,
+        "the confidence is FORCED to the pending {CONF_PENDING}, never the 0.9 the plugin sent: {}",
+        built.confidence
+    );
+    assert!(
+        built.id
+            == crate::technical::mail_annotate::annotation_id(
+                &source_basename(source),
+                &text,
+                &items
+            ),
+        "the id is the mail formula of the reduced source, recomputed by the core: {built:?}"
+    );
+}
+
+#[test]
+fn plugin_annotation_line_with_wrong_shape_fails_the_plugin() {
+    // Task T4, edge case: a malformed annotation object is the typed failure
+    // NAMING the plugin — the same failure style an invalid transaction line
+    // gets — so a typo in the plugin's line becomes visible instead of silently
+    // storing an empty annotation. Two shapes: NO `text` at all, and a
+    // `confidence` that is the STRING "high" (a number is accepted and IGNORED,
+    // a non-number is refused).
+    //
+    // The lines come from a scratch plugin script written by THIS test, so the
+    // pinned `fixtures/fake_importer.py` stays the fixture of the accepted
+    // shape and nothing else changes its modes.
+    let cases: [(&str, &str); 2] = [
+        (
+            "no-text",
+            "{\"v\":1,\"event\":\"annotation\",\"source\":\"mail_paypal.mbox\",\"items\":[]}",
+        ),
+        (
+            "confidence-is-a-string",
+            "{\"v\":1,\"event\":\"annotation\",\"text\":\"a receipt\",\"source\":\"mail_paypal.mbox\",\"confidence\":\"high\"}",
+        ),
+    ];
+    for (case, line) in cases {
+        let script = scratch_plugin_script(case);
+        let importer = ExecImporter::new(
+            vec![
+                "python3".to_string(),
+                script.to_string_lossy().to_string(),
+                line.to_string(),
+            ],
+            "shape-plugin".to_string(),
+            30,
+        );
+        let path = std::path::Path::new("mail_paypal.mbox");
+        let probe = importer.probe(path);
+        assert!(
+            probe == ProbeKind::Dialect("annotating".to_string()),
+            "[{case}]: the scratch plugin supports the file: {probe:?}"
+        );
+        match importer.extract_transactions(path) {
+            Ok(got) => {
+                remove_scratch(case);
+                assert!(
+                    false,
+                    "[{case}]: a malformed annotation line is a failure, not {} transaction(s) and {} annotation(s)",
+                    got.transactions.len(),
+                    got.annotations.len()
+                );
+            }
+            Err(reason) => match &reason {
+                ImportError::Failed(text) => {
+                    assert!(
+                        text.contains("plugin ") && text.contains("invalid annotation line"),
+                        "[{case}]: the typed failure names the plugin and the bad line, got [{text}]"
+                    );
+                }
+                other => {
+                    remove_scratch(case);
+                    assert!(
+                        false,
+                        "[{case}]: a malformed annotation line is the typed `Failed` of the host, not {other:?}"
+                    );
+                }
+            },
+        }
+        remove_scratch(case);
     }
 }
 
