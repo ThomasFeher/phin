@@ -150,3 +150,8 @@ VCS: git | branch: main | base: 3a03a607dbccb1a665f3f8997e81fe6a2fa54ce3 | plan 
 - Deviations (reviewer-verified TRUE): eframe 0.38 API (`App::ui`, `run_native`) supersedes the plan's outdated `run_native_app`; `draw` signature per 0.38 immediate mode with post-draw dispatch + request_repaint; Inputs gained `confirm_ref` (ConfirmTarget::Id needs the link id — without it a non-reject confirm is unconstructible) and dropped data_dir_field (startup flag, D11); empty required fields send NOTHING.
 - Review (cycle 1 APPROVE, both nits non-actionable): model purity pinned; D4 edges only cli/proto/serde_json/egui/eframe; D9 shutdown only in comments; D11 startup functions byte-identical to tui; eager-open matches the plan's edge-case wording; Cargo.lock = pure eframe-graph additions.
 - CYCLE LOG: cycle 1 APPROVE.
+
+## Completion — all ten tasks DONE
+- Final-state gate at completion (orchestrator): `cargo fmt --all -- --check` clean; serial `cargo test --workspace` 530/0; CONCURRENT pair with separate target dirs — both exit 0, 21/21 ok-targets each, zero FAILED, hygiene find clean (the #11 bar stays met at the final tree).
+- Finding→Issue mapping: residual port-probe race (T9 reviewer findings 1-2) filed as GitHub issue #13; issue #11 closed by commit 01ee2f2 (`fixes #11`), issue #9 by 3a5876f, #1 by ec8de35, #6 by 191601c — all closings land with the push.
+- Task→commit map: T7 ec8de35, T8 191601c, T1 38ce2e1, T2 b3743a5, T3 95d7793, T4 3a5876f, T9 01ee2f2, T10 48ba95e, T5 d739f62, T6 6e6440a; formatting standard c7d9fd8 (AGENTS.md, decision I4).
