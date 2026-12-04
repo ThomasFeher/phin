@@ -9,7 +9,7 @@ VCS: git | branch: main | base: 3a03a607dbccb1a665f3f8997e81fe6a2fa54ce3 | plan 
 | T1 | DONE | 2 | 38ce2e1 |
 | T2 | DONE | 2 | b3743a5 |
 | T9 | DONE | 2 | 01ee2f2 |
-| T10 | TODO | 0 | |
+| T10 | DONE | 1 | SEE_SHA |
 | T3 | DONE | 2 | 95d7793 |
 | T4 | DONE | 2 | 3a5876f |
 | T5 | TODO | 0 | |
@@ -129,3 +129,9 @@ VCS: git | branch: main | base: 3a03a607dbccb1a665f3f8997e81fe6a2fa54ce3 | plan 
 
 ## Findings appended (T9 residuals -> follow-up issue)
 - [residual] bind(:0) probe -> daemon-bind window: two concurrent runs can still be handed the same ephemeral port (measured 7/600 probes). Not #11's mechanism (fixed-base collisions ARE gone) — file as a follow-up GitHub issue (fix: bounded daemon-bind retry, or hold the probe socket open across the bind).
+
+## Implementation handoff — T10 (A4: detached daemon stdio)
+- core/src/technical/transport.rs `SpawnByArgv::start`: `Stdio::null()` on all three child streams + type doc stating the defect; doc sentence in core-protocol.md discovery step 3 and architecture.md:249 (rule 6, A4-authorized); cli/tests/cli_lifecycle.rs new `t10_a_piped_cli_stdout_drains_though_a_spawned_daemon_lives` (spawn path via free_port, piped stdout, reader thread + recv_timeout(3 s), bounded try_wait, exit-0 + rendering assertions, daemon shutdown + lock + cleanup on every path).
+- ANTI-FAKE PROOF: fix removed → test FAILED in 3.51 s (both implementer and reviewer independently); fix restored → green.
+- Gates (implementer + reviewer): workspace 15/15 ok-targets, 0 warnings; proto 35; cli 43+7; fmt clean; hygiene clean.
+- CYCLE LOG: cycle 1 APPROVE (no findings beyond infos).

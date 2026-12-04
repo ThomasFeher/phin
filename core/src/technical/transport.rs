@@ -598,12 +598,27 @@ pub trait Spawner {
 /// `architecture.md:249` needs ("the interface starts a core daemon
 /// process, which ... performs the handshake" — the DAEMON then lives on
 /// for the next interface).
+///
+/// The child's three standard streams are DETACHED (`Stdio::null()` on
+/// stdin, stdout and stderr): the daemon is a BACKGROUND process and must
+/// own none of the interface's descriptors. With INHERITED stdio the child
+/// kept the interface's own pipes open — `phin import | grep` hung the
+/// pipe's reader until the daemon's idle timeout, and a TUI/GUI inheriting
+/// a terminal would be held by a daemon that long outlives it. The daemon
+/// speaks ONLY through its socket and its events, so a nulled stream loses
+/// nothing (GitHub issue #11's T10 row).
 #[derive(Debug)]
 pub struct SpawnByArgv {}
 
 impl Spawner for SpawnByArgv {
     fn start(&mut self, executable: String, args: Vec<String>) -> bool {
-        match std::process::Command::new(&executable).args(&args).spawn() {
+        let mut command = std::process::Command::new(&executable);
+        command
+            .args(&args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        match command.spawn() {
             Err(_) => {
                 return false;
             }

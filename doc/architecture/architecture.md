@@ -246,7 +246,7 @@ CFG -> ANA
 
 - The interface process reads `core.address`/`core.port` from the configuration and `state/core.lock` from the data directory.
 - If a lock file exists, the interface connects and sends the handshake (`version` + nonce). On success it reuses the running daemon and does not remove the lock file on exit.
-- On a failed or missing handshake the interface starts a core daemon process, which connects to the configured address, performs the handshake and writes the lock file.
+- On a failed or missing handshake the interface starts a core daemon process, which connects to the configured address, performs the handshake and writes the lock file. The daemon child is started with its standard streams detached, so it never holds an interface's pipes or terminal open.
 - A port occupied by an unrelated process fails the handshake and is reported as an error naming the configured address; the interface never sends commands to an unknown process.
 
 ## Refinement of a classification (R004)

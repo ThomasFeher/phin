@@ -597,6 +597,110 @@ fn t2_spawn_refusal_names_the_configured_address_and_writes_nothing() {
 }
 
 #[test]
+fn t10_a_piped_cli_stdout_drains_though_a_spawned_daemon_lives() {
+    // T10 of the plan (the GitHub-issue-#11 family, found in T2's review):
+    // `SpawnByArgv::start` used to hand its daemon child INHERITED stdio, so
+    // the child kept the CLI's OWN descriptors open — a CLI whose STDOUT is
+    // a PIPE (`phin import | grep`) held every downstream reader until the
+    // daemon's idle timeout. The streams are Nulled now
+    // (`core/src/technical/transport.rs`): the pipe reader sees EOF the
+    // MOMENT the cli exits, the spawned daemon being alive and irrelevant.
+    //
+    // The FIRST call takes the SPAWN path: a fresh data directory on a
+    // probed, UNLISTENED port. The pipe is read on a helper thread and the
+    // channel's `recv_timeout` BOUNDS the check — the unfixed bug makes the
+    // reader block and the timeout report it; nothing can hang this test
+    // (the config's idle timeout is 30 s, so even waiting for the daemon to
+    // die is far beyond the 3 s allowed here).
+    let dir = scratch("piped-stdout");
+    let port = free_port();
+    write_data_config(&dir, port);
+    let mut words = global_flags(&dir);
+    words.push("list-pending".to_string());
+    let mut child = match Command::new(cli_executable())
+        .args(&words)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        Err(reason) => {
+            panic!("the cli executable could not be started: {reason}");
+        }
+        Ok(held) => held,
+    };
+    let pipe = match child.stdout.take() {
+        None => {
+            panic!("the cli of this test has no piped stdout to read");
+        }
+        Some(held) => held,
+    };
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut pipe = pipe;
+        let mut text = String::new();
+        let every = std::io::Read::read_to_string(&mut pipe, &mut text);
+        let _ = sender.send((every.is_ok(), text));
+    });
+    // Bounded wait for the CLI PROCESS itself to leave (at most ~10 s).
+    let mut code: Option<i32> = None;
+    let mut polls: i64 = 0;
+    while polls < 200 {
+        match child.try_wait() {
+            Err(reason) => {
+                panic!("cannot wait for the cli process: {reason}");
+            }
+            Ok(Some(status)) => {
+                code = status.code();
+                break;
+            }
+            Ok(None) => {
+                polls += 1;
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        }
+    }
+    let mut complaints = Vec::<String>::new();
+    if code != Some(0) {
+        complaints.push(format!(
+            "list-pending on the empty store exits 0 through the pipe, got {code:?}"
+        ));
+    }
+    let text = match receiver.recv_timeout(std::time::Duration::from_secs(3)) {
+        Err(_reason) => {
+            complaints.push(
+                "the cli's stdout pipe never reached EOF while the spawned daemon lived (the inherited-stdio bug)"
+                    .to_string(),
+            );
+            String::new()
+        }
+        Ok((readable, held)) => {
+            if !readable {
+                complaints.push("reading the pipe to EOF failed".to_string());
+            }
+            held
+        }
+    };
+    if !text.contains("pending") {
+        complaints.push(format!(
+            "the list-pending listing rendered through the pipe: [{text}]"
+        ));
+    }
+    // The daemon the cli SPAWNED lives on (streams detached, lock written);
+    // end it through the documented verb and the lock goes with it.
+    let mut ended = shutdown_daemon(&dir);
+    complaints.append(&mut ended);
+    if lock_is_present(&dir) {
+        complaints
+            .push("the shutdown ended the daemon, and the lock file went with it".to_string());
+    }
+    cleanup(&dir);
+    if complaints.len() != 0 {
+        panic!("{}", complaints.join("\n"));
+    }
+}
+
+#[test]
 fn t2_error_exit_of_an_unknown_analysis() {
     // A DAEMON is spawned (the first CLI call is what starts it), and the
     // unknown analysis name comes back as an `error` EVENT, not as a crash:

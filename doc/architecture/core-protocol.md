@@ -48,7 +48,10 @@ start one.**
    fixed here.
 3. On a failed or missing handshake the interface starts a core daemon
    process, which connects to the configured address, performs the handshake
-   and writes the lock file.
+   and writes the lock file. The child is started with its standard
+   streams detached (`Stdio::null()`): a background daemon must not hold
+   the interface's pipes or terminal open (a piped `phin import | grep`
+   would otherwise wait for the daemon's idle timeout for EOF).
 4. A port occupied by an unrelated process fails the handshake and is
    reported as an error naming the configured address; the interface never
    sends commands to an unknown process. Liveness of a process id is never
