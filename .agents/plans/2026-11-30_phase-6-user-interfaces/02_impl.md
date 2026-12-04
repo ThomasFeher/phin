@@ -13,7 +13,7 @@ VCS: git | branch: main | base: 3a03a607dbccb1a665f3f8997e81fe6a2fa54ce3 | plan 
 | T3 | DONE | 2 | 95d7793 |
 | T4 | DONE | 2 | 3a5876f |
 | T5 | DONE | 1 | d739f62 |
-| T6 | DONE | 1 | SEE_SHA6 |
+| T6 | DONE | 1 | 6e6440a |
 | T7 | DONE | 1 | ec8de35 |
 | T8 | DONE | 1 | 191601c |
 
