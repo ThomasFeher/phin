@@ -43,14 +43,22 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicU32;
 use std::sync::atomic::Ordering;
 
+use core::domain::category;
+use core::domain::result::Cell;
+use core::domain::result::Kind;
+use core::domain::result::Table;
 use core::domain::transaction;
 use core::domain::transaction::Transaction;
+use core::technical::analyse_categories;
+use core::technical::analysis_host;
 use core::technical::id;
 use core::technical::importer_host;
 use core::technical::importer_host::ImportError;
 use core::technical::importer_host::ProbeKind;
 use core::technical::plugin_proc;
 use core::technical::plugin_proc::LineRead;
+use core::technical::render;
+use core::technical::view;
 
 /// The MODULE-PRIVATE scratch parent of this suite, below the package
 /// directory; every test owns a directory named for itself, and the PROCESS
@@ -1000,4 +1008,443 @@ fn the_python_importer_example_is_directly_executable() {
     // alike; nothing here ever hands the interpreter to the core.
     let direct: Vec<String> = vec![script.to_string_lossy().to_string()];
     contract_legs(&direct, PYTHON_PLUGIN_NAME);
+}
+
+// ---------------------------------------------------------------------------
+// THE SIX TESTS of plan item 7.3: the shipped RUST ANALYSIS EXAMPLE of
+// `plugins/analysis-rust`, run through the core's OWN analysis host
+// (`run_plugin_analyses`, `analysis_plugins_from_config`, `plugin_proc::start`)
+// exactly as a configured `analysis_plugins` entry is run.
+//
+// THE STORE IS HARNESS-OWNED, NOT `testdata/`: decision D3 keeps `testdata/`
+// read-only AND the fixture expectations of the importer suites (11 files
+// walked, 14 added) pinned, and the analysis example has no sample file to
+// copy — the plugin is HANDED the dataset by the host. So the dataset comes
+// from [`tests_store`], five rows and one category root and NOTHING else, and
+// the expected table below is the arithmetic of exactly those five rows.
+// ---------------------------------------------------------------------------
+
+/// The identity of the shipped Rust EXAMPLE ANALYSIS PLUGIN of plan item 7.3:
+/// the plugin's own name, which for an ANALYSIS plugin is also the CORE's
+/// identity for it, since the configured `phin.toml` path is what
+/// `analysis_plugins_from_config` names a plugin by and the harness names the
+/// configured binary.
+const ANALYSIS_PLUGIN_NAME: &str = "analysis-rust";
+
+/// The one analysis name the example implements (decision D7) and the only name
+/// the harness therefore asks it for.
+const ANALYSIS_NAME: &str = "expense-count";
+
+/// The `transactions.csv` of the HARNESS-OWNED store: the two `#` preamble
+/// lines of `testdata/transactions.csv` verbatim (the codec skips `#` lines, and
+/// keeping them is what makes the file look like a real store to a reader),
+/// then exactly five stored rows.
+///
+/// The five rows are the WHOLE dataset the plugin is handed, so the expected
+/// table below is their arithmetic and nothing else: three expenses in 2024-01
+/// / 2024-02 / 2025-01 plus one more expense in 2024-01, and the `+1500` row,
+/// which is INCOME and must never be counted. The ids are the harness' own, not
+/// content hashes — the analysis host sends NO `id` to a plugin at all, so no
+/// test of this section reads one.
+const TEST_TRANSACTIONS: &str = "# Phin transactions -- append-only facts, never edited in place.\n\
+    # columns: id;date;amount;currency;description;counterparty;source\n\
+    aaaaaaaaaa;2024-01-05;-100;EUR;ALDI ONE;ALDI;fixture.csv\n\
+    bbbbbbbbbb;2024-01-20;-250;EUR;LIDL TWO;LIDL;fixture.csv\n\
+    cccccccccc;2024-02-01;-700;EUR;REWE THREE;REWE;fixture.csv\n\
+    dddddddddd;2024-02-11;1500;EUR;CLIENT PAYMENT;ACME;fixture.csv\n\
+    eeeeeeeeee;2025-01-03;-40;EUR;CAFETARIA CUP;CANTEEN;fixture.csv\n";
+
+/// The `categories.csv` of the HARNESS-OWNED store: the two `#` preamble lines
+/// of `testdata/categories.csv` verbatim, then one root row. A root is encoded
+/// EXACTLY as `testdata/categories.csv` encodes an empty parent — the parent
+/// slot before the `;` is empty, so `;food` and never `food;` or `"food"` — and
+/// one root is the smallest tree `category::from_csv` accepts. The rules and the
+/// tree are IRRELEVANT to `expense-count` (the plugin counts dates and amounts,
+/// not categories), and every row of this store classifies as `unknown`; that is
+/// the pin of the "tolerate an unclassifiable row" rule.
+const TEST_CATEGORIES: &str = "# Phin categories -- tree of parent:child names, order is preserved.\n\
+    # columns: parent;name\n\
+    ;food\n";
+
+/// Write the HARNESS-OWNED store into the scratch directory `dir`: the five rows
+/// of [`TEST_TRANSACTIONS`] and the one root category of [`TEST_CATEGORIES`],
+/// nothing more. A store the harness OWNS (never a `testdata/` copy) so that a
+/// fixture regenerated one day cannot silently change what the expected table
+/// means.
+fn tests_store(dir: &std::path::Path) {
+    for (file, text) in [
+        ("transactions.csv", TEST_TRANSACTIONS),
+        ("categories.csv", TEST_CATEGORIES),
+    ] {
+        match std::fs::write(dir.join(file), text.as_bytes()) {
+            Err(reason) => {
+                panic!(
+                    "cannot write the harness-owned [{}] below [{}]: {reason}",
+                    file,
+                    dir.display()
+                );
+            }
+            Ok(_) => {}
+        }
+    }
+}
+
+/// The configured analysis plugin of plan item 7.3, wired exactly as
+/// `analysis_plugins_from_config` wires a discovered entry: ONE argv element,
+/// the resolved binary of the sibling rule of decision D5, the plugin's own name
+/// as the core's identity for it, and the DEFAULT window (there is no plugin
+/// timeout configuration key in this plan).
+///
+/// The binary comes from the sibling rule of decision D5, so this helper only
+/// resolves once the workspace gate — `cargo build --workspace` or
+/// `cargo test --workspace` — has actually BUILT the example; a target dir
+/// without it panics naming the absolute path and that very sentence.
+fn analysis_plugin() -> analysis_host::AnalysisPlugin {
+    return analysis_host::AnalysisPlugin {
+        argv: vec![
+            plugin_bin(ANALYSIS_PLUGIN_NAME)
+                .to_string_lossy()
+                .to_string(),
+        ],
+        name: ANALYSIS_PLUGIN_NAME.to_string(),
+        timeout_secs: analysis_host::DEFAULT_ANALYSIS_TIMEOUT_SECS,
+    };
+}
+
+/// The harness-owned store of [`tests_store`] as the two values the analysis
+/// host hands a plugin: the merge-on-read view and the category tree. The
+/// scratch directory is returned for [`cleanup`], which the CALLING test owes on
+/// every path.
+fn analysis_store(tag: &str) -> (PathBuf, view::View, category::Tree) {
+    let dir = scratch(tag);
+    tests_store(&dir);
+    let store = view::read_view(&dir);
+    let (tree, complaints) = analyse_categories::category_tree_at(&dir);
+    assert!(
+        complaints.is_empty(),
+        "the harness-owned categories.csv below [{}] is a valid tree: {complaints:?}",
+        dir.display()
+    );
+    assert!(
+        store.entries.len() == 5,
+        "the harness-owned store holds exactly five rows: {} (the read is clean, so no line can have been dropped)",
+        store.entries.len()
+    );
+    assert!(
+        store.corrupt_lines == 0,
+        "the harness-owned store reads without one corrupt line: {:?}",
+        store.corrupt_lines
+    );
+    return (dir, store, tree);
+}
+
+/// Ask the example plugin for the ONE name it implements, at the given year:
+/// the tables and the warnings of the whole run.
+fn ask_analysis(
+    store: &view::View,
+    tree: &category::Tree,
+    year: Option<i64>,
+) -> (Vec<Table>, Vec<String>) {
+    return analysis_host::run_plugin_analyses(
+        &[analysis_plugin()],
+        &[ANALYSIS_NAME.to_string()],
+        &store.entries,
+        tree,
+        year,
+    );
+}
+
+/// 1: the example plugin's table IS the expected table — through the core's own
+/// host, over the harness-owned store of [`tests_store`]: one table, the pinned
+/// name, the pinned columns and typed kinds, and the pinned rows. The `+1500`
+/// income row is excluded, the counts cover the years 2024 AND 2025, and the
+/// months ascend by their `YYYY-MM` string.
+#[test]
+fn the_rust_analysis_example_produces_the_expected_table() {
+    let (dir, store, tree) = analysis_store("analysis-expected-table");
+    let (tables, warnings) = ask_analysis(&store, &tree, None);
+    cleanup(&dir);
+    assert!(
+        warnings.is_empty(),
+        "a clean run warns nothing: {warnings:?}"
+    );
+    assert!(
+        tables.len() == 1,
+        "one requested name yields exactly one table: {}",
+        tables.len()
+    );
+    assert!(
+        tables[0].name == "expense count",
+        "the unfiltered table is named for the whole dataset: {:?}",
+        tables[0].name
+    );
+    let names: Vec<String> = tables[0]
+        .columns
+        .iter()
+        .map(|column| column.name.to_string())
+        .collect();
+    assert!(
+        names == vec!["month".to_string(), "count".to_string()],
+        "the pinned columns: {names:?}"
+    );
+    let kinds: Vec<Kind> = tables[0].columns.iter().map(|column| column.kind).collect();
+    assert!(
+        kinds == vec![Kind::Text, Kind::Count],
+        "the month column is TEXT, never a date, and the count column a count: {kinds:?}"
+    );
+    assert!(
+        tables[0].rows
+            == vec![
+                vec![Cell::Text("2024-01".to_string()), Cell::Count(2)],
+                vec![Cell::Text("2024-02".to_string()), Cell::Count(1)],
+                vec![Cell::Text("2025-01".to_string()), Cell::Count(1)],
+            ],
+        "the pinned rows over the five stored rows: {:?}",
+        tables[0].rows
+    );
+}
+
+/// 2: the `year` argument narrows the dataset and names the table. `Some(2024)`
+/// drops the 2025 row entirely — and the table is named `expense count 2024`,
+/// the same shape the built-in `cash flow 2024` names its year.
+#[test]
+fn the_rust_analysis_example_honours_the_year_argument() {
+    let (dir, store, tree) = analysis_store("analysis-honours-year");
+    let (tables, warnings) = ask_analysis(&store, &tree, Some(2024));
+    cleanup(&dir);
+    assert!(
+        warnings.is_empty(),
+        "a clean run warns nothing: {warnings:?}"
+    );
+    assert!(
+        tables.len() == 1,
+        "one requested name yields exactly one table: {}",
+        tables.len()
+    );
+    assert!(
+        tables[0].name == "expense count 2024",
+        "the year-narrowed table carries the year in its name: {:?}",
+        tables[0].name
+    );
+    assert!(
+        tables[0].rows
+            == vec![
+                vec![Cell::Text("2024-01".to_string()), Cell::Count(2)],
+                vec![Cell::Text("2024-02".to_string()), Cell::Count(1)],
+            ],
+        "the 2025 row is outside the year filter: {:?}",
+        tables[0].rows
+    );
+}
+
+/// 3: a name the example does not implement is the SILENT decline the protocol
+/// pins: `end` and no table, so the host hands back NO table and NO warning (a
+/// plugin fielding a name it does not know is not a failure, and the run keeps
+/// every other plugin and built-in analysis).
+#[test]
+fn the_rust_analysis_example_declines_an_unknown_analysis_name() {
+    let (dir, store, tree) = analysis_store("analysis-declines-name");
+    let (tables, warnings) = analysis_host::run_plugin_analyses(
+        &[analysis_plugin()],
+        &["no-such-analysis".to_string()],
+        &store.entries,
+        &tree,
+        None,
+    );
+    cleanup(&dir);
+    assert!(
+        tables.is_empty(),
+        "a name the plugin does not implement hands back no table: {}",
+        tables.len()
+    );
+    assert!(
+        warnings.is_empty(),
+        "and no warning either — a decline is not a failure: {warnings:?}"
+    );
+}
+
+/// 4: the plugin's table renders through the 5.6 renderer EXACTLY like a
+/// built-in table does: the header, the delimiter and three data rows, five
+/// pipe-lines in all, and the document heading carries the table's OWN name.
+/// The substring assertions are the point of plan item 7.3: the plugin's output
+/// is shape-identical to the built-ins', not merely equal in a table value.
+#[test]
+fn the_rust_analysis_example_renders_through_the_markdown_renderer() {
+    let (dir, store, tree) = analysis_store("analysis-renders-markdown");
+    let (tables, warnings) = ask_analysis(&store, &tree, None);
+    cleanup(&dir);
+    assert!(
+        warnings.is_empty(),
+        "a clean run warns nothing: {warnings:?}"
+    );
+    assert!(tables.len() == 1, "one table: {}", tables.len());
+    let table = &tables[0];
+    let page = render::markdown(table);
+    for pinned in [
+        "| month | count |",
+        "| 2024-01 | 2 |",
+        "| 2024-02 | 1 |",
+        "| 2025-01 | 1 |",
+    ] {
+        assert!(
+            page.contains(pinned),
+            "the renderer prints the pinned line [{pinned}] of the table: {page}"
+        );
+    }
+    assert!(
+        page.lines().filter(|line| line.starts_with('|')).count() == 5,
+        "header, delimiter and three rows, not {page:?}"
+    );
+    let document = render::markdown_document("Phin report all years", &[table]);
+    assert!(
+        document.contains("# Phin report all years"),
+        "the document title is the level-1 heading: {document}"
+    );
+    assert!(
+        document.contains("## expense count"),
+        "the table's OWN name is the level-2 heading: {document}"
+    );
+}
+
+/// 5: the example is an analysis plugin the CONFIGURATION discovers: an absolute
+/// `analysis_plugins` entry naming the built binary in the scratch data dir's
+/// `phin.toml` yields exactly one plugin with exactly ONE argv element and no
+/// [`crate::technical::transport_cfg::ConfigIssue`].
+///
+/// The binary comes from the sibling rule of decision D5, so this test only
+/// passes once the workspace gate — `cargo build --workspace` or
+/// `cargo test --workspace` — has actually BUILT the example.
+#[test]
+fn the_rust_analysis_example_is_found_by_analysis_plugin_config() {
+    let dir = scratch("analysis-config-discovery");
+    let binary = plugin_bin(ANALYSIS_PLUGIN_NAME)
+        .to_string_lossy()
+        .to_string();
+    let config = format!("analysis_plugins = [\"{binary}\"]\n");
+    match std::fs::write(dir.join("phin.toml"), config.as_bytes()) {
+        Err(reason) => {
+            cleanup(&dir);
+            panic!("cannot write the scratch phin.toml: {reason}");
+        }
+        Ok(_) => {}
+    }
+    let (plugins, issues) = analysis_host::analysis_plugins_from_config(&dir);
+    cleanup(&dir);
+    assert!(
+        issues.is_empty(),
+        "an existing, executable, absolute entry is clean: {issues:?}"
+    );
+    assert!(
+        plugins.len() == 1,
+        "exactly one analysis plugin for one configured entry: {}",
+        plugins.len()
+    );
+    assert!(
+        plugins[0].argv.len() == 1,
+        "ONE argv element, the executable and nothing else: {:?}",
+        plugins[0].argv
+    );
+}
+
+/// 6: an unknown `cmd` is answered with the pinned error line AND SURVIVED — the
+/// SAME child answers the `analyse` request that follows it with its table and
+/// the terminator. This is the loop proof of the analysis example: a plugin that
+/// exited after its first answer would leave this second request hanging until
+/// the 60 s window closes.
+///
+/// The binary comes from the sibling rule of decision D5, so this test only
+/// passes once the workspace gate — `cargo build --workspace` or
+/// `cargo test --workspace` — has actually BUILT the example.
+#[test]
+fn the_rust_analysis_example_answers_an_unknown_command_and_survives() {
+    let (dir, store, tree) = analysis_store("analysis-unknown-command");
+    let argv: Vec<String> = vec![
+        plugin_bin(ANALYSIS_PLUGIN_NAME)
+            .to_string_lossy()
+            .to_string(),
+    ];
+    let mut process = match plugin_proc::start(&argv, ANALYSIS_PLUGIN_NAME, 20) {
+        Err(reason) => {
+            cleanup(&dir);
+            panic!("cannot start the example analysis plugin [{argv:?}]: {reason:?}");
+        }
+        Ok(held) => held,
+    };
+    match process.send("{\"v\":1,\"cmd\":\"frob\"}") {
+        Err(reason) => {
+            let _ = process.finish();
+            cleanup(&dir);
+            panic!("the request pipe of the analysis plugin failed: {reason:?}");
+        }
+        Ok(_) => {}
+    }
+    let first = match process.read_line() {
+        LineRead::Text(line) => line,
+        other => {
+            let _ = process.finish();
+            cleanup(&dir);
+            panic!("the first read was {other:?}, expected a Text line");
+        }
+    };
+    let refused = answer_of("analysis-unknown-command", &first);
+    assert!(
+        refused.get("event").and_then(serde_json::Value::as_str) == Some("error"),
+        "an unknown cmd is answered with an error line: {first}"
+    );
+    assert!(
+        refused.get("code").and_then(serde_json::Value::as_str) == Some("unknown-command"),
+        "the error line carries the pinned `unknown-command` code: {first}"
+    );
+
+    // THE SURVIVAL: the very same child answers the NEXT request, and answers it
+    // with the two-line answer pair of the protocol.
+    match process.send(&analysis_host::analyse_request_line(
+        ANALYSIS_NAME,
+        &store.entries,
+        &tree,
+        None,
+    )) {
+        Err(reason) => {
+            let _ = process.finish();
+            cleanup(&dir);
+            panic!("the analyse request pipe of the analysis plugin failed: {reason:?}");
+        }
+        Ok(_) => {}
+    }
+    let table_line = match process.read_line() {
+        LineRead::Text(line) => line,
+        other => {
+            let _ = process.finish();
+            cleanup(&dir);
+            panic!(
+                "the analysis plugin did not survive an unknown cmd, its analyse read was {other:?}"
+            );
+        }
+    };
+    let table = answer_of("analysis-unknown-command", &table_line);
+    assert!(
+        table.get("event").and_then(serde_json::Value::as_str) == Some("table"),
+        "the same child prints a table after an unknown cmd: {table_line}"
+    );
+    assert!(
+        table.get("name").and_then(serde_json::Value::as_str) == Some("expense count"),
+        "the table of the SAME child is the pinned one: {table_line}"
+    );
+    let last = match process.read_line() {
+        LineRead::Text(line) => line,
+        other => {
+            let _ = process.finish();
+            cleanup(&dir);
+            panic!("the table line was not followed by the terminator, the read was {other:?}");
+        }
+    };
+    let ended = answer_of("analysis-unknown-command", &last);
+    assert!(
+        ended.get("event").and_then(serde_json::Value::as_str) == Some("end"),
+        "the table is followed by the `end` terminator: {last}"
+    );
+    // ONE exit path of every child: `finish` kills and reaps, and the bounded
+    // reaper joins the reader thread (issue #3).
+    let _ = process.finish();
+    cleanup(&dir);
 }
