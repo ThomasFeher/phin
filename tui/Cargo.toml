@@ -1,3 +1,15 @@
 [package]
 name = "tui"
 edition = "2024"
+
+[dependencies]
+cli = { path = "../cli" }
+proto = { path = "../proto" }
+
+# The `core` library is a DEV-dependency for the process test only, for the
+# transport's port constant the scratch configuration probes around (the
+# workspace-internal path-dep convention, as the `cli` package's own tests use
+# the `core` transport too); the TUI itself depends on `proto` and the `cli` lib
+# only, so it stays free of any financial or transport logic of its own.
+[dev-dependencies]
+core = { path = "../core" }

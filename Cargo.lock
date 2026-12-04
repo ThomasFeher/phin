@@ -270,6 +270,11 @@ dependencies = [
 [[package]]
 name = "tui"
 version = "0.0.0"
+dependencies = [
+ "cli",
+ "core",
+ "proto",
+]
 
 [[package]]
 name = "typenum"

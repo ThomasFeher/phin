@@ -12,7 +12,7 @@ VCS: git | branch: main | base: 3a03a607dbccb1a665f3f8997e81fe6a2fa54ce3 | plan 
 | T10 | DONE | 1 | 48ba95e |
 | T3 | DONE | 2 | 95d7793 |
 | T4 | DONE | 2 | 3a5876f |
-| T5 | TODO | 0 | |
+| T5 | DONE | 1 | SEE_SHA |
 | T6 | TODO | 0 | |
 | T7 | DONE | 1 | ec8de35 |
 | T8 | DONE | 1 | 191601c |
@@ -135,3 +135,9 @@ VCS: git | branch: main | base: 3a03a607dbccb1a665f3f8997e81fe6a2fa54ce3 | plan 
 - ANTI-FAKE PROOF: fix removed → test FAILED in 3.51 s (both implementer and reviewer independently); fix restored → green.
 - Gates (implementer + reviewer): workspace 15/15 ok-targets, 0 warnings; proto 35; cli 43+7; fmt clean; hygiene clean.
 - CYCLE LOG: cycle 1 APPROVE (no findings beyond infos).
+
+## Implementation handoff — T5 (6.4: TUI plain terminal REPL)
+- tui/{Cargo.toml (deps cli+proto; dev-dep core — internal edges only), src/lib.rs, src/model.rs (SessionModel/handle_line/CommandRunner BY-VALUE (A5)/split_words), src/main.rs (thin REPL; D11 two startup flags, defaults keep REPL alive, else exit 2; Daemon runner drops client on Lost/Ended → reopen before next command), tests/tui_lifecycle.rs (8 scripted model tests w/ doc-example import session + 1 process test, per-T9 scratch/port machinery)}.
+- Disclosed decisions accepted in review: Ended → `ended: daemon shut down` + client drop; one out-entry per event (multi-line analyze block stays ONE entry, pinned); usage error → complaint + full usage table; only BARE exit/quit ends the REPL (`exit now` → unknown-verb usage, alive); reopen-on-lost scripted half + code-reviewed main::Daemon (failed reopen → lost: line, REPL alive, next line retries); stdin read-ERROR → exit 1 (EOF → 0 as pinned).
+- Reviewer (cycle 1, APPROVE): verified no financial logic, render_event verbatim, D9 (exit keeps lock; shutdown verb ends daemon, lock gone; both pinned in process test), current fixture counters (added=14, linked never pinned there), D11 live-verified (bare invocation starts REPL with defaults; bad flag exit 2), T9 conventions, 18 suites green 0 warnings, fmt clean, hygiene clean.
+- CYCLE LOG: cycle 1 APPROVE; nit (panic string `({status}` → `({status})`) applied by orchestrator pre-commit.
