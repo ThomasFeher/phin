@@ -1,0 +1,844 @@
+// ============================================================================
+// Plan item 7.1 — THE SHARED PLUGIN CONTRACT HARNESS.
+//
+// This file is the ONE contract harness of decision D4: it drives an example
+// plugin through the core's OWN host code (`ExecImporter`, `import_file`,
+// `plugin_proc::start`), never through a re-implementation of the wire. The
+// example under test is `plugins/importer-rust`, the shipped Rust plugin of
+// plan item 7.1, and the five `contract_legs` below are the same five legs
+// plan item 7.2 (the Python example) and 7.3 (the analysis example) run —
+// hence the exported-looking (module-private) names `contract_legs`,
+// `plugin_bin`, `sample_copy`, `host_argv`, `expected_statements`: the later
+// tasks call THESE.
+//
+// WHY THE HOST CODE AND NOT A SPAWNED SESSION: the plugin framing is plain
+// JSON-Lines over the child's three pipes (`plugin-protocol.md`), and the
+// core already owns the bounded pump, the timeout, the stderr capture and the
+// id computation. Asserting through `import_file` pins all of that at once:
+// the plugin's `source` basename is what the core's content-hash id is built
+// from, `accepted_by` carries the `kind` the plugin reported, and a plugin
+// that answers an `error` line surfaces as the typed `ImportError::Failed`.
+//
+// THE SAMPLE IS COPIED, NEVER EDITED IN PLACE: `testdata/` is read-only
+// (`plan.md:20-21`) and the example's own `plugins/importer-rust/sample/`
+// holds the same bytes the harness asserts on, so the copy under the scratch
+// dir is what a plugin is asked to read — and the copy keeps the file's NAME,
+// because `source` (and therefore every expected id) is the basename.
+//
+// Scratch dirs live under the MODULE-PRIVATE parent
+// `test-scratch-plugin-contract` (no shared parent, so no test's cleanup can
+// delete another module's tree), AND below the PER-PROCESS segment `p<pid>`
+// under that parent (GitHub issue #11, the pattern of
+// `core/src/technical/fs_atomic.rs`): two concurrent `cargo test --workspace`
+// runs share even the module-private parent, so the process id is what no
+// other run can name or remove. EVERY wait is BOUNDED — the plugin
+// conversation carries its own window, and the legs finish every child they
+// start — and `cleanup` runs on EVERY path, so no plugin child outlives its
+// test and no scratch dir is left behind.
+// ============================================================================
+
+use std::path::Path;
+use std::path::PathBuf;
+
+use core::domain::transaction;
+use core::domain::transaction::Transaction;
+use core::technical::id;
+use core::technical::importer_host;
+use core::technical::importer_host::ImportError;
+use core::technical::importer_host::ProbeKind;
+use core::technical::plugin_proc;
+use core::technical::plugin_proc::LineRead;
+
+/// The MODULE-PRIVATE scratch parent of this suite, below the package
+/// directory; every test owns a directory named for itself, and the PROCESS
+/// segment below it keeps two concurrent runs of the suite apart (GitHub
+/// issue #11).
+const SCRATCH_PARENT: &str = "test-scratch-plugin-contract";
+
+/// The example plugin's identity AS CONFIGURED: the plugin's own `name` slot
+/// is logging only, the CORE's identity is the configured name the harness
+/// hands to `ExecImporter`.
+const PLUGIN_NAME: &str = "importer-rust";
+
+/// The one dialect the example plugin recognizes, pinned by the task.
+const KIND: &str = "simple-csv";
+
+/// The repo-relative path of the example's sample statement, the argument of
+/// [`repo_file`]. It is the plugin's documented sample and the harness'
+/// expected-transaction set (`expected_statements`) at the same time.
+const SAMPLE: &str = "plugins/importer-rust/sample/statement.csv";
+
+/// The scratch MACHINERY of this module — its OWN copy, like every other
+/// module's, so no module's test setup depends on another module's file: a
+/// DEAD-PID SWEEP of the scratch parent plus a creation that is ROBUST and,
+/// if it cannot be made robust, FAILS LOUD. Both exist because of the flake
+/// the cycle-2 review reproduced under genuinely concurrent
+/// `cargo test --workspace` runs of GitHub issue #11.
+
+/// How many times [`create_scratch_dir`] tries to build its directory, and
+/// how many milliseconds it waits between two attempts. The retry SHAPE is
+/// the one `transport_cfg.rs`'s `scratch_dir` proved against the parent-level
+/// race of the review of plan item 3.6b; the VERIFICATION of the leaf after
+/// every attempt and the fail-loud at the end are what the cycle-2 review of
+/// GitHub issue #11 added. FIVE attempts BOUND the loop so a genuine failure
+/// cannot spin, and the sleep sits ONLY between two attempts.
+const SCRATCH_CREATE_ATTEMPTS: u64 = 5;
+
+/// Milliseconds [`create_scratch_dir`] waits before it retries.
+const SCRATCH_CREATE_SLEEP_MS: u64 = 20;
+
+/// The scratch root of THIS test process: `test-scratch-plugin-contract/p<pid>`.
+fn scratch_root() -> PathBuf {
+    return PathBuf::from(SCRATCH_PARENT).join(format!("p{}", std::process::id()));
+}
+
+/// Sweep this module's scratch PARENT down to the `p<pid>` segments of
+/// processes that are GONE (GitHub issue #11, cycle-2 review). A run that
+/// crashed or was killed never runs its own cleanup, so its whole segment
+/// stays below the parent forever and the hygiene gate (`find . -name
+/// 'test-scratch*'` reads EMPTY) remains broken until someone deletes the
+/// residue by hand. The sweep therefore runs at the entry of EVERY creation
+/// of this module. It removes NOTHING but an entry whose WHOLE name is
+/// `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before
+/// the removal, so the segment of a LIVE process (another concurrent
+/// `cargo test` run of this workspace, or this very process's own segment) is
+/// never reachable. If `/proc` cannot be read at all, liveness cannot be told
+/// and the sweep does NOTHING rather than guess.
+fn sweep_dead_scratch_segments() {
+    match std::fs::metadata("/proc") {
+        Err(_) => return,
+        Ok(_) => {}
+    }
+    let siblings: Vec<PathBuf> = match std::fs::read_dir(PathBuf::from(SCRATCH_PARENT)) {
+        Err(_) => return,
+        Ok(entries) => {
+            let mut paths = Vec::<PathBuf>::new();
+            for entry in entries {
+                match entry {
+                    Err(_) => {}
+                    Ok(one) => paths.push(one.path()),
+                }
+            }
+            paths
+        }
+    };
+    for path in siblings.into_iter() {
+        let name = match path.file_name() {
+            None => continue,
+            Some(given) => given.to_string_lossy().to_string(),
+        };
+        // ONLY the whole name `p<digits>` is a candidate: a stray file or the
+        // name of an older layout in this parent is left exactly where it is.
+        let digits = match name.strip_prefix("p") {
+            None => continue,
+            Some(rest) => rest,
+        };
+        if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        let pid = match digits.parse::<u32>() {
+            Err(_) => continue,
+            Ok(number) => number,
+        };
+        if pid == std::process::id() {
+            continue;
+        }
+        // `/proc/<pid>` read again IMMEDIATELY before the removal: only a pid
+        // with NO entry ANY MORE counts as dead. The window in which the
+        // kernel hands that exact pid NUMBER to a new process between this
+        // check and the removal cannot be closed from user space and is
+        // inherited by any pid-based sweep on Linux — which is exactly why
+        // this sweep is a HYGIENE mechanism (reclaiming crash residue) and
+        // NEVER something a test's correctness depends on.
+        match std::fs::metadata(format!("/proc/{pid}")) {
+            Ok(_) => continue,
+            Err(_) => {}
+        }
+        match std::fs::remove_dir_all(&path) {
+            Err(_) => {}
+            Ok(_) => {}
+        }
+    }
+}
+
+/// Create `dir` TOGETHER WITH every missing segment above it, VERIFY the leaf
+/// after every attempt, retry BOUNDED, and FAIL LOUD if it never appears — the
+/// fix of the reproduced cycle-2 flake of GitHub issue #11. A SIBLING test's
+/// cleanup does an EMPTY-CHECK-then-remove of the TRANSIENTLY EMPTY `p<pid>`
+/// root (and then of the parent) while this test sits INSIDE `create_dir_all`,
+/// so the segment under our feet vanishes mid-call and the child creation dies
+/// with ENOENT. The swallowed `Err(_) => {}` of the creation helper turned that
+/// into the failure the reviewer saw: the test RAN WITH NO DIRECTORY AT ALL and
+/// failed its own read-back. `create_dir_all` RECREATES the missing segments,
+/// so ONE MORE ATTEMPT succeeds; at most [`SCRATCH_CREATE_ATTEMPTS`] attempts
+/// BOUND the loop, [`SCRATCH_CREATE_SLEEP_MS`] milliseconds separate them, the
+/// leaf is CHECKED after every attempt, and a leaf still missing at the end
+/// PANICS naming the directory — so no test of this module can run against a
+/// scratch directory that is not there.
+fn create_scratch_dir(dir: &Path) {
+    sweep_dead_scratch_segments();
+    let mut tries: u64 = 0;
+    while tries < SCRATCH_CREATE_ATTEMPTS {
+        match std::fs::create_dir_all(dir) {
+            Err(_) => {}
+            Ok(_) => {}
+        }
+        if dir.is_dir() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(SCRATCH_CREATE_SLEEP_MS));
+        tries += 1;
+    }
+    panic!(
+        "cannot create the scratch directory of a plugin contract test after {SCRATCH_CREATE_ATTEMPTS} attempts: {}",
+        dir.display()
+    );
+}
+
+/// A scratch directory below this process's root, removed first if a failed run
+/// left it behind, and ABSOLUTE (canonicalized) because the plugin child reads
+/// the statement path through its OWN process.
+fn scratch(name: &str) -> PathBuf {
+    let dir = scratch_root().join(name);
+    match std::fs::remove_dir_all(&dir) {
+        Err(_reason) => {}
+        Ok(_) => {}
+    }
+    create_scratch_dir(&dir);
+    match std::fs::canonicalize(&dir) {
+        Err(reason) => {
+            panic!(
+                "cannot make the scratch directory of a plugin contract test absolute [{}]: {reason}",
+                dir.display()
+            );
+        }
+        Ok(held) => {
+            return held;
+        }
+    }
+}
+
+/// Remove a scratch directory, then this process's segment and the parent once
+/// the last test of this suite is done (best effort: a sibling test still
+/// running keeps the directory non-empty, so the removal is simply refused).
+fn cleanup(dir: &Path) {
+    match std::fs::remove_dir_all(dir) {
+        Err(_reason) => {}
+        Ok(_) => {}
+    }
+    match std::fs::remove_dir(scratch_root()) {
+        Err(_reason) => {}
+        Ok(_) => {}
+    }
+    match std::fs::remove_dir(PathBuf::from(SCRATCH_PARENT)) {
+        Err(_reason) => {}
+        Ok(_) => {}
+    }
+}
+
+/// The scratch directory a scratch FILE lives in, taken back for [`cleanup`].
+fn cleanup_of(file: &Path) {
+    match file.parent() {
+        None => {}
+        Some(dir) => {
+            cleanup(dir);
+        }
+    }
+}
+
+/// The FILE of this checkout below [`repo_file`]'s anchor: walk up from the
+/// package directory (an integration test's working directory) until a
+/// directory containing `plugins/importer-rust` is found, then join the
+/// requested sub-path — the pattern of `core/tests/import_lifecycle.rs`'s
+/// `fixture_dir()`, which walks up for `testdata`.
+fn repo_file(subpath: &str) -> PathBuf {
+    let start = match std::env::current_dir() {
+        Err(reason) => {
+            panic!("cannot read the current directory: {reason}");
+        }
+        Ok(held) => held,
+    };
+    let anchor = match start.to_str() {
+        None => {
+            panic!(
+                "the current directory path is not a string: {}",
+                start.display()
+            );
+        }
+        Some(given) => given.to_string(),
+    };
+    let mut dir = start;
+    loop {
+        if dir.join("plugins/importer-rust").is_dir() {
+            return dir.join(subpath);
+        }
+        match dir.parent() {
+            None => {
+                panic!("no plugins/importer-rust directory above {anchor}: {subpath}");
+            }
+            Some(parent) => {
+                dir = parent.to_path_buf();
+            }
+        }
+    }
+}
+
+/// The example plugin's EXECUTABLE of this build (decision D5):
+/// `CARGO_BIN_EXE_<name>` when this package's build set it, else the SIBLING of
+/// the directory of this test's own executable — `<dir of current_exe>/../name`,
+/// the location a workspace-wide `cargo test`/`cargo build` builds the binary
+/// at. A missing file names its absolute path and the sentence that fixes it.
+fn plugin_bin(name: &str) -> PathBuf {
+    // The environment seam is set only for a package's OWN bin targets, and
+    // `core` builds none of the example plugins — so for this suite the
+    // sibling fallback below is the normal path. A toolchain that does set the
+    // variable is honoured through the very same rule.
+    let named: Option<&'static str> = match name {
+        PLUGIN_NAME => option_env!("CARGO_BIN_EXE_importer-rust"),
+        _ => None,
+    };
+    match named {
+        Some(held) => {
+            return PathBuf::from(held);
+        }
+        None => {}
+    }
+    let own = match std::env::current_exe() {
+        Err(reason) => {
+            panic!("cannot read the executable of this test: {reason}");
+        }
+        Ok(held) => held,
+    };
+    let held = match own.parent() {
+        None => {
+            panic!("the test executable has no directory: {}", own.display());
+        }
+        Some(parent) => parent.to_path_buf(),
+    };
+    let here = match std::fs::canonicalize(&held) {
+        Err(reason) => {
+            panic!(
+                "cannot read the directory of the test executable [{}]: {reason}",
+                held.display()
+            );
+        }
+        Ok(parent) => parent,
+    };
+    // THE sibling rule of D5, tried at EVERY ancestor of the test executable's
+    // own directory rather than only one level up: this cargo places a
+    // package's INTEGRATION-TEST executables below `build/<pkg>/<hash>/out/`
+    // (a `cargo test -p <pkg> --test <name>` runs them there, verified against
+    // the existing suites — `target/debug/build/core/<hash>/out/import_lifecycle
+    //-<hash>`), not beside the `deps/` executables the rule was written
+    // against. Walking up the executable's OWN ancestors keeps the rule exactly
+    // the sibling rule and assumes NOTHING about `target/debug`; the FIRST
+    // ancestor checked is the one D5 names.
+    let first = match here.parent() {
+        None => {
+            panic!("the test executable's directory has no parent: {here:?}");
+        }
+        Some(parent) => parent.join(name),
+    };
+    let mut head = here.as_path();
+    loop {
+        let parent = match head.parent() {
+            None => {
+                break;
+            }
+            Some(given) => given,
+        };
+        let candidate = parent.join(name);
+        if candidate.is_file() {
+            return candidate;
+        }
+        head = parent;
+    }
+    panic!(
+        "missing plugin binary {}; run cargo test --workspace",
+        first.display()
+    );
+}
+
+/// The example's sample statement, copied into the scratch directory `sub`
+/// UNDER ITS OWN NAME and returned as an absolute path. The name is kept
+/// because the plugin's `source` — and therefore every expected transaction
+/// id — is the BASENAME of the file it read.
+fn sample_copy(sub: &str) -> PathBuf {
+    let dir = scratch(sub);
+    let source = repo_file(SAMPLE);
+    let target = dir.join("statement.csv");
+    match std::fs::copy(&source, &target) {
+        Err(reason) => {
+            panic!(
+                "cannot copy the example sample [{}] into [{}]: {reason}",
+                source.display(),
+                target.display()
+            );
+        }
+        Ok(_bytes) => {}
+    }
+    return target;
+}
+
+/// The sample copy of `sub` with one malformed data row appended: the pinned
+/// `not-enough-fields` line becomes the 6th line of the file (the sample is
+/// the marker, the header, and three data rows).
+fn sample_copy_with_bad_row(sub: &str) -> PathBuf {
+    let target = sample_copy(sub);
+    let bad = "not-enough-fields\n";
+    let appended = match std::fs::OpenOptions::new().append(true).open(&target) {
+        Err(reason) => {
+            panic!(
+                "cannot open the sample copy [{}] to append to: {reason}",
+                target.display()
+            );
+        }
+        Ok(mut held) => match std::io::Write::write_all(&mut held, bad.as_bytes()) {
+            Err(reason) => {
+                panic!(
+                    "cannot append to the sample copy [{}]: {reason}",
+                    target.display()
+                );
+            }
+            Ok(_) => true,
+        },
+    };
+    if !appended {
+        panic!("the malformed row never landed in [{}]", target.display());
+    }
+    return target;
+}
+
+/// The ONE-plugin host of the contract: the argv and identity of the plugin
+/// under test, wired exactly as a run wires a configured plugin — the DEFAULT
+/// window of `importer_host` (there is deliberately no plugin timeout
+/// configuration key in this plan).
+fn host_argv(argv: &[String], name: &str) -> importer_host::Host {
+    return importer_host::Host {
+        importers: vec![Box::new(importer_host::ExecImporter::new(
+            argv.to_vec(),
+            name.to_string(),
+            importer_host::DEFAULT_PLUGIN_TIMEOUT_SECS,
+        ))],
+    };
+}
+
+/// The three transactions the sample statement MUST produce, in file order and
+/// with the CORE's own content-hash ids: the ids come from
+/// `id::base_id(date, amount, currency, description, counterparty, source)`
+/// with `source` the sample's BASENAME.
+fn expected_statements() -> Vec<Transaction> {
+    let rows: [(&str, i64, &str, &str); 3] = [
+        ("2024-03-01", -2500, "ALDI MITTE 12", "ALDI MITTE"),
+        ("2024-03-05", -1990, "TAXI AIRPORT NIGHT", "NIGHT CAB"),
+        ("2024-03-07", 15000, "CLIENT PAYMENT 90210", "ACME LTD"),
+    ];
+    let mut built: Vec<Transaction> = Vec::new();
+    for (date, amount, description, counterparty) in rows {
+        let source = "statement.csv";
+        let currency = "EUR";
+        let id = id::base_id(date, amount, currency, description, counterparty, source);
+        match transaction::from_stored(
+            &id,
+            date,
+            amount,
+            currency,
+            description,
+            counterparty,
+            source,
+        ) {
+            Err(reason) => {
+                panic!("the pinned sample row is not a valid record: {reason:?}");
+            }
+            Ok(held) => {
+                built.push(held);
+            }
+        }
+    }
+    return built;
+}
+
+/// The one request line of the core's `probe`/`extract` framing,
+/// `{"v":1,"cmd":...,"file":...,"kind":...}`, hand-built exactly as
+/// `importer_host::plugin_request_line` builds it (`serde_json` writes the
+/// object keys in lexicographic order).
+fn request_line(cmd: &str, path: &Path, kind: &str) -> String {
+    let request = serde_json::json! {
+        {
+            "v": 1,
+            "cmd": cmd,
+            "file": path.to_string_lossy().to_string(),
+            "kind": kind,
+        }
+    };
+    match serde_json::to_string(&request) {
+        Err(reason) => {
+            panic!("cannot build the plugin request line of cmd [{cmd}]: {reason}");
+        }
+        Ok(text) => {
+            return text;
+        }
+    }
+}
+
+/// The decoded answer line of a plugin, panic-ing with the leg's own wording
+/// when the line is not the JSON object `plugin-protocol.md` requires.
+fn answer_of(leg: &str, line: &str) -> serde_json::Value {
+    match serde_json::from_str::<serde_json::Value>(line) {
+        Err(reason) => {
+            panic!(
+                "contract leg `{leg}`: the plugin answered a line that is not one JSON object [{line}]: {reason}"
+            );
+        }
+        Ok(held) => {
+            return held;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// THE FIVE LEGS of the shared contract, one function each so the individual
+// tests of the example below and the single entry point `contract_legs` (the
+// one plan items 7.2 and 7.3 reuse) run THE SAME assertions.
+// ---------------------------------------------------------------------------
+
+/// Leg 1: the plugin PROBES its own format and names the pinned dialect. The
+/// `tag` names the scratch directory, so a leg a single test runs and the same
+/// leg `contract_legs` runs in a SECOND test do not share one scratch dir.
+fn leg_probe_supports(argv: &[String], name: &str, tag: &str) {
+    let sample = sample_copy(&format!("{tag}-leg-probe-supports"));
+    let host = host_argv(argv, name);
+    let answer = host.importers[0].probe(&sample);
+    cleanup_of(&sample);
+    assert!(
+        answer == ProbeKind::Dialect(KIND.to_string()),
+        "the example plugin probes its own format as the pinned dialect: {answer:?}"
+    );
+}
+
+/// Leg 2: the plugin DECLINES another format — and `probe` never fails, even on
+/// a file it cannot recognize at all.
+fn leg_probe_declines(argv: &[String], name: &str, tag: &str) {
+    let dir = scratch(&format!("{tag}-leg-probe-declines"));
+    let other = dir.join("not-a-statement.txt");
+    match std::fs::write(&other, "hello\n".as_bytes()) {
+        Err(reason) => {
+            panic!("cannot write [{}]: {reason}", other.display());
+        }
+        Ok(_) => {}
+    }
+    let host = host_argv(argv, name);
+    let answer = host.importers[0].probe(&other);
+    cleanup(&dir);
+    assert!(
+        answer == ProbeKind::Unsupported,
+        "a file whose first line is not the magic marker declines: {answer:?}"
+    );
+}
+
+/// Leg 3: the whole host run — `import_file` — merges the probe's `kind` into
+/// `accepted_by` and decodes the sample's rows into the pinned transaction set,
+/// with the core's ids, and NOTHING failed or warned.
+fn leg_extract(argv: &[String], name: &str, tag: &str) {
+    let sample = sample_copy(&format!("{tag}-leg-extract"));
+    let host = host_argv(argv, name);
+    let outcome = importer_host::import_file(&host, &sample);
+    cleanup_of(&sample);
+    assert!(
+        outcome.accepted_by == vec![(name.to_string(), KIND.to_string())],
+        "the probe's dialect lands in `accepted_by` verbatim: {:?}",
+        outcome.accepted_by
+    );
+    assert!(
+        outcome.transactions == expected_statements(),
+        "the sample's rows decode to the pinned transaction set (which pins the core-computed ids too): {:?}",
+        outcome.transactions
+    );
+    assert!(
+        outcome.warnings.is_empty(),
+        "a well-formed statement produces no warning: {:?}",
+        outcome.warnings
+    );
+    assert!(
+        outcome.failed.is_empty(),
+        "the example plugin does not fail on its own sample: {:?}",
+        outcome.failed
+    );
+}
+
+/// Leg 4: a malformed data row is the plugin's OWN `bad-row` answer, which the
+/// host reports as the typed `Failed` NAMING the configured plugin — and it is
+/// reported, not turned into a partial transaction set.
+fn leg_bad_row(argv: &[String], name: &str, tag: &str) {
+    let sample = sample_copy_with_bad_row(&format!("{tag}-leg-bad-row"));
+    let host = host_argv(argv, name);
+    let importers = &host.importers;
+    // The probe establishes the child the extract then speaks to (planning
+    // decision 15: ONE child per file-run). A malformed row still probes as the
+    // pinned dialect: the magic line is what the probe reads.
+    let probed = importers[0].probe(&sample);
+    assert!(
+        probed == ProbeKind::Dialect(KIND.to_string()),
+        "the plugin supports a file whose first line is the magic marker, whatever its rows do: {probed:?}"
+    );
+    match importers[0].extract_transactions(&sample) {
+        Ok(got) => {
+            cleanup_of(&sample);
+            panic!(
+                "a malformed row is a failure, not a partial extraction: {} transaction(s), {} warning(s)",
+                got.transactions.len(),
+                got.warnings.len()
+            );
+        }
+        Err(reason) => {
+            cleanup_of(&sample);
+            match &reason {
+                ImportError::Failed(text) => {
+                    assert!(
+                        text.contains("plugin ") && text.contains(name),
+                        "the typed failure NAMES the configured plugin as `plugin-protocol.md` requires: {text}"
+                    );
+                }
+                other => {
+                    panic!("a malformed row is the typed `Failed` of the host, not {other:?}");
+                }
+            }
+        }
+    }
+}
+
+/// Leg 5: an unknown `cmd` is ANSWERED and SURVIVED (`plugin-protocol.md`,
+/// "Versioning"), and the child ends on `finish` — never an unread stdout,
+/// never a leftover child.
+fn leg_unknown_command(argv: &[String], name: &str, tag: &str) {
+    let sample = sample_copy(&format!("{tag}-leg-unknown-command"));
+    let mut process = match plugin_proc::start(argv, name, 20) {
+        Err(reason) => {
+            cleanup_of(&sample);
+            panic!("cannot start the example plugin [{argv:?}]: {reason:?}");
+        }
+        Ok(held) => held,
+    };
+    match process.send("{\"v\":1,\"cmd\":\"frob\"}") {
+        Err(reason) => {
+            let _ = process.finish();
+            cleanup_of(&sample);
+            panic!("contract leg unknown-command: the request pipe failed: {reason:?}");
+        }
+        Ok(_) => {}
+    }
+    let first = match process.read_line() {
+        LineRead::Text(line) => line,
+        other => {
+            let _ = process.finish();
+            cleanup_of(&sample);
+            panic!(
+                "contract leg unknown-command: the first read was {other:?}, expected a Text line"
+            );
+        }
+    };
+    let refused = answer_of("unknown-command", &first);
+    assert!(
+        refused.get("event").and_then(serde_json::Value::as_str) == Some("error"),
+        "an unknown cmd is answered with an error line: {first}"
+    );
+    assert!(
+        refused.get("code").and_then(serde_json::Value::as_str) == Some("unknown-command"),
+        "the error line carries the pinned `unknown-command` code: {first}"
+    );
+
+    // THE SURVIVAL: the very same child answers the NEXT request.
+    match process.send(&request_line("probe", &sample, "bank-statement")) {
+        Err(reason) => {
+            let _ = process.finish();
+            cleanup_of(&sample);
+            panic!("contract leg unknown-command: the probe request pipe failed: {reason:?}");
+        }
+        Ok(_) => {}
+    }
+    let second = match process.read_line() {
+        LineRead::Text(line) => line,
+        other => {
+            let _ = process.finish();
+            cleanup_of(&sample);
+            panic!(
+                "contract leg unknown-command: the plugin did not survive an unknown cmd, its probe read was {other:?}"
+            );
+        }
+    };
+    let probed = answer_of("unknown-command", &second);
+    assert!(
+        probed.get("event").and_then(serde_json::Value::as_str) == Some("probe"),
+        "the plugin kept running and answers a probe after an unknown cmd: {second}"
+    );
+    // ONE exit path of every child: `finish` kills and reaps, and the bounded
+    // reaper joins the reader thread (issue #3).
+    let _ = process.finish();
+    cleanup_of(&sample);
+}
+
+/// THE shared entry point of the contract (decision D4): the FIVE legs of the
+/// importer contract, in order, each on the given argv and identity. Plan items
+/// 7.2 (the Python example) and 7.3 (the analysis example) run THIS function.
+fn contract_legs(argv: &[String], name: &str) {
+    leg_probe_supports(argv, name, "contract");
+    leg_probe_declines(argv, name, "contract");
+    leg_extract(argv, name, "contract");
+    leg_bad_row(argv, name, "contract");
+    leg_unknown_command(argv, name, "contract");
+}
+
+/// The argv of the shipped Rust example: ONE element, the resolved executable
+/// (there is no `PATH`/`which` search and no argument in this plan).
+fn example_argv() -> Vec<String> {
+    return vec![plugin_bin(PLUGIN_NAME).to_string_lossy().to_string()];
+}
+
+// ---------------------------------------------------------------------------
+// THE NINE TESTS of plan item 7.1.
+// ---------------------------------------------------------------------------
+
+/// 1: `probe` on the example's own sample names the pinned dialect, through the
+/// host's own `Importer::probe` of the configured plugin.
+#[test]
+fn the_rust_importer_example_probes_its_own_format() {
+    leg_probe_supports(&example_argv(), PLUGIN_NAME, "probe-own-format");
+}
+
+/// 2: `probe` on a file of another format declines — and NEVER fails.
+#[test]
+fn the_rust_importer_example_declines_another_format() {
+    leg_probe_declines(&example_argv(), PLUGIN_NAME, "declines-other-format");
+}
+
+/// 3: `import_file` on the sample: accepted by the pinned dialect, the pinned
+/// transaction set, nothing warned, nothing failed.
+#[test]
+fn the_rust_importer_example_extracts_the_expected_transactions() {
+    leg_extract(&example_argv(), PLUGIN_NAME, "extracts-expected");
+}
+
+/// 4: the ids are the CORE's content hash, never anything the plugin sent:
+/// every returned id re-derives to `id::base_id(...)` of its own stored fields,
+/// the sample's BASENAME in the source slot.
+#[test]
+fn the_rust_importer_example_ids_are_the_core_hash_not_the_plugins() {
+    let sample = sample_copy("ids-are-the-core-hash");
+    let host = host_argv(&example_argv(), PLUGIN_NAME);
+    let outcome = importer_host::import_file(&host, &sample);
+    cleanup_of(&sample);
+    assert!(
+        outcome.failed.is_empty(),
+        "the example plugin does not fail on its own sample: {:?}",
+        outcome.failed
+    );
+    assert!(
+        outcome.transactions.len() == 3,
+        "the sample prints three rows: {:?}",
+        outcome.transactions
+    );
+    for tx in outcome.transactions.iter() {
+        let recomputed = id::base_id(
+            &tx.date,
+            tx.amount,
+            &tx.currency,
+            &tx.description,
+            &tx.counterparty,
+            "statement.csv",
+        );
+        assert!(
+            id::base_id_of_id(&tx.id) == recomputed,
+            "the id [{}] of [{tx:?}] is the core's content hash of the record: {recomputed}",
+            tx.id
+        );
+        assert!(
+            tx.id.len() == 10,
+            "a core-computed id is the pinned 10 hex characters: {}",
+            tx.id
+        );
+    }
+}
+
+/// 5: an unknown `cmd` is answered with the pinned error line AND SURVIVED: the
+/// same child answers the probe that follows it.
+#[test]
+fn the_rust_importer_example_answers_an_unknown_command_and_survives() {
+    leg_unknown_command(&example_argv(), PLUGIN_NAME, "unknown-command");
+}
+
+/// 6: a malformed data row is the typed `Failed` naming the configured plugin —
+/// the core re-wraps the plugin's own `bad-row` line, so only the naming half is
+/// asserted here.
+#[test]
+fn the_rust_importer_example_refuses_a_malformed_statement_row() {
+    leg_bad_row(&example_argv(), PLUGIN_NAME, "malformed-row");
+}
+
+/// 7: the example is a plugin the CONFIGURATION discovers: an absolute
+/// `plugins` entry in the scratch data dir's `phin.toml` yields exactly one
+/// importer, no config issue, and that importer probes the sample.
+#[test]
+fn the_rust_importer_example_is_found_by_config_discovery() {
+    let dir = scratch("config-discovery");
+    let sample = sample_copy("config-discovery-sample");
+    let binary = plugin_bin(PLUGIN_NAME).to_string_lossy().to_string();
+    let config = format!("plugins = [\"{binary}\"]\n");
+    match std::fs::write(dir.join("phin.toml"), config.as_bytes()) {
+        Err(reason) => {
+            cleanup(&dir);
+            cleanup_of(&sample);
+            panic!("cannot write the scratch phin.toml: {reason}");
+        }
+        Ok(_) => {}
+    }
+    let (importers, issues) = importer_host::exec_importers(&dir);
+    assert!(
+        issues.is_empty(),
+        "an existing, executable, absolute entry is clean: {issues:?}"
+    );
+    let counted = importers.len();
+    if counted != 1 {
+        cleanup(&dir);
+        cleanup_of(&sample);
+        panic!("exactly one importer for one configured entry, not {counted}");
+    }
+    let answer = importers[0].probe(&sample);
+    cleanup(&dir);
+    cleanup_of(&sample);
+    assert!(
+        answer == ProbeKind::Dialect(KIND.to_string()),
+        "the DISCOVERED importer — argv and identity wired by the host — probes the sample: {answer:?}"
+    );
+}
+
+/// 8: the example is a WORKSPACE-MEMBER binary: `cargo build --workspace`
+/// produces it and the exec-bit requirement of `plugin-protocol.md` is met.
+/// (`PermissionsExt` is a unix-only item; the workspace gate runs on unix.)
+#[test]
+#[cfg(unix)]
+fn the_rust_importer_example_is_a_workspace_member_binary() {
+    use std::os::unix::fs::PermissionsExt;
+    let binary = plugin_bin(PLUGIN_NAME);
+    let mode = match std::fs::metadata(&binary) {
+        Err(reason) => {
+            panic!(
+                "the example binary is not there [{}]: {reason}",
+                binary.display()
+            );
+        }
+        Ok(held) => held.permissions().mode(),
+    };
+    assert!(
+        mode & 0o111 != 0,
+        "a plugin must be executable (`plugin-protocol.md`), mode is {:#o}: {}",
+        mode,
+        binary.display()
+    );
+}
+
+/// 9: the ONE shared entry point runs all five legs against the shipped Rust
+/// example — the entry point plan items 7.2 and 7.3 reuse.
+#[test]
+fn the_rust_importer_contract_runs_through_the_shared_legs() {
+    contract_legs(&example_argv(), PLUGIN_NAME);
+}

@@ -1,0 +1,5 @@
+# phin-simple-statement v1
+date;amount;currency;description;counterparty
+2024-03-01;-2500;EUR;ALDI MITTE 12;ALDI MITTE
+2024-03-05;-1990;EUR;TAXI AIRPORT NIGHT;NIGHT CAB
+2024-03-07;15000;EUR;CLIENT PAYMENT 90210;ACME LTD
