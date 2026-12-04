@@ -13,7 +13,7 @@ VCS: git | branch: main | base: 3a03a607dbccb1a665f3f8997e81fe6a2fa54ce3 | plan 
 | T3 | DONE | 2 | 95d7793 |
 | T4 | DONE | 2 | 3a5876f |
 | T5 | DONE | 1 | d739f62 |
-| T6 | TODO | 0 | |
+| T6 | DONE | 1 | SEE_SHA6 |
 | T7 | DONE | 1 | ec8de35 |
 | T8 | DONE | 1 | 191601c |
 
@@ -141,3 +141,12 @@ VCS: git | branch: main | base: 3a03a607dbccb1a665f3f8997e81fe6a2fa54ce3 | plan 
 - Disclosed decisions accepted in review: Ended → `ended: daemon shut down` + client drop; one out-entry per event (multi-line analyze block stays ONE entry, pinned); usage error → complaint + full usage table; only BARE exit/quit ends the REPL (`exit now` → unknown-verb usage, alive); reopen-on-lost scripted half + code-reviewed main::Daemon (failed reopen → lost: line, REPL alive, next line retries); stdin read-ERROR → exit 1 (EOF → 0 as pinned).
 - Reviewer (cycle 1, APPROVE): verified no financial logic, render_event verbatim, D9 (exit keeps lock; shutdown verb ends daemon, lock gone; both pinned in process test), current fixture counters (added=14, linked never pinned there), D11 live-verified (bare invocation starts REPL with defaults; bad flag exit 2), T9 conventions, 18 suites green 0 warnings, fmt clean, hygiene clean.
 - CYCLE LOG: cycle 1 APPROVE; nit (panic string `({status}` → `({status})`) applied by orchestrator pre-commit.
+
+### A6 — T6 version fact (pre-verified by the orchestrator)
+- `cargo add --dry-run` resolves eframe v0.38.0 / egui v0.38.0 (NOT the plan's 0.31 guess — the plan's own escape hatch applies: "cargo add takes the current compatible pick; record the resolved version"). `cargo add eframe egui -p gui` + `cargo build -p gui` on this machine: compiles in 44 s (dev profile), zero errors — plan rule 8's stop-condition NOT triggered; proceed with eframe.
+
+## Implementation handoff — T6 (6.5: GUI egui model/view)
+- gui/{Cargo.toml (cli/proto/serde_json + eframe/egui 0.38.0 per A6; NO core edge — D4), src/lib.rs, src/model.rs (headless UiModel/apply_event/Inputs/dispatch_requests, zero egui/eframe/I-O strings — grep-pinned test), src/view.rs (thin draw(&mut Ui,&UiModel,&mut Inputs)), src/main.rs (eframe 0.38 run_native + App::ui; D11 flags verbatim-mirrored from tui; EAGER open at startup → failure = status label, window opens; reopen on Lost/Ended; D9 no shutdown), tests/model_headless.rs (5 acceptance + tables-as-json; no window)}.
+- Deviations (reviewer-verified TRUE): eframe 0.38 API (`App::ui`, `run_native`) supersedes the plan's outdated `run_native_app`; `draw` signature per 0.38 immediate mode with post-draw dispatch + request_repaint; Inputs gained `confirm_ref` (ConfirmTarget::Id needs the link id — without it a non-reject confirm is unconstructible) and dropped data_dir_field (startup flag, D11); empty required fields send NOTHING.
+- Review (cycle 1 APPROVE, both nits non-actionable): model purity pinned; D4 edges only cli/proto/serde_json/egui/eframe; D9 shutdown only in comments; D11 startup functions byte-identical to tui; eager-open matches the plan's edge-case wording; Cargo.lock = pure eframe-graph additions.
+- CYCLE LOG: cycle 1 APPROVE.
