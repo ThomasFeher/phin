@@ -6,7 +6,8 @@ VCS: git | branch: main | base: 8925a0b552c3a52480ed6d637b3332a1895214d5 | plan 
 ## Item state
 | id | status (TODO | DOING | REVIEW | DONE | BLOCKED(user-decision)) | cycles | commit (sha) | dsa (optional) |
 |----|-------------------------------|--------|--------------|----------------|
-| T1 | REVIEW | 1 |  | dev:01M90PKFTYR50XH4K73AWN7R27; rev:01M90S2QP3P3J9N3HHNTD6Q4XT |
+| T1 | DONE | 1 | a29b7d5 | dev:01M90PKFTYR50XH4K73AWN7R27; rev:01M90S2QP3P3J9N3HHNTD6Q4XT |
+| T2 | REVIEW | 1 |  | dev:01M90VGEBP6BQDE4K7K9GBFGPN; rev:01M90XGK33PF6CYF5K6RZZM6TN |
 | T2 | TODO | 0 |  |  |
 | T3 | TODO | 0 |  |  |
 | T4 | TODO | 0 |  |  |
@@ -21,7 +22,14 @@ VCS: git | branch: main | base: 8925a0b552c3a52480ed6d637b3332a1895214d5 | plan 
 - [developer] scratch-dir races: legs of different tests sharing one scratch dir name collide (reproduced), so the private leg helpers take a `tag` argument and scratch dirs are `<tag>-leg-<leg>`; the pinned public entry point `contract_legs(argv, name)` is unchanged — source: T1-dev handoff
 - [developer] unpinned wire cases documented in code+README but untested: `extract` of a file that is not a statement reuses `bad-row` with text `importer-rust: <path> is not a phin-simple-statement file`; `unsupported-version` text `unsupported version: <value>`; a stdin read error ends the plugin — source: T1-dev handoff
 - [developer] test 8 (`is_a_workspace_member_binary`) is `#[cfg(unix)]` because `PermissionsExt` is unix-only; the sample was mutated in test 6 by appending `not-enough-fields` as line 6 (the sample already carries its header, so no second header was inserted) — source: T1-dev handoff
-- [orchestrator] `git diff --stat` after T1-dev: only `Cargo.lock` (+7) and `Cargo.toml` (`2 +-`, the members line) modified; untracked = `plugins/importer-rust/`, `core/tests/plugin_contract.rs` (+ `briefs/`, `02_impl.md`) → no production module touched — source: command output
+- [reviewer] T1 APPROVE (cycle 1). Findings, all low/info: (1) `plugin_bin` residual hazard — `cargo test --test plugin_contract` from `core/` does NOT build the `plugins/importer-rust` member, so a STALE `target/debug/importer-rust` can be tested (test 8 checks existence+exec bit only); suggested one comment in test 8 naming `cargo build --workspace` as the freshness gate; (2) test 8 is `#[cfg(unix)]` so a non-unix gate would report 8 tests, not 9; (3) plan-gap: T1 §Tests 6 wording ("a header inserted") contradicts the pinned sample which already has a header on line 2 — implementation appends `not-enough-fields` as line 6 only, plugin reports `line 6`, equivalent behaviour, the plan wording is the defect; (4) info: the plugin binary is ~527 LOC vs the brief's ~150 estimate, and two wire branches (`extract` on a non-statement file → `bad-row` text `importer-rust: <path> is not a phin-simple-statement file`; `unsupported-version` text `unsupported version: <value>`) are untested by the harness; (5) keep orchestration state (`02_impl.md`, `briefs/`) out of the task-file count — done — source: rev:01M90S2QP3P3J9N3HHNTD6Q4XT
+- [reviewer] independently confirmed the cargo layout fact: the test binary runs as `target/debug/build/core/<hash>/out/plugin_contract-<hash>` and `target/debug/deps/` holds no integration-test executables → the D5 ancestor walk is needed and correct — source: rev:01M90S2QP3P3J9N3HHNTD6Q4XT
+- [orchestrator] T1 committed as `a29b7d5` (`7.1: importer plugin example in Rust + shared contract harness`), staged paths: `Cargo.toml`, `Cargo.lock`, `plugins/importer-rust/`, `core/tests/plugin_contract.rs`, plan dir — source: command output
+- [developer] T2 gate: `cargo test --workspace` 541 passed / 0 failed (539 + 2 new); `cargo test --test plugin_contract` from `core/` 11/0; `cmp` of the two samples identical; fmt clean; `find . -name 'test-scratch*'` empty; no `__pycache__`/`.pyc`; exec bit `755` on disk (file untracked, so the commit must record mode `100755`) — source: dev:01M90VGEBP6BQDE4K7K9GBFGPN
+- [developer] behaviour change to a T1 harness helper: `contract_legs`' scratch tag was hardcoded `"contract"`, and three legs-runs in one process deleted each other's sample copies (observed as `probe … Unsupported`); the tag is now `"{name}-contract-<seq>"` from `static CONTRACT_SEQ: AtomicU32` — source: dev:01M90VGEBP6BQDE4K7K9GBFGPN
+- [developer] added `example_dir_of(name)` so each example's legs copy that example's own `sample/statement.csv` (the brief pins `contract_legs(argv, name)` with no sample argument); `sample_copy`/`sample_copy_with_bad_row` now take `(sub, example_dir, expected_name)`; T1 call sites behaviour-unchanged — source: dev:01M90VGEBP6BQDE4K7K9GBFGPN
+- [developer] `ensure_ascii=False` added to `json.dumps` (beyond the brief's pinned call) so non-ASCII output matches `serde_json`; amounts bounded to i64; `sys.stdin` read with locale encoding (no forced UTF-8) — flagged as a deliberate non-change — source: dev:01M90VGEBP6BQDE4K7K9GBFGPN
+- [developer] `importer.py` is 415 lines (~348 non-blank) vs the brief's "≈70 LOC" estimate; parity proven by a 17-request × 12-variant differential against the Rust example (byte-identical except the example's own `name`/`plugin` slot) — source: dev:01M90VGEBP6BQDE4K7K9GBFGPN
 
 ## Decision log (implementation)
 | # | decision | rationale | decider (agent|user) | status (JUSTIFIED | NEEDS_USER resolved) |
@@ -33,6 +41,9 @@ VCS: git | branch: main | base: 8925a0b552c3a52480ed6d637b3332a1895214d5 | plan 
 
 - Brief extraction: `briefs/T1.md` … `briefs/T7.md` hold the global context + that task's section verbatim (extracted by script from `01_plan.md`, content unmodified) so subagents never read the whole plan. Regenerate only if the plan changes (it does not: read-only).
 - T1 dispatch: developer run `01M90PKFTYR50XH4K73AWN7R27` (name `T1-dev`), cycle 1.
+- T1: dev cycle 1 → 539/0 green; reviewer APPROVE cycle 1 (`01M90S2QP3P3J9N3HHNTD6Q4XT`); task commit `a29b7d5`.
+- T2: brief `briefs/T2.md` + binding addendum (decision I1 + carried reviewer findings), cycle 1. Developer run `01M90VGEBP6BQDE4K7K9GBFGPN` (name `T2-dev`).
+- T2 dev cycle 1 → 541/0, plugin_contract 11/11; reviewer run `01M90XGK33PF6CYF5K6RZZM6TN` (`T2-rev`) dispatched.
 
 - VCS pre-flight: git repo, branch `main` (never changed), base `8925a0b552c3a52480ed6d637b3332a1895214d5`. Plan dir was untracked and is NOT ignored (`git check-ignore` no hit) → committing the plan dir is the first action of the run. Tree clean outside the plan dir (only `?? .agents/plans/2026-12-04_phase-7-plugins-integration/`), so no NEEDS_USER for foreign changes.
 - Commit conventions read from history: task commits use the master-plan id + title (`4.2: bank statement parser (bank A)`, `T1: 5.1 analysis result data type …`); this plan's D12 pins `<7.x id>: <title>`; state commits are `plan(02_impl): …` / `state: …`.

@@ -5,8 +5,9 @@
 // plugin through the core's OWN host code (`ExecImporter`, `import_file`,
 // `plugin_proc::start`), never through a re-implementation of the wire. The
 // example under test is `plugins/importer-rust`, the shipped Rust plugin of
-// plan item 7.1, and the five `contract_legs` below are the same five legs
-// plan item 7.2 (the Python example) and 7.3 (the analysis example) run —
+// plan item 7.1, TOGETHER WITH `plugins/importer-python`, the shipped Python
+// plugin of plan item 7.2: the five `contract_legs` below are THE SAME five legs
+// for every example, and plan item 7.3 (the analysis example) joins them —
 // hence the exported-looking (module-private) names `contract_legs`,
 // `plugin_bin`, `sample_copy`, `host_argv`, `expected_statements`: the later
 // tasks call THESE.
@@ -39,6 +40,8 @@
 
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicU32;
+use std::sync::atomic::Ordering;
 
 use core::domain::transaction;
 use core::domain::transaction::Transaction;
@@ -60,13 +63,32 @@ const SCRATCH_PARENT: &str = "test-scratch-plugin-contract";
 /// hands to `ExecImporter`.
 const PLUGIN_NAME: &str = "importer-rust";
 
+/// The identity of the PYTHON example of plan item 7.2, configured the same
+/// way. Its own `name` slot on the wire is its business; the core's identity
+/// for it is this string, which is what `accepted_by` and the typed failure
+/// name.
+const PYTHON_PLUGIN_NAME: &str = "importer-python";
+
 /// The one dialect the example plugin recognizes, pinned by the task.
 const KIND: &str = "simple-csv";
 
-/// The repo-relative path of the example's sample statement, the argument of
-/// [`repo_file`]. It is the plugin's documented sample and the harness'
-/// expected-transaction set (`expected_statements`) at the same time.
-const SAMPLE: &str = "plugins/importer-rust/sample/statement.csv";
+/// The directory of the shipped Rust example of plan item 7.1 — the anchor
+/// [`repo_file`] walks up to, and the directory holding its `sample/`.
+const RUST_EXAMPLE_DIR: &str = "plugins/importer-rust";
+
+/// The directory of the shipped Python example of plan item 7.2, which is
+/// NEVER a Cargo package (decision D2) and so is resolved through
+/// [`repo_file`], never through [`plugin_bin`].
+const PYTHON_EXAMPLE_DIR: &str = "plugins/importer-python";
+
+/// The sample file name each example ships below its OWN `sample/` directory,
+/// byte-identically (decision D6 — the duplication is intentional, every
+/// example directory must stay self-contained copy-paste material, decision
+/// D3). It is the plugin's documented sample and the harness' expected-
+/// transaction set (`expected_statements`) at the same time, and the copy keeps
+/// the name because `source` — and therefore every expected id — is the
+/// BASENAME of the file the plugin read.
+const SAMPLE_NAME: &str = "statement.csv";
 
 /// The scratch MACHINERY of this module — its OWN copy, like every other
 /// module's, so no module's test setup depends on another module's file: a
@@ -269,7 +291,7 @@ fn repo_file(subpath: &str) -> PathBuf {
     };
     let mut dir = start;
     loop {
-        if dir.join("plugins/importer-rust").is_dir() {
+        if dir.join(RUST_EXAMPLE_DIR).is_dir() {
             return dir.join(subpath);
         }
         match dir.parent() {
@@ -359,14 +381,16 @@ fn plugin_bin(name: &str) -> PathBuf {
     );
 }
 
-/// The example's sample statement, copied into the scratch directory `sub`
-/// UNDER ITS OWN NAME and returned as an absolute path. The name is kept
-/// because the plugin's `source` — and therefore every expected transaction
-/// id — is the BASENAME of the file it read.
-fn sample_copy(sub: &str) -> PathBuf {
+/// The example's sample statement `<example_dir>/sample/<expected_name>`,
+/// copied into the scratch directory `sub` UNDER ITS OWN NAME and returned as
+/// an absolute path. The name is kept because the plugin's `source` — and
+/// therefore every expected transaction id — is the BASENAME of the file it
+/// read. `example_dir` is the directory of the example UNDER TEST
+/// ([`example_dir_of`]), so a leg never reads another example's sample.
+fn sample_copy(sub: &str, example_dir: &str, expected_name: &str) -> PathBuf {
     let dir = scratch(sub);
-    let source = repo_file(SAMPLE);
-    let target = dir.join("statement.csv");
+    let source = repo_file(&format!("{example_dir}/sample/{expected_name}"));
+    let target = dir.join(expected_name);
     match std::fs::copy(&source, &target) {
         Err(reason) => {
             panic!(
@@ -380,11 +404,12 @@ fn sample_copy(sub: &str) -> PathBuf {
     return target;
 }
 
-/// The sample copy of `sub` with one malformed data row appended: the pinned
-/// `not-enough-fields` line becomes the 6th line of the file (the sample is
-/// the marker, the header, and three data rows).
-fn sample_copy_with_bad_row(sub: &str) -> PathBuf {
-    let target = sample_copy(sub);
+/// The sample copy of `sub` (see [`sample_copy`]) with one malformed data row
+/// appended: the pinned `not-enough-fields` line becomes the 6th line of the
+/// file (every example's sample is the marker, the header, and three data
+/// rows — byte-identically, decision D6).
+fn sample_copy_with_bad_row(sub: &str, example_dir: &str, expected_name: &str) -> PathBuf {
+    let target = sample_copy(sub, example_dir, expected_name);
     let bad = "not-enough-fields\n";
     let appended = match std::fs::OpenOptions::new().append(true).open(&target) {
         Err(reason) => {
@@ -506,7 +531,11 @@ fn answer_of(leg: &str, line: &str) -> serde_json::Value {
 /// `tag` names the scratch directory, so a leg a single test runs and the same
 /// leg `contract_legs` runs in a SECOND test do not share one scratch dir.
 fn leg_probe_supports(argv: &[String], name: &str, tag: &str) {
-    let sample = sample_copy(&format!("{tag}-leg-probe-supports"));
+    let sample = sample_copy(
+        &format!("{tag}-leg-probe-supports"),
+        example_dir_of(name),
+        SAMPLE_NAME,
+    );
     let host = host_argv(argv, name);
     let answer = host.importers[0].probe(&sample);
     cleanup_of(&sample);
@@ -540,7 +569,11 @@ fn leg_probe_declines(argv: &[String], name: &str, tag: &str) {
 /// `accepted_by` and decodes the sample's rows into the pinned transaction set,
 /// with the core's ids, and NOTHING failed or warned.
 fn leg_extract(argv: &[String], name: &str, tag: &str) {
-    let sample = sample_copy(&format!("{tag}-leg-extract"));
+    let sample = sample_copy(
+        &format!("{tag}-leg-extract"),
+        example_dir_of(name),
+        SAMPLE_NAME,
+    );
     let host = host_argv(argv, name);
     let outcome = importer_host::import_file(&host, &sample);
     cleanup_of(&sample);
@@ -570,7 +603,11 @@ fn leg_extract(argv: &[String], name: &str, tag: &str) {
 /// host reports as the typed `Failed` NAMING the configured plugin — and it is
 /// reported, not turned into a partial transaction set.
 fn leg_bad_row(argv: &[String], name: &str, tag: &str) {
-    let sample = sample_copy_with_bad_row(&format!("{tag}-leg-bad-row"));
+    let sample = sample_copy_with_bad_row(
+        &format!("{tag}-leg-bad-row"),
+        example_dir_of(name),
+        SAMPLE_NAME,
+    );
     let host = host_argv(argv, name);
     let importers = &host.importers;
     // The probe establishes the child the extract then speaks to (planning
@@ -611,7 +648,11 @@ fn leg_bad_row(argv: &[String], name: &str, tag: &str) {
 /// "Versioning"), and the child ends on `finish` — never an unread stdout,
 /// never a leftover child.
 fn leg_unknown_command(argv: &[String], name: &str, tag: &str) {
-    let sample = sample_copy(&format!("{tag}-leg-unknown-command"));
+    let sample = sample_copy(
+        &format!("{tag}-leg-unknown-command"),
+        example_dir_of(name),
+        SAMPLE_NAME,
+    );
     let mut process = match plugin_proc::start(argv, name, 20) {
         Err(reason) => {
             cleanup_of(&sample);
@@ -677,21 +718,62 @@ fn leg_unknown_command(argv: &[String], name: &str, tag: &str) {
     cleanup_of(&sample);
 }
 
+/// The example directory whose `sample/` the legs of a plugin IDENTITY read.
+/// Every example ships its OWN byte-identical sample (decisions D3 and D6), so
+/// the legs of the Python example copy the PYTHON example's sample and never
+/// the Rust example's — and the harness' assertions STAY the same, because the
+/// two samples are the same bytes and produce the same expected transactions.
+fn example_dir_of(name: &str) -> &'static str {
+    match name {
+        PLUGIN_NAME => RUST_EXAMPLE_DIR,
+        PYTHON_PLUGIN_NAME => PYTHON_EXAMPLE_DIR,
+        other => {
+            panic!(
+                "no sample directory is pinned for the plugin identity [{other}]; an example the legs run on needs an entry here"
+            );
+        }
+    }
+}
+
+/// The per-CALL sequence [`contract_legs`] numbers its scratch tags with. THE
+/// identity of the plugin is NOT enough: cargo runs the tests of one test
+/// binary in threads of ONE process below ONE `p<pid>` scratch root, and plan
+/// item 7.2 runs the SAME identity through the contract twice — the
+/// `python3 <script>` style and the shebang style — so the two runs would
+/// otherwise share every leg directory and REMOVE each other's sample copy
+/// mid-run (the scratch-tag mechanism of [`leg_probe_supports`] exists for
+/// exactly this). One fetch-add per contract run makes the tags unique.
+static CONTRACT_SEQ: AtomicU32 = AtomicU32::new(0);
+
 /// THE shared entry point of the contract (decision D4): the FIVE legs of the
 /// importer contract, in order, each on the given argv and identity. Plan items
 /// 7.2 (the Python example) and 7.3 (the analysis example) run THIS function.
 fn contract_legs(argv: &[String], name: &str) {
-    leg_probe_supports(argv, name, "contract");
-    leg_probe_declines(argv, name, "contract");
-    leg_extract(argv, name, "contract");
-    leg_bad_row(argv, name, "contract");
-    leg_unknown_command(argv, name, "contract");
+    let tag = format!(
+        "{name}-contract-{}",
+        CONTRACT_SEQ.fetch_add(1, Ordering::Relaxed)
+    );
+    leg_probe_supports(argv, name, &tag);
+    leg_probe_declines(argv, name, &tag);
+    leg_extract(argv, name, &tag);
+    leg_bad_row(argv, name, &tag);
+    leg_unknown_command(argv, name, &tag);
 }
 
 /// The argv of the shipped Rust example: ONE element, the resolved executable
 /// (there is no `PATH`/`which` search and no argument in this plan).
 fn example_argv() -> Vec<String> {
     return vec![plugin_bin(PLUGIN_NAME).to_string_lossy().to_string()];
+}
+
+/// The argv of the shipped PYTHON example run through the interpreter: the
+/// invocation style the example documents ALONGSIDE the shebang, and the one
+/// that works even without the executable bit. The direct-execution style —
+/// the script as the only argv element, which is what a CONFIGURED plugin gets
+/// — is leg-for-leg-tested by `the_python_importer_example_is_directly_executable`.
+fn python_example_argv() -> Vec<String> {
+    let script = repo_file(&format!("{PYTHON_EXAMPLE_DIR}/importer.py"));
+    return vec!["python3".to_string(), script.to_string_lossy().to_string()];
 }
 
 // ---------------------------------------------------------------------------
@@ -723,7 +805,7 @@ fn the_rust_importer_example_extracts_the_expected_transactions() {
 /// the sample's BASENAME in the source slot.
 #[test]
 fn the_rust_importer_example_ids_are_the_core_hash_not_the_plugins() {
-    let sample = sample_copy("ids-are-the-core-hash");
+    let sample = sample_copy("ids-are-the-core-hash", RUST_EXAMPLE_DIR, SAMPLE_NAME);
     let host = host_argv(&example_argv(), PLUGIN_NAME);
     let outcome = importer_host::import_file(&host, &sample);
     cleanup_of(&sample);
@@ -780,7 +862,7 @@ fn the_rust_importer_example_refuses_a_malformed_statement_row() {
 #[test]
 fn the_rust_importer_example_is_found_by_config_discovery() {
     let dir = scratch("config-discovery");
-    let sample = sample_copy("config-discovery-sample");
+    let sample = sample_copy("config-discovery-sample", RUST_EXAMPLE_DIR, SAMPLE_NAME);
     let binary = plugin_bin(PLUGIN_NAME).to_string_lossy().to_string();
     let config = format!("plugins = [\"{binary}\"]\n");
     match std::fs::write(dir.join("phin.toml"), config.as_bytes()) {
@@ -814,6 +896,10 @@ fn the_rust_importer_example_is_found_by_config_discovery() {
 /// 8: the example is a WORKSPACE-MEMBER binary: `cargo build --workspace`
 /// produces it and the exec-bit requirement of `plugin-protocol.md` is met.
 /// (`PermissionsExt` is a unix-only item; the workspace gate runs on unix.)
+/// The binary comes from the sibling rule of decision D5, so this test only
+/// passes once the workspace gate — `cargo build --workspace` or
+/// `cargo test --workspace` — has actually BUILT the example; a target dir
+/// without it panics naming the absolute path and that very sentence.
 #[test]
 #[cfg(unix)]
 fn the_rust_importer_example_is_a_workspace_member_binary() {
@@ -841,4 +927,77 @@ fn the_rust_importer_example_is_a_workspace_member_binary() {
 #[test]
 fn the_rust_importer_contract_runs_through_the_shared_legs() {
     contract_legs(&example_argv(), PLUGIN_NAME);
+}
+
+// ---------------------------------------------------------------------------
+// THE TWO TESTS of plan item 7.2: the Python example of the SAME contract, on
+// the SAME five legs and the byte-identical sample of its own (decision D6).
+// ---------------------------------------------------------------------------
+
+/// 10: the Python example passes the importer contract — the FIVE legs on the
+/// `python3 <script>` invocation style, which is all a non-executable script
+/// could run through. Leg 1 is the probe (`ProbeKind::Dialect("simple-csv")`),
+/// leg 3 the whole `import_file` run (`accepted_by` the pinned identity and
+/// dialect, `transactions` the pinned set with the core's own ids, nothing
+/// warned, nothing failed), leg 5 the answered-and-survived unknown `cmd`, and
+/// leg 4 the malformed row. Every leg reads the PYTHON example's own sample
+/// copy ([`example_dir_of`]).
+#[test]
+fn the_python_importer_example_passes_the_importer_contract() {
+    contract_legs(&python_example_argv(), PYTHON_PLUGIN_NAME);
+}
+
+/// 11: the Python example is DIRECTLY executable, the way a configured plugin
+/// is: the shebang is its first line, the file carries the executable bit
+/// `transport_cfg::plugin_program_issue` insists on, and the script ALONE is
+/// the only argv element — never `python3 <script>`, because the core would
+/// refuse the plugin (`PluginNotExecutable`) and this leg must not paper over
+/// a missing exec bit.
+#[test]
+#[cfg(unix)]
+fn the_python_importer_example_is_directly_executable() {
+    use std::os::unix::fs::PermissionsExt;
+    let script = repo_file(&format!("{PYTHON_EXAMPLE_DIR}/importer.py"));
+    let bytes = match std::fs::read(&script) {
+        Err(reason) => {
+            panic!(
+                "the python example plugin is not there [{}]: {reason}",
+                script.display()
+            );
+        }
+        Ok(held) => held,
+    };
+    let first_line = match std::str::from_utf8(&bytes) {
+        Err(reason) => {
+            panic!(
+                "the python example plugin is not UTF-8 [{}]: {reason}",
+                script.display()
+            );
+        }
+        Ok(text) => text.lines().next().unwrap_or("").to_string(),
+    };
+    assert!(
+        first_line == "#!/usr/bin/env python3",
+        "the shebang of a plugin the core execs is its first line, not [{first_line}]",
+    );
+    let mode = match std::fs::metadata(&script) {
+        Err(reason) => {
+            panic!(
+                "cannot read the mode of the python example [{}]: {reason}",
+                script.display()
+            );
+        }
+        Ok(held) => held.permissions().mode(),
+    };
+    assert!(
+        mode & 0o111 != 0,
+        "a plugin must be executable (`plugin-protocol.md`, `PluginNotExecutable`), mode is {:#o}: {}",
+        mode,
+        script.display()
+    );
+    // THE SAME FIVE LEGS, through the shebang: the script itself is argv[0] and
+    // nothing else. A missing exec bit fails the leg above and the leg below
+    // alike; nothing here ever hands the interpreter to the core.
+    let direct: Vec<String> = vec![script.to_string_lossy().to_string()];
+    contract_legs(&direct, PYTHON_PLUGIN_NAME);
 }
