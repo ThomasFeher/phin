@@ -162,3 +162,4 @@ VCS: git | branch: main | base: 8925a0b552c3a52480ed6d637b3332a1895214d5 | plan 
 - Ledger flip (user decision 2): `7.1`-`7.6` -> `[x]` in `doc/implementation/plan.md` (6 single-character flips, nothing else). T8 review: run `01M93TBSKB3MEDVN3FVRG9TKNS` (`T8-rev`).
 - Ledger flip committed as `814aaa5` (`plan(ledger): check Phase 7 (7.1-7.6) — all six items are implemented`; staged only `doc/implementation/plan.md` + the plan dir; diff = 6 single-character flips).
 - T8 review attempt 1 (`01M93TBSKB3MEDVN3FVRG9TKNS`) sealed `timeout` with no output (10.9 K in / 400 out) — resumed as gen 2 (`rid 01M93X1ADY21SSVHSK2K0A3R9J`) with a 5-item, ~12-minute, 1-cargo-run budget.
+- Re-landed half 1 of the split (the plan-ledger flip) on top of revert `196a19a`.

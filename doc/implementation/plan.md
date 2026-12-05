@@ -302,24 +302,24 @@ Task status legend: `[ ]` open, `[x]` done, `[~]` in progress / blocked.
 
 # Phase 7 — Plugins and Integration
 
-- [ ] **7.1 Importer plugin example in Rust** — Files: `plugins/importer-rust/`.
+- [x] **7.1 Importer plugin example in Rust** — Files: `plugins/importer-rust/`.
       Depends: 4.4. Tests: plugin passes the same importer contract test as the
       built-ins (shared test harness). Est. 100 LOC.
-- [ ] **7.2 Importer plugin example in Python** — Files:
+- [x] **7.2 Importer plugin example in Python** — Files:
       `plugins/importer-python/`. Depends: 7.1. Tests: same contract test
       harness passes. Est. 60 lines.
-- [ ] **7.3 Analysis plugin example** — Files: `plugins/analysis-*/`.
+- [x] **7.3 Analysis plugin example** — Files: `plugins/analysis-*/`.
       Depends: 5.5. Tests: contract test harness; output renders through 5.6.
       Est. 80 LOC.
-- [ ] **7.4 End-to-end integration test** — Files: `tests/` (workspace-level).
+- [x] **7.4 End-to-end integration test** — Files: `tests/` (workspace-level).
       Depends: all of 4–6. Runs: import fixtures → refine one classification →
       confirm one annotation → analyze → report markdown; asserts the final
       table and that a second run is a no-op (idempotence). Est. 120 LOC.
-- [ ] **7.5 Documentation update pass** — Files: `doc/architecture/{core-protocol,plugin-protocol,data-files}.md` (transport,
+- [x] **7.5 Documentation update pass** — Files: `doc/architecture/{core-protocol,plugin-protocol,data-files}.md` (transport,
       handshake, lock file), `README.md`, `doc/architecture/architecture.md`
       (decisions already recorded: egui, transport, `pdftotext`). Depends: 7.4.
       Est. 150 lines.
-- [ ] **7.6 Annotation events on the plugin wire** — Files:
+- [x] **7.6 Annotation events on the plugin wire** — Files:
       `core/src/technical/{importer_host.rs, protocol/import_work.rs,
       mail_annotate.rs}`. Depends: 4.4b, 4.7. Tests: a plugin annotation event
       lands as a pending annotation (confidence 0.4, no automatic link) and a
