@@ -11,9 +11,26 @@ Commands in, events out. Restates the accepted decisions of
 |------|-------|--------|
 | Framing | JSON-Lines: one JSON object per line, `\n` terminated, UTF-8. The framing is **not** configurable. | accepted |
 | Carrier | TCP stream on `127.0.0.1`, one connection per session. TCP, not a Unix domain socket, so Windows and macOS work without platform-specific code. | accepted |
-| Address | `core.address` and `core.port` in the TOML configuration, default `127.0.0.1:47623`. Only the address is configurable. | accepted |
+| Address | `core.address` and `core.port` in the TOML configuration, default `127.0.0.1:47623`. Both the host and the port are configuration keys; nothing else about the carrier is. | accepted |
 | Sharing | Several interface processes may share one daemon; the core serializes commands, so commands from different interfaces interleave **whole-command-by-whole-command**, never line by line. | accepted |
-| Shutdown | The core exits after an idle timeout — configurable, default **15 minutes** without commands — or on an explicit `shutdown` command. The lock file is removed on exit. | accepted |
+| Shutdown | The core exits after an idle timeout — the `core.idle_timeout` key of the configuration, an integer number of **seconds**, default **900** (15 minutes) without commands — or on an explicit `shutdown` command. The lock file is removed on exit. | accepted |
+
+The daemon an interface starts for itself is configured by its command line as
+well as by the configuration file, so that the interface and the daemon cannot
+disagree about the address the daemon binds: the interface hands the child
+`--serve` (daemon mode) plus `--address=HOST`, `--port=PORT`, `--data-dir=PATH`
+and `--idle-timeout=SECONDS`, carrying the values it resolved. In the child, a
+flag that WAS given wins over the matching configuration key (`core.address`,
+`core.port`, `core.idle_timeout`); a flag that was not given falls back to that
+key, and an absent key falls back to the defaults above.
+
+The idle window is ONE clock shared by all connections of a daemon, never one
+clock per connection: a session that has read at least one command line
+restarts the clock from that line, while a session that read no command line at
+all contributes its whole length, which the shared clock adds up. The timeout is
+therefore counted "without commands", not "without interfaces", and the read
+timeout of one connection is the remainder of the shared window, never a fresh
+window.
 
 ## Lock file and discovery
 
@@ -27,9 +44,10 @@ address=127.0.0.1:47623
 nonce=6f2c1a48e0b7d9c3
 ```
 
-Draft, not yet accepted: the key names and encoding of `state/core.lock` are
-fixed here; architecture.md only says the lock file "contains the address and
-a nonce".
+Fixed here (plan item 3.6, accepted in 7.5): the key names `address` and
+`nonce`, the `key=value` line format and the `#` comments of `state/core.lock`
+are the format; architecture.md only says the lock file "contains the address
+and a nonce".
 
 Discovery strategy (accepted): **connect to an existing daemon, otherwise
 start one.**
@@ -42,10 +60,10 @@ start one.**
    listens on the configured address, so a lock file that disagrees with the
    configuration fails the handshake and is treated as stale. On success the
    interface reuses the running daemon and does **not** remove the lock file
-   on exit. Draft, not yet accepted: architecture.md says only that the
-   interface "reads the lock file, connects and performs the handshake"; the
-   choice of the configured address over the address in the lock file is
-   fixed here.
+   on exit. Fixed here (plan item 3.6, accepted in 7.5): architecture.md says
+   only that the interface "reads the lock file, connects and performs the
+   handshake"; the choice of the configured address over the address in the
+   lock file is the rule.
 3. On a failed or missing handshake the interface starts a core daemon
    process, which connects to the configured address, performs the handshake
    and writes the lock file. The child is started with its standard
@@ -77,9 +95,13 @@ Daemon → interface:
 {"v":1,"event":"hello","version":1,"nonce":"6f2c1a48e0b7d9c3","session":"core-1"}
 ```
 
-Draft, not yet accepted: the nonce is simply echoed; the `session` field is
-informational. The exact shape of the `hello` payload is not fixed by
-architecture.md.
+Fixed here (plan item 3.6, accepted in 7.5): the nonce is simply echoed and the
+`session` field is informational. The daemon answers with the session id
+`core-<nonce>`, derived from the nonce of its own lock file, so the value
+identifies this daemon instance; the `session` value of the example above is
+literal text kept short on purpose, the value on the wire carries the nonce.
+The shape of the `hello` payload — `version`, `nonce`, `session` — is fixed
+here; architecture.md does not fix it.
 
 The daemon **accepts a connection only if its first frame is a `version`
 handshake** (nonce: 16 lowercase hex chars). Any other first frame is refused
@@ -87,12 +109,20 @@ with an `error` event carrying code `handshake-required` and the connection is
 closed. An interface that does not receive `hello` treats the connection as
 failed.
 
+Both sides of the handshake are bounded, and neither bound is a hang: reading
+the `hello` answer of a connection times out after **5 seconds**, and the wait
+for a daemon the interface started to appear at the configured address is
+bounded by **5 seconds** of polling as well. Either bound expiring is a failed
+handshake — the interface does not sit waiting for the daemon's idle timeout
+(15 minutes) to notice a daemon that never comes.
+
 ## Versioning
 
 Every line — command and event alike — carries an integer `v` field, the
-protocol version. Draft, not yet accepted: absent `v` means `1`; a line whose
-`v` is higher than the daemon's supported version is rejected with an `error`
-event. The handshake compares versions before any command is sent.
+protocol version. Fixed here (plan item 3.1, accepted in 7.5): an absent `v`
+means `1`; a line whose `v` is higher than the daemon's supported version is
+rejected with an `error` event. The handshake compares versions before any
+command is sent.
 
 The vocabulary is **data driven**: command names and their parameters are
 described in a table that both sides read, so adding a command does not
@@ -164,9 +194,10 @@ a UI needs to name the annotation and let the user decide.
 Events the interface consumes: `result`, `progress`, `log`, `error`,
 `cancelled`. The core emits exactly one `result` (or `error`/`cancelled`) per
 command; `progress` and `log` may appear any number of times in between.
-Draft, not yet accepted: the "exactly one" rule is not stated in architecture.md;
-it is inferred from the Runtime View examples, where every command ends with a
-single `result` event.
+Fixed here (plan item 3.4, accepted in 7.5): the "exactly one" rule is stated
+nowhere in architecture.md; it is inferred from the Runtime View examples, where
+every command ends with a single `result` event, and it holds for every terminal
+event of a command.
 
 Progress:
 
@@ -243,11 +274,11 @@ Error:
 {"v":1,"event":"error","cmd":"import","code":"unknown-command","text":"unknown command: frob"}
 ```
 
-Draft, not yet accepted: `code` values (`unknown-command`, `plugin-failed`,
-`converter-missing`, `io`, `busy`, `handshake-required`) are named here for the
-first time. `handshake-required` is the refusal of a connection whose first
-frame was not a `version` handshake; it carries no `cmd`, because no command was
-ever run on that connection.
+Fixed here (plan item 3.4 and 3.6, accepted in 7.5): the `code` values are
+`unknown-command`, `plugin-failed`, `converter-missing`, `io`, `busy`,
+`handshake-required`. `handshake-required` is the refusal of a connection whose
+first frame was not a `version` handshake; it carries no `cmd`, because no
+command was ever run on that connection.
 
 `set-category` may additionally report `unknown-transaction` (the `id` names no
 stored transaction), `unknown-category` (the `category` names no node of the
@@ -280,9 +311,9 @@ atomically (write temporary file, rename).
 {"v":1,"event":"cancelled","cmd":"import"}
 ```
 
-Draft, not yet accepted: `cancel` applies to the most recent command of this
-interface process; with several interfaces sharing one daemon, `cancel`
-cancels the command that the same connection most recently sent.
+Fixed here (plan item 3.5, accepted in 7.5): `cancel` applies to the most recent
+command of this interface process; with several interfaces sharing one daemon,
+`cancel` cancels the command that the same connection most recently sent.
 
 ## Shutdown
 
@@ -291,14 +322,20 @@ cancels the command that the same connection most recently sent.
 {"v":1,"cmd":"shutdown"}
 ```
 
-The daemon exits and removes `state/core.lock`. Draft, not yet accepted: the
-daemon does not answer the `shutdown` command; the closed stream is the
-signal.
+The daemon exits and removes `state/core.lock`. Fixed here (plan item 3.5,
+accepted in 7.5): the daemon does not answer the `shutdown` command; the closed
+stream is the signal.
 
 ## Unknown input
 
 An unknown command or an unparseable line is answered with an `error` event
 and the daemon stays alive; the stream never resynchronizes on a partial
-line. Draft, not yet accepted: this error-recovery behaviour is implied by
-architecture.md's "validate strictly on the core side" risk mitigation and
-is fixed here.
+line. Fixed here (plan item 3.5, accepted in 7.5): this error-recovery
+behaviour follows architecture.md's "validate strictly on the core side" risk
+mitigation.
+
+The still-unterminated input of one connection is bounded by **65 536 bytes**
+of text without a line end. A peer that streams past that bound is not answered
+— no complete line exists, so there is no command to name in an `error` event —
+and the connection ends as an unreadable stream instead. The bound is a resource
+limit of this transport, not a rule of the protocol.

@@ -9,18 +9,19 @@ variant) and "Content-hash transaction ids".
 
 ## CSV codec (all `.csv` files)
 
-Draft, not yet accepted (fixture-backed parts marked): the rules below are
-fixed here for the first time; only the separator and the `# columns:` header
-comment appear in the `testdata/` fixtures of plan item 0.3.
+Fixed here (plan item 2.1, the codec the core implements): the rules below are
+the shared codec of every `.csv` file, and every store module of plan item 2.3
+follows them. The `testdata/` fixtures of plan item 0.3 carry the separator and
+the `# columns:` header comment.
 
 | Rule | Detail |
 |------|--------|
 | Separator | `;` (semicolon) — **fixture-backed**. |
-| Comments | Lines starting with `#` are comments; also the header preamble. Empty lines ignored (draft). |
-| Quoting | Fields are quoted with `"` when they contain `;`, `"` or leading/trailing spaces; `"` inside a quoted field is doubled (`""`) (draft). |
-| Newlines | A field must never contain a raw newline; a record split over two lines is a hard error (draft). |
-| Line endings | CRLF tolerated on read, LF written on write (draft). |
-| Empty columns | Optional columns may be empty (empty string between separators) (draft). |
+| Comments | Lines starting with `#` are comments; also the header preamble. Empty and whitespace-only lines are ignored on read. |
+| Quoting | Fields are quoted with `"` when they contain `;`, `"` or leading/trailing spaces; `"` inside a quoted field is doubled (`""`). |
+| Newlines | A field must never contain a raw newline; a record split over two lines is a hard error. |
+| Line endings | CRLF tolerated on read, LF written on write. |
+| Empty columns | Optional columns may be empty (empty string between separators). |
 | Header | There is **no** header line; the column order is fixed by this spec and documented in a `# columns:` comment at the top of each file — **fixture-backed**. |
 
 ## Transaction id format
@@ -29,9 +30,11 @@ comment appear in the `testdata/` fixtures of plan item 0.3.
   (`date`, `amount`, `currency`, `description`, `counterparty`, source
   identity), written as **lowercase hexadecimal** in the first column of
   every file and used as the join key in every protocol message.
-- Hash length is fixed per implementation (the fixtures use 10 hex digits,
-  e.g. `39945b2fed`). Draft, not yet accepted: the exact length and hash
-  function are chosen in plan item 2.2.
+- Fixed here (plan item 2.2): the hash is SHA-256 over the normalized fields
+  joined by `|` — `date|amount|currency|description|counterparty|source` with
+  the source reduced to its file name — and the id is the first 10 lowercase
+  hex characters of that digest, e.g. `39945b2fed`. An annotation id uses the
+  same 10 characters of a `sha256(source|text|items)` digest (`plugin-protocol.md`).
 - Identical content gets an **occurrence suffix**: the first occurrence keeps
   the bare hash, the second gets `<hash>#2`, the third `<hash>#3`.
 - Consequences (accepted): re-importing the same statement from a different
@@ -87,8 +90,8 @@ Columns: `id;ref;text;items;source;confidence`
 | `source` | text | Provenance: the mbox file (and folder) it came from. |
 | `confidence` | `0…1` decimal | Confidence of the automatic link; low-confidence links stay pending for the user to confirm or reject. |
 
-Mail data never creates a transaction (R002). Draft, not yet accepted: the
-column set and the `|` separator inside `items` are fixed here.
+Mail data never creates a transaction (R002). Fixed here (plan item 2.4): the
+column set and the `|` separator inside `items` are the format.
 
 **Escaping inside `items`.** A purchased item can itself contain `|` (legal in
 an RFC 2822 subject), so within `items` only, `\` is an escape character: `\|`
@@ -143,8 +146,9 @@ Order in the file is the display order and is preserved.
 - Learned rules go to the highest-prefix file so that hand-written and generated
   rules stay distinguishable; learned rules are shown to the user and can be
   disabled.
-- Draft, not yet accepted: the fixtures still use a single `rules/sample.rules`
-  without a numeric prefix.
+- Fixed here (plan item 7.5): the `testdata/` fixtures hold one single
+  `rules/sample.rules` without a numeric prefix; the numeric-prefix convention
+  above is what the core reads, that fixture file only shows the rule syntax.
 
 ### `state/` — machine state, not user data
 
@@ -169,8 +173,9 @@ analysis plugins (`analysis_plugins`), which converters, `core.address`,
 `core.port`, `core.idle_timeout` (idle timeout
 of the core daemon, in whole seconds; absent means 900, the 15 minutes
 without commands of `core-protocol.md`), data directory (default: current
-directory). Draft, not yet accepted: the file name and location
-(`phin.toml` in the data directory) are fixed here.
+directory). Fixed here (plan item 3.6): the configuration file is `phin.toml`
+inside the data directory — the data directory is the ONLY place it is read,
+there is no XDG-style or environment-variable fallback.
 
 Fixed here (plan item 4.4b): "which plugins" is the literal key `plugins`,
 an array of executable path strings (e.g.
@@ -188,6 +193,12 @@ absolute paths are kept as given — the same rule as `plugins` — and a key th
 is not an array of strings, an entry whose executable does not exist, and an
 entry that is not executable are configuration problems the core reports; none
 reads as "no analysis plugins configured".
+
+Fixed here (plan item 7.5): the configured path is the ONLY argv element of the
+plugin process, so a plugin that needs arguments is configured as a WRAPPER
+SCRIPT whose own first line carries them; the core never appends an argument of
+its own. Three worked examples live in `plugins/importer-rust/`,
+`plugins/importer-python/` and `plugins/analysis-rust/`.
 
 ## Fixture note
 

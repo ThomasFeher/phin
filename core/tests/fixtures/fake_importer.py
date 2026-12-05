@@ -26,7 +26,10 @@ argv[1] so this ONE fixture serves every ExecImporter test:
   annotation
         answers a supported probe (kind `annotating`), then — on the extract
         request — emits one `annotation` line and the `end` terminator that
-        follows it; the host's refusal of that event is planning decision 17.
+        follows it. The core ACCEPTS that event for a non-`mbox` file and stores
+        the annotation PENDING: the confidence is forced to `0.4` whatever the
+        line says, and the id is recomputed with the mail formula (planning
+        decision D8 of Phase 7).
   probe-no-kind
         answers a supported probe WITHOUT the optional `kind` field, then
         answers the extract request with one `transactions` line whose
@@ -141,9 +144,11 @@ def main():
                 send({"v": 1, "event": "probe", "supported": True,
                       "kind": "annotating", "name": "fake-importer"})
             elif request.get("cmd") == "extract":
-                # The annotation variant of `plugin-protocol.md` ("mail
-                # importers use the same extract shape"): Phase 4 has no
-                # annotation-plugin story, so the host must refuse this line.
+                # The annotation variant of `plugin-protocol.md`: an importer of
+                # a NON-`mbox` file emits annotation objects instead of (or
+                # alongside) transactions. The core accepts the event and stores
+                # the row pending — confidence forced to `0.4`, the id
+                # recomputed with the mail formula (Phase-7 decision D8).
                 send({"v": 1, "event": "annotation",
                       "text": "PayPal payment to a fake counterparty",
                       "items": ["1x book, 1x ebook"],

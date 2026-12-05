@@ -8,23 +8,37 @@ Restates the accepted decision "Plugin interface as external process" in
 
 ## Process lifecycle
 
+- A plugin must be executable; it is started as a separate process by the
+  core: one process per plugin per file-run for an importer (the `probe` and
+  the `extract` of one file are answered by the SAME child, and the next file
+  gets a fresh one), one process per plugin per run for an analysis plugin
+  (one request per requested analysis name). Fixed here (plan item 7.5, the
+  wording architecture.md leaves open): architecture.md only says plugin
+  processes are "started and stopped on demand by the core".
 - Plugins are discovered from the configuration (list of executables):
   importer plugins from the `plugins` key, analysis plugins from the
   `analysis_plugins` key (see `data-files.md`).
-- A plugin must be executable; it is started as a separate process by the
-  core, one process per plugin per run. Draft, not yet accepted: "one process
-  per plugin per run" is fixed here; architecture.md only says plugin
-  processes are "started and stopped on demand by the core".
 - The core writes requests to the plugin's stdin, reads responses from its
   stdout, one JSON object per line.
 - The core `probe`s every configured importer for a file, then `extract`s
   from the ones that answered `supported: true`.
-- A plugin that crashes or answers with an invalid line is reported as an
-  `error` event on the Core Protocol **naming the plugin**; a failing
-  importer must not break the whole run (risk: "Plugin protocol is untyped",
-  "PDF text extraction quality").
-- Draft, not yet accepted: the core kills a plugin after a configurable
-  timeout (default 60 s) and reports it as `plugin-failed`.
+- A plugin that fails must not break the whole run: an importer that crashes
+  or answers with an invalid line is recorded by a warning **naming the
+  plugin** by its configured path and naming the file, and the import
+  CONTINUES with that file counted as failed; a failing analysis plugin
+  leaves the run going with a warning of its own and no table for the request
+  that failed (risk: "Plugin protocol is untyped", "PDF text extraction
+  quality").
+- The core ends a plugin whose answer does not arrive in the one overall
+  window of its process, and records a warning naming the plugin's CONFIGURED
+  path and the file; the import run CONTINUES with that file counted as
+  failed. Fixed here (plan item 7.5): the window is the DEFAULT 60 s of both
+  hosts — one total budget per plugin process, not a fresh window per read —
+  and NO configuration key exists for it yet (a future amendment). The Core
+  Protocol code `plugin-failed` is the code the daemon reserves for a failed
+  external process: it is emitted for a converter that ran and failed during
+  `report`, NOT for a failing importer; the run-level Core Protocol code of
+  the converter-missing case is `converter-missing`.
 
 ## Transactions on the wire
 
@@ -39,8 +53,9 @@ Domain Model in architecture.md):
 - `amount` is an integer in minor units, negative = expense.
 - `source` is the provenance: the file the transaction was extracted from.
 - Plugins need not send `id`: the core computes the content-hash id and the
-  occurrence suffix (see `data-files.md`). Draft, not yet accepted: plugins
-  may omit `id`; if one sends it, the core ignores it.
+  occurrence suffix (see `data-files.md`). Fixed here (plan item 7.5): a plugin
+  may omit `id`, and if one sends it the core DISCARDS it and recomputes its
+  own — the id stays the content hash of the core, never the plugin's choice.
 
 ## `probe` (importer)
 
@@ -58,12 +73,17 @@ Plugin → core:
 {"v":1,"event":"probe","supported":true,"kind":"bank_a","name":"bank-a-importer"}
 ```
 
-`supported` is mandatory. `kind` names the concrete dialect (used for
-logging and for choosing among several importers); `name` is the configured
-plugin name. Draft, not yet accepted: `name` in the probe response and `kind`
-on the request are additions fixed here; architecture.md only requires that
-importers answer `supported` for a file. `kind` on the request is optional
-advice; the core normally sends only `file`.
+`supported` is mandatory; it is the only field the core insists on. `kind`
+names the concrete dialect (used for logging and for choosing among several
+importers). Fixed here (plan item 7.5, and 4.4b for the `kind` itself): both
+the `name` of a probe response and the `kind` of a request exist — architecture.md
+only requires that importers answer `supported` for a file. The core ALWAYS sends
+`kind`, never only `file`: on a `probe` request it is the one kind the core
+knows, `bank-statement`, for every file it probes, and on an `extract` request it
+is the dialect the plugin named (or the configured name, when it named none). It
+is therefore never absent and never mere advice. The core does not use the
+response's `name` either: the identity of a plugin on the core side is its
+CONFIGURED path string, so `name` is logging only for the plugin.
 
 ## `extract` (importer)
 
@@ -83,7 +103,7 @@ Plugin → core, one transaction per line, then a terminator:
 {"v":1,"event":"end"}
 ```
 
-Draft, not yet accepted: `kind` on the extract request is fixed here, taken
+Fixed here (plan item 7.5, and 4.4b): `kind` on the extract request is taken
 from the `kind` the plugin reported in its `probe` response; architecture.md
 only fixes that the core `probe`s and then `extract`s from the importers that
 answered `supported`. Fixed here (plan item 4.4b): that `kind` is never empty —
@@ -94,8 +114,8 @@ architecture.md only says "`extract` returns candidate transactions as
 JSON-Lines". The core deduplicates by id and appends only unknown ids, so
 `extract` may return duplicates and need not be exact about them.
 
-Mail importers use the same `extract` shape but emit **annotation** objects
-instead (mail never creates a transaction, R002):
+A plugin importer for a file that is NOT of the `mbox` dialect may also emit
+**annotation** objects (mail never creates a transaction, R002):
 
 <!-- test-example id=plugin-extract-annotation -->
 ```json
@@ -121,6 +141,15 @@ A malformed annotation object (a missing `text` or `source`, an `items` element
 that is no string, a `confidence` that is no number) reports that plugin as
 failing for the file, the same way an invalid transaction line does.
 
+A plugin importer must NOT claim the `mbox` dialect. The `annotation` channel
+applies to NON-`mbox` files only: a file the core accepts as `mbox` runs
+through the core's OWN mail-annotation path (its marker, its own annotation
+builder, its automatic linking), and the annotations a plugin emitted for that
+file are not consulted there at all. The `kind` a plugin answers on a `probe`
+is echoed back into which path the file takes, so a plugin that names `mbox`
+loses its own annotations; the shipped examples of `plugins/` therefore name
+their own dialects.
+
 ## `analyse` (analysis plugin)
 
 Core → plugin, the full current dataset in one line:
@@ -139,8 +168,8 @@ ODS go through the external converters):
 {"v":1,"event":"end"}
 ```
 
-Draft, not yet accepted: `year` on the analyse request is fixed here;
-architecture.md does not name that field.
+Fixed here (plan item 7.5): `year` on the analyse request is part of the
+request; architecture.md does not name that field.
 Fixed here (plan item 5.5): the table shape — `columns` of strings, `rows` of
 arrays, amounts as integer minor units — and the optional `column_types` list,
 which names the type of every column because the core renders and sums them
@@ -158,8 +187,8 @@ the core could not classify carries `"category": "unknown"`.
 
 ## Versioning
 
-Same rule as the Core Protocol: every line carries an integer `v`. Draft,
-not yet accepted: absent `v` means `1`; a plugin that receives an unknown
+Same rule as the Core Protocol: every line carries an integer `v`. Fixed here
+(plan item 7.5): an absent `v` means `1`; a plugin that receives an unknown
 `cmd` must answer an `error` event and keep running. The event names the
 plugin, as architecture.md requires for plugin errors:
 
@@ -167,3 +196,8 @@ plugin, as architecture.md requires for plugin errors:
 ```json
 {"v":1,"event":"error","plugin":"bank-a-importer","code":"unknown-command","text":"unknown command: frob"}
 ```
+
+The core names the failure with the CONFIGURED path string of the plugin, so
+the `plugin` and the `code` of that line are logging-only for the core (its
+`text` is what the core reports back), exactly like the `name` of a probe
+response.

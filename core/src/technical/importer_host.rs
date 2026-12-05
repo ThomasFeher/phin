@@ -500,8 +500,10 @@ impl Importer for ExecImporter {
                     // The number named is the CONFIGURED window, never the
                     // remainder of it, which is what the pinned fake-plugin
                     // test asserts (`fake_plugin_timeout_killed`).
-                    // `plugin-protocol.md:24-25`: "kills a plugin after a
-                    // configurable timeout ... reports it as `plugin-failed`".
+                    // `plugin-protocol.md`, "Process lifecycle": the core ends
+                    // the plugin process when the one overall window of that
+                    // process runs out; the caller of this host reports the
+                    // failure as a warning that names the plugin.
                     let _ = process.finish();
                     return Err(ImportError::Failed(format!(
                         "plugin {} timed out after {} s",
