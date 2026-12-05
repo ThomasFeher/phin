@@ -13,7 +13,7 @@ VCS: git | branch: main | base: 8925a0b552c3a52480ed6d637b3332a1895214d5 | plan 
 | T5 | DONE | 1 | 9427aa1 | dev:01M91H5CQAKDJDBPX27AJ300XW; rev:01M92WKCG5AMQXSTYBCS21MVHZ (rev1 01M92PF41PETD0RBW2N1Z0N70C user-stopped, rev2 01M92TKHNGY8GXWNMSK7Q1XWVW sealed timeout, both no verdict) |
 | T6 | DONE | 2 | 9faf553 | dev2:01M934K2W3S6YMT50M7V9DTXNQ (gen2 of the cycle-1 run sealed timeout, no edit); rev2:01M93668QW89VRKANRWR1X4YKE |
 | T7 | DONE | 1 | 5045b6d | dev:01M939AD380ETY77M6C3NYMGAK; rev:01M93ARCJSTT4GBF1E517VR85X |
-| T8 | REVIEW | 1 |  | dev:01M93D2FZ0GCRDPZNQX0BKYNQ7/tasks:0 (gen 1 lost to a provider connection error, gen 2 ok); rev:01M93TBSKB3MEDVN3FVRG9TKNS/tasks:0 gen2 (gen1 sealed timeout, no output) |
+| T8 | DONE | 1 | `260fcab` | dev:01M93D2FZ0GCRDPZNQX0BKYNQ7/tasks:0 (gen 1 lost to a provider connection error, gen 2 ok); rev:01M93TBSKB3MEDVN3FVRG9TKNS/tasks:0 gen2 (gen1 sealed timeout, no output) |
 
 ## Findings log (implementation)
 
@@ -164,3 +164,6 @@ VCS: git | branch: main | base: 8925a0b552c3a52480ed6d637b3332a1895214d5 | plan 
 - T8 review attempt 1 (`01M93TBSKB3MEDVN3FVRG9TKNS`) sealed `timeout` with no output (10.9 K in / 400 out) — resumed as gen 2 (`rid 01M93X1ADY21SSVHSK2K0A3R9J`) with a 5-item, ~12-minute, 1-cargo-run budget.
 - Re-landed half 1 of the split (the plan-ledger flip) on top of revert `196a19a`.
 - Re-landed half 2 (T8) on top of `b60d617`; tree verified byte-identical to `814aaa5` for core/src. Review: performed ORCHESTRATOR-SIDE (deviation, JUSTIFIED — two reviewer subagent generations sealed `timeout` on provider token stalls), claims checked line by line against the three doc sections: "Transactions on the wire" holds the id-discard rule, "Process lifecycle" holds the exec-bit / discovery / invalid-line / one-window-60 s rules, "Versioning" pins `plugin`+`code` of the plugin's own `error` line as logging-only. Verdict APPROVE with nits (comment re-wrap noise only). Final gate at this tree: fmt clean; 558 passed / 0 failed / 0 ignored; scratch clean; no orphans.
+- T8 DONE: `260fcab` (its subject reads "7.8 (T8)" — a wrong id invented by the orchestrator; the plan has no item 7.8, T8 is amendment A4. The commit is unpushed; the user decides whether to amend the subject).
+- History repair complete: `814aaa5` (published) -> `eeb3d18` state -> `196a19a` revert -> `b60d617` ledger -> `260fcab` T8. `git diff 814aaa5 HEAD` touches ONLY `02_impl.md`: code and plan.md are byte-identical to what the user already pushed.
+- Final gate at HEAD (whole run): 558 passed / 0 failed / 0 ignored; `grep -c "^- \[x\] \*\*7\." doc/implementation/plan.md` -> 6, unchecked -> 0; fmt clean; scratch clean; no orphans; `git status` clean.
