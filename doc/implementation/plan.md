@@ -242,61 +242,61 @@ Task status legend: `[ ]` open, `[x]` done, `[~]` in progress / blocked.
 
 # Phase 5 — Analysis and Documents
 
-- [ ] **5.1 Analysis result data type** — Files: `core/src/domain/result.rs`.
+- [x] **5.1 Analysis result data type** — Files: `core/src/domain/result.rs`.
       Table/series type with typed cells (money, count, date). Depends: 1.1.
       Tests: money column sums exactly (no float); empty table renders as
       header only. Est. 90 LOC.
-- [ ] **5.2 Income/expense per category per year** — Files:
+- [x] **5.2 Income/expense per category per year** — Files:
       `core/src/technical/analyse_categories.rs`. Depends: 2.6, 1.4, 5.1.
       Tests: fixture data yields hand-computed totals; unknown category grouped
       separately; subcategories roll up into parents. Est. 120 LOC.
-- [ ] **5.3 Cash flow analysis** — Files: `core/src/technical/analyse_cashflow.rs`
+- [x] **5.3 Cash flow analysis** — Files: `core/src/technical/analyse_cashflow.rs`
       (cumulative balance per month). Depends: 5.2. Tests: sum of income minus
       expenses equals final balance in fixture; negative balance represented
       (no clamp). Est. 90 LOC.
-- [ ] **5.4 Monthly statistics + biggest spendings** — Files:
+- [x] **5.4 Monthly statistics + biggest spendings** — Files:
       `core/src/technical/analyse_stats.rs`. Depends: 5.1. Tests: top-N with
       ties; empty month; single transaction month. Est. 110 LOC.
-- [ ] **5.5 Analysis plugin host** — Files: `core/src/technical/analysis_host.rs`.
+- [x] **5.5 Analysis plugin host** — Files: `core/src/technical/analysis_host.rs`.
       Start plugin process, feed transactions + category tree as JSON-Lines,
       read table. Depends: 5.1, 3.1, 4.4. Tests: built-in and plugin analysis
       produce the same table for the same input (test compares them); plugin
       error → warning, built-ins still run. Est. 130 LOC.
-- [ ] **5.6 Markdown and HTML renderer** — Files: `core/src/technical/render.rs`.
+- [x] **5.6 Markdown and HTML renderer** — Files: `core/src/technical/render.rs`.
       Depends: 5.1. Tests: escaping of `|` and `<`; empty table; long numbers
       formatted per the currency format of 1.1; HTML is valid enough to be
       parsed by a test parser. Est. 130 LOC.
-- [ ] **5.7 Export delegation (pandoc / LibreOffice)** — Files:
+- [x] **5.7 Export delegation (pandoc / LibreOffice)** — Files:
       `core/src/technical/export.rs`. Depends: 5.6, 2.5. Tests: converter
       missing → clear warning and no partial file; conversion of fixture
       Markdown to PDF/ODS when tools are present (skipped, not failed, when
       absent); output written atomically. Est. 110 LOC.
-- [ ] **5.8 `analyze` and `report` commands** — Files: interpreter. Depends:
+- [x] **5.8 `analyze` and `report` commands** — Files: interpreter. Depends:
       3.4, 5.2–5.7. Tests: scripted sequence `analyze` + `report markdown`
       yields the expected file; unknown analysis name → error event. Est. 80 LOC.
 
 # Phase 6 — User Interfaces
 
-- [ ] **6.1 CLI interface process** — Files: `cli/`. Connect-or-spawn the core
+- [x] **6.1 CLI interface process** — Files: `cli/`. Connect-or-spawn the core
       daemon (task 3.6), map argv → command, render events as text. Depends:
       3.2, 3.4, 3.6. Tests: argument parsing table (each command, missing arg,
       unknown flag); rendering of an event stream captured from the core
       harness; exit code non-zero on `error` event; a second CLI invocation
       while a daemon runs reuses it. Est. 140 LOC.
-- [ ] **6.2 `refine` command round-trip (R004)** — Files: interpreter + domain
+- [x] **6.2 `refine` command round-trip (R004)** — Files: interpreter + domain
       + store. Depends: 1.8, 2.4, 6.1. Tests: correcting one transaction
       changes its category and the reported affected count; the learned rule
       file is valid and re-applies on next read; override beats learned rule.
       Est. 100 LOC.
-- [ ] **6.3 Pending-annotation confirmation (R002)** — Files: interpreter +
+- [x] **6.3 Pending-annotation confirmation (R002)** — Files: interpreter +
       store + CLI. Depends: 4.7, 2.4, 6.1. Tests: low-confidence links listed;
       confirming writes the link, rejecting keeps the annotation orphan;
       re-listing shows nothing. Est. 110 LOC.
-- [ ] **6.4 TUI interface** — Files: `tui/` (plain terminal, no extra toolkit
+- [x] **6.4 TUI interface** — Files: `tui/` (plain terminal, no extra toolkit
       required at first). Depends: 6.1. Tests: the TUI reuses the CLI event
       renderer; scripted session yields expected screen model (test the
       renderer, not the terminal). Est. 150 LOC.
-- [ ] **6.5 GUI interface (`egui`)** — Files: `gui/`. Depends: 6.1. Tests:
+- [x] **6.5 GUI interface (`egui`)** — Files: `gui/`. Depends: 6.1. Tests:
       model/view split so the view is testable without a window; command
       dispatch and event handling tested headless. Est. 200 LOC.
 
@@ -319,6 +319,11 @@ Task status legend: `[ ]` open, `[x]` done, `[~]` in progress / blocked.
       handshake, lock file), `README.md`, `doc/architecture/architecture.md`
       (decisions already recorded: egui, transport, `pdftotext`). Depends: 7.4.
       Est. 150 lines.
+- [ ] **7.6 Annotation events on the plugin wire** — Files:
+      `core/src/technical/{importer_host.rs, protocol/import_work.rs,
+      mail_annotate.rs}`. Depends: 4.4b, 4.7. Tests: a plugin annotation event
+      lands as a pending annotation (confidence 0.4, no automatic link) and a
+      second import leaves annotations.csv byte-identical. Est. 140 LOC.
 
 # Parallelizability
 
