@@ -649,13 +649,15 @@ pub fn endpoint_complaint(issue: &EndpointIssue) -> String {
 
 /// Read the `plugins` key out of `<data dir>/phin.toml` (plan item 4.4b, user
 /// decision G3): an ARRAY of executable path STRINGS
-/// (`data-files.md`, "which plugins"; `plugin-protocol.md:11` requires that the
-/// configuration, not a scan, discovers the plugin executables).
+/// (`data-files.md`, "which plugins"; `plugin-protocol.md`'s "Process
+/// lifecycle" requires that the configuration, not a scan, discovers the
+/// plugin executables).
 ///
 /// * SAME typed route as [`endpoint_from_config`]: `basic_toml` over
 ///   `serde_json::Value`, `NotFound` defaults (NO `plugins` key and no
 ///   configuration FILE both mean the plugin-less run of
-///   `plugin-protocol.md:11`, with NO complaint), an unreadable file is
+///   `plugin-protocol.md`'s "Process lifecycle", with NO complaint), an
+///   unreadable file is
 ///   [`ConfigIssue::NotReadable`], unparseable text is
 ///   [`ConfigIssue::NotTOML`].
 /// * A `plugins` key PRESENT with the wrong SHAPE — not an array, or an entry
@@ -1927,9 +1929,9 @@ fn the_lock_reading_is_typed_absent_unreadable_or_malformed_and_never_a_bare_non
 #[test]
 fn plugins_from_config_missing_file() {
     // Plan item 4.4b (user decision G3): NO `phin.toml` at all is NOT a
-    // complaint — the plugin-less run of `plugin-protocol.md:11` is the
-    // default, exactly like the absent endpoint defaults to the documented
-    // address. Empty list, empty issue list.
+    // complaint — the plugin-less run of `plugin-protocol.md`'s "Process
+    // lifecycle" is the default, exactly like the absent endpoint defaults to
+    // the documented address. Empty list, empty issue list.
     let dir = scratch_dir("plugins_from_config_missing_file".to_string());
     let held = plugins_from_config(&dir);
     assert!(held.0.len() == 0, "no file means no plugins: {:?}", held.0);
