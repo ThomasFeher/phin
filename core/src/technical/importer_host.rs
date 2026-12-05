@@ -331,9 +331,8 @@ pub fn builtin_importers() -> Vec<Box<dyn Importer>> {
 /// and the run reports a `timed out` failure naming the CONFIGURED window.
 /// There is no infinite wait anywhere.
 ///
-/// Decision 16 of `plugin-protocol.md` ("Transactions on the wire"): the CORE
-/// computes ids — a transaction line carrying an `id` is accepted and its `id`
-/// DISCARDED.
+/// Decision 16 (`plugin-protocol.md:39-41`): the CORE computes ids — a
+/// transaction line carrying an `id` is accepted and its `id` DISCARDED.
 /// `plugin-protocol.md` fixes that `amount` on the wire is an INTEGER of
 /// minor units, so the wire rows go through
 /// [`crate::domain::transaction::from_stored`] (the store-side constructor
@@ -343,7 +342,7 @@ pub fn builtin_importers() -> Vec<Box<dyn Importer>> {
 /// A transaction line's `date` must already be the canonical `YYYY-MM-DD`
 /// form the wire example of `plugin-protocol.md` prints; a malformed or
 /// unusable line is the typed `Failed("invalid line from <name>")` of
-/// `plugin-protocol.md` ("Process lifecycle", the invalid-line case). An
+/// `plugin-protocol.md:20-23` ("answers with an invalid line"). An
 /// `annotation` event is decoded into a PENDING annotation (decision D8): its
 /// `ref` is empty, its confidence is forced to [`CONF_PENDING`], its id is the
 /// mail formula of [`annotation_id`], and a malformed annotation object is the
@@ -512,9 +511,8 @@ impl Importer for ExecImporter {
                         self.timeout_secs.to_string()
                     )));
                 }
-                // `plugin-protocol.md` ("Process lifecycle"): a plugin that
-                // crashes or leaves its stdout early is reported NAMING the
-                // plugin.
+                // `plugin-protocol.md:20-23`: a plugin that crashes or leaves
+                // its stdout early is reported NAMING the plugin.
                 LineRead::Closed => {
                     let died = process.finish();
                     return Err(plugin_child_failure(
@@ -637,8 +635,7 @@ fn plugin_request_line(cmd: &str, path: &Path, kind: &str) -> String {
 /// JSON, not an object, or does not carry the version this build speaks —
 /// `plugin-protocol.md` ("versioning"): every line carries an integer `v`,
 /// and an absent `v` means `1`. The caller turns a [`None`] into the
-/// `Failed("invalid line from <name>")` of `plugin-protocol.md` ("Process
-/// lifecycle").
+/// `Failed("invalid line from <name>")` of `plugin-protocol.md:20-23`.
 fn parse_plugin_line(text: &str) -> Option<Value> {
     let held = match serde_json::from_str::<Value>(text) {
         Err(_) => {
@@ -739,10 +736,9 @@ fn decode_probe_answer(text: &str) -> ProbeAnswer {
 /// a minor-unit count, and `from_parts` would re-scale it (its own INVARIANT:
 /// `money::parse("-3999")` yields `-399900`).
 ///
-/// Decision 16 of `plugin-protocol.md` ("Transactions on the wire", plugins
-/// need not send `id`: the core computes the content-hash id): any `id` on the
-/// line is DISCARDED and the id set is [`transaction_base_id`] of the built
-/// record — the occurrence
+/// Decision 16 (`plugin-protocol.md:39-41`, "plugins need not send `id`: the
+/// core computes the content-hash id"): any `id` on the line is DISCARDED and
+/// the id set is [`transaction_base_id`] of the built record — the occurrence
 /// suffix stays the store's job (plan item 4.8).
 fn transaction_of_plugin_line(held: &Value) -> Option<Transaction> {
     let date = match held.get("date") {
@@ -918,11 +914,9 @@ fn annotation_of_plugin_line(name: &str, line: &Value) -> Result<Annotation, Str
 }
 
 /// The typed `Failed` for a plugin child that ended badly: it NAMES the
-/// configured plugin (`plugin-protocol.md`, where "Process lifecycle" records
-/// a failing plugin by a warning naming it and "Versioning" keeps the plugin's
-/// own `error` event logging-only for the core), states what the core
-/// observed, and carries the exit status and the plugin's own stderr when the
-/// reaping collected them.
+/// configured plugin (`plugin-protocol.md:20-23`, an `error` event "naming
+/// the plugin"), states what the core observed, and carries the exit status
+/// and the plugin's own stderr when the reaping collected them.
 fn plugin_child_failure(name: &str, what: &str, died: Summary) -> ImportError {
     let mut text = format!("plugin {name} {what}");
     if died.stderr_text.len() > 0 {
@@ -946,16 +940,15 @@ fn plugin_child_failure(name: &str, what: &str, died: Summary) -> ImportError {
 ///
 /// * `plugins = ["./importers/bank-x"]` — one entry per plugin executable
 ///   (`data-files.md`), RELATIVE paths resolved against the DATA DIRECTORY
-///   (`plugin-protocol.md`'s "Process lifecycle" discovers plugins from the
-///   configuration; the data directory is the anchor `data-files.md` fixes for
+///   (`plugin-protocol.md:11` discovers plugins "from the configuration";
+///   the data directory is the anchor `data-files.md` fixes for every
 ///   data-set file), absolute paths kept as given.
 /// * The importer NAME is the CONFIGURED path string (task T5 pins it; the
 ///   `name` a probe response carries is logging only).
 /// * A malformed `plugins` key is the typed [`ConfigIssue::PluginsNotStrings`]
 ///   of [`plugins_from_config`], handed out unchanged with an empty importer
 ///   list — no plugin is started on a half-read list, and a missing key or
-///   file is simply the plugin-less run of `plugin-protocol.md` ("Process
-///   lifecycle").
+///   file is simply the plugin-less run of `plugin-protocol.md:11`.
 /// * A configured entry whose executable does NOT exist is the typed
 ///   [`ConfigIssue::PluginNotFound`] naming the configured path, and no
 ///   importer is built for it (a DIRECTORY entry too — the shared
@@ -963,10 +956,9 @@ fn plugin_child_failure(name: &str, what: &str, died: Summary) -> ImportError {
 ///   An entry that EXISTS but carries NO executable bit is the typed
 ///   [`ConfigIssue::PluginNotExecutable`] (upstream issue #2, planning
 ///   decision 29 — on unix the mode's `0o111` bits are tested; other targets
-///   stay existence-only, documented there). `plugin-protocol.md` ("Process
-///   lifecycle") requires a plugin to be executable; reporting it at
-///   discovery is the only way it becomes visible at all, since the
-///   [`Importer`] probe contract forbids a
+///   stay existence-only, documented there). `plugin-protocol.md:13` requires
+///   a plugin to be executable; reporting it at discovery is the only way it
+///   becomes visible at all, since the [`Importer`] probe contract forbids a
 ///   failing probe — an unspawnable plugin would otherwise silently decline
 ///   every file forever.
 ///   Entries that PASS that check stay importers even when they cannot be
@@ -1007,8 +999,7 @@ pub fn exec_importers(data_dir: &Path) -> (Vec<Box<dyn Importer>>, Vec<ConfigIss
 ///   shell wrapper, per `data-files.md`.
 /// * `name` is the CONFIGURED path string verbatim (task T5 pins it).
 /// * `timeout_secs` is [`DEFAULT_PLUGIN_TIMEOUT_SECS`] (planning decision 11,
-///   `plugin-protocol.md`'s "Process lifecycle": the one overall window of a
-///   plugin process).
+///   `plugin-protocol.md:24-25`).
 fn exec_importer_for(configured: &str, data_dir: &Path) -> ExecImporter {
     return ExecImporter::new(
         vec![plugin_program_path(configured, data_dir)],
@@ -2106,10 +2097,9 @@ fn fake_plugin_probe_false_never_extracts() {
 
 #[test]
 fn fake_plugin_nonzero_exit_names_plugin_others_run() {
-    // `plugin-protocol.md` ("Process lifecycle"): a plugin that crashes
-    // mid-run is reported NAMING the plugin, and the run continues — the
-    // other importer (here the in-memory stub) still delivers its rows. The
-    // fake plugin answers a
+    // `plugin-protocol.md:20-23`: a plugin that crashes mid-run is reported
+    // NAMING the plugin, and the run continues — the other importer (here the
+    // in-memory stub) still delivers its rows. The fake plugin answers a
     // supported probe and then exits 1; the core's extract turn then meets a
     // dead child (closed input or closed output — either route FAILS, naming
     // the plugin and carrying its stderr/exit status).
@@ -3122,9 +3112,8 @@ fn plugin_annotation_line_with_wrong_shape_fails_the_plugin() {
 #[test]
 fn exec_importers_hands_out_the_default_timeout() {
     // Planning decision 11: the timeout `exec_importers` configures is the
-    // documented default of `plugin-protocol.md` ("Process lifecycle"), 60
-    // seconds — pinned ON THE WIRING of the plugin, not merely next to the
-    // constant. The bound's
+    // documented default of `plugin-protocol.md:24-25`, 60 seconds — pinned ON
+    // THE WIRING of the plugin, not merely next to the constant. The bound's
     // EFFECT is `fake_plugin_timeout_killed`, which carries 1 s.
     let dir = scratch_data_dir("exec_importers_timeout");
     let imp_path = scratch_plugin_file(&dir, "./imp");
