@@ -17,6 +17,11 @@ VCS: git | branch: main | base: 8925a0b552c3a52480ed6d637b3332a1895214d5 | plan 
 | T9a | DONE | 1 | `6c4dec4` |
 | T9b | DONE | 1 | `1c16dd7` |
 | T9c | DONE | 1 | `c658328` |
+| T10 | DONE | 1 | `bfa3197` |
+| T11 | IMPLEMENT | 0 |  |
+| T12 | TODO | 0 |  |
+| T13 | TODO | 0 |  |
+| T14 | TODO | 0 |  |
 
 ## Findings log (implementation)
 
@@ -118,6 +123,11 @@ VCS: git | branch: main | base: 8925a0b552c3a52480ed6d637b3332a1895214d5 | plan 
 - Fix in two allowed shapes only: retarget the link to the path that really resolves, or de-link (plain code span) when the named thing does not exist as an item. NO code, NO behaviour, NO test changes. Gate: `cargo doc --workspace --no-deps 2>&1 | grep -c "unresolved link"` -> 0.
 - Ordering: A8 lands after A6/A7 because both edit the same doc comments; T12 must re-derive its list from a fresh `cargo doc` run.
 - Dispatch order: T10 -> T11 -> T12, each with its own developer + reviewer cycle and its own commit, no time caps (user constraint).
+
+### A9 — two more follow-ups, found by T10's review (user standing order: every follow-up is its own task)
+- **T13 (doc symmetry):** `core-protocol.md`'s numbered "Discovery strategy (accepted)" list (`:52-79`) still omits the unreadable-lock step that `architecture.md` now carries, so the two accepted lists are asymmetric. Fix = add it there (that file DOES use "Fixed here (plan item ...)" markers, `architecture.md` must not).
+- **T14 (test coverage):** `transport_cfg.rs:931-936` says "MALFORMED falls to the SPAWN path of a STALE lock", a simplification of `transport.rs:891-910` (a parser-refused text that still carries a wellformed nonce handshakes THROUGH and never spawns). No end-to-end test drives a malformed lock through `connect_or_spawn`. Fix = two tests: `address=.. + nonce=<wellformed> + ghost=1` -> reuse with `spawner.starts.len() == 0`; `address=..` alone -> `starts.len() == 1`.
+
 ## Decision log (implementation)
 
 
