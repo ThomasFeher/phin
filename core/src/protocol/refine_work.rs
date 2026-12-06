@@ -8,8 +8,8 @@
 //! this plan item; this module is what it deferred. [`RefineWork`] is the
 //! [`interpret::Work`] the production daemon and pipe sessions are handed (see
 //! `core/src/main.rs`): it owns `set-category`, drives it through plan 3.3's
-//! [`writer`] primitives exactly the way [`import_work::ImportWork`] drives
-//! `import` and [`analysis_work::AnalysisWork`] drives `analyze`/`report` (the
+//! [`writer`] primitives exactly the way [`crate::protocol::import_work::ImportWork`] drives
+//! `import` and [`crate::protocol::analysis_work::AnalysisWork`] drives `analyze`/`report` (the
 //! wired-phase precedent `interpret.rs` pins — `writer::start`, [`writer::log`],
 //! [`writer::succeed`], [`writer::fail`], returning
 //! [`interpret::Answered::EndedWith`] so the interpreter writes nothing more),

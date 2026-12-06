@@ -17,7 +17,7 @@
 //! of an event is written nowhere else in core: an event the doc does not define
 //! cannot be produced here, and a `result` payload is the free map of
 //! [`proto::event::Event::Result`], whose reserved keys `proto` refuses with
-//! [`proto::codec::CodecError.ReservedField`]. Nothing here is compared byte for
+//! [`proto::codec::CodecError::ReservedField`]. Nothing here is compared byte for
 //! byte with a doc example: without the `preserve_order` feature serde_json writes
 //! the keys of a frame in lexicographic order, so the tests of this module decode
 //! the frames they emitted back with [`proto::codec::decode_line`] and check the
@@ -35,16 +35,16 @@
 //!
 //! Two rules of the doc are held by the state of [`CommandStream`] rather than by
 //! a caller's diligence. The terminal event of a command is remembered, so a SECOND
-//! one is [`WriteError.AlreadyFinished`] and after it no event of any kind reaches
+//! one is [`WriteError::AlreadyFinished`] and after it no event of any kind reaches
 //! the sink; and once a cancellation was requested the only event still allowed is
-//! the `cancelled` event itself — anything else is [`WriteError.CancelRequested`] —
+//! the `cancelled` event itself — anything else is [`WriteError::CancelRequested`] —
 //! which also says that an item the work finished off AFTER the interface asked to
 //! stop is not counted and gets no further `progress` line.
 //!
 //! The third number a command stream holds is the `total` promised at [`start`],
 //! which arrives independently of the items [`run`] is handed; nothing at [`start`]
 //! can cross-check them, so this module does it where both are known: an item list
-//! longer than `total` is refused with [`WriteError.TotalPassed`] BEFORE the first
+//! longer than `total` is refused with [`WriteError::TotalPassed`] BEFORE the first
 //! item of [`run`], and so is the item of a directly driven [`progress`] whose
 //! `done` number would pass `total`. A `total` LARGER than the items is allowed —
 //! an item never started reports nothing — and only that cross-check keeps the
@@ -53,7 +53,7 @@
 //! A codec refusal is returned, never swallowed: [`run`] then leaves the command
 //! OPEN, because the codec builds the whole line BEFORE handing anything over, so
 //! no half line is on the stream, and the interpreter of plan item 3.4 ends such a
-//! command with the `error` event of [`WriteError.Codec`], an event that carries no
+//! command with the `error` event of [`WriteError::Codec`], an event that carries no
 //! free payload and therefore always frames.
 
 use proto::codec::CodecError;
@@ -91,16 +91,16 @@ pub trait EventSink {
 }
 
 /// Which terminal event of `doc/architecture/core-protocol.md` ("Events") a command
-/// stream ended with, and [`Terminal.Open`] while it is still running. The
+/// stream ended with, and [`Terminal::Open`] while it is still running. The
 /// "exactly one" rule of that section is held by this field: every terminal event
 /// of [`CommandStream`] is refused once the stream is no longer open, and every
 /// event at all is refused once it ended.
 #[derive(Debug, Eq, PartialEq, Clone, Copy)]
 pub enum Terminal {
     /// The command is running: no terminal event written yet. This value never
-    /// escapes as the payload of [`WriteError.AlreadyFinished`], which [`refused`]
+    /// escapes as the payload of [`WriteError::AlreadyFinished`], which [`refused`]
     /// produces only from a stream that is no longer open, handing over the terminal
-    /// event actually written and never this one; [`Terminal.Open`] is the state of
+    /// event actually written and never this one; [`Terminal::Open`] is the state of
     /// [`CommandStream`] and the answer of [`terminal_of`] for a `progress` or a
     /// `log` event, so the meaningless "already finished with nothing" error is
     /// unreachable from any path of this module, though it stays constructible
@@ -145,7 +145,7 @@ pub enum RunOutcome {
     /// because the command discards the partial result).
     Cancelled(i64),
     /// An item failed: the stream ended with the `error` event. The code and the
-    /// message are the ones the work itself chose (see [`ItemOutcome.Failed`]), so
+    /// message are the ones the work itself chose (see [`ItemOutcome::Failed`]), so
     /// they are not repeated here.
     Failed,
 }
@@ -171,7 +171,7 @@ pub enum WriteError {
     /// event already written is carried, so a caller's own bug is diagnosable
     /// without reading the stream back.
     AlreadyFinished(Terminal),
-    /// `proto` refused to frame the event, [`proto::codec::CodecError.ReservedField`]
+    /// `proto` refused to frame the event, [`proto::codec::CodecError::ReservedField`]
     /// being the realistic case: a payload key named `v`, `event` or `cmd` would
     /// be overwritten by the framing of the line, so the frame is refused instead
     /// of silently losing the field. The codec's own error is kept, NOT swallowed:
@@ -185,7 +185,7 @@ pub enum WriteError {
     /// number would pass `total`, which is what keeps the claim of [`progress`] that
     /// the numbers of a stream cannot pass `total` true by construction even though
     /// [`start`] and [`run`] take `total` and the items as independent inputs.
-    /// The payload is the promised `total`; the stream is left [`Terminal.Open`],
+    /// The payload is the promised `total`; the stream is left [`Terminal::Open`],
     /// like a refused frame, so the caller can still end the command properly.
     TotalPassed(i64),
 }
@@ -201,7 +201,7 @@ pub enum WriteError {
 /// is NOT a property of the counter alone — `total` is set at [`start`] and the
 /// items at [`run`], two independent inputs — but of the cross-check of those two
 /// in [`run`] and the check of the counter against `total` in [`progress`], both
-/// answering [`WriteError.TotalPassed`]; a command with no work items writes no
+/// answering [`WriteError::TotalPassed`]; a command with no work items writes no
 /// `progress` event at all, which the doc allows ("any number of times in between").
 #[derive(Debug, Eq, PartialEq)]
 pub struct CommandStream {
@@ -214,7 +214,7 @@ pub struct CommandStream {
     done: i64,
     /// Whether a `cancel` command was seen for this command.
     cancel_requested: bool,
-    /// How the command has ended, [`Terminal.Open`] while it runs.
+    /// How the command has ended, [`Terminal::Open`] while it runs.
     terminal: Terminal,
 }
 
@@ -229,7 +229,7 @@ pub struct CommandStream {
 /// nothing a promise stops is wrong — but never MORE. `total` and the items handed
 /// to [`run`] are independent inputs, so this rule is NOT held here but enforced
 /// where both meet: [`run`] refuses a `total` smaller than the item list with
-/// [`WriteError.TotalPassed`], and [`progress`] refuses the same mistake when a
+/// [`WriteError::TotalPassed`], and [`progress`] refuses the same mistake when a
 /// caller drives the loop of a command itself.
 pub fn start(cmd: String, total: i64) -> CommandStream {
     return CommandStream {
@@ -248,7 +248,7 @@ pub fn start(cmd: String, total: i64) -> CommandStream {
 /// the partial result and answers `cancelled`". [`run`] looks at the flag BETWEEN the
 /// items, which is where a `cancel` command of plan item 3.4 lands in a single
 /// threaded daemon; a work implementation that notices the cancel itself says so with
-/// [`ItemOutcome.Cancelled`], and a cancel requested before the command was even
+/// [`ItemOutcome::Cancelled`], and a cancel requested before the command was even
 /// started stops it before its first item.
 pub fn request_cancel(stream: &mut CommandStream) {
     stream.cancel_requested = true;
@@ -267,7 +267,7 @@ pub fn cancel_requested(stream: &CommandStream) -> bool {
 /// `done` plus one, and the counter is raised only AFTER a frame the
 /// sink accepted, so a refused event leaves it where it was. The one thing the
 /// counter cannot decide on its own is an item BEYOND the `total` promised at
-/// [`start`], and it refuses that one as well, with [`WriteError.TotalPassed`],
+/// [`start`], and it refuses that one as well, with [`WriteError::TotalPassed`],
 /// rather than writing a `done` number greater than the `total` of the line. `file`
 /// is the optional `file` field of the doc's progress example; the `cmd` field names
 /// this command.
@@ -324,7 +324,7 @@ pub fn log(
 /// the line, which is how the doc's examples come out (`"cmd":"set-category",
 /// "affected":183`); an empty payload writes the `cmd` field only. A payload key the
 /// framing of a line also writes for itself is refused by `proto` with
-/// [`WriteError.Codec`] and leaves the command open, so the terminal event can
+/// [`WriteError::Codec`] and leaves the command open, so the terminal event can
 /// still be written once the payload is fixed.
 pub fn succeed(
     stream: &mut CommandStream,
@@ -515,10 +515,10 @@ pub fn run(
 /// Whether one event may still be written to this command stream at all; it
 /// returns [`None`] when the event may be written.
 ///
-/// [`WriteError.AlreadyFinished`] once the terminal event of the command has been
+/// [`WriteError::AlreadyFinished`] once the terminal event of the command has been
 /// written — which is what turns a second `result`, `error` or `cancelled` into a
 /// typed error instead of a second line on the stream — and
-/// [`WriteError.CancelRequested`] once a `cancel` was seen AND the event asked for
+/// [`WriteError::CancelRequested`] once a `cancel` was seen AND the event asked for
 /// is not the `cancelled` event itself, because "Cancellation" allows only that one
 /// then.
 fn refused(stream: &CommandStream, event: &Event) -> Option<WriteError> {
@@ -531,7 +531,7 @@ fn refused(stream: &CommandStream, event: &Event) -> Option<WriteError> {
     return None;
 }
 
-/// Which terminal event one event would end the command with, [`Terminal.Open`] for
+/// Which terminal event one event would end the command with, [`Terminal::Open`] for
 /// a `progress` or a `log` event. This is what lets [`frame_of`] close the stream
 /// itself, so the terminal event of a command is remembered WITHOUT a second rule
 /// that every caller has to remember on top of writing the event.
@@ -556,8 +556,8 @@ fn terminal_of(event: &Event) -> Terminal {
 ///
 /// The codec is the only thing that can refuse a frame — of the events this module
 /// writes, only a `result` payload key named `v`, `event` or `cmd` can be refused
-/// ([`proto::codec::CodecError.ReservedField`]) — and its own error is returned in
-/// [`WriteError.Codec`], never swallowed and never half written to the stream: `encode_frame`
+/// ([`proto::codec::CodecError::ReservedField`]) — and its own error is returned in
+/// [`WriteError::Codec`], never swallowed and never half written to the stream: `encode_frame`
 /// builds the whole line BEFORE anything is handed over, so a refused event leaves the
 /// stream unchanged and the command can still be ended properly.
 fn frame_of(

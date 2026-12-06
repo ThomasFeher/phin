@@ -9,7 +9,7 @@
 //! deferred. [`AnalysisWork`] is the [`interpret::Work`] the production daemon
 //! and pipe sessions are handed (see `core/src/main.rs`): it owns the two
 //! analysis verbs, drives each through plan 3.3's [`writer`] primitives exactly
-//! the way [`import_work::ImportWork`] drives `import` (the wired-phase
+//! the way [`crate::protocol::import_work::ImportWork`] drives `import` (the wired-phase
 //! precedent `interpret.rs` pins), and delegates EVERY other verb to the
 //! untouched [`ImportWork`] (decision 21), so the chain is
 //! `AnalysisWork → ImportWork → interpret::WiredNowhere` and the refusal table

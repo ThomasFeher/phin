@@ -32,7 +32,7 @@
 //!   reads the next, so a `cancel` line can never land mid-command anyway; the
 //!   per-file branch is pinned by an inline test that pre-cancels the stream).
 //!   Nothing is half written because each file's results are written only
-//!   after that WHOLE file, through [`technical::fs_atomic::write_atomic`]
+//!   after that WHOLE file, through [`crate::technical::fs_atomic::write_atomic`]
 //!   (decision 25 for the mbox marker);
 //! * an importer failure — including the typed
 //!   [`importer_host::ImportError::ConverterMissing`] (amendment A4, mapped by
@@ -50,19 +50,19 @@
 //! The store rules are the ones `doc/architecture/data-files.md` fixes:
 //! transactions are appended only when their computed occurrence id is not
 //! already known (decision 24: the id is assigned by
-//! [`technical::id::occurrence_id`] against the ids THIS RUN appended, and the
+//! [`crate::technical::id::occurrence_id`] against the ids THIS RUN appended, and the
 //! candidate is skipped when that exact full id already sits in the ids on
 //! file or appended this run — a re-import then adds nothing while the
 //! bank-B2 duplicate pair lands on `base` plus `base#2` in one run); mail
 //! files go through the `state/markers.csv` markers, the annotation
-//! extraction of [`technical::mail_annotate`] and the automatic linking of
-//! [`technical::link`], NEVER through the transactions channel (R002: mail
+//! extraction of [`crate::technical::mail_annotate`] and the automatic linking of
+//! [`crate::technical::link`], NEVER through the transactions channel (R002: mail
 //! data must not create a transaction, which is also why
 //! [`importer_host::BuiltInMbox`] yields no transactions at all).
 //!
 //! Hand-offs honoured here: the per-file import is SEQUENTIAL (one shared
 //! content-hash temp path per byte-identical attachment in
-//! [`technical::mail_annotate`] — parallel runs would collide); the mbox text
+//! [`crate::technical::mail_annotate`] — parallel runs would collide); the mbox text
 //! is read HERE through `std::fs` so a real read failure is reportable rather
 //! than swallowed into an empty annotation set; and the `items` column joins
 //! with `|` (hand-off 3): a description containing `|` would split on
@@ -825,7 +825,8 @@ fn annotation_is_on_file(on_file: &[Annotation], candidate: &Annotation) -> bool
 /// annotation carries the same id with another `ref` and confidence, and must
 /// not be re-appended either.
 ///
-/// `counters.annotations` rises ONLY for an [`AppendOutcome::Appended`] row —
+/// `counters.annotations` rises ONLY for an
+/// [`crate::technical::store_sidefiles::AppendOutcome::Appended`] row —
 /// the `result` payload of decision 23 counts what the store gained, not what
 /// a plugin happened to send.
 fn append_plugin_annotations(

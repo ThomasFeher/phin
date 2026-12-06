@@ -129,7 +129,7 @@ pub enum TextRead {
     Done,
     /// The stream itself could not be read; the text is the message for the user.
     /// An unreadable stream is not an event: nothing can be answered for it, so
-    /// [`run`] answers the FAILURE by stopping with [`Stop.StreamBroken`]. The
+    /// [`run`] answers the FAILURE by stopping with [`Stop::StreamBroken`]. The
     /// SCRIPTED [`StringInput`] below never produces it — a script cannot fail
     /// to be read, only run out — but a REAL stream does: the stdin of
     /// `core/src/main.rs` reports a failed read here, which is why the variant
@@ -234,7 +234,7 @@ pub enum Stop {
     /// `core/src/main.rs`, which keeps this end at status 0).
     ShutdownRequested,
     /// No event line could be written for one line of the input, OR the input
-    /// itself could not be read: [`run`] answers [`TextRead.Unreadable`] with
+    /// itself could not be read: [`run`] answers [`TextRead::Unreadable`] with
     /// this variant, which is how the stdin of `core/src/main.rs` reports a
     /// read error and what its exit code 1 is for, so the variant is LIVE in
     /// this build, not merely constructible. What this build cannot produce is
@@ -261,7 +261,7 @@ enum Step {
     /// all.
     StoppedShutdown,
     /// The event line this line of the input calls for could not be written; the
-    /// text is why, and reaches the daemon's exit (see [`Stop.StreamBroken`]).
+    /// text is why, and reaches the daemon's exit (see [`Stop::StreamBroken`]).
     StoppedBroken(String),
 }
 
@@ -717,7 +717,7 @@ fn write_event(sink: &mut dyn EventSink, event: Event) -> Option<String> {
 }
 
 /// The command name the `error` event of a refused line may name back: the verb of
-/// [`proto::codec::CodecError.UnknownCommand`], which is what the doc's error
+/// [`proto::codec::CodecError::UnknownCommand`], which is what the doc's error
 /// example is about and what the task's clause asks the event to name.
 ///
 /// The 9 variants of [`proto::codec::CodecError`] are all answered with the ONE
@@ -746,7 +746,7 @@ fn blame_of(reason: &CodecError) -> Option<String> {
 /// The message of a refusal of plan 3.3's writer, kept so that the reason an
 /// event line did not reach the interface survives to the exit of the daemon
 /// instead of being swallowed. Naming note: this is
-/// [`writer::WriteError`][`core::protocol::writer::WriteError`], NOT the identically
+/// [`writer::WriteError`][`crate::protocol::writer::WriteError`], NOT the identically
 /// named type of `core/src/technical/fs_atomic.rs`; this module touches no file
 /// and so never imports that one, and the writer's type is always spelled with
 /// its module path here, which is what an item that touches BOTH (4.8, 6.2) has
