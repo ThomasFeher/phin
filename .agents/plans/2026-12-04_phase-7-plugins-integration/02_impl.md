@@ -19,7 +19,10 @@ VCS: git | branch: main | base: 8925a0b552c3a52480ed6d637b3332a1895214d5 | plan 
 | T9c | DONE | 1 | `c658328` |
 | T10 | DONE | 1 | `bfa3197` |
 | T11 | DONE | 1 | (see next commit) |
-| T12 | TODO | 0 |  |
+| T12a | TODO | 0 |  |
+| T12b | TODO | 0 |  |
+| T12c | TODO | 0 |  |
+| T12d | TODO | 0 |  |
 | T13 | TODO | 0 |  |
 | T14 | TODO | 0 |  |
 | T15 | TODO | 0 |  |
