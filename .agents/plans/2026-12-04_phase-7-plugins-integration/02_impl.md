@@ -13,7 +13,10 @@ VCS: git | branch: main | base: 8925a0b552c3a52480ed6d637b3332a1895214d5 | plan 
 | T5 | DONE | 1 | 9427aa1 | dev:01M91H5CQAKDJDBPX27AJ300XW; rev:01M92WKCG5AMQXSTYBCS21MVHZ (rev1 01M92PF41PETD0RBW2N1Z0N70C user-stopped, rev2 01M92TKHNGY8GXWNMSK7Q1XWVW sealed timeout, both no verdict) |
 | T6 | DONE | 2 | 9faf553 | dev2:01M934K2W3S6YMT50M7V9DTXNQ (gen2 of the cycle-1 run sealed timeout, no edit); rev2:01M93668QW89VRKANRWR1X4YKE |
 | T7 | DONE | 1 | 5045b6d | dev:01M939AD380ETY77M6C3NYMGAK; rev:01M93ARCJSTT4GBF1E517VR85X |
-| T8 | DONE | 1 | `260fcab` | dev:01M93D2FZ0GCRDPZNQX0BKYNQ7/tasks:0 (gen 1 lost to a provider connection error, gen 2 ok); rev:01M93TBSKB3MEDVN3FVRG9TKNS/tasks:0 gen2 (gen1 sealed timeout, no output) |
+| T8 | DONE | 1 | `2cf567f` | dev:01M93D2FZ0GCRDPZNQX0BKYNQ7/tasks:0 (gen 1 lost to a provider connection error, gen 2 ok); rev:01M93TBSKB3MEDVN3FVRG9TKNS/tasks:0 gen2 (gen1 sealed timeout, no output) |
+| T9a | DONE | 1 | `6c4dec4` |
+| T9b | DONE | 1 | `1c16dd7` |
+| T9c | DONE | 1 | `c658328` |
 
 ## Findings log (implementation)
 
