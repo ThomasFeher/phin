@@ -1,7 +1,7 @@
 //! The record codec every `.csv` file of the data directory shares.
 //!
 //! This is the contract of `doc/architecture/data-files.md`, section "CSV
-//! codec (all `.csv` files)" (lines 14-27), implemented verbatim:
+//! codec (all `.csv` files)", implemented verbatim:
 //!
 //! | Rule | Implementation |
 //! |------|----------------|
@@ -20,8 +20,9 @@
 //! one line, [`parse_record`] / [`render_record`].
 //!
 //! The column COUNT is not checked here either — the codec is generic and the
-//! per-file column sets of `doc/architecture/data-files.md:45-110` are applied
-//! by the store modules that build the domain structs.
+//! per-file column sets of `doc/architecture/data-files.md` ("Files", the
+//! per-file `Columns:` lists) are applied by the store modules that build
+//! the domain structs.
 
 /// One line of a `.csv` file, as read or as written: either a comment line
 /// kept exactly as it was read (the `# columns:` preamble and any free-form
@@ -43,7 +44,7 @@ pub enum CodecError {
     /// A field handed to the writer contained `\n` or `\r`. A record must fit
     /// on one line, so a line break inside a field is a hard error and not
     /// something the codec could escape (`doc/architecture/data-files.md`,
-    /// "Newlines").
+    /// "CSV codec (all `.csv` files)", the Newlines row).
     NewlineInField,
     /// A quoted field was opened but never closed before the end of the line.
     UnterminatedQuote,
@@ -198,7 +199,8 @@ fn join(parts: Vec<String>, separator: String) -> String {
 ///
 /// Lines are cut on `\n`; one trailing `\r` is dropped from each line, which is
 /// what makes a CRLF file readable while the codec always writes LF
-/// (`doc/architecture/data-files.md`, "Line endings"). A `\r` anywhere else stays
+/// (`doc/architecture/data-files.md`, "CSV codec (all `.csv` files)", the Line
+/// endings row). A `\r` anywhere else stays
 /// part of the line, so [`parse_record`] rejects it as
 /// [`CodecError.NewlineInField`] — a stray carriage return in the middle of a
 /// field is corruption, not a line ending.

@@ -25,7 +25,8 @@
 //! already reports it, this module only forwards it — and an annotation whose
 //! non-empty `ref` names no stored transaction id comes back in
 //! [`View.dangling_refs`]. An EMPTY `ref` is the orphan/pending form of
-//! `annotations.csv` (`doc/architecture/data-files.md:84`), not a dangling one,
+//! `annotations.csv` (`doc/architecture/data-files.md`, section
+//! "`annotations.csv`", the `ref` column), not a dangling one,
 //! so it is not reported. Both checks use EXACT id equality, the same comparison
 //! [`crate::domain::classify::classify`] applies.
 //!
@@ -69,7 +70,8 @@ pub struct DanglingRef {
 pub struct View {
     /// The effective transactions, in `transactions.csv` order.
     pub entries: Vec<Entry>,
-    /// Overrides naming an id that is not on file (`doc/architecture/data-files.md:104`).
+    /// Overrides naming an id that is not on file
+    /// (`doc/architecture/data-files.md`, section "`overrides.csv`").
     pub orphan_overrides: Vec<Override>,
     /// Annotations whose `ref` names no transaction.
     pub dangling_refs: Vec<DanglingRef>,

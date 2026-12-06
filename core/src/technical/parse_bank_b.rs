@@ -24,9 +24,10 @@
 //!   (`doc/architecture/data-files.md`, `core/src/technical/id.rs::occurrence_id`).
 //!   The byte-identical `REWE MARKT 12` pair of `bank_b2.pdf` therefore both
 //!   survive this parser with the same provisional id.
-//! * **No counterparty recognition.** `doc/architecture/data-files.md:71`
-//!   documents the column as the counterparty name "as recognized by the
-//!   importer", and `core/src/domain/transaction.rs:60` documents the slot as
+//! * **No counterparty recognition.** `doc/architecture/data-files.md`,
+//!   section "`transactions.csv`", documents the counterparty column as the
+//!   counterparty name "as recognized by the importer", and
+//!   `core/src/domain/transaction.rs:60` documents the slot as
 //!   "empty when unknown". The Phase-4 importers recognize nothing, so
 //!   `counterparty` is the empty string; the description is never copied into
 //!   it (user decision I2, which supersedes planning decision 18). A later,
@@ -274,8 +275,9 @@ fn build_row(line: &str, source: &str) -> Result<Transaction, String> {
     // value from being re-scaled (see the INVARIANT of `domain::transaction`).
     let canonical_amount = money_print(amount);
 
-    // The counterparty slot stays empty: `doc/architecture/data-files.md:71`
-    // documents the column as the name "as recognized by the importer", and
+    // The counterparty slot stays empty: `doc/architecture/data-files.md`,
+    // section "`transactions.csv`", documents the counterparty column as the
+    // name "as recognized by the importer", and
     // `core/src/domain/transaction.rs:60` documents it as "empty when
     // unknown". This importer recognizes no counterparty, so nothing goes in;
     // the description is not copied here (user decision I2).

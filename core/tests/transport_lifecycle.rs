@@ -23,9 +23,11 @@
 // flag list [`transport.spawn_arguments`] ITSELF BUILDS — so THIS file
 // pins `spawn_arguments` and `main.rs`'s `daemon_settings` AGREE on
 // EVERY flag: if EITHER side drifts, the child never reads its settings
-// and the lock wait below FAILS the test. THE IDLE TIMEOUT TRAVELS AS
-// A VALUE ON THE DAEMON'S argv (planning decision 34 — the DOCUMENTED
-// config keys carry NO timeout key, inventing one is forbidden), and
+// and the lock wait below FAILS the test. THE IDLE TIMEOUT TRAVELS TO THE
+// DAEMON AS THE argv FLAG AND VALUE `--idle-timeout=` (planning decision 34:
+// the interface hands the RESOLVED value over, which beats the child's own
+// key; user decision 40 added the `core.idle_timeout` key that
+// `data-files.md` ("Configuration (TOML)") names), and
 // `serve_daemon` runs the SAME CODE with the ONE-SECOND value clause (f)
 // can wait for; 15 MINUTES is the DEFAULT of that SAME value, NOT a
 // separate path.
@@ -366,7 +368,8 @@ fn start_daemon(
     // `127.0.0.1`-only tests could not SEE such a mutant at all). It
     // ALSO pins the child's `--data-dir=` flag really steers the child:
     // the lock file appears UNDER this dir, which the DEFAULT data dir
-    // (the current directory of `data-files.md:152`) NEVER is.
+    // (the current directory of `data-files.md`'s "Configuration (TOML)"
+    // key list) NEVER is.
     match std::fs::write(
         &dir.join("phin.toml"),
         format!(
@@ -988,7 +991,7 @@ fn two_live_interfaces_on_one_spawned_daemon_interleave_whole_command_by_whole_c
     // the CHILD's daemon runs with a 60 s idle timeout — NEVER the
     // trigger here — and `shutdown` ENDS IT, whose exit is CONFIRMED by
     // THE FREE-PORT OBSERVATION (`wait_for_daemon_exit`), and the lock
-    // removal after the shutdown exit pins `data-files.md:147` AND
+    // removal after the shutdown exit pins `data-files.md` ("`state/`") AND
     // `core-protocol.md` ("Shutdown") from the CHILD's side of the seam.
     let dir = scratch("two_live_interfaces_on_one_spawned_daemon_interleave_whole_command_by_whole_command_never_line_by_line".to_string());
     let port = free_port();
@@ -1093,8 +1096,8 @@ fn two_live_interfaces_on_one_spawned_daemon_interleave_whole_command_by_whole_c
                     // NOW A'S SESSION ENDS — A's write end closes (`shutdown`
                     // would KILL THE CHILD and prove NOTHING about the session
                     // boundary; EOF is A's closing the connection, and the
-                    // connection close IS a session end in `data-files.md:160`
-                    // 's frame model):
+                    // connection close IS a session end of this build's frame
+                    // model:
                     match connection_a.text.reader.shutdown(std::net::Shutdown::Write) {
                         Err(_) => {}
                         Ok(_) => {}
@@ -1166,7 +1169,8 @@ fn two_live_interfaces_on_one_spawned_daemon_interleave_whole_command_by_whole_c
                         Ok(_) => {}
                     }
                     // THE CHILD REMOVED ITS OWN LOCK ON THE SHUTDOWN EXIT —
-                    // `data-files.md:147` AND `core-protocol.md` ("Shutdown")
+                    // `data-files.md` ("`state/`") AND `core-protocol.md`
+                    // ("Shutdown")
                     // SEEN FROM the CHILD'S SIDE OF THE SEAM:
                     match core::technical::transport_cfg::read_lock(&dir) {
                         core::technical::transport_cfg::LockReading::Absent => {}
@@ -1231,8 +1235,8 @@ fn the_configured_idle_timeout_key_ends_a_spawned_daemon_child_at_that_length() 
     // 3.6d (user decision 40) seen ACROSS A PROCESS BOUNDARY: the daemon child
     // is started with NOTHING but `--serve` and `--data-dir=`, so the ONLY
     // source of its idle timeout is the key `core.idle_timeout` of the
-    // `phin.toml` inside that data directory (`data-files.md:147`). NO
-    // interface ever connects, so it is the accept-loop clock of
+    // `phin.toml` inside that data directory ("Configuration (TOML)" of
+    // `data-files.md`). NO interface ever connects, so it is the accept-loop clock of
     // `serve_daemon` that ends the PROCESS, at ONE SECOND — while the
     // 900-SECOND `DEFAULT_IDLE_SECONDS` (the 15 minutes without commands of
     // `core-protocol.md`, "Transport") would leave it alive long past the

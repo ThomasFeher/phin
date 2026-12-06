@@ -9,13 +9,13 @@
 //! still no I/O — it appends one rendered line to the file text and never
 //! touches the bytes before it.
 //!
-//! The contract applied here is `doc/architecture/data-files.md`, section
-//! "`transactions.csv` — facts, never edited in place" (line 60): the fixed
+//! The contract applied here is the "`transactions.csv`" section of
+//! `doc/architecture/data-files.md` ("facts, never edited in place"): the fixed
 //! column set `id;date;amount;currency;description;counterparty;source`,
 //! `amount` as an `i64` count of minor units, `date` already canonical
 //! `YYYY-MM-DD`. Comment lines (`#`, e.g. the `# columns:` preamble) and
-//! empty/whitespace-only lines are skipped, as the codec contract of
-//! `doc/architecture/data-files.md:14-27` requires.
+//! empty/whitespace-only lines are skipped, as the "CSV codec (all `.csv`
+//! files)" section of `doc/architecture/data-files.md` requires.
 //!
 //! A corrupt line must NOT abort the read: [`read`] returns the rows that
 //! parsed successfully AND one typed [`ReadError`] per line that did not,
@@ -39,8 +39,8 @@ use crate::domain::transaction::Transaction;
 use crate::domain::transaction::from_stored;
 
 /// Number of columns of `transactions.csv`
-/// (`id;date;amount;currency;description;counterparty;source`,
-/// `doc/architecture/data-files.md:60`).
+/// (`id;date;amount;currency;description;counterparty;source`, per
+/// `doc/architecture/data-files.md`, section "`transactions.csv`").
 const COLUMN_COUNT: usize = 7;
 
 /// Why one line of `transactions.csv` could not become a row.
@@ -81,7 +81,8 @@ pub enum ReadError {
 ///
 /// Lines are cut on `\n`; one trailing `\r` is dropped per line, tolerating a
 /// CRLF file while the codec writes LF (`doc/architecture/data-files.md`,
-/// "Line endings"). A `\r` anywhere else stays part of the line, so
+/// "CSV codec (all `.csv` files)", the Line endings row). A `\r` anywhere
+/// else stays part of the line, so
 /// [`super::csv::parse_record`] rejects it as
 /// [`super::csv::CodecError.NewlineInField`] — corruption, not a line ending.
 ///

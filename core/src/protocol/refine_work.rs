@@ -31,7 +31,7 @@
 //!   the proposal is accepted, its rendered text ([`learn::rule_to_text`], which
 //!   round-trips through [`crate::domain::rule::parse_rules`] for the canonical
 //!   proposals `learn` produces) is appended to `rules/90-learned.txt` — the ONE
-//!   file the core appends to (`data-files.md:51`);
+//!   file the core appends to (`data-files.md`, "Append-only rule");
 //! * the command answers ONE `result` whose payload is `affected`, "the number
 //!   of transactions the learned rule now covers" — the affected count
 //!   [`learn`] computed, seed included, and `0` when learning was refused, in
@@ -84,7 +84,8 @@ use crate::technical::store_transactions;
 const OVERRIDES_FILE: &str = "overrides.csv";
 
 /// The name of the ONE rule file the core appends to
-/// (`doc/architecture/data-files.md:51,131`).
+/// (`doc/architecture/data-files.md`, "Append-only rule" and the "rules/*"
+/// section).
 const LEARNED_RULES_FILE: &str = "90-learned.txt";
 
 /// The subdirectory of the data directory holding the rule files

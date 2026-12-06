@@ -22,9 +22,9 @@
 //! `core-event-result-pending` pairs):
 //!
 //! * `list-pending` reads `annotations.csv`, folds it by the append-only
-//!   last-wins rule of `data-files.md:49-51` ([`store_sidefiles::
-//!   last_wins_annotations`]), and lists every surviving row whose `ref` is
-//!   EMPTY and whose confidence is exactly [`link::CONF_PENDING`] (decision
+//!   last-wins rule of `data-files.md` ("Append-only rule"), see
+//!   [`store_sidefiles::last_wins_annotations`], and lists every surviving
+//!   row whose `ref` is EMPTY and whose confidence is exactly [`link::CONF_PENDING`] (decision
 //!   D8 — the ONLY pending form the store keeps, because the candidate ids a
 //!   `LinkStatus::Pending` carries are NOT persisted, only a `log` event line
 //!   of the import that wrote them), sorted by annotation id;
@@ -238,8 +238,8 @@ impl AnnotationWork {
     /// Drive `confirm-annotation` through its own command stream — the
     /// replacement-append the store contract needs, because `append_annotation`
     /// SKIPS a candidate whose base id is already on file (a confirmation
-    /// would never land) while `data-files.md:49-51` fixes the last-wins
-    /// append [`store_sidefiles::replace_annotation`] implements.
+    /// would never land) while `data-files.md` ("Append-only rule") fixes the
+    /// last-wins append [`store_sidefiles::replace_annotation`] implements.
     fn run_confirm_annotation(
         &self,
         verb: &str,

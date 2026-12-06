@@ -1,9 +1,10 @@
 //! The store reader/writer of `annotations.csv`, `overrides.csv` and
 //! `categories.csv` — plan item 2.4. Read/append for each, text in / text out.
 //!
-//! The contract is `doc/architecture/data-files.md`: `annotations.csv`
-//! (line 75) columns `id;ref;text;items;source;confidence` with `items`
-//! `|`-separated, and `overrides.csv` (line 95) columns `id;category;reason`.
+//! The contract is `doc/architecture/data-files.md`: the `annotations.csv`
+//! section's columns `id;ref;text;items;source;confidence` with `items`
+//! `|`-separated, and the `overrides.csv` section's columns
+//! `id;category;reason`.
 //! Rows are built through the domain constructors —
 //! [`crate::domain::annotation::from_parts`] (which splits/trims `items` and
 //! clamps `confidence`) and [`crate::domain::classify::Override`], the type
@@ -15,8 +16,9 @@
 //! line number; append leaves the existing bytes untouched and skips a record
 //! already known. Orphan reporting is a typed return value (decision 10):
 //! [`read_overrides`] takes the known transaction ids and returns the
-//! overrides whose `id` matches none of them — `doc/architecture/data-files.md:99`
-//! ("An override for an unknown id is stored and reported as an orphan on read").
+//! overrides whose `id` matches none of them — `doc/architecture/data-files.md`,
+//! section "`overrides.csv`" ("An override for an unknown id is stored and
+//! reported as an orphan on read").
 
 use super::csv::CodecError;
 use super::csv::Line;
@@ -69,8 +71,9 @@ pub enum AppendOutcome {
 /// This is NOT the [`AppendOutcome`] of [`append_annotation`]: an append
 /// SKIPS a candidate whose base id is already on file at all (the
 /// idempotence rule of `data-files.md`), while a replacement REPLIES to an
-/// id already on file by appending the newer row — `data-files.md:49-51`
-/// "a superseded entry stays in the file, the last entry for an id wins".
+/// id already on file by appending the newer row — the "Append-only rule" of
+/// `data-files.md` ("a superseded entry stays in the file"; the doc's own
+/// wording is that the LAST entry for an id wins).
 #[derive(Debug, Eq, PartialEq)]
 pub enum ReplaceOutcome {
     /// The candidate line was appended after every stored row: it is now the
@@ -169,9 +172,9 @@ pub fn read_annotations(text: &str) -> (Vec<Annotation>, Vec<ReadError>) {
 /// ORPHANS (decision 10, typed return value): an override whose `id` equals
 /// none of `known_ids` (the ids of the transactions on file, as read by
 /// [`crate::technical::store_transactions`]) is ALSO returned in the second
-/// component — `doc/architecture/data-files.md:99` "An override for an unknown
-/// id is stored and reported as an orphan on read". The match is EXACT id
-/// equality, mirroring the `.rev()` scan in [`crate::domain::classify::classify`]
+/// component — `doc/architecture/data-files.md`, section "`overrides.csv`"
+/// ("An override for an unknown id is stored and reported as an orphan on
+/// read"). The match is EXACT id equality, mirroring the `.rev()` scan in [`crate::domain::classify::classify`]
 /// (`entry.id == transaction.id`), so an override naming a base id does not
 /// match a suffixed stored id `base#N` there either. Orphans are still
 /// returned as rows: they are stored, and a later transaction may land on them.
@@ -287,8 +290,8 @@ fn append_rendered_line(text: &str, line: &str) -> String {
 
 /// Append one REPLACEMENT line for an annotation id to the text of an
 /// `annotations.csv` file, the append-only last-wins mechanism of
-/// `doc/architecture/data-files.md:49-51` ("a superseded entry stays in the
-/// file, the last entry for an id wins").
+/// `doc/architecture/data-files.md`, "Append-only rule" ("a superseded entry
+/// stays in the file, the last entry for an id wins").
 ///
 /// Text in, text out — no I/O. The candidate is rendered by the SAME
 /// [`render_annotation_line`] as [`append_annotation`] and appended after the
@@ -351,7 +354,8 @@ pub fn replace_annotation(
 }
 
 /// Fold a list of annotation rows read by [`read_annotations`] by the
-/// append-only last-wins rule of `doc/architecture/data-files.md:49-51`: one
+/// append-only last-wins rule of `doc/architecture/data-files.md` (the
+/// "Append-only rule" section): one
 /// row per base id ([`super::id::base_id_of_id`] — the row's own id, `#N`
 /// occurrence suffix included, is what two rows share when their BASES are
 /// the same), keeping the LAST row of that base and dropping every earlier
@@ -449,11 +453,13 @@ pub fn append_override(
 }
 
 // ============================================================================
-// `categories.csv` (columns `parent;name`, doc/architecture/data-files.md:105)
+// `categories.csv` (columns `parent;name`, the "`categories.csv`" section of
+// `doc/architecture/data-files.md`)
 // ============================================================================
 
 /// One row of `categories.csv`: node `name` under `parent`; an empty `parent`
-/// marks a root node (`doc/architecture/data-files.md:105`). The tree builder
+/// marks a root node (`doc/architecture/data-files.md`, section
+/// "`categories.csv`"). The tree builder
 /// in [`crate::domain::category`] requires node names to be unique across the
 /// tree, so the exact `(parent, name)` pair identifies a row.
 #[derive(Debug, Eq, PartialEq)]
@@ -467,9 +473,9 @@ pub struct Category {
 ///
 /// Unlike the annotation/override readers this one ALSO returns the
 /// [`super::csv::Line`] document: `categories.csv` is edited by hand and
-/// "order in the file is the display order and is preserved"
-/// (`doc/architecture/data-files.md:105`), so the reader keeps comment lines
-/// verbatim IN POSITION and every row in file order — [`super::csv::write_document`]
+/// "Order in the file is the display order and is preserved"
+/// (`doc/architecture/data-files.md`, section "`categories.csv`"), so the
+/// reader keeps comment lines verbatim IN POSITION and every row in file order — [`super::csv::write_document`]
 /// over the returned lines reproduces the file byte for byte (see
 /// [`write_categories`]). Blank lines are the one shape NOT kept: the codec's
 /// document has no blank-line variant, matching the guarantee documented on
@@ -743,8 +749,9 @@ fn append_skips_an_annotation_whose_id_is_already_on_file() {
 
 #[test]
 fn replace_annotation_replaces_by_appending_and_the_last_wins_fold_sees_the_new_row() {
-    // The replacement mechanism data-files.md:49-51 fixes: the OLD row stays
-    // in the file, the candidate is APPENDED, and the fold keeps the new one.
+    // The replacement mechanism the "Append-only rule" of `data-files.md` fixes:
+    // the OLD row stays in the file, the candidate is APPENDED, and the fold
+    // keeps the new one.
     // This is the opposite of `append_annotation`'s skip — the base id IS on
     // file here, and that is exactly what `replace_annotation` replies to.
     let linked = make_annotation("ann00000002", "39945b2fed", "unlinked PayPal note", 0.9);

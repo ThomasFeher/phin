@@ -1,11 +1,10 @@
 //! The CONFIG half of the daemon transport of plan item 3.6 — the module
 //! the row of the plan puts under `core/src/technical/`: the names
 //! `127.0.0.1:47623` (the DEFAULT of `core-protocol.md`, "Transport", the address row),
-//! the
-//! `phin.toml` READING that names the endpoint (`basic_toml` over the
-//! DOTTED spelling of `data-files.md:149`), the `state/core.lock`
-//! file (path, read, atomic write, removal), and the nonce the DAEMON
-//! MINTS for its lock file.
+//! the `phin.toml` READING that names the endpoint (`basic_toml` over the
+//! DOTTED spelling of `data-files.md` ("Configuration (TOML)"), the
+//! `state/core.lock` file (path, read, atomic write, removal), and the nonce
+//! the DAEMON MINTS for its lock file.
 
 //! Sub-row 3.6b of the USER's split of plan item 3.6 into 3.6a/3.6b/3.6c
 //! (decision 38): this module holds the CONFIG/LOCK/ENDPOINT/NONCE half and
@@ -25,7 +24,7 @@
 //!   bug of cycle 3: the endpoint always fell back to 47623); a test pins
 //!   the applied port.
 //! * **Lock file** (`core-protocol.md`, "Lock file and discovery",
-//! `data-files.md:143`):
+//! `data-files.md` ("`state/`")):
 //!   `state/core.lock` inside the data directory, holding the address the
 //!   daemon listens on plus its nonce, WRITTEN at daemon start-up and
 //!   REMOVED on exit. Reading it answers with the typed [`LockReading`]:
@@ -97,20 +96,25 @@ pub const DEFAULT_ADDRESS: &str = "127.0.0.1";
 /// configuration instead.
 pub const DEFAULT_PORT: i64 = 47623;
 
-/// The name of the lock file inside `<data dir>/state/` (`data-files.md:143`).
+/// The name of the lock file inside `<data dir>/state/`
+/// (`data-files.md`, "`state/`").
 pub const LOCK_FILE_NAME: &str = "core.lock";
 
-/// The state directory the lock file lives in (`data-files.md:139-143`).
+/// The state directory the lock file lives in (`data-files.md`,
+/// "`state/`").
 pub const STATE_DIR_NAME: &str = "state";
 
-/// The configuration file the endpoint is read from (`data-files.md:151`, a
-/// DRAFT path, honoured by user decision 31=C).
+/// The configuration file the endpoint is read from (`data-files.md`,
+/// "Configuration (TOML)"): the doc fixes `phin.toml` inside the data
+/// directory (plan 3.6, honoured by user decision 31=C).
 pub const CONFIG_FILE_NAME: &str = "phin.toml";
 
-/// The `core.address` key of the configuration (`data-files.md:146-152`).
+/// The `core.address` key of the configuration (`data-files.md`,
+/// "Configuration (TOML)").
 pub const ADDRESS_KEY: &str = "core.address";
 
-/// The `core.port` key of the configuration (`data-files.md:146-152`).
+/// The `core.port` key of the configuration (`data-files.md`,
+/// "Configuration (TOML)").
 pub const PORT_KEY: &str = "core.port";
 
 /// The `address` key inside the `core` table the parser builds for the dotted
@@ -121,8 +125,9 @@ pub const ADDRESS_TABLE_KEY: &str = "address";
 pub const PORT_TABLE_KEY: &str = "port";
 
 /// The `core.idle_timeout` key of the configuration (user decision 40
-/// closed the doc gap the OPEN question of 3.6c raised, and `data-files.md:147`
-/// now NAMES this key): the idle timeout of `core-protocol.md` ("Transport") as an
+/// closed the doc gap the OPEN question of 3.6c raised, and the
+/// "Configuration (TOML)" key list of `data-files.md` now NAMES this key):
+/// the idle timeout of `core-protocol.md` ("Transport") as an
 /// INTEGER of SECONDS.
 pub const IDLE_KEY: &str = "core.idle_timeout";
 
@@ -203,7 +208,7 @@ pub fn parse_endpoint(host: String, port: i64) -> (Option<Endpoint>, Vec<Endpoin
 /// Read the `host:port` text of a configured `core.address`.
 ///
 /// `core-protocol.md` ("Transport", the address row) names ONE address while
-/// `data-files.md:149` names TWO
+/// the key list of `data-files.md` ("Configuration (TOML)") names TWO
 /// keys, and the lock file of `core-protocol.md` ("Lock file and discovery") writes the
 /// address as
 /// `host:port`; so the address text may carry the port, and an explicit
@@ -298,11 +303,12 @@ pub enum ConfigIssue {
 /// The idle timeout the CONFIGURATION fixes, in SECONDS (user decision 40:
 /// the idle timeout of `core-protocol.md` ("Transport") — 900 SECONDS, 15
 /// minutes "without commands" — is spelled by the key `core.idle_timeout` of
-/// `data-files.md:147`, and an ABSENT key means
+/// `data-files.md` ("Configuration (TOML)"), and an ABSENT key means
 /// [`DEFAULT_IDLE_SECONDS`] of `transport.rs` = 900):
 ///
-/// * SAME typed route as [`endpoint_from_config`]: `basic_toml` reads the DOTTED
-///   spelling of `data-files.md:149` into a `core` TABLE, so ONE lookup path
+/// * SAME typed route as [`endpoint_from_config`]: `basic_toml` reads the
+///   DOTTED spelling of `data-files.md` ("Configuration (TOML)") into a
+///   `core` TABLE, so ONE lookup path
 ///   serves BOTH spellings.
 /// * SAME `ConfigIssue` shape, and NOTHING ELSE defaults: a key PRESENT with
 ///   the WRONG JSON type, a ZERO or a NEGATIVE value are typed complaints
@@ -475,7 +481,8 @@ fn int_of(
 ///   configuration" is exercised rather than defaulted (planning decision 7:
 ///   the documented default port is never bound by a test).
 /// * `basic_toml::from_str<serde_json::Value>` reads the DOTTED spelling of
-///   `data-files.md:149` (`core.address`) into a `core` TABLE, so ONE lookup
+///   `core.address` of `data-files.md` ("Configuration (TOML)") into a
+///   `core` TABLE, so ONE lookup
 ///   path serves both spellings, and `serde_json::Value` is already a dependency
 ///   of this package — which keeps the values in the same typed JSON the codec
 ///   of plan 3.1 reads. THIS is the production use of the `basic-toml`
@@ -555,7 +562,8 @@ pub fn endpoint_from_config(data_dir: &std::path::Path) -> (Option<Endpoint>, Ve
                                             // as `host:port`); an explicit `core.port`
                                             // then OVERRIDES it, because
                                             // `core-protocol.md`'s "Transport" address row
-                                            // names ONE address while `data-files.md:149`
+                                            // names ONE address while the key list
+                                            // of `data-files.md` ("Configuration (TOML)")
                                             // names TWO keys.
                                             match text_of(
                                                 section,
@@ -902,7 +910,8 @@ pub fn plugin_program_issue(configured: &str, data_dir: &std::path::Path) -> Opt
 // The lock file
 // ---------------------------------------------------------------------------
 
-/// The path of `state/core.lock` inside the data directory (`data-files.md:143`).
+/// The path of `state/core.lock` inside the data directory
+/// (`data-files.md`, "`state/`").
 pub fn lock_path(data_dir: &std::path::Path) -> std::path::PathBuf {
     return data_dir
         .join(STATE_DIR_NAME)
@@ -982,9 +991,9 @@ pub fn write_lock(
 
 /// What removing the lock file came down to.
 ///
-/// The DAEMON takes this path on exit (`core-protocol.md`, "Shutdown",
-/// `data-files.md:143`); an interface that REUSED a running daemon never does
-/// (`architecture.md:248`), which is why nothing on the interface side of this
+/// The DAEMON takes this path on exit (`core-protocol.md`, "Shutdown", and
+/// `data-files.md` ("`state/`")); an interface that REUSED a running daemon
+/// never does (`architecture.md:248`), which is why nothing on the interface side of this
 /// module removes a lock. `std::fs::remove_file` is used directly because
 /// plan 2.5's `fs_atomic.rs` has no removal helper.
 #[derive(Debug, Eq, PartialEq)]
@@ -1303,8 +1312,8 @@ fn the_minted_nonce_is_stable_for_a_seed_and_different_across_seeds() {
 #[test]
 fn the_configuration_names_the_endpoint_and_a_core_port_key_overrides_it() {
     // `core-protocol.md` ("Transport", the address row) names ONE address while
-    // `data-files.md:149`
-    // names TWO keys: `core.address` carries `host:port` (the spelling of
+    // the key list of `data-files.md` ("Configuration (TOML)") names TWO
+    // keys: `core.address` carries `host:port` (the spelling of
     // the lock file, `core-protocol.md`'s "Lock file and discovery"), and `core.port`
     // then OVERRIDES
     // the port inside it — the RECORDED precedence decision of this module.
@@ -1496,7 +1505,8 @@ fn a_configuration_key_holding_the_wrong_type_is_a_typed_issue_never_a_default()
 #[test]
 fn the_lock_file_lands_at_state_core_lock_in_the_data_dir_and_round_trips_through_the_atomic_writer()
  {
-    // `data-files.md:143`: `state/core.lock` INSIDE the data directory —
+    // `data-files.md` ("`state/`"): `state/core.lock` INSIDE the data
+    // directory —
     // [`lock_path`]'s composition IS the assertion — and EVERY write goes
     // through plan 2.5's [`fs_atomic.write_atomic`] (temporary file plus
     // rename): a SECOND write's text round-trips through [`read_lock`],
@@ -1660,7 +1670,8 @@ fn a_core_table_configuration_names_the_same_endpoint_as_the_dotted_key_and_a_no
     //   all (`grep -rn '"\[core\]' core/` was EMPTY then) although the
     //   sibling gate must accept whatever spelling the USER's config file
     //   uses — `basic_toml` folds BOTH the DOTTED `core.address` of
-    //   `data-files.md:149` AND the `[core]` TABLE with `address`/`port`
+    //   `data-files.md` ("Configuration (TOML)") AND the `[core]` TABLE with
+    //   `address`/`port`
     //   INTO the SAME nested table, and this pins ONE lookup path serves
     //   BOTH spellings, TABLE + `port` override included;
     // * the configured HOST was UNPINNED: every config test of 3.6b wrote
@@ -2110,8 +2121,9 @@ fn plugin_program_path_rule_is_shared() {
     // The ONE path rule BOTH plugin kinds share — moved here from
     // `importer_host` by the fix of issue #2 with behaviour IDENTICAL: a
     // RELATIVE entry resolves against the DATA DIRECTORY
-    // (`data-files.md:155-161`), an ABSOLUTE one is kept as given. And
-    // [`plugin_program_issue`] checks EXACTLY this path — it never re-joins
+    // (`data-files.md`, "Configuration (TOML)"), an ABSOLUTE one is kept as
+    // given. And [`plugin_program_issue`] checks EXACTLY this path — it never
+    // re-joins
     // an absolute entry under the data directory.
     let dir = scratch_dir("plugin_program_path_rule_is_shared".to_string());
     assert!(

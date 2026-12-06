@@ -257,7 +257,8 @@ fn report_stderr(text: String) {
 
 /// What removing the lock file on a daemon exit is worth to the USER:
 /// [`transport_cfg::Removal`]'s typed outcome; only a FAILURE needs a line, and
-/// the line is `data-files.md:143`'s promise breaking ("removed on exit"),
+/// the line is the "removed on exit" promise of `data-files.md`
+/// ("`state/`") breaking,
 /// WHICH is why the exit below is then NOT clean either.
 fn report_removal(removal: transport_cfg::Removal) -> bool {
     match removal {
@@ -371,8 +372,8 @@ fn daemon_status(args: Vec<String>) -> i32 {
                     );
                     match exit {
                         // The two DOCUMENTED clean exits; a lock left BEHIND
-                        // (`Removal::Failed`) breaks `data-files.md:143`
-                        // ("removed on exit") and is NOT clean.
+                        // (`Removal::Failed`) breaks `data-files.md`
+                        // ("`state/`", "removed on exit") and is NOT clean.
                         transport::DaemonExit::IdleExit(removal) => {
                             if !report_removal(removal) {
                                 return 1;
@@ -409,8 +410,9 @@ fn daemon_status(args: Vec<String>) -> i32 {
 /// D5): the `--data-dir=` flag when the caller handed one (the
 /// very same flag `transport::daemon_settings` parses for the `--serve`
 /// branch, `transport::DATA_DIR_FLAG`), otherwise the CURRENT DIRECTORY of
-/// `data-files.md:152` ("data directory (default: current directory)"). A
-/// current directory that cannot be read is the plain `"."` the same default
+/// `data-files.md` ("Configuration (TOML)", the data directory key): "data
+/// directory (default: current directory)". A current directory that cannot
+/// be read is the plain `"."` the same default
 /// means, never a panic and never a guess of a different directory.
 fn pipe_data_dir(args: &Vec<String>) -> std::path::PathBuf {
     for held in args.iter() {

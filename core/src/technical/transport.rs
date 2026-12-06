@@ -32,7 +32,7 @@
 //!   `core.address` and `core.port` in the
 //!   TOML configuration, default `127.0.0.1:47623`; only the address is configurable.
 //! * **Lock file** (`core-protocol.md`, "Lock file and discovery",
-//!   `data-files.md:143`):
+//!   `data-files.md` ("`state/`")):
 //!   `state/core.lock` inside the data directory, holding the address the daemon
 //!   listens on plus its nonce; written at daemon start-up, removed on exit. The
 //!   text itself is encoded and parsed by `proto/src/handshake.rs`, which is
@@ -70,8 +70,8 @@
 //!   timeout of `core-protocol.md` ("Transport") is what `architecture.md:366`
 //!   calls "configurable, default 15 minutes"; the key that spells it is
 //!   `core.idle_timeout`, which the configuration key list of
-//!   `data-files.md:146-152` names too (user decision 40 closed the gap 3.6c
-//!   left OPEN). It is
+//!   `data-files.md` ("Configuration (TOML)") names too (user decision 40
+//!   closed the gap 3.6c left OPEN). It is
 //!   [`DEFAULT_IDLE_SECONDS`] passed down as a value, and the daemon CHILD learns
 //!   it through its own argv ([--idle-timeout=...]).
 //! * **The address precedence.** `core.address` may be written as the `host:port`
@@ -196,9 +196,9 @@ use crate::protocol::interpret::TextInput;
 
 /// The idle timeout this build DEFAULTS to: 15 MINUTES without commands, per
 /// `core-protocol.md` ("Transport", the idle-timeout row); it is the FALLBACK of
-/// the configuration key
-/// `core.idle_timeout` of `data-files.md:147` (user decision 40, which
-/// closed the doc gap 3.6c left OPEN), and named as a constant because the
+/// the configuration key `core.idle_timeout` of `data-files.md`,
+/// "Configuration (TOML)" (user decision 40, which closed the doc gap 3.6c
+/// left OPEN), and named as a constant because the
 /// value crosses a process boundary: [`spawn_arguments`] hands the RESOLVED
 /// value to the daemon child, which the `--idle-timeout=` flag OVERRIDES
 /// the key with (`daemon_settings` reads the flag FIRST).
@@ -524,7 +524,9 @@ pub enum Why {
     /// A lock file is there, but this build cannot read it; the text is
     /// `handshake.rs:38`'s own complaint. The daemon that wrote it is NOT in
     /// charge here, and the daemon this flow starts OVERWRITES the file
-    /// (`data-files.md:143`: the one lock file is the current daemon's).
+    /// (`data-files.md`'s "`state/`" says the one lock file belongs to the
+    /// current daemon; `core-protocol.md` ("Lock file and discovery") fixes
+    /// that it is written again at daemon start-up).
     LockUnreadable(String),
     /// Nothing listens at the endpoint the lock (or the configuration) names,
     /// which is how a lock left behind by a daemon that has since EXITED reads:
@@ -1476,7 +1478,7 @@ pub struct DaemonHandle {
 pub enum DaemonStart {
     /// The listener is bound and the lock file is written: the handle carries
     /// both (the lock file is the daemon's from this moment on,
-    /// `data-files.md:143`).
+    /// `data-files.md` ("`state/`")).
     Ready(DaemonHandle),
     /// The configured address could not be bound — a port held by an unrelated
     /// process, `architecture.md:250`. The texts are the CONFIGURED ADDRESS
@@ -1521,8 +1523,8 @@ pub fn daemon_nonce_seed(address: String, data_dir: &std::path::Path) -> String 
 }
 
 /// Start the daemon: bind, then write `state/core.lock`
-/// (`core-protocol.md`, "Lock file and discovery", `data-files.md:143`), and
-/// only then serve.
+/// (`core-protocol.md`'s "Lock file and discovery" and `data-files.md`'s
+/// "`state/`" section), and only then serve.
 ///
 /// The order is fixed by the docs: the lock file appears WITH the daemon,
 /// never before it, so a discovery that reads a lock always finds a listener
@@ -1550,9 +1552,13 @@ pub fn daemon_start(endpoint: &Endpoint, data_dir: &std::path::Path) -> DaemonSt
                 Ok(_) => {
                     // `idle_seconds` is THIS daemon's own idle timeout: it
                     // arrives through the daemon's argv from
-                    // [`spawn_arguments`] (decision 34 — the documented config
-                    // keys of `data-files.md:146-152` hold NO timeout key,
-                    // and inventing one is forbidden), and it becomes the
+                    // [`spawn_arguments`] (decision 34: an interface-spawned child
+                    // ALWAYS gets `--idle-timeout=`, so for THIS child argv
+                    // carries the value and it is not read from the child's own
+                    // configuration; a `--serve` child WITHOUT the flag falls
+                    // back to the `core.idle_timeout` key user decision 40
+                    // added, which `data-files.md` ("Configuration (TOML)")
+                    // names), and it becomes the
                     // read timeout of every connection and the accept-loop's
                     // clock in [`serve_daemon`].
                     return DaemonStart::Ready(DaemonHandle {
@@ -1891,9 +1897,9 @@ pub fn serve_one_connection(
 }
 
 /// What the daemon's whole life came down to; EVERY variant carries the
-/// [`Removal`] of the lock file (`core-protocol.md`, "Transport",
-/// `data-files.md:143`: the lock file is removed on exit, on EVERY exit
-/// path OF THE DAEMON — reuse on the interface side never removes it, see
+/// [`Removal`] of the lock file (`core-protocol.md`, "Transport", and the
+/// "`state/`" rule of `data-files.md`: the lock file is removed on exit, on
+/// EVERY exit path OF THE DAEMON — reuse on the interface side never removes it, see
 /// [`connect_or_spawn`] and [`remove_lock`]'s docs).
 #[derive(Debug, Eq, PartialEq)]
 pub enum DaemonExit {
@@ -2056,12 +2062,13 @@ pub struct DaemonSettings {
     /// The port to bind (the `--port=` flag, else the configuration).
     pub port: i64,
     /// The data directory (the `--data-dir=` flag, else the CURRENT
-    /// DIRECTORY — `data-files.md:152`: "data directory (default: current
-    /// directory)").
+    /// DIRECTORY — `data-files.md` ("Configuration (TOML)"): "data directory
+    /// (default: current directory)").
     pub data_dir: std::path::PathBuf,
     /// The idle timeout in seconds: the `--idle-timeout=` flag of THIS argv
     /// OVERRIDES the CONFIGURATION, and what the flag leaves unset falls back
-    /// to the key `core.idle_timeout` of `data-files.md:147` (user decision 40),
+    /// to the key `core.idle_timeout` of `data-files.md`
+    /// ("Configuration (TOML)") (user decision 40),
     /// which itself falls back to [`DEFAULT_IDLE_SECONDS`] = the 15 MINUTES
     /// without commands of `core-protocol.md` ("Transport"). The value is
     /// EXACTLY what
@@ -2192,8 +2199,8 @@ pub fn daemon_settings(args: Vec<String>) -> (Option<DaemonSettings>, Vec<Daemon
     // THE IDLE WINDOW precedence (user decision 40): an explicit
     // `--idle-timeout=` flag is EXPLICIT and WINS; what the flag leaves unset
     // falls back to the CONFIGURATION KEY `core.idle_timeout`
-    // (`data-files.md:147`, integer SECONDS), whose own ABSENT case is
-    // [`DEFAULT_IDLE_SECONDS`]. A key of the WRONG type, ZERO or NEGATIVE is
+    // (`data-files.md`, "Configuration (TOML)", integer SECONDS), whose own
+    // ABSENT case is [`DEFAULT_IDLE_SECONDS`]. A key of the WRONG type, ZERO or NEGATIVE is
     // a typed [`ConfigIssue`] list, NEVER a default.
     match idle_flag_seconds {
         Some(held) => {
@@ -2491,8 +2498,9 @@ fn free_port(base: i64) -> i64 {
 }
 
 /// The `phin.toml` of a scratch data directory, carrying the DOTTED spelling
-/// `data-files.md:149` and a FREE port: EVERY test of this module WRITES a
-/// configuration, so "the endpoint comes from the configuration" is
+/// of the keys `data-files.md` ("Configuration (TOML)") names, and a FREE
+/// port: EVERY test of this module WRITES a configuration, so "the endpoint
+/// comes from the configuration" is
 /// EXERCISED rather than defaulted (planning decision 7 again).
 #[cfg(test)]
 fn write_config(dir: &std::path::PathBuf, port: i64) {
@@ -4631,8 +4639,8 @@ fn a_daemon_that_never_sees_a_connection_exits_idle_on_the_accept_loop_clock() {
     // ROUTE 6b — the ACCEPT-LOOP clock, the OTHER route to the same
     // documented exit: a listener NOBODY ever connects to, so the daemon
     // DIES on `waited >= idle_millis` with no connection in hand and NO
-    // command seen, REMOVING the lock file (`data-files.md:143`). Distinct
-    // from the test above because NOTHING is being SERVED there — that is
+    // command seen, REMOVING the lock file (`data-files.md`, "`state/`").
+    // Distinct from the test above because NOTHING is being SERVED there — that is
     // the reading of "WITHOUT commands" at the accept boundary.
     let dir = scratch_dir(
         "a_daemon_that_never_sees_a_connection_exits_idle_on_the_accept_loop_clock".to_string(),
@@ -4812,7 +4820,8 @@ fn quiet_shape(port: i64, nonce: String, shape: PeerShape) -> QuietPeerSpec {
 /// Drive ONE [`serve_daemon`] call of a GIVEN window against TWO interfaces and
 /// report the exit PLUS how long the daemon LIVED, measured from the moment
 /// BEFORE the accept loop started. EVERY exit path of the daemon also REMOVES
-/// the lock file (`data-files.md:143`), which is asserted HERE so each test
+/// the lock file (`data-files.md`, "`state/`"), which is asserted HERE so
+/// each test
 /// below only has to state WHICH exit it expects. THE wall-clock length is
 /// what 3.6c could not keep under ONE window: its `waited = 0;` reset plus a
 /// FULL `idle_seconds` read deadline made the tail after the last command
@@ -5301,11 +5310,12 @@ fn a_late_connection_gets_the_remainder_of_the_window_as_its_first_read_deadline
 
 #[test]
 fn the_idle_timeout_key_is_applied_in_both_spellings_and_absent_means_the_default() {
-    // User decision 40: `core.idle_timeout` (integer SECONDS, `data-files.md:147`)
-    // is the documented spelling of the idle timeout of `core-protocol.md`
-    // ("Transport").
-    // A NON-DEFAULT value must be APPLIED in BOTH spellings `data-files.md:149`
-    // documents (`basic_toml` reads the DOTTED key into a `core` TABLE), and
+    // User decision 40: `core.idle_timeout` (integer SECONDS) is the
+    // `data-files.md` ("Configuration (TOML)") spelling of the idle timeout
+    // of `core-protocol.md` ("Transport"). A NON-DEFAULT value must be
+    // APPLIED in BOTH spellings this build reads (`basic_toml` reads the
+    // DOTTED key that `data-files.md` ("Configuration (TOML)") names into a
+    // `core` TABLE), and
     // an ABSENT key must mean [`DEFAULT_IDLE_SECONDS`] = 900 = the 15 MINUTES
     // the doc fixes.
     let dir = scratch_dir(
