@@ -24,12 +24,15 @@
 //!
 //! # What the interface docs fix
 //!
-//! * **Framing and carrier** (`doc/architecture/core-protocol.md:8-16`): JSON-Lines
+//! * **Framing and carrier** (`doc/architecture/core-protocol.md`, "Transport"
+//!   — framing and carrier rows): JSON-Lines
 //!   over a TCP stream on `127.0.0.1`, one connection per session; the framing
 //!   belongs to `proto::codec` and is reused, never re-implemented here.
-//! * **Address** (`core-protocol.md:14`): `core.address` and `core.port` in the
+//! * **Address** (`core-protocol.md`, "Transport", the address row): the keys
+//!   `core.address` and `core.port` in the
 //!   TOML configuration, default `127.0.0.1:47623`; only the address is configurable.
-//! * **Lock file** (`core-protocol.md:18-28`, `data-files.md:143`):
+//! * **Lock file** (`core-protocol.md`, "Lock file and discovery",
+//!   `data-files.md:143`):
 //!   `state/core.lock` inside the data directory, holding the address the daemon
 //!   listens on plus its nonce; written at daemon start-up, removed on exit. The
 //!   text itself is encoded and parsed by `proto/src/handshake.rs`, which is
@@ -53,26 +56,30 @@
 //!   at a time, so the sharing rule holds BY CONSTRUCTION: one session's
 //!   interpreter loop writes its command's whole event block to its own socket
 //!   before the daemon reads another connection. See the deferred item below.
-//! * **Shutdown** (`core-protocol.md:192-201`, `:16`): the `shutdown` command
-//!   exits the daemon and removes the lock; the idle timeout does the same.
-//! * **Unknown input** (`core-protocol.md:203-209`): an unparseable line is
+//! * **Shutdown** (`core-protocol.md`: "Shutdown" and the idle-timeout rule
+//!   of "Transport"): the `shutdown` command exits the daemon and removes the
+//!   lock; the idle timeout does the same.
+//! * **Unknown input** (`core-protocol.md`, "Unknown input"): an unparseable line is
 //!   answered by the interpreter and the daemon stays alive; a partial line is
 //!   never resynchronized — which is also why the pending text of a peer is kept
 //!   pending here, and capped (see the bound below).
 //!
 //! # Decisions this module had to make (doc is silent, so they are RECORDED)
 //!
-//! * **Idle timeout is a typed parameter, not a config key.** `core-protocol.md:16`
-//!   and `architecture.md:366` call it "configurable, default 15 minutes", but
-//!   `data-files.md:146-152` lists the configuration keys and there is NO
-//!   timeout key, and plan rule 8 forbids inventing one. It is
+//! * **Idle timeout is a typed parameter, not a bare config value.** The idle
+//!   timeout of `core-protocol.md` ("Transport") is what `architecture.md:366`
+//!   calls "configurable, default 15 minutes"; the key that spells it is
+//!   `core.idle_timeout`, which the configuration key list of
+//!   `data-files.md:146-152` names too (user decision 40 closed the gap 3.6c
+//!   left OPEN). It is
 //!   [`DEFAULT_IDLE_SECONDS`] passed down as a value, and the daemon CHILD learns
-//!   it through its own argv ([--idle-timeout=...]). A doc amendment + USER
-//!   decision is owed for where the value is configured.
+//!   it through its own argv ([--idle-timeout=...]).
 //! * **The address precedence.** `core.address` may be written as the `host:port`
 //!   text the lock file uses; `core.port` then OVERRIDES the port inside it,
-//!   because two keys cannot both be "the address" of `core-protocol.md:14`.
-//! * **The lock file is read for the nonce only** (`core-protocol.md:37`, `:41-43`):
+//!   because two keys cannot both be "the address" of `core-protocol.md`'s
+//!   "Transport" address row.
+//! * **The lock file is read for the nonce only** (`core-protocol.md`, "Lock
+//!   file and discovery"):
 //!   the address inside it is compared nowhere in this build — the doc's own rule
 //!   is that a lock disagreeing with the configuration FAILS the handshake, and
 //!   the handshake fails by itself when the configured address holds a daemon
@@ -88,8 +95,10 @@
 //! * **The session id of a connection** is derived from the lock nonce
 //!   (`proto::handshake::session_id_of`) and handed to
 //!   `interpret::run_session`, replacing `interpret::DEFAULT_SESSION` — decision
-//!   28. `core-protocol.md:74` shows the informational value `core-1`, so a
-//!   doc amendment is owed (recorded in `proto/src/handshake.rs` too).
+//!   28. `core-protocol.md` ("Handshake") fixes the value as `core-<nonce>` of
+//!   the lock nonce (the `core-1` of its example is literal text kept short on
+//!   purpose), which is what `proto::handshake::session_id_of` writes (the same
+//!   is recorded in `proto/src/handshake.rs`).
 //! * **The transport owns the handshake-before-commands obligation** (decision
 //!   29/30): the interpreter cannot see ordering across a session boundary, so
 //!   [`open_session`] writes the handshake frame, reads exactly ONE answer line,
@@ -185,8 +194,9 @@ use crate::technical::transport_cfg::{
 #[cfg(test)]
 use crate::protocol::interpret::TextInput;
 
-/// The idle timeout this build DEFAULTS to: 15 MINUTES without commands
-/// (`core-protocol.md:16`), the FALLBACK of the configuration key
+/// The idle timeout this build DEFAULTS to: 15 MINUTES without commands, per
+/// `core-protocol.md` ("Transport", the idle-timeout row); it is the FALLBACK of
+/// the configuration key
 /// `core.idle_timeout` of `data-files.md:147` (user decision 40, which
 /// closed the doc gap 3.6c left OPEN), and named as a constant because the
 /// value crosses a process boundary: [`spawn_arguments`] hands the RESOLVED
@@ -213,8 +223,8 @@ pub const PENDING_MAX_BYTES: usize = 65_536;
 
 /// The `code` of the ONE refusal the handshake gate of [`serve_one_connection`]
 /// writes (GitHub issue #1, the user's option 1 of 2026-12-01: the DAEMON
-/// enforces the handshake). `core-protocol.md` names the code in the list of
-/// its "Error" section; a code carried verbatim by
+/// enforces the handshake). `core-protocol.md` names the code in the list of its
+/// "Events" section; a code carried verbatim by
 /// [`proto::event::ErrorReason.Other`] — plan 3.3's escape hatch for codes an
 /// older interface must still read — rather than by an invented variant of that
 /// enum.
@@ -238,7 +248,7 @@ pub struct StreamText {
 
     /// The text received after the last line end, kept exactly as `proto`'s
     /// framing keeps a partial line — "the stream never resynchronizes on a
-    //  partial line" (`core-protocol.md:203-209`) — and bounded by
+    //  partial line" (`core-protocol.md`, "Unknown input") — and bounded by
     /// [`PENDING_MAX_BYTES`] (see the module doc).
     pub pending: String,
 
@@ -253,7 +263,7 @@ pub struct StreamText {
     pub unreadable: String,
 
     /// Set when a read reached the timeout this connection was given: for a
-    /// connection that is the doc's idle condition (`core-protocol.md:16`), NOT
+    /// connection that is the doc's idle condition (`core-protocol.md`, "Transport"), NOT
     /// a failure, and the serve loop of the daemon reads this field.
     pub timed_out: bool,
 
@@ -265,8 +275,9 @@ pub struct StreamText {
     /// The idle window this side ENFORCES, in SECONDS: on the interface side
     /// ([`open_session`]) the FULL timeout, since that session owns its own clock;
     /// on a connection ACCEPTED by the daemon ([`serve_one_connection`]) the
-    /// REMAINDER of the daemon's ONE shared window (decision 39: `core-protocol.md:16`'s
-    /// "15 minutes WITHOUT commands" is measured from the last COMMAND LINE
+    /// REMAINDER of the daemon's ONE shared window (decision 39: the idle
+    /// window of `core-protocol.md` ("Transport") is 15 minutes counted
+    /// "without commands", measured from the last COMMAND LINE
     //   read ANYWHERE, so 3.6d hands a connection what is LEFT, never a fresh
     //   window).
     pub window_seconds: i64,
@@ -374,7 +385,7 @@ impl interpret::TextInput for StreamText {
                     }
                     if self.pending.contains("\n") {
                         // A COMMAND LINE HAS been read HERE: the doc's idle window
-                        // STARTS over at THIS moment (`core-protocol.md:16`: the
+                        // STARTS over at THIS moment (`core-protocol.md` ("Transport"): the
                         // timeout is counted "WITHOUT commands", not "WITHOUT
                         // interfaces"), for the read deadline of this session AND
                         // for the daemon's shared clock (see
@@ -445,21 +456,22 @@ pub struct Connection {
     /// The event sink of plan 3.3, over the same socket.
     pub sink: LatchSink,
 
-    /// The endpoint this connection was made to, as `core-protocol.md:26`
-    /// writes it.
+    /// The endpoint this connection was made to, as the `address=` line of
+    /// `core-protocol.md` ("Lock file and discovery") writes it.
     pub address: String,
 
     /// The session id `proto::handshake::session_id_of` derives from the nonce
-    /// this connection announced; `core-protocol.md:385` says a session that
-    /// ends at the socket keeps that id, and the caller who starts a NEW
+    /// this connection announced (a rule of THIS BUILD, not of
+    /// `core-protocol.md`): a session that ends at the socket keeps that id,
+    /// and the caller who starts a NEW
     /// connection must NOT reuse it (`commands.rs:87`).
     pub session: String,
 }
 
 /// Why one attempt at an endpoint came down to what it came down to. One enum
 /// serves BOTH the reuse question of `architecture.md:247-248` and the handshake
-/// obligation of `core-protocol.md:15`, because they are the SAME procedure
-/// seen from two sides: what cannot be commanded is what must not be asked.
+/// obligation of `core-protocol.md` ("Handshake"), because they are the SAME procedure
+/// /// seen from two sides: what cannot be commanded is what must not be asked.
 #[derive(Debug, Eq, PartialEq)]
 pub enum Attempt {
     /// The endpoint was reached, the version answer was read and checked, and
@@ -470,8 +482,9 @@ pub enum Attempt {
     /// are the endpoint and the OS's own message.
     NothingListening(String, String),
     /// Something listens, but what answers the version request is NOT a core
-    /// daemon (`core-protocol.md:11` calls the daemon the "ONLY answerer of
-    /// version requests at this address"). Clause (d): this transport refuses
+    /// daemon (`core-protocol.md` ("Handshake"): a nonce that does not echo or
+    /// a missing answer means the listener is not our daemon). Clause (d): this
+    /// transport refuses
     /// rather than commanding a foreign listener. The texts are the endpoint
     /// and `proto`'s complaint from `handshake.rs:36`.
     NotOurDaemon(String, String),
@@ -492,9 +505,10 @@ pub enum Attempt {
     /// `proto`'s own message.
     Undecodable(String, String),
     /// The handshake answer carries no `version` field at all, so the version
-    /// THIS BUILD SPEAKS is not substituted for it (`core-protocol.md:391-393`:
-    /// "`answer` is checked ... and `answer.version` is the number that is
-    /// compared"). Endpoint and session id.
+    /// THIS BUILD SPEAKS is not substituted for it (`core-protocol.md`:
+    /// "Versioning" compares the handshake versions and "Handshake" fixes the
+    /// `hello` payload, but NEITHER says a missing `version` may be supplied).
+    /// Endpoint and session id.
     NoVersionField(String, String),
     /// The peer streamed more than [`PENDING_MAX_BYTES`] bytes without a line
     /// end: the endpoint and the size seen.
@@ -997,7 +1011,8 @@ pub fn connect_or_spawn(
 ///    same contract): a NONCE that is not a wellformed instance id is
 ///    refused BEFORE the socket is even opened, as a typed
 ///    [`Attempt.FrameUnwritten`], and NO frame is ever asked for;
-/// 2. connect, with the read timeout of `core-protocol.md:16` set on the socket;
+/// 2. connect, with the idle timeout of `core-protocol.md` ("Transport") set
+///    as the read timeout of the socket;
 /// 3. write the frame naming the version request (`handshake.rs:26`);
 /// 4. read ONE line;
 /// 5. check it with `proto`'s checker of `handshake.rs:36`;
@@ -1116,7 +1131,8 @@ pub fn open_session(
                                         HandshakeCheck::Echoed => {
                                             // The pair goes out ONLY here. The read
                                             // timeout is widened to the idle timeout
-                                            // for the session itself (`core-protocol.md:16`:
+                                            // for the session itself
+                                            // (`core-protocol.md`, "Transport"):
                                             // the idle timeout IS the connection's
                                             // read timeout).
                                             set_read_deadline(&socket, idle_seconds);
@@ -1299,7 +1315,8 @@ fn millis_pause(value: i64) -> Duration {
 /// blocks forever, which no caller of this module wants, but nothing this
 /// build can DO about a refusal except let the read behave as the socket
 /// chooses — the failure reason is not a protocol event, and the doc fixes
-/// no error for it (`core-protocol.md:16` only fixes THAT a timeout is set).
+/// no error for it (`core-protocol.md` ("Transport") fixes the idle timeout,
+/// not the socket's own deadline).
 fn set_read_deadline(socket: &TcpStream, seconds: i64) {
     match socket.set_read_timeout(timeout_value(seconds)) {
         Err(_) => {}
@@ -1348,10 +1365,9 @@ fn whole_seconds_left(millis: i64) -> i64 {
 
 /// The length of the handshake read timeout this transport sets by default
 /// ([`open_session`] takes the value; production callers pass this constant):
-/// `core-protocol.md:16` fixes THAT a read timeout is set on the socket,
-/// never ITS length, so 5 seconds is a RECORDED INVENTION, small enough for
-/// a dead interface to fail fast and far too small to confuse the idle timeout
-/// (15 MINUTES) of the same paragraph.
+/// `core-protocol.md` ("Handshake") bounds the reading of the `hello` answer at
+/// 5 seconds, so THIS length is the doc's, not an invention — and it stays far
+/// too small to confuse the idle timeout (15 MINUTES) that "Transport" fixes.
 pub const HANDSHAKE_TIMEOUT_SECONDS: i64 = 5;
 
 /// Open the socket of an endpoint: the port of an [`Endpoint`] is an [`i64`]
@@ -1475,7 +1491,7 @@ pub enum DaemonStart {
 }
 
 /// The bind of the daemon's listener on the configured address
-/// (`core-protocol.md:12`: TCP on `127.0.0.1`).
+/// (`core-protocol.md`, "Transport": the carrier row, TCP on `127.0.0.1`).
 fn bind_listener(endpoint: &Endpoint) -> Result<TcpListener, std::io::Error> {
     match bind_port(endpoint) {
         None => {
@@ -1505,7 +1521,8 @@ pub fn daemon_nonce_seed(address: String, data_dir: &std::path::Path) -> String 
 }
 
 /// Start the daemon: bind, then write `state/core.lock`
-/// (`core-protocol.md:18-28`, `data-files.md:143`), and only then serve.
+/// (`core-protocol.md`, "Lock file and discovery", `data-files.md:143`), and
+/// only then serve.
 ///
 /// The order is fixed by the docs: the lock file appears WITH the daemon,
 /// never before it, so a discovery that reads a lock always finds a listener
@@ -1551,20 +1568,22 @@ pub fn daemon_start(endpoint: &Endpoint, data_dir: &std::path::Path) -> DaemonSt
 }
 
 /// What one served connection left the daemon to do. The TWO outcomes that
-/// end the daemon are exactly the doc's two (`core-protocol.md:192-201`: the
-/// idle timeout, and the `shutdown` command whose answer IS the closed
-/// stream); everything else is "this interface went away, another may come".
+/// end the daemon are exactly the doc's two (`core-protocol.md`: "Shutdown"
+/// plus the idle-timeout rule of "Transport"): the idle timeout, and the
+/// `shutdown` command whose answer IS the closed stream; everything else is
+/// "this interface went away, another may come".
 #[derive(Debug, Eq, PartialEq)]
 pub enum SessionEnd {
     /// The peer closed its side (end of stream): the session is over and the
     /// daemon stays for the next connection — which is what the live test
     /// of clause (e) turns on.
     PeerClosed,
-    /// The connection's read reached the idle timeout: `core-protocol.md:16`'s
-    /// "15 minutes WITHOUT commands" seen from the socket — the daemon EXITS.
+    /// The connection's read reached the idle timeout: the 15 minutes
+    /// "without commands" of `core-protocol.md` ("Transport"), seen from the
+    /// socket — the daemon EXITS.
     IdleTimeout,
     /// The connection sent `shutdown`: the daemon EXITS and removes the lock
-    /// (`core-protocol.md:199`).
+    /// (`core-protocol.md`, "Shutdown").
     ShutDown,
     /// The connection's stream broke mid-session ([`interpret.Stop.StreamBroken`]
     /// of the connection); the doc's "Unknown input ... the daemon stays
@@ -1591,7 +1610,7 @@ pub enum SessionEnd {
 /// What one SERVED session left of the daemon's ONE shared idle window
 /// (decision 39): the second half of what [`serve_one_connection`] reports,
 /// and the ONLY thing the accept loop of [`serve_daemon`] advances its clock
-/// with. The DISTINCTION the doc forces: `core-protocol.md:16` counts the
+/// with. The DISTINCTION the doc forces: `core-protocol.md` ("Transport") counts
 /// timeout "WITHOUT commands", so a session that READ a command line RESETS
 /// the count from THAT line, while a session that read NOTHING AT ALL
 /// CONSUMES its whole length.
@@ -1752,7 +1771,8 @@ pub fn serve_one_connection(
     // The listener of [`serve_daemon`] is NON-BLOCKING, and on this platform
     // the accepted socket INHERITS that, which would turn every read into an
     // instant `WouldBlock`: the accepted stream is put back to BLOCKING and
-    // the read timeout of `core-protocol.md:16` becomes the idle timeout. It
+    // the read timeout of the socket IS the idle timeout of `core-protocol.md`
+    // ("Transport"). It
     // is the REMAINDER `window_seconds` the daemon hands out (decision 39),
     // NOT the full timeout, and [`StreamText.read_text`] RE-ARMS it from
     // there on, so the arrival of an interface NEVER extends anything.
@@ -1871,14 +1891,14 @@ pub fn serve_one_connection(
 }
 
 /// What the daemon's whole life came down to; EVERY variant carries the
-/// [`Removal`] of the lock file (`core-protocol.md:199`,
+/// [`Removal`] of the lock file (`core-protocol.md`, "Transport",
 /// `data-files.md:143`: the lock file is removed on exit, on EVERY exit
 /// path OF THE DAEMON — reuse on the interface side never removes it, see
 /// [`connect_or_spawn`] and [`remove_lock`]'s docs).
 #[derive(Debug, Eq, PartialEq)]
 pub enum DaemonExit {
     /// The idle timeout passed with no connection in hand and no command
-    //  seen: exit, as `core-protocol.md:16` orders.
+    //  seen: exit, as `core-protocol.md` ("Transport") orders.
     IdleExit(Removal),
     /// A connection sent `shutdown`: exit.
     ShutdownExit(Removal),
@@ -1892,7 +1912,8 @@ pub enum DaemonExit {
 /// channel and no second socket (this toolchain has no poll primitive and
 /// no stdlib channel, the toolchain facts of this row's cycle-1 log). THIS is
 /// ONLY the LENGTH OF THE WAIT, NEVER the clock: the WINDOW of
-/// `core-protocol.md:16` is measured in REAL time by [`millis_between`],
+/// `core-protocol.md`'s "Transport" window is measured in REAL time by
+/// [`millis_between`],
 /// because `std::thread::sleep` OVERSHOOTS — a `Duration` is a FLOOR, so every
 /// poll costs 250 ms PLUS the scheduler's overshoot. Summing the constant
 /// instead of reading the clock would UNDER-count the wall time by Σ(overshoot)
@@ -1906,7 +1927,8 @@ const ACCEPT_POLL_MILLIS: i64 = 250;
 /// on the idle timeout or on `shutdown`.
 ///
 /// ONE CONNECTION AT A TIME is this build's reading of the sharing rule
-/// (`core-protocol.md:14`: "the core serializes commands, so commands from
+/// (`core-protocol.md`, "Transport", the sharing row: "the core serializes
+/// commands, so commands from
 /// different interfaces interleave WHOLE-COMMAND-BY-WHOLE-COMMAND, never line
 /// by line"): the daemon finishes one session's event blocks — EVERY line
 /// of one command's block — before it reads the next connection, so no line
@@ -1924,8 +1946,9 @@ pub fn serve_daemon(
         Err(_) => {}
         Ok(_) => {}
     }
-    // The idle clock is ONE WINDOW (decision 39, `core-protocol.md:16`: the
-    // timeout is "15 minutes WITHOUT commands" — commands ANYWHERE, in a
+    // The idle clock is ONE WINDOW (decision 39, `core-protocol.md`
+    // ("Transport"), 15 minutes counted "without commands" — commands
+    // ANYWHERE, in a
     // session or between them), measured in MILLISECONDS SINCE the last
     // COMMAND LINE READ. An interface merely being ACCEPTED extends NOTHING:
     // the `waited = 0;` reset 3.6c put on every accepted connection is GONE,
@@ -1996,7 +2019,8 @@ pub fn serve_daemon(
                 if since_command_ms >= idle_millis {
                     // The window ran out while a session was in hand, so the
                     // daemon does NOT wait for another interface to notice:
-                    // `core-protocol.md:192-201` — exit and remove the lock.
+                    // `core-protocol.md`: "Shutdown" and the idle-timeout rule
+                    // of "Transport" — exit and remove the lock.
                     return DaemonExit::IdleExit(remove_lock(data_dir));
                 }
             }
@@ -2007,7 +2031,8 @@ pub fn serve_daemon(
                 }
                 std::thread::sleep(millis_pause(ACCEPT_POLL_MILLIS));
                 // REAL ELAPSED TIME, not the length of the WAIT: the WINDOW of
-                // `core-protocol.md:16` is "15 minutes WITHOUT commands" in
+                // `core-protocol.md` ("Transport") counts the window "without
+                // commands" in
                 // WALL TIME, so the clock spends what this poll ACTUALLY took
                 // (the 250 ms WAIT plus the sleep's overshoot).
                 let now = Instant::now();
@@ -2038,7 +2063,8 @@ pub struct DaemonSettings {
     /// OVERRIDES the CONFIGURATION, and what the flag leaves unset falls back
     /// to the key `core.idle_timeout` of `data-files.md:147` (user decision 40),
     /// which itself falls back to [`DEFAULT_IDLE_SECONDS`] = the 15 MINUTES
-    /// without commands of `core-protocol.md:16`. The value is EXACTLY what
+    /// without commands of `core-protocol.md` ("Transport"). The value is
+    /// EXACTLY what
     /// [`spawn_arguments`] hands the daemon child, so parent and child agree.
     pub idle_seconds: i64,
 }
@@ -2056,7 +2082,8 @@ pub enum DaemonFlagIssue {
     /// rule asks for (RECORDED EDGE).
     IdleTooSmall(i64),
     /// The `--address=`/`--port=` flags left the address UNSET and the
-    /// CONFIGURATION of `core-protocol.md:14` could not be read either; the
+    /// CONFIGURATION of `core-protocol.md` ("Transport") could not be read
+    /// either; the
     /// list is [`endpoint_from_config`]'s typed complaints. (The daemon this
     /// flow SPAWNS always gets BOTH flags EXPLICITLY from [`spawn_arguments`],
     /// so this refusal only bites a hand-started daemon.)
@@ -2143,8 +2170,9 @@ pub fn daemon_settings(args: Vec<String>) -> (Option<DaemonSettings>, Vec<Daemon
     }
     // The ADDRESS precedence of the module doc: an explicit `--address=`/
     // `--port=` flag is EXPLICIT; what a flag leaves unset falls back to
-    // the CONFIGURATION of `core-protocol.md:14` ("bind from
-    // config/flags"), which falls back to the documented DEFAULT itself.
+    // the CONFIGURATION of `core-protocol.md` ("Transport", where the daemon
+    // the interface starts wins a given flag over the matching key), which
+    // falls back to the documented DEFAULT itself.
     let host_given = host.len() > 0;
     if !(host_given && port_given) {
         match endpoint_from_config(&data_dir) {
@@ -3400,7 +3428,7 @@ fn an_unrelated_listener_is_refused_naming_the_configured_address_and_only_the_h
     // ("the peer demonstrably received NOTHING but the handshake line"):
     // the bytes DECODE via plan 3.1's codec to EXACTLY the `version`
     // COMMAND carrying THIS test's nonce — the handshake request of
-    // `core-protocol.md:15` — and NO verb of plan 3.2's command table
+    // `core-protocol.md` ("Handshake") — and NO verb of plan 3.2's table
     // except `version` occurs ANYWHERE in them, so no command of any kind
     // ("the interface never sends commands to an unknown process",
     // `architecture.md:250`) can have crossed this socket.
@@ -3593,7 +3621,8 @@ fn streamer_work(job: StreamingPeerJob) {
     // THE PEER'S bytes ARRIVE at the socket the CALLER's LISTENER
     // ACCEPTS — the caller ACCEPTS this very connection below, which
     // is ALSO the REAL shape: the DAEMON reads sessions from an
-    // ACCEPTED socket (`core-protocol.md:14`), never from the
+    // ACCEPTED socket (`core-protocol.md`, "Transport" — the carrier row),
+    // never from the
     // interface's own handle.
     let spec = job.spec;
     match job.socket {
@@ -3657,7 +3686,7 @@ fn a_peer_just_under_the_pending_limit_with_no_line_end_ends_as_the_half_line_fl
     // 61440 bytes withOUT A line end, then the peer's socket DIES.
     // NEVER a limit complaint — the bytes are ALL handed out, the
     // framing rule holds to the end ("the stream never resynchronizes
-    // on a partial line", `core-protocol.md:203-209`: at the END of
+    // on a partial line", `core-protocol.md` ("Unknown input"): at the END of
     // the input the HALF line is handed out and NOTHING completes it)
     // — read through the DAEMON's OWN [`StreamText`]. The reads run
     // BOUNDED against the deadline (the peer's thread AND its socket
@@ -4169,7 +4198,8 @@ fn one_daemon_hands_hellos_to_two_interfaces_which_interleave_whole_command_by_w
 fn a_connection_sending_shutdown_ends_the_daemon_and_lock_removal_is_reported() {
     // The in-process HALF of clause (g)'s lock observation: a connection
     // that sends the documented `shutdown` line ([`Command::Shutdown`] of
-    // `core-protocol.md:199` — "exit the daemon and remove `state/core.lock`")
+    // `core-protocol.md` ("Shutdown") — the daemon "exits and removes
+    // `state/core.lock`")
     // makes [`serve_one_connection`] answer `ShutDown`, and [`serve_daemon`]
     // EXITS THEN REMOVING THE LOCK: the lock file is written up front, GONE
     // after, and the reported [`DaemonExit.ShutdownExit`] carries the
@@ -4295,8 +4325,9 @@ fn start_hello_answering_fake(
 fn a_hello_answer_echoing_another_nonce_is_refused_as_not_our_daemon() {
     // ROUTE 1, THE NONCE ECHO. A peer that answers the version request with
     // a WELLFORMED `hello` carrying a DIFFERENT nonce is not our daemon
-    // (`core-protocol.md:11`: the daemon is the ONLY answerer of version
-    // requests at this address, and the lock file's nonce identifies WHICH
+    // (`core-protocol.md` ("Handshake"): a nonce that does not echo means the
+    // listener is not our daemon, and "Lock file and discovery" fixes that the
+    // nonce of the lock identifies WHICH
     // daemon), so [`open_session`] REFUSES with [`Attempt.NotOurDaemon`] and
     // hands out NO pair. Pinning it HERE is what makes the refusal of the
     // ECHO belong to this row's gate: the check itself lives in `proto`,
@@ -4399,7 +4430,8 @@ fn the_named_default_idle_seconds_is_the_15_minutes_without_commands_of_the_doc(
     // ROUTE 4: [`DEFAULT_IDLE_SECONDS`] is the value that crosses the process
     // boundary of the SPAWNED daemon (`IDLE_FLAG`), so its LENGTH is part of
     // the interface even though every test of this row passes its OWN small
-    // window: `core-protocol.md:16` fixes 15 MINUTES. THE LITERALS BELOW
+    // window: `core-protocol.md` ("Transport") fixes 15 MINUTES. THE LITERALS
+    // BELOW
     // NINE HUNDRED AND 15 TIMES 60, NOT the constant, so the named default
     // cannot quietly become another number.
     assert!(DEFAULT_IDLE_SECONDS == 900_i64);
@@ -4540,7 +4572,7 @@ fn the_sink_latches_at_a_flush_that_fails_on_an_already_written_line() {
 #[test]
 fn a_connection_that_never_sends_a_line_ends_the_session_as_the_connections_idle_timeout() {
     // ROUTE 6a — the CONNECTION's OWN READ DEADLINE, the half of
-    // `core-protocol.md:16`'s "15 minutes WITHOUT commands" that
+    // `core-protocol.md` ("Transport"), 15 minutes "without commands", that
     // [`serve_one_connection`] implements: the idle timeout IS the read
     // timeout of the open stream (the doc's clause, and the reason the
     // handshake's SHORT timeout is WIDENED in [`open_session`] before the
@@ -4878,8 +4910,9 @@ fn an_interface_that_arrives_without_reading_a_command_line_never_extends_the_wi
     // THE TEST 3.6d INVERTS: 3.6c pinned the accept-boundary reading of the
     // OPEN question with `the_accept_loop_idle_clock_starts_over_after_a_connection_is_served`
     // (same window, same interfaces, expects `ShutdownExit`), and the USER chose
-    // option A (decision 39): "15 minutes WITHOUT commands" of
-    // `core-protocol.md:16` is measured from the last COMMAND LINE read ANYWHERE,
+    // option A (decision 39): the 15 minutes "without commands" of
+    // `core-protocol.md` ("Transport") are measured from the last COMMAND LINE
+    // read ANYWHERE,
     // so an interface merely ARRIVING restarts NOTHING and this daemon is
     // ALREADY GONE when its second interface shows up. WINDOW 6 SECONDS: the
     // FIRST interface ARRIVES at 3 s and sends NOTHING (it reads no command
@@ -5269,7 +5302,8 @@ fn a_late_connection_gets_the_remainder_of_the_window_as_its_first_read_deadline
 #[test]
 fn the_idle_timeout_key_is_applied_in_both_spellings_and_absent_means_the_default() {
     // User decision 40: `core.idle_timeout` (integer SECONDS, `data-files.md:147`)
-    // is the documented spelling of `core-protocol.md:16`'s "configurable".
+    // is the documented spelling of the idle timeout of `core-protocol.md`
+    // ("Transport").
     // A NON-DEFAULT value must be APPLIED in BOTH spellings `data-files.md:149`
     // documents (`basic_toml` reads the DOTTED key into a `core` TABLE), and
     // an ABSENT key must mean [`DEFAULT_IDLE_SECONDS`] = 900 = the 15 MINUTES

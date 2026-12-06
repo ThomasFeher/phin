@@ -33,7 +33,8 @@ use tui::model::CommandRunner;
 use tui::model::SessionModel;
 
 /// The ONE session of the REPL process: the client stays open across commands
-/// (one connection, one `hello`, many commands — `core-protocol.md:15`), and a
+/// (one connection, one `hello`, many commands — `core-protocol.md`,
+/// "Transport": one connection per session), and a
 /// session that ended (`lost` or the daemon's answer to `shutdown`) is DROPPED
 /// so the next command opens a fresh one (`architecture.md:432`).
 struct Daemon {

@@ -60,7 +60,7 @@ pub enum Event {
 /// The `code` of an `error` event.
 ///
 /// The values are the draft list of `doc/architecture/core-protocol.md`
-/// ("Error"): `unknown-command`, `plugin-failed`, `converter-missing`, `io`,
+/// ("Events"): `unknown-command`, `plugin-failed`, `converter-missing`, `io`,
 /// `busy`. A code the doc does not name is kept verbatim in
 /// [`ErrorReason.Other`] so that a newer core is still readable by an older
 /// interface instead of being rejected.
@@ -228,7 +228,7 @@ pub fn event_from_fields(name: &str, fields: &mut Map<String, Value>) -> Result<
 
 /// The [`ErrorReason`] one wire `code` text stands for.
 ///
-/// The five codes named by `doc/architecture/core-protocol.md` ("Error") map
+/// The five codes named by `doc/architecture/core-protocol.md` ("Events") map
 /// to their variants; a code the doc does not name becomes
 /// [`ErrorReason.Other`] carrying it verbatim, which is what lets an older
 /// interface read the error of a newer core instead of rejecting the line.

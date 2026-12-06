@@ -37,15 +37,18 @@
 //!   `technical/id.rs` hash helpers (decision 33), so `proto` holds the
 //!   VALIDATION only and no second hex encoder and no digest-to-nonce route
 //!   (an earlier draft had one, and it implied an undocumented channel from an
-//!   interface to the daemon it spawns, which `core-protocol.md:20`/
-//!   `:49-51` and `architecture.md:249` do not have: the DAEMON writes the lock
+//!   interface to the daemon it spawns, which `core-protocol.md` ("Lock
+//!   file and discovery") and `architecture.md:249` do not have: the DAEMON
+//!   writes the lock
 //!   and the interface READS it);
 //! * the session id of [`session_id_of`] — `core-<nonce>` carries the lock nonce
-//!   where the doc's `hello` example (`core-protocol.md:74`) shows the
-//!   informational value `core-1`. Decision 28 keeps the per-instance id, so a
-//!   doc amendment is owed to the orchestrator; the doc is not edited here;
-//! * the EMPTY VALUE on EITHER key — `core-protocol.md:18-28` fixes NEITHER
-//!   side, it never writes an empty `address=` nor an empty `nonce=`, so this
+//!   where the "Handshake" example shows the informational value `core-1`
+//!   while the same section fixes the wire value as `core-<nonce>`, which is
+//!   what [`session_id_of`] writes; Decision 28 keeps the per-instance id and
+//!   the doc now fixes exactly that, so nothing is owed to the orchestrator;
+//! * the EMPTY VALUE on EITHER key — `core-protocol.md` ("Lock file and
+//!   discovery") fixes NEITHER side, it never writes an empty `address=` nor
+//!   an empty `nonce=`, so this
 //!   build goes ONE way for BOTH keys: an EMPTY value is a TYPED REFUSAL with
 //!   NO record handed out next to the complaint — [`LockIssue.BadAddress`] for
 //!   `address=`, [`LockIssue.BadNonce`] for `nonce=` — exactly as a lock file
@@ -57,8 +60,9 @@
 //!
 //! ONE HAZARD IS RECORDED AS A LIMIT OF THIS MODULE, NOT AS A RULE OF THE
 //! PROTOCOL, and PRODUCTION IS UNCHANGED about it: [`render_lock`] writes the
-//! two values VERBATIM — `core-protocol.md:18-28` fixes NO escaping, so inventing
-//! one would be a protocol change this plan item does not make — which means a
+//! two values VERBATIM — `core-protocol.md` ("Lock file and discovery")
+//! fixes NO escaping, so inventing one would be a protocol change this plan item does
+//! not make — which means a
 //! value containing `\n` CANNOT survive a [`render_lock`] -> [`parse_lock`] round
 //! trip, because `\n` is the ONLY line separator the format has and the newline
 //! SPLITS the value into two lines before the parser ever sees it. WHICH WAY
@@ -120,18 +124,21 @@ pub enum LockIssue {
     /// hide our daemon.
     UnknownKey(String),
     /// The same key written by more than one line; the key is what was seen.
-    /// RECORDED EDGE (`core-protocol.md:18-28` says nothing about a repeated
-    /// key): the LAST value wins, which is how `state/markers.csv` reads a
+    /// RECORDED EDGE (`core-protocol.md` ("Lock file and discovery") says
+    /// nothing about a repeated key): the LAST value wins, which is how
+    /// `state/markers.csv` reads a
     /// repeated path (`core/src/technical/state.rs`).
     DuplicateKey(String),
-    /// The text holds no `address=` line. Per `core-protocol.md:20-28` the file
-    /// contains BOTH values, so a text holding one of them holds no record at
+    /// The text holds no `address=` line. Per `core-protocol.md` ("Lock file
+    /// and discovery") the file contains BOTH values, so a text holding one of them
+    /// holds no record at
     /// all, whatever the other value is.
     NoAddress,
     /// An `address=` line carrying NO VALUE AT ALL — empty, or nothing but
     /// whitespace, which the trimming of [`parse_lock`] reduces to empty. The
-    /// empty text is what was seen. RECORDED EDGE (`core-protocol.md:18-28`
-    /// fixes neither an empty `address=` nor an empty `nonce=`): this build
+    /// empty text is what was seen. RECORDED EDGE (`core-protocol.md` ("Lock
+    /// file and discovery") fixes neither an empty `address=` nor an empty
+    /// `nonce=`): this build
     /// refuses it, SYMMETRIC with [`LockIssue.BadNonce`] — reviewer finding 2
     /// on plan item 3.6a asked for ONE way, and the way chosen is that an
     /// empty value on EITHER key is a typed issue and no record, never a
@@ -160,8 +167,9 @@ pub enum LockIssue {
 /// [`LockIssue.BadNonce`] — and in either case NO record is handed out next to
 /// the complaint, because a lock file naming an empty address identifies no
 /// daemon instance any more than a lock file naming a non-nonce does. This is
-/// a CHOICE of this build, not a rule of the doc; `core-protocol.md:18-28`
-/// fixes neither side, the doc is NOT edited here (the doc amendment is owed
+/// a CHOICE of this build, not a rule of the doc; `core-protocol.md` ("Lock
+/// file and discovery") fixes neither side, the doc is NOT edited here (the doc
+/// amendment is owed
 /// to the orchestrator), and the test of this module pins the refusal in both
 /// directions.
 pub fn parse_lock(text: &str) -> (Option<LockRecord>, Vec<LockIssue>) {
@@ -247,16 +255,18 @@ pub fn parse_lock(text: &str) -> (Option<LockRecord>, Vec<LockIssue>) {
 
 /// Render the record as the text of `state/core.lock`.
 ///
-/// The two lines are the two keys of `core-protocol.md:18-28` in the order the
-/// doc's own fenced example writes them, `address=` first, one `\n` after each,
+/// The two lines are the two keys of `core-protocol.md` ("Lock file and
+/// discovery") in the order the doc's own fenced example writes them, `address=` first,
+/// one `\n` after each,
 /// and nothing else at all: the `#` comments that section permits are for a
 /// reader, and this writer adds none (pinned line by line against the doc's
 /// block by the tests below).
 ///
 /// THE VALUES ARE WRITTEN VERBATIM, VALIDATED BY NOTHING HERE (RECORDED HAZARD,
 /// PRODUCTION UNCHANGED): `\n` is the format's only line separator and no
-/// escaping exists in `core-protocol.md:18-28`, so a value carrying a `\n` is
-/// NOT a value this protocol can put in `state/core.lock` — it comes back from
+/// escaping exists in `core-protocol.md` ("Lock file and discovery"), so a
+/// value carrying a `\n` is NOT a value this protocol can put in `state/core.lock` — it
+/// comes back from
 /// [`parse_lock`] as a DIFFERENT record with an extra line, never as the record
 /// written. The obligation is on the CALLER (plan items 3.6b/3.6c): the transport
 /// writes a `host:port` endpoint and a nonce validated by
@@ -345,7 +355,7 @@ pub enum HandshakeCheck {
     /// this build does not speak; both versions are kept (the one read, and
     /// [`PROTOCOL_VERSION`]) so the transport can name them. THIS is how "the
     /// handshake compares versions before any command is sent"
-    /// (`core-protocol.md:86`) is observable: without it a genuine daemon of
+    /// (`core-protocol.md`, "Versioning") is observable: without it a genuine daemon of
     /// another protocol version, which the interpreter's handshake of plan
     /// item 3.5 (`core/src/protocol/interpret`, the `version` answer it gives
     /// before any command) answers with an `error` event, could only be
@@ -371,7 +381,7 @@ pub enum HandshakeCheck {
 /// line and [`decode_fields`] for the message it carries — which is exactly
 /// what [`decode_line`] does, except that `decode_line` throws the version away
 /// after checking it, and the version of the ANSWER line is precisely what
-/// `doc/architecture/core-protocol.md:86` ("the handshake compares versions
+/// `doc/architecture/core-protocol.md` ("Versioning": "the handshake compares versions
 /// before any command is sent") needs compared, so this module reads the two
 /// fields separately rather than losing one of them.
 #[derive(Debug, Eq, PartialEq)]
@@ -425,8 +435,8 @@ fn read_answer_line(line: &str) -> AnswerLine {
 /// compare the echoed nonce with the nonce sent ("Handshake") and the version
 /// with the version this build speaks ("Versioning").
 ///
-/// The version is compared FIRST and EXACTLY: `core-protocol.md:86` says the
-/// handshake compares versions before any command is sent, and the
+/// The version is compared FIRST and EXACTLY: `core-protocol.md` ("Versioning")
+/// says the handshake compares versions before any command is sent, and the
 /// interpreter's handshake of plan item 3.5
 /// (`core/src/protocol/interpret`) already answers a `version` line
 /// whose version is not this build's with an `error` event rather than a `hello`,
@@ -624,8 +634,10 @@ fn the_docs_lock_example_nonce_is_pinned_by_exact_value_not_substring() {
 
 #[test]
 fn the_nonce_shape_this_module_validates_is_a_recorded_invention() {
-    // core-protocol.md:20 asks only for "a nonce"; the SHAPE — lowercase hex
-    // of NONCE_HEX_CHARS — is RECORDED here, and the value is minted in the
+    // `core-protocol.md` ("Lock file and discovery") asks only for "a nonce" in
+    // the lock file; the SHAPE — lowercase hex of NONCE_HEX_CHARS — is RECORDED
+    // here ("Handshake" fixes 16 lowercase hex chars for the handshake nonce),
+    // and the value is minted in the
     // core (decision 33), not derived from a digest in proto. Anything else is
     // not a nonce this protocol writes.
     let example = "6f2c1a48e0b7d9c3".to_string();
@@ -690,8 +702,9 @@ fn a_lock_record_round_trips_and_comments_and_blank_lines_are_allowed() {
     // to HAND THE HAZARD TO plan items 3.6b/3.6c, which must keep a `\n` out of
     // the address they write (`transport_cfg.rs` supplies a `host:port` endpoint
     // and the nonce is validated lowercase hex, so neither can carry a newline
-    // there). No escaping is invented here — `core-protocol.md:18-28` fixes
-    // none — and if a future item DID add one, this pinned non-survival is where
+    // there). No escaping is invented here — `core-protocol.md` ("Lock file
+    // and discovery") fixes none — and if a future item DID add one, this pinned
+    // non-survival is where
     // that protocol change would have to be stated, not worked around.
     let written = LockRecord {
         address: "127.0.0.1:47623\naddress=127.0.0.1:2".to_string(),
@@ -756,9 +769,9 @@ fn a_lock_file_the_protocol_cannot_read_is_reported_not_guessed() {
 
 #[test]
 fn a_lock_file_holding_one_of_the_two_values_holds_no_record() {
-    // core-protocol.md:20-28 writes BOTH lines into the one file, so a text
-    // carrying only one of them names no daemon instance. Pinned in both
-    // directions, and the issue says which key is missing — a record must NOT
+    // `core-protocol.md` ("Lock file and discovery") writes BOTH lines into the
+    // one file, so a text carrying only one of them names no daemon instance. Pinned
+    // in both directions, and the issue says which key is missing — a record must NOT
     // be returned together with the complaint about the other key.
     let (nonce_only, issues_a) = parse_lock("nonce=6f2c1a48e0b7d9c3\n");
     assert!(nonce_only == None);
@@ -776,8 +789,9 @@ fn an_empty_value_of_either_lock_key_is_a_typed_issue_and_no_record() {
     // was ASYMMETRIC — `parse_lock("address=\nnonce=6f2c1a48e0b7d9c3\n")` yielded
     // `Some(LockRecord { address: "", … })` with NO issue at all, while an
     // empty `nonce=` was refused as `LockIssue.BadNonce("")`. The doc fixes
-    // NEITHER side (`core-protocol.md:18-28` never writes an empty value), so
-    // ONE way had to be chosen, and the way this module goes is the SYMMETRIC
+    // NEITHER side (`core-protocol.md`, "Lock file and discovery", never
+    // writes an empty value), so ONE way had to be chosen, and the way this module goes
+    // is the SYMMETRIC
     // REFUSAL: an empty value on EITHER key is a typed `LockIssue` —
     // [`LockIssue.BadAddress`] for `address=`, [`LockIssue.BadNonce`] for
     // `nonce=` — and NO record is handed out next to the complaint, exactly
@@ -958,7 +972,7 @@ fn the_handshake_pair_of_this_module_is_the_docs_test_example_as_a_value() {
 #[test]
 fn a_hello_answer_at_another_protocol_version_is_a_version_mismatch() {
     // Findings 4 and 8: "the handshake compares versions before any command is
-    // sent" (core-protocol.md:86) needs an outcome of its own. A daemon of
+    // sent" (core-protocol.md, "Versioning") needs an outcome of its own. A daemon of
     // another protocol version is NOT a foreign process, and it is NOT our
     // daemon: an interface may send no commands to either, but only a
     // version-shaped answer may be reported as a version at all.
@@ -1139,10 +1153,10 @@ fn the_session_id_of_a_daemon_carries_its_lock_nonce() {
     // Decision 28: plan item 3.6 hands `interpret::run_session` a per-instance
     // id derived from the nonce of `state/core.lock` instead of DEFAULT_SESSION,
     // so several daemons of one data directory are told apart by the `session`
-    // field of their handshake. RECORDED DEVIATION (`core-protocol.md:74` shows
-    // the informational value `core-1`): the doc's example is NOT what this
-    // build writes, and the check ignores the field, so the doc's own answer
-    // example still echoes; a doc amendment is owed to the orchestrator.
+    // field of their handshake. The "Handshake" section shows the informational
+    // value `core-1` in its example and fixes `core-<nonce>` on the wire: this
+    // build writes that, the check ignores the field, and the doc's own answer
+    // example still echoes (that example value is literal text, kept short).
     let first = session_id_of("6f2c1a48e0b7d9c3");
     let second = session_id_of("6f2c1a48e0b7d9c4");
     assert!(first != second);

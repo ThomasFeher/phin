@@ -1,6 +1,7 @@
 //! The CONFIG half of the daemon transport of plan item 3.6 — the module
 //! the row of the plan puts under `core/src/technical/`: the names
-//! `127.0.0.1:47623` (the DEFAULT of `core-protocol.md:14`), the
+//! `127.0.0.1:47623` (the DEFAULT of `core-protocol.md`, "Transport", the address row),
+//! the
 //! `phin.toml` READING that names the endpoint (`basic_toml` over the
 //! DOTTED spelling of `data-files.md:149`), the `state/core.lock`
 //! file (path, read, atomic write, removal), and the nonce the DAEMON
@@ -16,13 +17,15 @@
 
 //! # What the interface docs fix (the halves this module implements)
 
-//! * **Address** (`core-protocol.md:14`): `core.address` and `core.port`
+//! * **Address** (`core-protocol.md`, "Transport", the address row): `core.address` and
+//! `core.port`
 //!   in the TOML configuration, default `127.0.0.1:47623`; only the address
 //!   is configurable, and THE CONFIG NAMES THE ENDPOINT — `endpoint_from_config`
 //!   APPLIES the port parsed out of `core.address` (this was the production
 //!   bug of cycle 3: the endpoint always fell back to 47623); a test pins
 //!   the applied port.
-//! * **Lock file** (`core-protocol.md:18-28`, `data-files.md:143`):
+//! * **Lock file** (`core-protocol.md`, "Lock file and discovery",
+//! `data-files.md:143`):
 //!   `state/core.lock` inside the data directory, holding the address the
 //!   daemon listens on plus its nonce, WRITTEN at daemon start-up and
 //!   REMOVED on exit. Reading it answers with the typed [`LockReading`]:
@@ -48,9 +51,10 @@
 //! # Recorded decisions of this half
 
 //! * **The address precedence.** `core.address` may be written as the
-//!   `host:port` text the lock file uses (`core-protocol.md:26`);
+//!   `host:port` text the lock file uses (`core-protocol.md`, "Lock file and
+//!   discovery", the `address=` line);
 //!   `core.port` then OVERRIDES the port inside it, because two keys
-//!   cannot both be "the address" of `core-protocol.md:14`.
+//!   cannot both be "the address" of `core-protocol.md`'s "Transport" address row.
 //! * **A configuration is READ, never guessed.** An ABSENT `phin.toml`
 //!   is not a complaint — the endpoint is the documented default;
 //!   `basic_toml`'s parse failure, a file that EXISTS but CANNOT BE READ
@@ -83,10 +87,12 @@ use proto::handshake::render_lock;
 use serde_json::Map;
 use serde_json::Value;
 
-/// The default host of the core address (`core-protocol.md:14`).
+/// The default host of the core address (`core-protocol.md`, "Transport", the address
+/// default).
 pub const DEFAULT_ADDRESS: &str = "127.0.0.1";
 
-/// The default port of the core address (`core-protocol.md:14`). NEVER bound by
+/// The default port of the core address (`core-protocol.md`, "Transport", the address
+/// default). NEVER bound by
 /// a test — planning decision 7 — so the tests carry a free port through the
 /// configuration instead.
 pub const DEFAULT_PORT: i64 = 47623;
@@ -116,7 +122,7 @@ pub const PORT_TABLE_KEY: &str = "port";
 
 /// The `core.idle_timeout` key of the configuration (user decision 40
 /// closed the doc gap the OPEN question of 3.6c raised, and `data-files.md:147`
-/// now NAMES this key): the idle timeout of `core-protocol.md:16` as an
+/// now NAMES this key): the idle timeout of `core-protocol.md` ("Transport") as an
 /// INTEGER of SECONDS.
 pub const IDLE_KEY: &str = "core.idle_timeout";
 
@@ -145,7 +151,8 @@ pub const ANALYSIS_PLUGINS_KEY: &str = "analysis_plugins";
 /// `the_minted_nonce_has_the_shape_proto_validates` pins the two together.
 pub const NONCE_HEX_CHARS: usize = 16;
 
-/// The `state/core.lock` text of `core-protocol.md:18-28` as one address string
+/// The `state/core.lock` text of `core-protocol.md` ("Lock file and discovery") as one
+/// address string
 /// (`host:port`), the value the lock file names and the value an error about the
 /// configured address names back.
 pub fn endpoint_text(host: String, port: i64) -> String {
@@ -195,8 +202,10 @@ pub fn parse_endpoint(host: String, port: i64) -> (Option<Endpoint>, Vec<Endpoin
 
 /// Read the `host:port` text of a configured `core.address`.
 ///
-/// `core-protocol.md:14` names ONE address while `data-files.md:149` names TWO
-/// keys, and the lock file of `core-protocol.md:26` writes the address as
+/// `core-protocol.md` ("Transport", the address row) names ONE address while
+/// `data-files.md:149` names TWO
+/// keys, and the lock file of `core-protocol.md` ("Lock file and discovery") writes the
+/// address as
 /// `host:port`; so the address text may carry the port, and an explicit
 /// `core.port` overrides it. RECORDED precedence decision.
 pub fn read_address(text: &str) -> (String, Option<i64>, Vec<EndpointIssue>) {
@@ -287,8 +296,8 @@ pub enum ConfigIssue {
 }
 
 /// The idle timeout the CONFIGURATION fixes, in SECONDS (user decision 40:
-/// `core-protocol.md:16`'s "configurable, default 15 minutes without
-/// commands" is spelled by the key `core.idle_timeout` of
+/// the idle timeout of `core-protocol.md` ("Transport") — 900 SECONDS, 15
+/// minutes "without commands" — is spelled by the key `core.idle_timeout` of
 /// `data-files.md:147`, and an ABSENT key means
 /// [`DEFAULT_IDLE_SECONDS`] of `transport.rs` = 900):
 ///
@@ -460,7 +469,8 @@ fn int_of(
 /// Read `core.address`/`core.port` out of `<data dir>/phin.toml`.
 ///
 /// * A file that is ABSENT is not a complaint: the endpoint is the documented
-///   default of `core-protocol.md:14`. Every test of this module WRITES a
+///   default of `core-protocol.md` ("Transport", the address default). Every test of
+///   this module WRITES a
 ///   configuration naming a free port, so "the endpoint comes from the
 ///   configuration" is exercised rather than defaulted (planning decision 7:
 ///   the documented default port is never bound by a test).
@@ -481,7 +491,8 @@ pub fn endpoint_from_config(data_dir: &std::path::Path) -> (Option<Endpoint>, Ve
     match std::fs::read_to_string(path) {
         Err(reason) => {
             // ONLY "there is NO such file" defaults
-            // (`core-protocol.md:14`); anything else the OS refused is a
+            // (`core-protocol.md`, "Transport", the address default); anything else the
+            // OS refused is a
             // typed [`ConfigIssue.NotReadable`] naming ITS OWN message,
             // never a guess.
             if reason.kind() == std::io::ErrorKind::NotFound {
@@ -539,9 +550,11 @@ pub fn endpoint_from_config(data_dir: &std::path::Path) -> (Option<Endpoint>, Ve
                                             let mut host = DEFAULT_ADDRESS.to_string();
                                             let mut port = DEFAULT_PORT;
                                             // `core.address` may carry the port
-                                            // (`core-protocol.md:26` writes the address
+                                            // (`core-protocol.md` ("Lock file and
+                                            // discovery") writes the address
                                             // as `host:port`); an explicit `core.port`
-                                            // then OVERRIDES it, because `core-protocol.md:14`
+                                            // then OVERRIDES it, because
+                                            // `core-protocol.md`'s "Transport" address row
                                             // names ONE address while `data-files.md:149`
                                             // names TWO keys.
                                             match text_of(
@@ -553,7 +566,8 @@ pub fn endpoint_from_config(data_dir: &std::path::Path) -> (Option<Endpoint>, Ve
                                                 None => {}
                                                 Some(address_text) => {
                                                     // `core.address` may carry the port
-                                                    // (`core-protocol.md:26` writes the address
+                                                    // (`core-protocol.md` ("Lock file
+                                                    // and discovery") writes the address
                                                     // as `host:port`); an explicit `core.port`
                                                     // below OVERRIDES it.
                                                     let parsed_address =
@@ -911,7 +925,8 @@ pub fn lock_path(data_dir: &std::path::Path) -> std::path::PathBuf {
 #[derive(Debug, Eq, PartialEq)]
 pub enum LockReading {
     /// The file was read and `proto`'s parser accepted it WHOLE: the record
-    //  (address + wellformed nonce) is exactly what `core-protocol.md:26`
+    //  (address + wellformed nonce) is exactly what `core-protocol.md` ("Lock file and
+    //  discovery")
     //  describes.
     Read(LockRecord),
     /// There is NO `state/core.lock` file (`std::io`'s `NotFound`) — the
@@ -967,7 +982,7 @@ pub fn write_lock(
 
 /// What removing the lock file came down to.
 ///
-/// The DAEMON takes this path on exit (`core-protocol.md:199`,
+/// The DAEMON takes this path on exit (`core-protocol.md`, "Shutdown",
 /// `data-files.md:143`); an interface that REUSED a running daemon never does
 /// (`architecture.md:248`), which is why nothing on the interface side of this
 /// module removes a lock. `std::fs::remove_file` is used directly because
@@ -1271,9 +1286,10 @@ fn the_minted_nonce_is_stable_for_a_seed_and_different_across_seeds() {
     // The mint is a function of the seed ONLY: the daemon identity
     // `transport.rs`'s `daemon_nonce_seed` builds (pid, endpoint, lock path)
     // mints ONE nonce — stable — and DISTINCT identities mint DISTINCT
-    // ones, which is what the nonce of `core-protocol.md:27` ("the
-    // interface compares the nonce ... a DIFFERENT nonce is a different
-    // daemon instance") needs across two daemon generations. BOTH keep
+    // ones, which is what `core-protocol.md` ("Lock file and discovery": the
+    // nonce identifies the daemon instance; "Handshake": a nonce that does not
+    // echo means the listener is not our daemon) needs across two daemon
+    // generations. BOTH keep
     // `proto`'s shape.
     let a = mint_nonce(&"1234:127.0.0.1:40101:/tmp/x/state/core.lock".to_string());
     let b = mint_nonce(&"1234:127.0.0.1:40101:/tmp/x/state/core.lock".to_string());
@@ -1286,9 +1302,11 @@ fn the_minted_nonce_is_stable_for_a_seed_and_different_across_seeds() {
 
 #[test]
 fn the_configuration_names_the_endpoint_and_a_core_port_key_overrides_it() {
-    // `core-protocol.md:14` names ONE address while `data-files.md:149`
+    // `core-protocol.md` ("Transport", the address row) names ONE address while
+    // `data-files.md:149`
     // names TWO keys: `core.address` carries `host:port` (the spelling of
-    // the lock file, `core-protocol.md:26`), and `core.port` then OVERRIDES
+    // the lock file, `core-protocol.md`'s "Lock file and discovery"), and `core.port`
+    // then OVERRIDES
     // the port inside it — the RECORDED precedence decision of this module.
     // The FIRST assertion is the cycle 3 production bug pinned: the port
     // PARSED OUT of `core.address` is APPLIED, not dropped on the floor
@@ -1383,7 +1401,7 @@ fn a_configuration_that_is_not_toml_refuses_the_endpoint_rather_than_defaulting(
 #[test]
 fn only_an_absent_configuration_defaults_and_an_unreadable_one_is_a_typed_complaint() {
     // The two READINGS of a missing/unreadable file: ABSENT -> the
-    // documented default of `core-protocol.md:14` with NO complaint;
+    // documented default of `core-protocol.md` ("Transport") with NO complaint;
     // PRESENT but NOT READABLE -> [`ConfigIssue.NotReadable`] carrying the
     // OS's OWN message (that variant's doc, which this build now PRODUCES)
     // and NEVER a guessed endpoint. The unreadable form used here is a
@@ -1649,8 +1667,8 @@ fn a_core_table_configuration_names_the_same_endpoint_as_the_dotted_key_and_a_no
     //   `127.0.0.1`, EQUAL to the DEFAULT, so the mutant "discard the
     //   parsed host, ALWAYS DEFAULT_ADDRESS" SURVIVED all 166 tests. The
     //   HOST here is `localhost` (which resolves to the loopback address
-    //   the FRAMING of `core-protocol.md:12` demands WHEN this endpoint is
-    //   later bound, but NOTHING binds it in this test — the endpoint's
+    //   the CARRIER rule of `core-protocol.md` ("Transport") demands WHEN this
+    //   endpoint is later bound, but NOTHING binds it in this test — the endpoint's
     //   host text IS the assertion), and the DOTTED spelling asserts the
     //   host too, so a dropped host now fails HERE.
     let dir = scratch_dir("a_core_table_configuration_names_the_same_endpoint_as_the_dotted_key_and_a_non_default_host_is_APPLIED".to_string());

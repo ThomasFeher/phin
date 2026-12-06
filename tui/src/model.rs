@@ -109,7 +109,8 @@ impl SessionModel {
                     // rendered line IS the status line.
                     Outcome::Done(_event) | Outcome::Error(_event) => {}
                     // `shutdown`: the closed stream was the answer, with no
-                    // event to render (`core-protocol.md:231-238`); the plan's
+                    // event to render (`core-protocol.md`, "Shutdown"); the
+                    // plan's
                     // status list has no variant for it, so this line names it.
                     Outcome::Ended => {
                         self.out.push(String::from("ended: daemon shut down"));

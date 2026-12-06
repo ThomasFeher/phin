@@ -6,13 +6,14 @@
 // whole-command INTERLEAVING by calling the module directly. TWO clauses
 // are about a daemon AS A PROCESS and CANNOT be pinned in-process:
 //
-//   (f) THE idle timeout EXITS THE DAEMON — the "15 minutes WITHOUT
-//       COMMANDS" of `doc/architecture/core-protocol.md:16` — observed
+//   (f) THE idle timeout EXITS THE DAEMON — the idle timeout of
+//       `doc/architecture/core-protocol.md` ("Transport", 15 minutes
+//       "without commands") — observed
 //       here as: an interface that handshakes and NOTHING ELSE ends the
 //       daemon PROCESS, and THE LOCK FILE GOES WITH IT; and
 //   (g) `shutdown` ENDS THAT PROCESS AND THE LOCK IS REMOVED
-//       (`core-protocol.md:199`: "exit the daemon and remove
-//       `state/core.lock`").
+//       (`core-protocol.md`, "Shutdown": the daemon exits and removes
+//       `state/core.lock`).
 //
 // THE DAEMON HERE IS A REAL CHILD PROCESS — the executable of the spawn
 // seam handed as DATA: `CARGO_BIN_EXE_core`, the integration-test form of
@@ -441,7 +442,7 @@ fn start_daemon(
 
 #[cfg(test)]
 fn shutdown_frame() -> String {
-    // The DOCUMENTED `shutdown` line (`core-protocol.md:199`,
+    // The DOCUMENTED `shutdown` line (`core-protocol.md`, "Shutdown",
     // `proto::command::Command::Shutdown` of the command table) encoded
     // by plan 3.1's codec. NOTE the arm the interpreter stops on:
     // `interpret.rs:392` maps the `shutdown` COMMAND to
@@ -802,7 +803,8 @@ fn live_session_work(spec: LiveSessionSpec) {
     // WAITS in the backlog) — then write `answered` as FAST as the
     // handshake is up so the MAIN THREAD SEES the MOMENT this session
     // STARTED, then the `report` command and the `shutdown` line through
-    // the CONNECTION's OWN SINK SOCKET (`core-protocol.md:4`), then EVERY
+    // the CONNECTION's OWN SINK SOCKET (commands in, events out: the sink
+    // end of the connection), then EVERY
     // LINE THIS READER RECEIVED to `lines_path` for the MAIN THREAD.
     let endpoint = core::technical::transport_cfg::Endpoint {
         host: spec.host.to_string(),
@@ -845,7 +847,7 @@ fn live_session_work(spec: LiveSessionSpec) {
             }
             // EVERY LINE RECEIVED, `shutdown` included. The CHILD EXITS
             // AT the shutdown line — `shutdown` NEVER ANSWERS
-            // (`core-protocol.md:22`) — so this socket then DIES, and
+            // (`core-protocol.md`, "Shutdown") — so this socket then DIES, and
             // `std::io`'s `WouldBlock` ends the loop:
             match connection.text.reader.set_read_timeout(timeout_value(5)) {
                 Err(_) => {}
@@ -987,7 +989,7 @@ fn two_live_interfaces_on_one_spawned_daemon_interleave_whole_command_by_whole_c
     // trigger here — and `shutdown` ENDS IT, whose exit is CONFIRMED by
     // THE FREE-PORT OBSERVATION (`wait_for_daemon_exit`), and the lock
     // removal after the shutdown exit pins `data-files.md:147` AND
-    // `core-protocol.md:22` from the CHILD's side of the seam.
+    // `core-protocol.md` ("Shutdown") from the CHILD's side of the seam.
     let dir = scratch("two_live_interfaces_on_one_spawned_daemon_interleave_whole_command_by_whole_command_never_line_by_line".to_string());
     let port = free_port();
     let daemon = start_daemon(&dir, "127.0.0.1".to_string(), port, 60);
@@ -1033,8 +1035,8 @@ fn two_live_interfaces_on_one_spawned_daemon_interleave_whole_command_by_whole_c
                 }
                 Some(mut connection_a) => {
                     // A's COMMAND FRAMES, WRITTEN THROUGH THE CONNECTION'S OWN
-                    // SINK SOCKET — `core-protocol.md:4`: commands go to the
-                    // sink end of the daemon connection, exactly as test (g)'s
+                    // SINK SOCKET — commands go to the sink end of the daemon
+                    // connection, exactly as test (g)'s
                     // shutdown frame does:
                     let import = proto::command::Command::Import("the-garage".to_string());
                     let pending = proto::command::Command::ListPending;
@@ -1164,8 +1166,8 @@ fn two_live_interfaces_on_one_spawned_daemon_interleave_whole_command_by_whole_c
                         Ok(_) => {}
                     }
                     // THE CHILD REMOVED ITS OWN LOCK ON THE SHUTDOWN EXIT —
-                    // `data-files.md:147` AND `core-protocol.md:22` SEEN FROM
-                    // THE CHILD'S SIDE OF THE SEAM:
+                    // `data-files.md:147` AND `core-protocol.md` ("Shutdown")
+                    // SEEN FROM the CHILD'S SIDE OF THE SEAM:
                     match core::technical::transport_cfg::read_lock(&dir) {
                         core::technical::transport_cfg::LockReading::Absent => {}
                         _ => {
@@ -1233,8 +1235,8 @@ fn the_configured_idle_timeout_key_ends_a_spawned_daemon_child_at_that_length() 
     // interface ever connects, so it is the accept-loop clock of
     // `serve_daemon` that ends the PROCESS, at ONE SECOND — while the
     // 900-SECOND `DEFAULT_IDLE_SECONDS` (the 15 minutes without commands of
-    // `core-protocol.md:16`) would leave it alive long past the BOUNDED wait
-    // of `wait_for_daemon_exit` (20 SECONDS), which then reports false and
+    // `core-protocol.md`, "Transport") would leave it alive long past the
+    // BOUNDED wait of `wait_for_daemon_exit` (20 SECONDS), which then reports false and
     // THIS test FAILS instead of hanging (the NO-test-may-HANG rule of 3.6c;
     // `child.wait()` is only reached once the process has ALREADY exited by
     // ITSELF, so it merely REAPS a zombie). What a child is HANDED the RESOLVED

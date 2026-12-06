@@ -52,7 +52,7 @@ enum Step {
     /// Events until the connection broke, then the lost text.
     Lost(String, Vec<String>),
     /// `shutdown`: the closed stream, with NO event at all
-    /// (`core-protocol.md:231-238`).
+    /// (`core-protocol.md`, "Shutdown").
     Ended,
 }
 

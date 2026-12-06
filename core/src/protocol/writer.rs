@@ -124,7 +124,7 @@ pub enum ItemOutcome {
     /// command processes files), [`None`] when it did not work on a file.
     Done(Option<String>),
     /// The command cannot finish: [`run`] ends the stream with the `error` event
-    /// of the draft code of `doc/architecture/core-protocol.md` ("Error") and the
+    /// of the draft code of `doc/architecture/core-protocol.md` ("Events") and the
     /// message, and no further item is started.
     Failed(ErrorReason, String),
     /// A `cancel` command of the interface ("Cancellation") was seen while this

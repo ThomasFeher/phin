@@ -725,7 +725,7 @@ fn write_event(sink: &mut dyn EventSink, event: Event) -> Option<String> {
 /// | `UnparseableLine` | `unknown-command`, no `cmd`, message "line is not one JSON object" — the doc's "Unknown input" answers an unparseable line with an error event and keeps the daemon alive, and of the five codes only this one says "this line is not a command I can run" |
 /// | `MissingDiscriminator` | `unknown-command`, no `cmd`: a line with neither `cmd` nor `event` names no verb, so nothing may be guessed into `cmd` |
 /// | `UnknownEvent(name)` | `unknown-command`, no `cmd`: an event name is not a command, and an event line arriving from the interface is not input this daemon runs |
-/// | `MissingField(name)`, `WrongType(name)`, `ReservedField(name)`, `ConflictingFields(a, b)` | `unknown-command`, no `cmd`: the codec refused the line BEFORE resolving a verb, so the optional `cmd` stays out and the message names the parameter. This is the one mapping the reviewer should challenge: the doc names no code for a malformed parameter of a KNOWN command, and inventing one is forbidden here because `doc/architecture/core-protocol.md` ("Error") is the source of truth and is not this item's to edit |
+/// | `MissingField(name)`, `WrongType(name)`, `ReservedField(name)`, `ConflictingFields(a, b)` | `unknown-command`, no `cmd`: the codec refused the line BEFORE resolving a verb, so the optional `cmd` stays out and the message names the parameter. This is the one mapping the reviewer should challenge: the doc names no code for a malformed parameter of a KNOWN command, and inventing one is forbidden here because `doc/architecture/core-protocol.md` ("Events") is the source of truth and is not this item's to edit |
 /// | `UnsupportedVersion(kept)` | `unknown-command`, no `cmd`, message "unsupported protocol version: {kept}" — the doc ("Versioning") requires the `error` event for a `v` this build does not speak but names no code for it |
 ///
 fn blame_of(reason: &CodecError) -> Option<String> {
@@ -776,7 +776,7 @@ fn refusal_text(why: writer::WriteError) -> String {
 /// plan item 3.5 is NOT one of them: [`serve`] answers it before the seam is asked,
 /// and the seam never sees a `version` command in this build.
 /// The `code` of each answer is one of the five of `doc/architecture/core-protocol.md`
-/// ("Error") — never a code of this module's invention — and the reason for each
+/// ("Events") — never a code of this module's invention — and the reason for each
 /// is the table below:
 ///
 /// | command | `code` | why that code |
@@ -1420,7 +1420,7 @@ fn several_commands_in_a_row_each_get_exactly_one_terminal_event() {
 fn every_command_of_the_table_is_refused_with_a_documented_code_naming_its_phase() {
     // The whole vocabulary of plan 3.2 run through this build's [`Work`]
     // implementation: each verb answers ONE terminal event, its `code` is one of
-    // the FIVE codes `doc/architecture/core-protocol.md` ("Error") names — read
+    // the FIVE codes `doc/architecture/core-protocol.md` ("Events") names — read
     // back as the text the interface sees, so no code of this module's invention
     // can slip in — and the message names the plan item that wires the verb,
     // which is the seam's own table (see [`WiredNowhere`]). The two

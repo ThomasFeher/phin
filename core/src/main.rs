@@ -279,7 +279,8 @@ fn report_removal(removal: transport_cfg::Removal) -> bool {
 }
 
 /// The daemon branch of `--serve`: bind the CONFIGURED address (flags first,
-/// then the configuration of `core-protocol.md:14` —
+/// then the configuration of `core-protocol.md` ("Transport", the address
+/// row) —
 /// [`transport::daemon_settings`] IS that precedence), write `state/core.lock`
 /// ([`transport::daemon_start`]), serve through [`transport::serve_daemon`]
 /// until the idle timeout or `shutdown`, and REMOVE the lock on EVERY exit

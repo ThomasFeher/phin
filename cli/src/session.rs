@@ -12,8 +12,8 @@
 //! interface owns:
 //!
 //! * exactly ONE command per [`Client::run`] call, and the block until the
-//!   terminal event (`core-protocol.md:15` and `:133-138`: one command, exactly
-//!   one terminal event per command) — planning decision D18;
+//!   terminal event (`core-protocol.md`, "Events": one command, exactly one
+//!   terminal event per command) — planning decision D18;
 //! * the terminal event as the typed [`Outcome`] planning decision D3 reads for
 //!   its exit code (`result`/`cancelled` are done, an `error` event or a lost
 //!   connection is the failure);
@@ -51,7 +51,7 @@ use proto::event::Event;
 ///
 /// The pair is socket-ready and ALREADY handshaked: `connect_or_spawn` answered
 /// the `version` request and checked the `hello` before it handed the pair out
-/// (`core-protocol.md:15`), so the first line this client writes is a command
+/// (`core-protocol.md`, "Handshake"), so the first line this client writes is a command
 /// and never a handshake.
 pub struct Client {
     /// The session pair `connect_or_spawn` handed out, and the ONLY thing that
@@ -66,7 +66,7 @@ pub enum Outcome {
     Done(Event),
     /// The terminal event was an `error`: exit code 1.
     Error(Event),
-    /// The command was `shutdown`, which `core-protocol.md:231-238` answers
+    /// The command was `shutdown`, which `core-protocol.md` ("Shutdown") answers
     /// with NOTHING: "the daemon does not answer the `shutdown` command; the
     /// closed stream is the signal". There IS no terminal event to hand the
     /// caller, which is why this variant carries none — and the session is not
@@ -128,8 +128,8 @@ impl Client {
     /// `Command`/`Event`/`Message` carry no `Clone`, so a reference cannot
     /// become a frame and the interface that parsed the command line keeps
     /// nothing back. An undecodable line is [`Outcome::Lost`]: the protocol
-    /// says nothing can be trusted after a line it cannot read
-    /// (`core-protocol.md:203-209`).
+    /// says nothing can be trusted after a line it cannot read (no rule of
+    /// `core-protocol.md` reaches the client's side of such a line).
     pub fn run(&mut self, command: Command, on_event: &mut dyn FnMut(&Event)) -> Outcome {
         // Which command it was stays KNOWN before it becomes a frame, because
         // the end of the stream means something DIFFERENT for `shutdown` (see
@@ -201,7 +201,7 @@ impl Client {
                     // event and only then closes, so reaching the end of the
                     // stream without one is a broken session — never a success.
                     // For `shutdown` the closed stream IS the answer
-                    // (`core-protocol.md:231-238`).
+                    // (`core-protocol.md`, "Shutdown").
                     if shutdown_asked {
                         return Outcome::Ended;
                     }

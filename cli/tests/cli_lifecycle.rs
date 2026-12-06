@@ -918,8 +918,8 @@ fn import_lifecycle_check(dir: &PathBuf) -> Vec<String> {
 /// The client never hangs: the `shutdown` the protocol answers with NOTHING
 /// ends the client's loop with exit 0 (`cli/src/session.rs::Outcome::Ended`),
 /// because the CLOSED stream is the signal
-/// (`core-protocol.md:231-238`). Pinned by itself: the end of the stream is the
-/// one place a wrong reading of the protocol could hang an interface.
+/// (`core-protocol.md`, "Shutdown"). Pinned by itself: the end of the stream
+/// is the one place a wrong reading of the protocol could hang an interface.
 #[test]
 fn t2_shutdown_verb_ends_the_daemon_with_exit_zero_and_no_hang() {
     let dir = scratch("shutdown-verb");
