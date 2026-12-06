@@ -578,12 +578,13 @@ pub enum SessionFailure {
     /// (Variant order kept: the FIRST variant stays the FIRST variant so
     /// `refuse`'s mapping and every caller's `match` are unaffected.)
     /// The `state/core.lock` file EXISTS but this build could not READ it,
-    /// and the discovery rule of `architecture.md` ("Interface start-up
-    /// (connect or spawn)") is "If a lock file exists, the interface connects
-    /// and sends the handshake" — an UNREADABLE lock never lets that
-    /// handshake even be ASKED, and from there the "NO SPAWN" consequence is
-    /// an INFERENCE of this build (the doc never states it); NOTHING here may
-    /// declare the
+    /// and `architecture.md` ("Interface start-up (connect or spawn)") states
+    /// the rule for exactly this case: "A lock file that exists but cannot be
+    /// read is neither an absent one nor a failed handshake: the interface
+    /// reports an error naming the configured address and starts no daemon,
+    /// because the daemon that wrote the lock is not known to be gone." An
+    /// UNREADABLE lock never lets that handshake even be ASKED, and NOTHING
+    /// here may declare the
     /// daemon that wrote it GONE (process-id liveness is NEVER the test,
     /// `architecture.md`, "Daemon transport and discovery"), so this flow
     /// REFUSES with NO SPAWN of a
@@ -814,12 +815,13 @@ fn refuse(attempt: Attempt, address: String) -> Vec<SessionFailure> {
 ///   listens at the endpoint) means SPAWN ([`Spawner`] with [`spawn_arguments`]
 ///   -built flags) and then connect + HANDSHAKE with the nonce the
 ///   SPAWNED daemon itself wrote; a lock that EXISTS but CANNOT BE READ
-///   is the typed [`SessionFailure.LockUnreadable`] REFUSAL — the doc
-///   forbids starting a SECOND daemon while a lock EXISTS
-///   (`architecture.md`, "Interface start-up (connect or spawn)"):
-///   this call RE-READS the lock after the spawn and NEVER re-uses the
-///   stale nonce (decision 33 — the DAEMON mints), which is clause (c)
-///  's "lock overwritten" seen from the interface;
+///   is the typed [`SessionFailure.LockUnreadable`] REFUSAL —
+///   `architecture.md` ("Interface start-up (connect or spawn)") states that
+///   an unreadable lock is neither an absent one nor a failed handshake and
+///   so starts NO daemon.
+///   For the SPAWN path this call RE-READS the lock after the spawn and
+///   NEVER re-uses the stale nonce (decision 33 — the DAEMON mints), which is
+///   clause (c)'s "lock overwritten" seen from the interface;
 /// * a listener that is NOT our daemon is an error NAMING THE CONFIGURED
 ///   ADDRESS and NO spawn happens (the address is TAKEN,
 ///   `architecture.md`, "Interface start-up (connect or spawn)"), with
@@ -862,12 +864,13 @@ pub fn connect_or_spawn(
                     // `architecture.md`, "Interface start-up (connect or
                     // spawn)": "If a lock file exists, the interface connects
                     // and sends the handshake" — with the contents unreadable
-                    // NO handshake can even be ASKED of the (so the "do not
-                    // spawn" consequence is an INFERENCE of this build, not a
-                    // doc rule) and the
-                    // endpoint, and NOTHING HERE may declare the daemon that
-                    // WROTE the lock GONE (process-id liveness is NEVER the
-                    // test, `architecture.md`, "Daemon transport and
+                    // NO handshake can even be ASKED of the endpoint, and the
+                    // SAME section states the consequence: an unreadable lock
+                    // is neither an absent one nor a failed handshake, so it
+                    // starts NO daemon and is reported as an error NAMING THE
+                    // CONFIGURED ADDRESS. NOTHING HERE may declare the daemon
+                    // that WROTE the lock GONE (process-id liveness is NEVER
+                    // the test, `architecture.md`, "Daemon transport and
                     // discovery", and this module never
                     // inspects a pid), so starting a SECOND daemon is
                     // FORBIDDEN: the flow REFUSES with a typed failure NAMING

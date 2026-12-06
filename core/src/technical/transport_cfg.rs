@@ -924,11 +924,13 @@ pub fn lock_path(data_dir: &std::path::Path) -> std::path::PathBuf {
 /// What reading the lock file came down to — THREE DISTINCT readings the
 /// OLD tuple return merged into one `(None, [])`, which contradicted this
 /// function's own doc and made an EXISTING-but-UNREADABLE lock read as
-/// ABSENT, i.e. "start a SECOND daemon". The doc says "If a lock file exists,
-/// the interface connects and sends the handshake" (`architecture.md`,
-/// "Interface start-up (connect or spawn)"); that an unreadable lock must
-/// therefore NOT spawn is an INFERENCE of this build, which the review of
-/// plan item 3.6b recorded in exactly this way. The
+/// ABSENT, i.e. "start a SECOND daemon". `architecture.md`, "Interface
+/// start-up (connect or spawn)", has the rule for both halves: "If a lock
+/// file exists, the interface connects and sends the handshake", and "A lock
+/// file that exists but cannot be read is neither an absent one nor a failed
+/// handshake: the interface reports an error naming the configured address
+/// and starts no daemon, because the daemon that wrote the lock is not known
+/// to be gone." The
 /// CALLER (`transport.rs`'s `connect_or_spawn`) decides from the difference:
 /// ABSENT may spawn, UNREADABLE must NOT (the refusal is typed there and
 /// names the CONFIGURED address), and MALFORMED falls to the SPAWN path of
@@ -1844,9 +1846,9 @@ fn the_lock_reading_is_typed_absent_unreadable_or_malformed_and_never_a_bare_non
     // lock read as ABSENT — and per `architecture.md` ("Interface start-up
     // (connect or spawn)") ABSENT means
     // "start a daemon", while the same section says "If a lock file exists,
-    // the interface connects and sends the handshake"; that a lock which
-    // EXISTS but is unreadable must therefore NOT spawn is an INFERENCE of
-    // this build (the doc never states it — a doc gap).
+    // the interface connects and sends the handshake" and names the
+    // UNREADABLE case outright: an unreadable lock is neither an absent one
+    // nor a failed handshake, and it starts no daemon.
     // The THREE readings are DISTINCT here: a FRESH dir is [`LockReading.Absent`]
     // (ONLY `NotFound` reads that way); a `core.lock` that is a DIRECTORY
     // (`std::io`'s `IsADirectory`, the file EXISTS) is
