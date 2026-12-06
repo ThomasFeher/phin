@@ -100,7 +100,26 @@ VCS: git | branch: main | base: 8925a0b552c3a52480ed6d637b3332a1895214d5 | plan 
   - T9c `architecture.md` (87 sites, 22 files) -> `/tmp/cites_architecture.txt`
 - [RULE] no guard test (user declined). Final gate for T9: `grep -rnE "(architecture|core-protocol|data-files)\.md:[0-9]" --include=*.rs .` (excluding `target/`) prints NOTHING, and the `plugin-protocol.md` gate from T8 stays empty.
 - [SHA DRIFT] the user-approved reword of the T8 commit renamed `260fcab` -> `2cf567f` (rebase reword of the two unpushed commits); `git diff f0832a1 HEAD` is empty, i.e. no content change. Earlier references to `260fcab` in this file and in commit messages keep the old name.
+## Amendments A6-A8 — the three follow-ups the user asked to start as separate tasks
+
+### A6 — T10: close the doc gap found by T9c's review
+- The rule "an existing-but-UNREADABLE lock file does NOT license starting a second daemon" is implemented since Phase 3 (`SessionFailure::LockUnreadable`, `git log` for issue #1) but `architecture.md` never states it: its "Interface start-up (connect or spawn)" bullets cover only (a) a lock exists -> connect + handshake, (b) a failed/missing handshake -> start a daemon, (c) a port held by an unrelated process -> error naming the configured address. `core-protocol.md` does not cover it either (its only "unreadable" text, :340, is the daemon-side connection bound).
+- Scope: add the missing rule to `architecture.md` in the section's own voice, then re-label the five comments that currently call it "an INFERENCE of this build" (`core/src/technical/transport.rs:581`, `:820-826`, `:857-863`; `core/src/technical/transport_cfg.rs:924-930`, `:941-947`, `:1838-1845`) so they cite the doc instead.
+- Hard constraints: the prose at `architecture.md:76` about `<!-- test-example id=... -->` markers and any fenced example must stay byte-identical; `architecture.md` carries no "Fixed here" markers (verified 0), so no marker style is introduced; no test reads `architecture.md` text programmatically (`core/tests/plugin_protocol_doc.rs` reads `plugin-protocol.md` only), so the doc test stays green.
+- Success check: the section states the rule; `grep -rn "INFERENCE of this build" core/src` prints no hit for the lock rule; `cargo test --workspace` and `cargo test -p core --test plugin_protocol_doc` green; fmt clean.
+
+### A7 — T11: source-file line-number citations in comments (the new rot class)
+- **28 sites in 8 files**: `core/src/technical/transport.rs` (15), `parse_bank_a.rs` (2), `parse_bank_b.rs` (2), `transport_cfg.rs` (2), `analysis_host.rs` (1), `analyse_categories.rs` (1), `analysis_work.rs` (1), `core/tests/transport_lifecycle.rs` (3).
+- Known drift, measured: `analyse_categories.rs:112` cites `state.rs:122-127` for `decide` (it is at `state.rs:134`); `transport.rs:475,502` cite `commands.rs:87` (that line is `PROTOCOL_VERSION`); `transport.rs:535` cites `handshake.rs:38` (the text sits at `:34-38`).
+- Fix: replace every `file.rs:NN` with a citation of the ITEM (module path / function / const name), verified to exist in the target file. Comment-only. Gate: `grep -rnE "[A-Za-z0-9_/-]+\.rs:[0-9]+" --include=*.rs .` (excluding `target/`) prints nothing; every named item is verified present by a script.
+
+### A8 — T12: the 94 pre-existing unresolved intra-doc links
+- `cargo doc -p core -p proto --no-deps` reports 94 unique unresolved links, none introduced by the T9 sweep (verified identical before/after). Heaviest groups: `crate::codec::CodecError.MissingField` (8), `WriteError.TotalPassed` (4), `PatternKind::Literal` (4), `crate::codec::CodecError.{WrongType,UnknownCommand,ConflictingFields}` (4 each), `Terminal.Open` (3), `Rule` (3), `LockIssue.BadNonce` (3), `domain::annotation::from_parts` (3), `PeerClosed` (2), `technical::mail_annotate` (2).
+- Fix in two allowed shapes only: retarget the link to the path that really resolves, or de-link (plain code span) when the named thing does not exist as an item. NO code, NO behaviour, NO test changes. Gate: `cargo doc --workspace --no-deps 2>&1 | grep -c "unresolved link"` -> 0.
+- Ordering: A8 lands after A6/A7 because both edit the same doc comments; T12 must re-derive its list from a fresh `cargo doc` run.
+- Dispatch order: T10 -> T11 -> T12, each with its own developer + reviewer cycle and its own commit, no time caps (user constraint).
 ## Decision log (implementation)
+
 
 
 
