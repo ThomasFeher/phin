@@ -109,7 +109,7 @@ pub fn category_tree_at(data_dir: &std::path::Path) -> (category::Tree, Vec<Stri
             // the empty text carries no line at all, so building the empty
             // tree cannot fail: the invariant is established by the `if` below
             // and the value then taken, the checked-`unwrap` shape this repo
-            // already uses in `decide` (`core/src/technical/state.rs:122-127`).
+            // already uses in `crate::technical::state::decide`.
             // A `Tree` is only ever produced by `from_csv`, so handing back a
             // different value here is not possible, and this module must not
             // panic on a caller who merely asked to read a store.

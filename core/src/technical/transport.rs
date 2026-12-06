@@ -470,9 +470,14 @@ pub struct Connection {
 
     /// The session id `proto::handshake::session_id_of` derives from the nonce
     /// this connection announced (a rule of THIS BUILD, not of
-    /// `core-protocol.md`): a session that ends at the socket keeps that id,
-    /// and the caller who starts a NEW
-    /// connection must NOT reuse it (`commands.rs:87`).
+    /// `core-protocol.md`): the id names one daemon INSTANCE, so every
+    /// connection to ONE instance re-derives the SAME id from that instance's
+    /// lock nonce (a session that ends at the socket loses only the socket),
+    /// and only a NEW instance does — the fresh spawn mints a fresh nonce
+    /// under decision 33. [`open_session`] derives the id fresh from the nonce
+    /// that connection announces, and the tests of this module compare
+    /// `connection.session` with `session_id_of` (two live interfaces on one
+    /// daemon is a case of its own).
     pub session: String,
 }
 
@@ -495,14 +500,17 @@ pub enum Attempt {
     /// a missing answer means the listener is not our daemon). Clause (d): this
     /// transport refuses
     /// rather than commanding a foreign listener. The texts are the endpoint
-    /// and `proto`'s complaint from `handshake.rs:36`.
+    /// and the complaint [`open_session`] builds from `proto::handshake`'s
+    /// `HandshakeCheck::NotEchoed` and `HandshakeCheck::NotHello` outcomes.
     NotOurDaemon(String, String),
     /// The version the peer reports does not match the version this build
-    /// speaks: `handshake.rs:36`'s `VersionMismatch` carrying BOTH numbers, plus
-    /// the endpoint. `commands.rs:87` keeps this "fatal for the session" and the
-    /// daemon is NOT sent a command line; a version TRANSITION is plan 3.13's
-    /// ("the upgrade story"), which is why this transport neither kills the
-    /// older daemon nor starts a second one at the same endpoint.
+    /// speaks: `proto::handshake`'s `HandshakeCheck::VersionMismatch` carrying
+    /// BOTH numbers, plus the endpoint. This build reaches NO session with such
+    /// a peer: [`open_session`] answers the mismatch and `refuse` turns it into
+    /// the typed [`SessionFailure::VersionSpoken`], so the pair is NEVER handed
+    /// out and the daemon is NOT sent a command line; a version TRANSITION is
+    /// plan 3.13's ("the upgrade story"), which is why this transport neither
+    /// kills the older daemon nor starts a second one at the same endpoint.
     VersionProblem(i64, i64, String),
     /// The frame naming the version request could not be written: the texts are
     /// the endpoint and the OS's own message. NOTHING was ASKED of this
@@ -531,8 +539,12 @@ pub enum Why {
     /// at the endpoint either: `architecture.md`, "Interface start-up (connect
     /// or spawn)".
     NoLockFile,
-    /// A lock file is there, but this build cannot read it; the text is
-    /// `handshake.rs:38`'s own complaint. The daemon that wrote it is NOT in
+    /// A lock file is there, but this build cannot read it; its text is the
+    /// `std::io` complaint `transport_cfg`'s `read_lock` hands back as
+    /// `LockReading::Unreadable`, embedded in the ASSEMBLED message the live
+    /// [`SessionFailure::LockUnreadable`] carries ("the lock file of [..]
+    /// exists but could not be read (kind): message"). The daemon that wrote
+    /// it is NOT in
     /// charge here, and the daemon this flow starts OVERWRITES the file
     /// (`data-files.md`'s "`state/`" says the one lock file belongs to the
     /// current daemon; `core-protocol.md` ("Lock file and discovery") fixes
@@ -1040,16 +1052,17 @@ pub fn connect_or_spawn(
 /// The order is fixed, and the tests of this module pin it:
 ///
 /// 1. validate the nonce with `proto::handshake::is_wellformed_nonce` — the
-///    obligation `handshake.rs:267-272` puts on EVERY builder of a
-///    handshake request (3.6a review finding 4; `transport_cfg` states the
-///    same contract): a NONCE that is not a wellformed instance id is
+///    obligation `proto::handshake::version_request_frame` states on its
+///    CALLER (3.6a review finding 4; `transport_cfg` states the same
+///    contract): a NONCE that is not a wellformed instance id is
 ///    refused BEFORE the socket is even opened, as a typed
 ///    [`Attempt.FrameUnwritten`], and NO frame is ever asked for;
 /// 2. connect, with the idle timeout of `core-protocol.md` ("Transport") set
 ///    as the read timeout of the socket;
-/// 3. write the frame naming the version request (`handshake.rs:26`);
+/// 3. write the frame `proto::handshake::version_request_frame` builds;
 /// 4. read ONE line;
-/// 5. check it with `proto`'s checker of `handshake.rs:36`;
+/// 5. check it with `proto`'s checker,
+///    `proto::handshake::check_handshake_answer`;
 /// 6. only then hand the pair to the caller, so that NO command of any kind
 ///    reaches this transport before a checked handshake answer — clause (d)
 ///    and finding 1.2 turn on this, and `interpret::run_session` of plan 3.4
@@ -1084,10 +1097,10 @@ pub fn open_session(
         (Some(_), _) => {}
     }
     // 3.6a review finding 4: `version_request_frame` SWALLOWS a codec refusal
-    // into `String::new` (`handshake.rs:267-272`), so the builder of a
-    // handshake request validates the nonce FIRST — BEFORE ANY SOCKET IS
-    // OPENED, so nothing can reach a peer on this build's behalf with a
-    // malformed instance id. A lock file that names a bad nonce never
+    // into `String::new` (its doc states the obligation on the CALLER), so the
+    // builder of a handshake request validates the nonce FIRST — BEFORE ANY
+    // SOCKET IS OPENED, so nothing can reach a peer on this build's behalf with
+    // a malformed instance id. A lock file that names a bad nonce never
     // arrives this way through [`connect_or_spawn`] (`parse_lock` refuses
     // such a record, and the daemon of THIS build mints a wellformed one
     // BY CONSTRUCTION — see `transport_cfg`'s mint and its shape test);
@@ -1122,10 +1135,10 @@ pub fn open_session(
                 Ok(mut writer) => {
                     let frame = version_request_frame(&nonce);
                     if frame.len() == 0 {
-                        // `handshake.rs:234` writes the empty string when its
-                        // codec refuses; a nonce this module validates cannot
-                        // produce that, so this is a refusal of THIS side to ASK,
-                        // not an outcome of the peer: NOTHING was asked.
+                        // `version_request_frame` writes the empty string
+                        // when its codec refuses; a nonce this module validates
+                        // cannot produce that, so this is a refusal of THIS side
+                        // to ASK, not an outcome of the peer: NOTHING was asked.
                         return (
                             None,
                             Attempt::FrameUnwritten(
@@ -1242,9 +1255,10 @@ pub fn open_session(
                             // the scope DIVERGES without a tail: the
                             // "no version field" reading of
                             // [`Attempt.NoVersionField`] is NOT produced by
-                            // `handshake.rs:36` (an absent `v` means THIS
-                            // build's version there), and this module keeps
-                            // that variant for a checker that GROWS such a
+                            // `proto::handshake::check_handshake_answer` (an
+                            // absent `v` means THIS build's version there, see
+                            // `proto::codec::read_version`), and this module
+                            // keeps that variant for a checker that GROWS such a
                             // reading rather than inventing an outcome now.
                         }
                     }
@@ -2605,8 +2619,9 @@ struct ListenerSpec {
     /// When NON-EMPTY the fake answers with THIS nonce instead of the one
     /// it was ASKED with: the peer that speaks a perfect `hello` for ANOTHER
     /// daemon (route 1 of the review findings — the NONCE ECHO of
-    /// `handshake.rs:424`). EMPTY keeps the echo of the nonce received, which
-    /// is what every fake of this module already does.
+    /// `proto::handshake::check_handshake_answer`, the comparison that answers
+    /// `HandshakeCheck::NotEchoed`). EMPTY keeps the echo of the nonce
+    /// received, which is what every fake of this module already does.
     pub reply_nonce: String,
 
     /// When POSITIVE the fake's hello CLAIMS THIS protocol version instead of
@@ -2732,8 +2747,9 @@ fn fake_listener_work(work: BoundFakeListener) {
                                     // decode at all would land on the
                                     // transport's `Undecodable` ATTEMPT
                                     // instead; BOTH readings REFUSE, and
-                                    // the one here pins the NotHello
-                                    // path of `handshake.rs:355`.
+                                    // the one here pins the
+                                    // `HandshakeCheck::NotHello` path of
+                                    // `proto::handshake::check_handshake_answer`.
                                     match socket.write_all(
                                         "{\"v\":1,\"event\":\"result\",\"cmd\":\"list-pending\"}\n"
                                             .to_string()
@@ -3880,8 +3896,8 @@ fn an_illformed_nonce_is_refused_before_the_peer_is_asked_for_a_version_request(
     // 3.6a review finding 4 pinned HERE: [`open_session`] is this build's
     // ONLY builder of a handshake request, and `version_request_frame`
     // SWALLOWS a codec refusal into `String::new`
-    // (`handshake.rs:267-272`), so the nonce is validated with
-    // `is_wellformed_nonce` BEFORE a frame is asked for — and BEFORE the
+    // (its doc states the obligation on the CALLER), so the nonce is validated
+    // with `is_wellformed_nonce` BEFORE a frame is asked for — and BEFORE the
     // socket is opened at all: the typed [`Attempt.FrameUnwritten`] NAMES
     // the CONFIGURED ADDRESS and NOTHING could have reached whatever
     // listens there. The endpoint port is a FREE port, so the ABSENCE of
@@ -4353,8 +4369,10 @@ fn start_hello_answering_fake(
     // The fake daemon of routes 1 and 2: it answers the version request with
     // a `hello` of THIS build's framing, but with the nonce and/or the
     // protocol version of ANOTHER daemon — the two ways a perfect-looking
-    // `hello` is NOT our daemon, which `handshake.rs:424` (the nonce echo)
-    // and `handshake.rs:427` (the CLAIMED version) each catch.
+    // `hello` is NOT our daemon, which the two comparisons of
+    // `proto::handshake::check_handshake_answer` each catch: the nonce echo
+    // (`HandshakeCheck::NotEchoed`) and the CLAIMED version
+    // (`HandshakeCheck::VersionMismatch`).
     let spec = ListenerSpec {
         host: host.to_string(),
         port: port,

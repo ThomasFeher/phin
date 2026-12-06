@@ -62,12 +62,12 @@
 //!   (`ConfigIssue.NotReadable`, "the OS's own message") and a key that
 //!   is PRESENT with the wrong type are typed `ConfigIssue`s and NEVER
 //!   fall back to a default endpoint.
-//! * **The handshake-request contract (3.6a review finding 4;**
-//!   `proto/src/handshake.rs:267-272`**):** `version_request_frame`
-//!   SWALLOWS a codec refusal into `String::new`, so a builder of a
-//!   handshake request MUST validate the nonce with
-//!   `proto::handshake::is_wellformed_nonce` BEFORE asking for the frame
-//!   and must treat the empty string as "no handshake request". THIS
+//! * **The handshake-request contract (3.6a review finding 4; the OBLIGATION
+//!   ON THE CALLER that `proto::handshake::version_request_frame` states in
+//!   its own doc):** `version_request_frame` SWALLOWS a codec refusal into
+//!   `String::new`, so a builder of a handshake request MUST validate the
+//!   nonce with `proto::handshake::is_wellformed_nonce` BEFORE asking for the
+//!   frame and must treat the empty string as "no handshake request". THIS
 //!   module builds NO frame — the only builder in this build is the
 //!   sibling's `open_session`, which RE-CHECKS whatever a lock file
 //!   handed it before writing ANYTHING; what THIS module guarantees is
@@ -959,11 +959,11 @@ pub enum LockReading {
     //  inspects a pid — so NOTHING here may start a SECOND daemon.
     Unreadable(std::io::ErrorKind, String),
     /// The text was READ but `proto`'s parser refused it (a missing or
-    //  malformed VALUE, an unknown key, a repeated key): the issues are
-    //  `handshake.rs:38`'s complaints, and the optional partial record is
-    //  what the GOOD lines carried — `transport.rs` handshakes through it
-    //  when it holds a wellformed nonce, and otherwise takes the SPAWN
-    //  path of a stale lock.
+    //  malformed VALUE, an unknown key, a repeated key): the issues are the
+    //  `LockIssue`s `proto::handshake::parse_lock` answers with, and the
+    //  optional partial record is what the GOOD lines carried — `transport.rs`
+    //  handshakes through it when it holds a wellformed nonce, and otherwise
+    //  takes the SPAWN path of a stale lock.
     Malformed(Option<LockRecord>, Vec<LockIssue>),
 }
 

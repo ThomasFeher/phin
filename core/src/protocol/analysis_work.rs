@@ -1452,9 +1452,10 @@ fn read_file(store: &std::path::PathBuf, rel: &str) -> String {
     }
 }
 
-/// Locate `testdata/` relative to the test's working directory (the pattern of
-/// `id.rs:238`: the package root `core/` is the working directory, so the
-/// fixture directory sits one level up).
+/// Locate `testdata/` relative to the test's working directory (the pattern
+/// of `find_testdata_dir` in `core/src/technical/id.rs`: the package root
+/// `core/` is the working directory, so the fixture directory sits one level
+/// up).
 #[cfg(test)]
 fn find_testdata_dir() -> std::path::PathBuf {
     let start = std::env::current_dir().unwrap_or(std::path::PathBuf::new());

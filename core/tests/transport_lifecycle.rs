@@ -449,12 +449,14 @@ fn start_daemon(
 fn shutdown_frame() -> String {
     // The DOCUMENTED `shutdown` line (`core-protocol.md`, "Shutdown",
     // `proto::command::Command::Shutdown` of the command table) encoded
-    // by plan 3.1's codec. NOTE the arm the interpreter stops on:
-    // `interpret.rs:392` maps the `shutdown` COMMAND to
-    // `Stop::ShutdownRequested` (the EVENT spelling of the same rule,
-    // `interpret.rs:320`, is pinned in the in-process tests of the
-    // transport module; BOTH land on `SessionEnd::ShutDown` there, and
-    // the CHILD's exit path is the SAME `serve_daemon` EITHER WAY).
+    // by plan 3.1's codec. NOTE the arm the interpreter stops on: the
+    // `Command::Shutdown` arm of `interpret::serve` answers
+    // `Step::StoppedShutdown`, which `interpret::run_session` turns into
+    // `Stop::ShutdownRequested`. That is the ONE shutdown rule of
+    // `interpret` — an event line sent by the interface is answered
+    // `unknown-command` by `interpret::handle_line` and the loop carries on —
+    // and the transport lands that same stop on `SessionEnd::ShutDown`; the
+    // CHILD's exit path is the SAME `serve_daemon`.
     match proto::codec::encode_frame(&proto::codec::Message::Inbound(
         proto::command::Command::Shutdown,
     )) {
@@ -629,10 +631,10 @@ fn a_real_interface_sending_shutdown_ends_the_daemon_child_and_the_lock_is_gone(
     // EXITING ON a shutdown sent through A REAL interface. The interface
     // here IS the connection [`transport.open_session`] HANDS OUT against
     // the live CHILD writing the DOCUMENTED shutdown line on its OWN
-    // sink, THEN DYING. `interpret::run` STOPS on the command
-    // (`interpret.rs:392`), the transport answers `SessionEnd::ShutDown`,
-    // `serve_daemon` EXITS with `ShutdownExit` REMOVING THE LOCK, and
-    // `main.rs`'s `daemon_status` ENDS the PROCESS CLEAN.
+    // sink, THEN DYING. `interpret::run_session` STOPS on the command (the
+    // `Command::Shutdown` arm of `interpret::serve`), the transport answers
+    // `SessionEnd::ShutDown`, `serve_daemon` EXITS with `ShutdownExit` REMOVING
+    // THE LOCK, and `main.rs`'s `daemon_status` ENDS the PROCESS CLEAN.
     // NOTE THE ONE-MINUTE IDLE HERE — if the shutdown did NOTHING, the
     // idle could NOT rescue the test EITHER within the row's wall-clock
     // budget: the wait below is BOUNDED at 20 SECONDS, so a daemon IGNORING

@@ -18,10 +18,12 @@ VCS: git | branch: main | base: 8925a0b552c3a52480ed6d637b3332a1895214d5 | plan 
 | T9b | DONE | 1 | `1c16dd7` |
 | T9c | DONE | 1 | `c658328` |
 | T10 | DONE | 1 | `bfa3197` |
-| T11 | IMPLEMENT | 0 |  |
+| T11 | DONE | 1 | (see next commit) |
 | T12 | TODO | 0 |  |
 | T13 | TODO | 0 |  |
 | T14 | TODO | 0 |  |
+| T15 | TODO | 0 |  |
+| T16 | TODO | 0 |  |
 
 ## Findings log (implementation)
 
@@ -238,3 +240,10 @@ VCS: git | branch: main | base: 8925a0b552c3a52480ed6d637b3332a1895214d5 | plan 
 - [NEW FOLLOW-UP FROM THIS REVIEW, user decision pending] `core-protocol.md`'s numbered "Discovery strategy (accepted)" list (:52-79) still omits the unreadable-lock step, so the two accepted lists are now asymmetric (`architecture.md` has the rule, the protocol doc's discovery steps do not). Amendment A6 scoped the doc work to `architecture.md` only. Candidate task (add step 2b/5 there; that file already uses "Fixed here (plan item ...)" markers, unlike `architecture.md` which must not gain one).
 - [INFORMATIONAL, pre-existing] `transport_cfg.rs:931-936` summarises "MALFORMED falls to the SPAWN path of a STALE lock", a simplification of `transport.rs:891-910` (a refused text with a wellformed nonce handshakes through and never spawns); no end-to-end test drives a malformed lock through `connect_or_spawn`. Candidate: two `connect_or_spawn` tests (`address=.. + nonce=wellformed + ghost=1` -> reuse, `starts.len()==1` for the no-nonce case).
 - [T10 ORCHESTRATOR VERIFICATION] final state: `git diff --stat` = 3 files (`architecture.md` +1 bullet; `transport.rs`, `transport_cfg.rs` comments only), 57 changed .rs lines / 0 non-comment, 0 remaining "INFERENCE of this build", no "Fixed here" marker added to `architecture.md`, no new line-number citation, `cargo fmt --all -- --check` clean, `cargo test --workspace` 558 passed / 0 failed, scratch clean, no orphans.
+- [T11 REVIEW] reviewer run `01M95Y9C4C5MVKQBSVACQFVJB9` (1.06 M in / 28.5 K out, 53 tools): **APPROVE WITH NITS**; every claim correction verdicted "the correction is right" with code evidence (`commands.rs:86` is `PROTOCOL_VERSION`, no session rule; "fatal for the session" = 0 hits tree-wide; `enum Why` is dead — 0 `Why::` constructions, no type position, `pub` only hides `dead_code`; the mismatch arm returns before any `Connection` exists, so a `VersionSpoken` pair is never handed out). Two nits applied by the orchestrator before the commit:
+  - `Connection::session` doc still carried the residue of the false old claim ("a NEW connection never carries it over") — now states the real rule: the id names one daemon INSTANCE, every connection to one instance re-derives the SAME id from that instance's lock nonce, only a new instance (fresh nonce, decision 33) gives a fresh id.
+  - `Why::LockUnreadable` doc said the text "is" the `std::io` complaint — the live carrier assembles it (`transport.rs:886-893`: "the lock file of [..] exists but could not be read (kind): message"), so the wording now names the assembled message.
+- [T11 FINAL GATE] 0 source-file line-number citations left; the 13 `plan.md:NNN`-class doc citations untouched; 165 changed lines, 0 non-comment; fmt clean; `cargo test --workspace` 558/0; `cargo doc -p core -p proto --no-deps` still exactly 94 unique unresolved links (0 new, 0 removed) — the two new intra-doc links (`open_session`, `SessionFailure::LockUnreadable`) resolve.
+- [AMENDMENT A10 — two more follow-ups from T11's review]
+  - **T15:** `pub enum Why` (`core/src/technical/transport.rs:534`) is dead surface — 0 constructions, 0 type positions tree-wide; `pub` hides it from `dead_code`. Task: delete it or wire it (and its `NoLockFile`/`LockUnreadable` docs).
+  - **T16:** `proto/src/handshake.rs:113-115` still asserts "A lock file this module cannot read is NOT fatal to the transport: it means 'no lock file', and the discovery flow starts a daemon that overwrites it" — contradicted by A6's accepted rule and by `transport.rs:868-895` (unreadable lock REFUSES, no spawn). Task: fix that module doc.

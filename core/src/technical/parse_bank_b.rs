@@ -26,8 +26,8 @@
 //!   survive this parser with the same provisional id.
 //! * **No counterparty recognition.** `doc/architecture/data-files.md`,
 //!   section "`transactions.csv`", documents the counterparty column as the
-//!   counterparty name "as recognized by the importer", and
-//!   `core/src/domain/transaction.rs:60` documents the slot as
+//!   counterparty name "as recognized by the importer", and the `counterparty`
+//!   field of `crate::domain::transaction::Transaction` documents the slot as
 //!   "empty when unknown". The Phase-4 importers recognize nothing, so
 //!   `counterparty` is the empty string; the description is never copied into
 //!   it (user decision I2, which supersedes planning decision 18). A later,
@@ -277,8 +277,8 @@ fn build_row(line: &str, source: &str) -> Result<Transaction, String> {
 
     // The counterparty slot stays empty: `doc/architecture/data-files.md`,
     // section "`transactions.csv`", documents the counterparty column as the
-    // name "as recognized by the importer", and
-    // `core/src/domain/transaction.rs:60` documents it as "empty when
+    // name "as recognized by the importer", and the `counterparty` field of
+    // `crate::domain::transaction::Transaction` documents it as "empty when
     // unknown". This importer recognizes no counterparty, so nothing goes in;
     // the description is not copied here (user decision I2).
     let counterparty = String::new();

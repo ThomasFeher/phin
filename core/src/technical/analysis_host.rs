@@ -206,10 +206,10 @@ pub fn analyse_request_line(
     );
     // The repo builds every wire object with `serde_json` and WITHOUT the
     // `preserve_order` feature, so the keys are written in the lexicographic
-    // order of the map (`core/src/protocol/writer.rs:21` says so plainly);
-    // the insertion order above is the doc's reading order and the plugin
-    // protocol's objects are matched by KEY, not by position — which is what
-    // the doc-shape test asserts (the same SET of keys).
+    // order of the map — the module doc of `core/src/protocol/writer` says so
+    // plainly; the insertion order above is the doc's reading order and the
+    // plugin protocol's objects are matched by KEY, not by position — which is
+    // what the doc-shape test asserts (the same SET of keys).
     return Value::Object(request).to_string();
 }
 
