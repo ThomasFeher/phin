@@ -37,9 +37,9 @@
 //!   `technical/id.rs` hash helpers (decision 33), so `proto` holds the
 //!   VALIDATION only and no second hex encoder and no digest-to-nonce route
 //!   (an earlier draft had one, and it implied an undocumented channel from an
-//!   interface to the daemon it spawns, which `core-protocol.md` ("Lock
-//!   file and discovery") and `architecture.md:249` do not have: the DAEMON
-//!   writes the lock
+//!   interface to the daemon it spawns, which `core-protocol.md` ("Lock file
+//!   and discovery") and `architecture.md` ("Interface start-up (connect or
+//!   spawn)") do not have: the DAEMON writes the lock
 //!   and the interface READS it);
 //! * the session id of [`session_id_of`] — `core-<nonce>` carries the lock nonce
 //!   where the "Handshake" example shows the informational value `core-1`

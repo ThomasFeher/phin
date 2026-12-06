@@ -1,5 +1,6 @@
 //! The phin command-line client — plan item 6.1b, the runnable half of the
-//! interface flow of `doc/architecture/architecture.md:245-250`.
+//! interface flow of `doc/architecture/architecture.md`, "Interface start-up
+//! (connect or spawn)".
 //!
 //! `main` does what the three interface mains (this one, `tui`, `gui`) all do,
 //! and nothing else: read the command line ([`cli::args::parse_invocation`],
@@ -47,7 +48,8 @@ fn main() {
             Err(reason) => {
                 // 1: the session never started, so NOTHING was printed on stdout —
                 // the failure names the configured address, which is what the user
-                // can act on (`architecture.md:250`).
+                // can act on (`architecture.md`, "Interface start-up (connect
+                // or spawn)").
                 eprintln!("phin: {reason}");
                 std::process::exit(1);
             }

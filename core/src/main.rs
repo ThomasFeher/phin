@@ -287,7 +287,8 @@ fn report_removal(removal: transport_cfg::Removal) -> bool {
 /// until the idle timeout or `shutdown`, and REMOVE the lock on EVERY exit
 /// path. Status: 0 for the two documented clean exits, 1 for a refused
 /// start-up (an occupied address is NAMED by the CONFIGURED ADDRESS,
-/// `architecture.md:250`), a broken listener, or a lock that stays behind.
+/// `architecture.md` ("Interface start-up (connect or spawn)")), a broken
+/// listener, or a lock that stays behind.
 fn daemon_status(args: Vec<String>) -> i32 {
     match transport::daemon_settings(args) {
         (None, issues) => {

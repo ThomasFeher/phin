@@ -1,7 +1,7 @@
 //! The session client of the interfaces — plan item 6.1b, the I/O half of
-//! `doc/architecture/architecture.md:245-250` ("an interface connects to the
-//! daemon or starts it, handshakes, sends ONE command, renders the events, and
-//! leaves").
+//! `doc/architecture/architecture.md`, "Interface start-up (connect or
+//! spawn)": an interface connects to the daemon or starts it, handshakes,
+//! sends ONE command, renders the events, and leaves.
 //!
 //! [`Client`] wraps the client-side transport of
 //! [`core::technical::transport`] — [`transport::connect_or_spawn`] already
@@ -19,15 +19,16 @@
 //!   connection is the failure);
 //! * the human-readable join of the [`transport::SessionFailure`]s that made a
 //!   session impossible, each naming the CONFIGURED address it tried
-//!   (`architecture.md:250`: "reported as an error naming the configured
-//!   address").
+//!   (`architecture.md`, "Interface start-up (connect or spawn)":
+//!   "reported as an error naming the configured address").
 //!
 //! Two rules this module cannot break, and the reviewer should look for them:
 //!
 //! * it NEVER removes or rewrites `state/core.lock` (D9): the only lock-touching
 //!   call it makes is inside `connect_or_spawn`, which reads the lock and, for
 //!   as long as an interface runs, leaves it alone; an interface that ends never
-//!   shuts the daemon down — the idle timeout of `architecture.md:366` does;
+//!   shuts the daemon down — the idle timeout of
+//!   `architecture.md` ("Daemon transport and discovery") does;
 //! * it never hangs at the end of a session: [`interpret::TextRead::Done`] (the
 //!   peer closed its side) and `Unreadable` (the read failed) both end the loop,
 //!   the first of them with [`Outcome::Lost`] because no terminal event arrived.
@@ -85,8 +86,10 @@ impl Client {
     /// `core_executable` is what to spawn when no daemon runs; the caller's
     /// `args::parse_invocation` already resolved its default).
     ///
-    /// The values are the ones `architecture.md:247-249` fixes: the idle
-    /// timeout of the SPAWNED daemon is the configuration's
+    /// The values are the ones `architecture.md` fixes for a daemon an
+    /// interface starts ("Interface start-up (connect or spawn)"; the idle
+    /// timeout is the daemon rule of "Daemon transport and discovery"):
+    /// the idle timeout of the SPAWNED daemon is the configuration's
     /// (`transport_cfg::idle_timeout_or_default`, the documented 15 minutes
     /// when the key is absent), and the handshake and spawn waits are
     /// transport's own constants.
@@ -256,7 +259,7 @@ fn failures_text(failures: Vec<transport::SessionFailure>) -> String {
 
 /// The text of ONE [`transport::SessionFailure`], carrying its own texts
 /// verbatim: the address it names is the CONFIGURED address the user should
-/// see (`architecture.md:250`).
+/// see (`architecture.md`, "Interface start-up (connect or spawn)").
 fn failure_text(failure: &transport::SessionFailure) -> String {
     match failure {
         transport::SessionFailure::LockUnreadable(address, complaint) => {

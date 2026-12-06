@@ -1012,9 +1012,9 @@ fn scenario_correction_round_trip(dir: &PathBuf, daemon: &mut DaemonChild) -> Op
         ));
     }
 
-    // (4) R004's second half and `architecture.md:322`: nothing stores a
-    // category, so the read view DERIVES the new category from the override
-    // and the rule it just learned.
+    // (4) R004's second half and `architecture.md`, "Classification is Derived,
+    // never Stored": nothing stores a category, so the read view DERIVES the
+    // new category from the override and the rule it just learned.
     let seen = category_in_view(dir, &id);
     if seen != category {
         return Some(format!(

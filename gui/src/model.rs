@@ -26,7 +26,7 @@
 //!   plan.md:300, pinned by the source-grep test in
 //!   the headless suite of `tests/model_headless.rs`);
 //! * no financial logic and no protocol re-implementation (D4,
-//!   `architecture.md:230`): the module knows only the typed
+//!   `architecture.md`, "White Box User Interface"): the module knows only
 //!   [`proto::event::Event`] and [`proto::command::Command`] values and the
 //!   shared `cli` renderer, exactly like the `tui` model.
 

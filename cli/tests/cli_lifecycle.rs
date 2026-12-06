@@ -1,8 +1,9 @@
 // ============================================================================
 // Plan item 6.1b — THE COMMAND-LINE CLIENT AGAINST A REAL DAEMON.
 //
-// What THIS file pins is the interface flow of `architecture.md:245-250` seen
-// as a PROCESS: the `cli` executable runs, finds or starts the `core` daemon,
+// What THIS file pins is the interface flow of `architecture.md`, "Interface
+// start-up (connect or spawn)", seen as a PROCESS: the `cli` executable runs,
+// finds or starts the `core` daemon,
 // handshakes, sends the ONE command of the verb, renders the events, and picks
 // the exit code of D3. Nothing here talks to a library: every assertion goes
 // through a `std::process` run of the built `cli` and the bytes it writes.
@@ -225,11 +226,12 @@ fn cleanup(dir: &PathBuf) {
 /// The configuration of the scratch data directory: the endpoint the daemon
 /// binds, and the idle timeout the client hands the SPAWNED child (the client
 /// reads `core.idle_timeout` back with `transport_cfg::idle_timeout_or_default`
-/// and passes it as `--idle-timeout=`, exactly as `architecture.md:249` fixes
-/// for a daemon an interface starts). The idle timeout is 30 SECONDS here so a
-/// leaked daemon of a FAILED test is gone in half a minute instead of holding
-/// the documented 15 minutes — and still far too long to end the daemon
-/// between the first call of a reuse test and its second.
+/// and passes it as `--idle-timeout=`, for the daemon an interface starts
+/// per `architecture.md` ("Interface start-up (connect or spawn)"). The
+/// idle timeout is 30 SECONDS here so a leaked daemon of a FAILED test is
+/// gone in half a minute instead of holding the documented 15 minutes —
+/// and still far too long to end the daemon between the first call of a
+/// reuse test and its second.
 fn write_data_config(dir: &PathBuf, port: i64) {
     let text = format!(
         "core.address = \"127.0.0.1:{at}\"\ncore.idle_timeout = 30\n",
@@ -367,7 +369,8 @@ struct Run {
 /// the two streams land in FILES of the test's own scratch data directory.
 ///
 /// WHY NOT a piped `output()`: the interface SPAWNS a daemon that OUTLIVES it
-/// (`architecture.md:249`), and `transport::SpawnByArgv` hands that child
+/// (`architecture.md`, "Interface start-up (connect or spawn)"), and
+/// `transport::SpawnByArgv` hands that child
 /// INHERITED stdio — so a PIPE the client writes stays OPEN after the client is
 /// gone, and reading it to the END waits for the daemon to leave (measured on
 /// this box: a piped `analyze` blocks for the whole idle timeout of the
@@ -553,8 +556,9 @@ fn t2_usage_exit_of_an_unknown_verb() {
 fn t2_spawn_refusal_names_the_configured_address_and_writes_nothing() {
     // The edge case of the brief: a `--core-executable` that is not there. No
     // daemon can be started, so the client exits 1 with the configured address
-    // on stderr (`architecture.md:250`: "reported as an error naming the
-    // configured address") and NOTHING on stdout — no half-rendered session.
+    // on stderr (`architecture.md`, "Interface start-up (connect or spawn)":
+    // "reported as an error naming the configured address") and NOTHING on
+    // stdout — no half-rendered session.
     let dir = scratch("spawn-refused");
     let port = free_port();
     write_data_config(&dir, port);

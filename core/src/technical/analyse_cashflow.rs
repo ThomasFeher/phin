@@ -1,6 +1,6 @@
 //! Cash flow: income, expense, net and the running balance per month — plan
 //! item 5.3, the second built-in analysis of requirement 005
-//! (`doc/architecture/architecture.md:220`).
+//! (`doc/architecture/architecture.md`, "Analysis").
 //!
 //! Like [`crate::technical::analyse_categories::income_expense_by_category`]
 //! this does NOT read a store on its own: [`cash_flow`] takes the entries

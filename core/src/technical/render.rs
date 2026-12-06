@@ -1,6 +1,7 @@
 //! Rendering analysis tables as Markdown and HTML — plan item 5.6, the output
-//! half of requirement 005 (`doc/architecture/architecture.md:223-224`:
-//! "Renders analysis results as Markdown and HTML natively; delegates PDF and
+//! half of requirement 005 (`doc/architecture/architecture.md`, "Document
+//! Generation": "Renders analysis results as Markdown and HTML natively;
+//! delegates PDF and
 //! ODS to the external converters").
 //!
 //! The module is ONE contract: a [`crate::domain::result::Table`] in, a text

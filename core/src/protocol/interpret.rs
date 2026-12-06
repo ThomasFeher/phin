@@ -57,10 +57,14 @@
 //!
 //! ## The `code` of every refusal, and why
 //!
-//! `doc/architecture/core-protocol.md` ("Error", draft) names five codes:
-//! `unknown-command`, `plugin-failed`, `converter-missing`, `io`, `busy`. The doc
-//! is the source of truth and is not edited by this item, so a refusal only ever
-//! answers with one of those five, never with a code of this module's invention
+//! `doc/architecture/core-protocol.md` ("Events") names six FIXED codes:
+//! `unknown-command`, `plugin-failed`, `converter-missing`, `io`, `busy`,
+//! `handshake-required` — plus command-specific codes for single commands
+//! (`unknown-transaction`, `unknown-category`, `invalid-parameter` for
+//! `set-category`; `unknown-annotation`, `unknown-transaction` for
+//! `confirm-annotation`). The doc is the source of truth and is not edited
+//! by this item, so a refusal only ever answers with one of the doc's
+//! codes, never with a code of this module's invention
 //! ([`proto::event::ErrorReason`] keeps such a code verbatim in `Other`, which is
 //! how an OLDER interface reads a NEWER core, not a licence to invent one here):
 //!
@@ -71,7 +75,7 @@
 //! | a `version` command of a version this build does not speak (see [`answer_version`]) | `unknown-command` | `version` |
 //! | a verb whose phase is not wired (see [`WiredNowhere`]) | see the table in that method | the verb |
 //!
-//! Of the five, `unknown-command` ("the command name is not in the command
+//! Of those codes, `unknown-command` ("the command name is not in the command
 //! table") is the only one that tells the interface "this line is not a command
 //! this daemon can run"; the doc's own error example pairs that code with the
 //! codec's own message ("unknown command: frob"), which is what
@@ -722,7 +726,7 @@ fn write_event(sink: &mut dyn EventSink, event: Event) -> Option<String> {
 /// | refusal of [`proto::codec::decode_line`] | what the `error` event carries |
 /// |---|---|
 /// | `UnknownCommand(name)` | `unknown-command`, `cmd` = the unknown verb, message "unknown command: {name}" |
-/// | `UnparseableLine` | `unknown-command`, no `cmd`, message "line is not one JSON object" — the doc's "Unknown input" answers an unparseable line with an error event and keeps the daemon alive, and of the five codes only this one says "this line is not a command I can run" |
+/// | `UnparseableLine` | `unknown-command`, no `cmd`, message "line is not one JSON object" — the doc's "Unknown input" answers an unparseable line with an error event and keeps the daemon alive, and of the documented codes only this one says "this line is not a command I can run" |
 /// | `MissingDiscriminator` | `unknown-command`, no `cmd`: a line with neither `cmd` nor `event` names no verb, so nothing may be guessed into `cmd` |
 /// | `UnknownEvent(name)` | `unknown-command`, no `cmd`: an event name is not a command, and an event line arriving from the interface is not input this daemon runs |
 /// | `MissingField(name)`, `WrongType(name)`, `ReservedField(name)`, `ConflictingFields(a, b)` | `unknown-command`, no `cmd`: the codec refused the line BEFORE resolving a verb, so the optional `cmd` stays out and the message names the parameter. This is the one mapping the reviewer should challenge: the doc names no code for a malformed parameter of a KNOWN command, and inventing one is forbidden here because `doc/architecture/core-protocol.md` ("Events") is the source of truth and is not this item's to edit |
@@ -775,8 +779,9 @@ fn refusal_text(why: writer::WriteError) -> String {
 /// `list-pending` 6.3) with no change in this module — the `version` handshake of
 /// plan item 3.5 is NOT one of them: [`serve`] answers it before the seam is asked,
 /// and the seam never sees a `version` command in this build.
-/// The `code` of each answer is one of the five of `doc/architecture/core-protocol.md`
-/// ("Events") — never a code of this module's invention — and the reason for each
+/// The `code` of each answer is one of the documented codes of
+/// `doc/architecture/core-protocol.md` ("Events") — never a code of this
+/// module's invention — and the reason for each
 /// is the table below:
 ///
 /// | command | `code` | why that code |
@@ -1420,7 +1425,8 @@ fn several_commands_in_a_row_each_get_exactly_one_terminal_event() {
 fn every_command_of_the_table_is_refused_with_a_documented_code_naming_its_phase() {
     // The whole vocabulary of plan 3.2 run through this build's [`Work`]
     // implementation: each verb answers ONE terminal event, its `code` is one of
-    // the FIVE codes `doc/architecture/core-protocol.md` ("Events") names — read
+    // the six FIXED codes `doc/architecture/core-protocol.md` ("Events") names
+    // (or a command-specific code of that same section) — read
     // back as the text the interface sees, so no code of this module's invention
     // can slip in — and the message names the plan item that wires the verb,
     // which is the seam's own table (see [`WiredNowhere`]). The two

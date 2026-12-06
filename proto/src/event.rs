@@ -76,7 +76,8 @@ pub enum ErrorReason {
     Io,
     /// The command cannot run because another command holds the daemon.
     Busy,
-    /// A code the doc does not name, carried verbatim (`Other(text)`).
+    /// A code this crate has no variant for, carried verbatim (`Other(text)`):
+    /// the doc's `handshake-required`, and any code the doc does not name.
     Other(String),
 }
 
@@ -228,10 +229,14 @@ pub fn event_from_fields(name: &str, fields: &mut Map<String, Value>) -> Result<
 
 /// The [`ErrorReason`] one wire `code` text stands for.
 ///
-/// The five codes named by `doc/architecture/core-protocol.md` ("Events") map
-/// to their variants; a code the doc does not name becomes
-/// [`ErrorReason.Other`] carrying it verbatim, which is what lets an older
-/// interface read the error of a newer core instead of rejecting the line.
+/// Five of the six FIXED codes `doc/architecture/core-protocol.md` ("Events")
+/// names — `unknown-command`, `plugin-failed`, `converter-missing`, `io`,
+/// `busy` — map to their variants, and the sixth, `handshake-required`, is
+/// carried verbatim by [`ErrorReason.Other`], as is every code that section
+/// names for a single command (`unknown-transaction`, `unknown-category`,
+/// `invalid-parameter`, `unknown-annotation`) and any code the doc does not
+/// name at all, which is what lets an older interface read the error of a
+/// newer core instead of rejecting the line.
 fn reason_of(code: String) -> ErrorReason {
     match code.as_str() {
         "unknown-command" => {

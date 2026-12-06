@@ -1,14 +1,16 @@
 //! phin graphical UI — plan item 6.5, the thin toolkit entry of the process
-//! (`architecture.md:393-397`, the recorded decision "GUI toolkit: egui").
+//! (`architecture.md`, the recorded decision "GUI toolkit: egui").
 //!
 //! The window shows [`gui::model`] and nothing else; the ONE session
 //! [`cli::session::Client`] of the process reuses T2's connection handling
 //! exactly as the TUI's `Daemon` does: open on demand (a failed startup open
 //! lands in the status label, the window still opens), dropped on
 //! [`cli::session::Outcome::Lost`] and re-OPENED before the next submit
-//! (`architecture.md:432` "the interface restarts a daemon transparently").
+//! (`architecture.md`, "Risks and Technical Debts": "the interface restarts
+//! a daemon transparently").
 //! Closing the window does NOT send `shutdown` (D9) — the idle timeout of
-//! `architecture.md:366` ends the daemon, nothing here does.
+//! `architecture.md` ("Daemon transport and discovery") ends the daemon,
+//! nothing here does.
 //!
 //! The startup command line holds ONLY the two global flags of D2 —
 //! `--data-dir=PATH` and `--core-executable=PATH`, hand-rolled here and
@@ -62,7 +64,7 @@ impl Gui {
     /// Run the ONE command over the ONE session, folding every event into the
     /// model as it arrives. The session is opened on demand first, exactly as
     /// the TUI's `Daemon` does (the transparent re-open after a lost session,
-    /// `architecture.md:432`).
+    /// `architecture.md`, "Risks and Technical Debts").
     fn run_command(&mut self, command: Command) {
         if self.client.is_none() {
             self.open_at_startup();

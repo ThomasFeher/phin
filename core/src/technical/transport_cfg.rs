@@ -29,14 +29,16 @@
 //!   daemon listens on plus its nonce, WRITTEN at daemon start-up and
 //!   REMOVED on exit. Reading it answers with the typed [`LockReading`]:
 //!   ABSENT (only `NotFound` reads as absent), UNREADABLE (the file EXISTS
-//!   but `std::io` refused it — NEVER folded into ABSENT: `architecture.md:247`
-//!   forbids the SECOND daemon an absent reading would start), MALFORMED
+//!   but `std::io` refused it — NEVER folded into ABSENT:
+//!   `architecture.md` ("Interface start-up (connect or spawn)") forbids the
+//!   SECOND daemon an absent reading would start), MALFORMED
 //!   (`proto` refused the text; the partial record survives) and READ.
 //!   The TEXT itself is encoded and parsed by
 //!   `proto/src/handshake.rs` (`render_lock`/`parse_lock`), which is
 //!   `proto`'s half of this row; every WRITE of the file goes through
 //!   plan 2.5's `core::technical::fs_atomic::write_atomic`.
-//! * **The nonce** (`architecture.md:249`): the DAEMON writes the lock,
+//! * **The nonce** (`architecture.md`, "Interface start-up (connect or
+//!   spawn)"): the DAEMON writes the lock,
 //!   the interface READS it — so the daemon MINTS its own nonce from its
 //!   own identity with this package's `technical/id.rs` helpers
 //!   (decision 33, which dropped `proto`'s digest-to-nonce route for
@@ -922,9 +924,11 @@ pub fn lock_path(data_dir: &std::path::Path) -> std::path::PathBuf {
 /// What reading the lock file came down to — THREE DISTINCT readings the
 /// OLD tuple return merged into one `(None, [])`, which contradicted this
 /// function's own doc and made an EXISTING-but-UNREADABLE lock read as
-/// ABSENT, i.e. "start a SECOND daemon", which `architecture.md:247`
-/// forbids ("If a lock file exists, the interface connects and sends the
-/// handshake"; the review of plan item 3.6b recorded exactly this). The
+/// ABSENT, i.e. "start a SECOND daemon". The doc says "If a lock file exists,
+/// the interface connects and sends the handshake" (`architecture.md`,
+/// "Interface start-up (connect or spawn)"); that an unreadable lock must
+/// therefore NOT spawn is an INFERENCE of this build, which the review of
+/// plan item 3.6b recorded in exactly this way. The
 /// CALLER (`transport.rs`'s `connect_or_spawn`) decides from the difference:
 /// ABSENT may spawn, UNREADABLE must NOT (the refusal is typed there and
 /// names the CONFIGURED address), and MALFORMED falls to the SPAWN path of
@@ -939,13 +943,17 @@ pub enum LockReading {
     //  describes.
     Read(LockRecord),
     /// There is NO `state/core.lock` file (`std::io`'s `NotFound`) — the
-    //  only reading `architecture.md:247` answers with "start a daemon".
+    //  reading of `architecture.md` ("Interface start-up (connect or spawn)")
+    //  that answers with "start a daemon" (the same section also starts a
+    //  daemon on a FAILED handshake — this is the ONE case that reads as
+    //  absent).
     Absent,
     /// The file EXISTS but this build could not READ it (permissions, the
     //  path going through a NON-DIRECTORY, the file being a DIRECTORY);
     //  the texts are the `std::io` kind and the OS's OWN message. The
     //  daemon that wrote it is NOT known to be gone — process-id liveness
-    //  is never the test (`architecture.md:247`) and this module never
+    //  is never the test (`architecture.md`, "Daemon transport and
+    //  discovery") and this module never
     //  inspects a pid — so NOTHING here may start a SECOND daemon.
     Unreadable(std::io::ErrorKind, String),
     /// The text was READ but `proto`'s parser refused it (a missing or
@@ -993,7 +1001,8 @@ pub fn write_lock(
 ///
 /// The DAEMON takes this path on exit (`core-protocol.md`, "Shutdown", and
 /// `data-files.md` ("`state/`")); an interface that REUSED a running daemon
-/// never does (`architecture.md:248`), which is why nothing on the interface side of this
+/// never does (`architecture.md`, "Interface start-up (connect or spawn)"),
+/// which is why nothing on the interface side of this
 /// module removes a lock. `std::fs::remove_file` is used directly because
 /// plan 2.5's `fs_atomic.rs` has no removal helper.
 #[derive(Debug, Eq, PartialEq)]
@@ -1020,7 +1029,8 @@ pub fn remove_lock(data_dir: &std::path::Path) -> Removal {
 
 /// The nonce of a fresh daemon instance, minted by the DAEMON from its own
 /// identity — its process id, the endpoint it was told to bind, and the path of
-/// the lock file it writes (`architecture.md:249` puts the writing side in the
+/// the lock file it writes (`architecture.md`, "Interface start-up (connect
+/// or spawn)" puts the writing side in the
 /// daemon, so the interface never has to know a nonce before the daemon exists:
 /// decision 33, which dropped `proto`'s digest-to-nonce route for implying an
 /// undocumented interface -> child channel).
@@ -1831,9 +1841,12 @@ fn an_unbindable_configuration_port_is_the_typed_port_issue_carrying_the_port_no
 fn the_lock_reading_is_typed_absent_unreadable_or_malformed_and_never_a_bare_none() {
     // THE FINDING OF THE REVIEW OF PLAN ITEM 3.6b: `read_lock` SWALLOWED
     // EVERY read failure into `(None, [])`, so an EXISTING-but-UNREADABLE
-    // lock read as ABSENT — and per `architecture.md:247` ABSENT means
-    // "start a daemon", which the doc FORBIDS while a lock EXISTS ("If a
-    // lock file exists, the interface connects and sends the handshake").
+    // lock read as ABSENT — and per `architecture.md` ("Interface start-up
+    // (connect or spawn)") ABSENT means
+    // "start a daemon", while the same section says "If a lock file exists,
+    // the interface connects and sends the handshake"; that a lock which
+    // EXISTS but is unreadable must therefore NOT spawn is an INFERENCE of
+    // this build (the doc never states it — a doc gap).
     // The THREE readings are DISTINCT here: a FRESH dir is [`LockReading.Absent`]
     // (ONLY `NotFound` reads that way); a `core.lock` that is a DIRECTORY
     // (`std::io`'s `IsADirectory`, the file EXISTS) is
@@ -1922,7 +1935,8 @@ fn the_lock_reading_is_typed_absent_unreadable_or_malformed_and_never_a_bare_non
     }
     // A readable lock whose NONCE is fine but which carries an UNKNOWN KEY:
     // REFUSED WITH A PARTIAL RECORD — the sibling gate HANDSHAKES through
-    // that nonce (`architecture.md:247`: a lock EXISTS, so CONNECT).
+    // that nonce (`architecture.md`, "Interface start-up (connect or
+    // spawn)": a lock EXISTS, so CONNECT).
     match std::fs::write(
         &dir.join(STATE_DIR_NAME.to_string())
             .join(LOCK_FILE_NAME.to_string()),

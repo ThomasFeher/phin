@@ -28,16 +28,20 @@
 //!   — framing and carrier rows): JSON-Lines
 //!   over a TCP stream on `127.0.0.1`, one connection per session; the framing
 //!   belongs to `proto::codec` and is reused, never re-implemented here.
-//! * **Address** (`core-protocol.md`, "Transport", the address row): the keys
-//!   `core.address` and `core.port` in the
-//!   TOML configuration, default `127.0.0.1:47623`; only the address is configurable.
+//! * **Address** (`core-protocol.md`, "Transport", the address row, and
+//!   `architecture.md`, "Daemon transport and discovery"): the keys
+//!   `core.address` and `core.port` are TOML configuration, default
+//!   `127.0.0.1:47623`; both keys are configuration, the framing (newline)
+//!   is not, and the idle timeout is configurable too (`core.idle_timeout`
+//!   of `data-files.md`, "Configuration (TOML)").
 //! * **Lock file** (`core-protocol.md`, "Lock file and discovery",
 //!   `data-files.md` ("`state/`")):
 //!   `state/core.lock` inside the data directory, holding the address the daemon
 //!   listens on plus its nonce; written at daemon start-up, removed on exit. The
 //!   text itself is encoded and parsed by `proto/src/handshake.rs`, which is
 //!   `proto`'s half of this row.
-//! * **Discovery** (`architecture.md:247-250`): a lock file that READS ->
+//! * **Discovery** (`architecture.md`, "Interface start-up (connect or
+//!   spawn)"): a lock file that READS ->
 //!   connect to the CONFIGURED address and handshake; success means REUSE and
 //!   the lock is NOT removed on exit; a MISSING lock, a lock whose text gives
 //!   NO usable nonce (a failed handshake by construction) or a STALE one
@@ -51,7 +55,8 @@
 //!   NAMING THE CONFIGURED ADDRESS and no command is ever sent to it;
 //!   process-id liveness is never the test, and this module never inspects
 //!   a pid: the handshake IS the test.
-//! * **Sharing** (`architecture.md:365`): several interfaces share one daemon and
+//! * **Sharing** (`architecture.md`, "Daemon transport and discovery"):
+//!   several interfaces share one daemon and
 //!   the core serializes commands. In this build the daemon serves ONE connection
 //!   at a time, so the sharing rule holds BY CONSTRUCTION: one session's
 //!   interpreter loop writes its command's whole event block to its own socket
@@ -67,7 +72,8 @@
 //! # Decisions this module had to make (doc is silent, so they are RECORDED)
 //!
 //! * **Idle timeout is a typed parameter, not a bare config value.** The idle
-//!   timeout of `core-protocol.md` ("Transport") is what `architecture.md:366`
+//!   timeout of `core-protocol.md` ("Transport") is what `architecture.md`'s
+//!   "Daemon transport and discovery"
 //!   calls "configurable, default 15 minutes"; the key that spells it is
 //!   `core.idle_timeout`, which the configuration key list of
 //!   `data-files.md` ("Configuration (TOML)") names too (user decision 40
@@ -85,7 +91,8 @@
 //!   the handshake fails by itself when the configured address holds a daemon
 //!   with another nonce. Carrying the lock address into the error text is left
 //!   to a later item.
-//! * **The daemon mints its own nonce** (`architecture.md:249`: the daemon writes
+//! * **The daemon mints its own nonce** (`architecture.md`, "Interface
+//!   start-up (connect or spawn)": the daemon writes
 //!   the lock, the interface READS it), from its own pid, the endpoint and the
 //!   lock path, hashed with this package's own [`crate::technical::id`]
 //!   helpers — decision 33, which also dropped `proto`'s digest-to-nonce route
@@ -105,7 +112,8 @@
 //!   and hands out the connection ONLY if `proto::handshake::check_handshake_answer`
 //!   answers [`proto::handshake::HandshakeCheck.Echoed`]. Nothing else is ever
 //!   written to a peer that failed that check, which is what makes
-//!   "never sends commands to an unknown process" (`architecture.md:250`)
+//!   "never sends commands to an unknown process" (`architecture.md`,
+//!   "Interface start-up (connect or spawn)")
 //!   observable in the tests. THE SAME OBLIGATION RUNS THE OTHER WAY, on the
 //!   daemon's own side (GitHub issue #1, the user's option 1 of 2026-12-01):
 //!   [`serve_one_connection`] reads the FIRST line of every connection it serves
@@ -469,7 +477,8 @@ pub struct Connection {
 }
 
 /// Why one attempt at an endpoint came down to what it came down to. One enum
-/// serves BOTH the reuse question of `architecture.md:247-248` and the handshake
+/// serves BOTH the reuse question of `architecture.md` ("Interface start-up
+/// (connect or spawn)") and the handshake
 /// obligation of `core-protocol.md` ("Handshake"), because they are the SAME procedure
 /// /// seen from two sides: what cannot be commanded is what must not be asked.
 #[derive(Debug, Eq, PartialEq)]
@@ -519,7 +528,8 @@ pub enum Attempt {
 #[derive(Debug, Eq, PartialEq)]
 pub enum Why {
     /// The data directory holds no `state/core.lock` file, and nothing listens
-    /// at the endpoint either: `architecture.md:247`.
+    /// at the endpoint either: `architecture.md`, "Interface start-up (connect
+    /// or spawn)".
     NoLockFile,
     /// A lock file is there, but this build cannot read it; the text is
     /// `handshake.rs:38`'s own complaint. The daemon that wrote it is NOT in
@@ -560,18 +570,23 @@ pub enum Why {
 #[derive(Debug, Eq, PartialEq, Clone)]
 pub enum SessionFailure {
     /// Something listens at the configured address but is NOT our daemon
-    /// (`architecture.md:250`): the texts are the CONFIGURED ADDRESS and
+    /// (`architecture.md`, "Interface start-up (connect or spawn)"): the
+    /// texts are the CONFIGURED ADDRESS and
     /// `proto`'s complaint. No non-handshake line was ever sent to it —
     /// see [`open_session`], which reads and checks ONE answer line before
     /// a pair exists at all.
     /// (Variant order kept: the FIRST variant stays the FIRST variant so
     /// `refuse`'s mapping and every caller's `match` are unaffected.)
     /// The `state/core.lock` file EXISTS but this build could not READ it,
-    /// and `architecture.md:247`'s discovery rule is "IF A LOCK FILE EXISTS,
-    /// the interface CONNECTS and HANDSHAKES" — with the contents unreadable
-    /// NO handshake can even be ASKED, and NOTHING here may declare the
+    /// and the discovery rule of `architecture.md` ("Interface start-up
+    /// (connect or spawn)") is "If a lock file exists, the interface connects
+    /// and sends the handshake" — an UNREADABLE lock never lets that
+    /// handshake even be ASKED, and from there the "NO SPAWN" consequence is
+    /// an INFERENCE of this build (the doc never states it); NOTHING here may
+    /// declare the
     /// daemon that wrote it GONE (process-id liveness is NEVER the test,
-    /// `architecture.md:247`), so this flow REFUSES with NO SPAWN of a
+    /// `architecture.md`, "Daemon transport and discovery"), so this flow
+    /// REFUSES with NO SPAWN of a
     /// SECOND daemon. The texts are the CONFIGURED ADDRESS and `std::io`'s
     /// OWN complaint (`transport_cfg`'s typed [`LockReading.Unreadable`]).
     LockUnreadable(String, String),
@@ -611,7 +626,8 @@ pub trait Spawner {
 /// The PRODUCTION spawner: `std::process::Command`, and a DROPPED `Child`
 /// detaches it (toolchain fact of this row's cycle-1 log), so the daemon
 /// child outlives the interface process that started it, as
-/// `architecture.md:249` needs ("the interface starts a core daemon
+/// `architecture.md` ("Interface start-up (connect or spawn)") needs ("the
+/// interface starts a core daemon
 /// process, which ... performs the handshake" — the DAEMON then lives on
 /// for the next interface).
 ///
@@ -698,7 +714,8 @@ pub fn spawn_arguments(
 
 /// The wait for a freshly SPAWNED daemon to write its lock file and answer
 /// the handshake at the configured address: 5 SECONDS, a RECORDED INVENTION
-/// (`architecture.md:249` fixes THAT the interface starts the daemon and
+/// (`architecture.md`, "Interface start-up (connect or spawn)", fixes THAT
+/// the interface starts the daemon and
 /// handshakes the daemon it started, never how long the daemon may take to
 /// appear); [`connect_or_spawn`] lets a caller pass its own value, which is
 /// how the tests stay quick.
@@ -710,7 +727,8 @@ pub const DEFAULT_SPAWN_WAIT_SECONDS: i64 = 5;
 const DISCOVERY_POLL_MILLIS: i64 = 50;
 
 /// Turn a refused [`Attempt`] into the typed interface failure of
-/// `architecture.md:250` — every text naming the CONFIGURED address, and the
+/// `architecture.md`, "Interface start-up (connect or spawn)" — every text
+/// naming the CONFIGURED address, and the
 /// pair NEVER handed out. Clause (d)'s "no command sent" is guaranteed
 /// UPSTREAM by [`open_session`], which wrote the version request frame and
 /// read ONE answer line and NOTHING else before this mapping runs.
@@ -781,12 +799,14 @@ fn refuse(attempt: Attempt, address: String) -> Vec<SessionFailure> {
     }
 }
 
-/// The interface-side discovery of `architecture.md:247-250`, in one call:
+/// The interface-side discovery of `architecture.md`, "Interface start-up
+/// (connect or spawn)", in one call:
 ///
 /// * the endpoint comes from the configuration ([`endpoint_from_config`]);
 /// * a readable lock file means CONNECT to the CONFIGURED address and
 ///   HANDSHAKE ([`open_session`]) — success is REUSE, and the lock file is
-///   NOT removed here (`architecture.md:248`: nothing on the interface side
+///   NOT removed here (`architecture.md`, "Interface start-up (connect or
+///   spawn)": nothing on the interface side
 ///   of this module removes a lock; see [`remove_lock`]'s doc);
 /// * a MISSING lock, a lock whose readable text gives NO usable nonce
 ///   (clause (c): the handshake is IMPOSSIBLE, so it FAILED by construction
@@ -796,13 +816,14 @@ fn refuse(attempt: Attempt, address: String) -> Vec<SessionFailure> {
 ///   SPAWNED daemon itself wrote; a lock that EXISTS but CANNOT BE READ
 ///   is the typed [`SessionFailure.LockUnreadable`] REFUSAL — the doc
 ///   forbids starting a SECOND daemon while a lock EXISTS
-///   (`architecture.md:247`):
+///   (`architecture.md`, "Interface start-up (connect or spawn)"):
 ///   this call RE-READS the lock after the spawn and NEVER re-uses the
 ///   stale nonce (decision 33 — the DAEMON mints), which is clause (c)
 ///  's "lock overwritten" seen from the interface;
 /// * a listener that is NOT our daemon is an error NAMING THE CONFIGURED
 ///   ADDRESS and NO spawn happens (the address is TAKEN,
-///   `architecture.md:250`), with clause (d)'s "no command sent" pinned by
+///   `architecture.md`, "Interface start-up (connect or spawn)"), with
+///   clause (d)'s "no command sent" pinned by
 ///   [`open_session`] writing the version request frame and reading ONE
 ///   answer line and NOTHING else.
 ///
@@ -838,12 +859,16 @@ pub fn connect_or_spawn(
                 }
                 LockReading::Unreadable(kind, complaint) => {
                     // THE LOCK FILE EXISTS but this build CANNOT READ IT.
-                    // `architecture.md:247`: "IF A LOCK FILE EXISTS, THE
-                    // INTERFACE CONNECTS and HANDSHAKES" — with the contents
-                    // unreadable NO handshake can even be ASKED of the
+                    // `architecture.md`, "Interface start-up (connect or
+                    // spawn)": "If a lock file exists, the interface connects
+                    // and sends the handshake" — with the contents unreadable
+                    // NO handshake can even be ASKED of the (so the "do not
+                    // spawn" consequence is an INFERENCE of this build, not a
+                    // doc rule) and the
                     // endpoint, and NOTHING HERE may declare the daemon that
                     // WROTE the lock GONE (process-id liveness is NEVER the
-                    // test, `architecture.md:247`, and this module never
+                    // test, `architecture.md`, "Daemon transport and
+                    // discovery", and this module never
                     // inspects a pid), so starting a SECOND daemon is
                     // FORBIDDEN: the flow REFUSES with a typed failure NAMING
                     // THE CONFIGURED ADDRESS and NO SPAWN happens. (The
@@ -867,7 +892,8 @@ pub fn connect_or_spawn(
                     // the daemon is, so CONNECT and HANDSHAKE as usual — a
                     // PARSE complaint is NOT a failed handshake; otherwise
                     // NO handshake is possible, which IS a FAILED HANDSHAKE
-                    // (`architecture.md:247`), so the SPAWN path below runs
+                    // (`architecture.md`, "Interface start-up (connect or
+                    // spawn)"), so the SPAWN path below runs
                     // and the daemon this flow starts OVERWRITES the file —
                     // clause (c)'s "lock OVERWRITTEN" reading.
                     match partial {
@@ -883,7 +909,8 @@ pub fn connect_or_spawn(
             }
             if stale_nonce.len() > 0 {
                 // The lock is READABLE and names a nonce: CONNECT and
-                // HANDSHAKE (`architecture.md:247`). Success is REUSE
+                // HANDSHAKE (`architecture.md`, "Interface start-up (connect
+                // or spawn)"). Success is REUSE
                 // and the lock file stays (nothing here removes it).
                 let attempt = open_session(
                     &endpoint,
@@ -900,7 +927,8 @@ pub fn connect_or_spawn(
                         // of the stale lock falls through to the SPAWN below
                         // ("the daemon this flow starts OVERWRITES the file");
                         // every other refusal is FINAL, the address is TAKEN
-                        // (`architecture.md:250`), and NO SPAWN happens.
+                        // (`architecture.md`, "Interface start-up (connect
+                        // or spawn)"), and NO SPAWN happens.
                         match why {
                             Attempt::NothingListening(_, _) => {}
                             _ => {
@@ -932,7 +960,8 @@ pub fn connect_or_spawn(
                     // the STALE nonce above is NEVER handshaked a second
                     // time), and THEN the handshake with that nonce. Waiting
                     // on the lock CHANGING is what keeps "process-id
-                    // liveness is NEVER the test" (`architecture.md:250`) true
+                    // liveness is NEVER the test" (`architecture.md`,
+                    // "Daemon transport and discovery") true
                     // in code, not just in prose.
                     let total_millis = spawn_wait_seconds * 1000;
                     let mut waited: i64 = 0;
@@ -1455,7 +1484,8 @@ fn write_failure_text(reason: &fs_atomic::WriteError) -> String {
 
 /// The daemon's own half of this transport: the listener it bound on the
 /// configured address, the address as the lock file writes it, and the nonce
-/// it minted (`architecture.md:249`: the DAEMON writes the lock, the interface
+/// it minted (`architecture.md`, "Interface start-up (connect or spawn)":
+/// the DAEMON writes the lock, the interface
 /// READS it — decision 33, so no interface ever knows a nonce before the
 /// daemon that wrote it exists). The session id every connection of THIS
 /// daemon answers the handshake with is `proto::handshake::session_id_of` of
@@ -1481,7 +1511,8 @@ pub enum DaemonStart {
     /// `data-files.md` ("`state/`")).
     Ready(DaemonHandle),
     /// The configured address could not be bound — a port held by an unrelated
-    /// process, `architecture.md:250`. The texts are the CONFIGURED ADDRESS
+    /// process, `architecture.md`, "Interface start-up (connect or spawn)".
+    /// The texts are the CONFIGURED ADDRESS
     /// and the OS's own message, and NO lock file was written, so no
     /// interface reads a daemon that is not there.
     AddressTaken(String, String),
@@ -3208,7 +3239,7 @@ fn an_existing_daemon_is_reused_starts_no_second_core_and_keeps_the_lock_file() 
     // Clause (b): lock file present + a listener answering the handshake
     // -> REUSE. NO SECOND CORE: the recorder-spawner was never called.
     // The lock file is NOT removed on the reuse path
-    // (`architecture.md:248`).
+    // (`architecture.md`, "Interface start-up (connect or spawn)").
     let dir = scratch_dir(
         "an_existing_daemon_is_reused_starts_no_second_core_and_keeps_the_lock_file".to_string(),
     );
@@ -3343,7 +3374,8 @@ fn an_unrelated_listener_is_refused_naming_the_configured_address_and_only_the_h
  {
     // Clause (d): a listener at the configured address answers the
     // version request with a line that is NOT a `hello`:
-    // `architecture.md:250` — an error NAMING THE CONFIGURED ADDRESS,
+    // `architecture.md`, "Interface start-up (connect or spawn)" — an error
+    // NAMING THE CONFIGURED ADDRESS,
     // NO spawn (the address is TAKEN), and the peer's log shows it
     // received NOTHING but the handshake line: no command of ANY kind
     // was ever sent, which is what "the interface never sends commands
@@ -3439,7 +3471,8 @@ fn an_unrelated_listener_is_refused_naming_the_configured_address_and_only_the_h
     // `core-protocol.md` ("Handshake") — and NO verb of plan 3.2's table
     // except `version` occurs ANYWHERE in them, so no command of any kind
     // ("the interface never sends commands to an unknown process",
-    // `architecture.md:250`) can have crossed this socket.
+    // `architecture.md`, "Interface start-up (connect or spawn)")) can have
+    // crossed this socket.
     let mut asked = false;
     match proto::codec::decode_line(&seen_text) {
         Err(_) => {
@@ -3469,7 +3502,8 @@ fn an_unrelated_listener_is_refused_naming_the_configured_address_and_only_the_h
 fn an_unreadable_lock_file_refuses_the_session_naming_the_address_and_starts_no_second_daemon() {
     // THE FINDING OF THE REVIEW OF PLAN ITEM 3.6b, closed on the INTERFACE
     // side: an EXISTING-but-UNREADABLE lock file used to read as ABSENT, and
-    // ABSENT means SPAWN — which `architecture.md:247` FORBIDS ("If a lock
+    // ABSENT means SPAWN — which `architecture.md` ("Interface start-up
+    // (connect or spawn)") FORBIDS ("If a lock
     // file exists, the interface connects and sends the handshake"): the
     // daemon that WROTE the unreadable lock may STILL be listening, and NO
     // SECOND daemon may be started at a CONFIGURED address a lock EXISTS
@@ -3768,8 +3802,9 @@ fn the_pending_limit_refuses_a_peer_streaming_without_a_line_end_and_the_buffer_
     // carry EXACTLY `PENDING_MAX_BYTES + 1` seen bytes WHATEVER the
     // kernel's buffer sizes — and after the drop the SAME complaint
     // repeats VERBATIM: the pending buffer was DROPPED, it NEVER
-    // grew. That is `architecture.md:244`'s "malformed input NEVER
-    // kills the daemon" seen from the reader side: the SESSION ends,
+    // grew. Seen from the reader side this is the 65 536-bound paragraph of
+    // `core-protocol.md` ("Unknown input") — "the connection ends as an
+    // unreadable stream instead": the SESSION ends,
     // the STREAM is dropped, NOTHING hangs — the read loop below is
     // BOUNDED by the deadline of EVERY read.
     let port = free_port(41601);

@@ -424,7 +424,8 @@ fn split_words_splits_on_whitespace_never_on_quotes() {
 #[test]
 fn lost_outcome_restarts_transparently() {
     // First command: events and then the connection breaks (the daemon's idle
-    // timeout of architecture.md:366 between two lines); second command: the
+    // timeout of `architecture.md` ("Daemon transport and discovery") between
+    // two lines); second command: the
     // session the runner re-opened answers normally. The screen shows the
     // events of BOTH sessions with only a `lost:` line between them, and the
     // REPL never died.

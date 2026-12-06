@@ -1,5 +1,6 @@
 //! The plain-terminal REPL of phin — plan item 6.4, the thin stdin/stdout half
-//! of `doc/architecture/architecture.md:230` ("terminal UI, same"): maps what
+//! of `doc/architecture/architecture.md`, "White Box User Interface"
+//! ("terminal UI, same"): maps what
 //! the user types to protocol commands and the daemon's events to the screen,
 //! through the shared pieces of `cli` (D4) and nothing else.
 //!
@@ -15,9 +16,11 @@
 //! `quit` / Ctrl-D (EOF) end it with exit code 0 WITHOUT any `shutdown` (D9);
 //! every other line is one protocol command through the ONE session
 //! [`cli::session::Client`] of this process. A lost session (`Outcome::Lost`,
-//! e.g. the daemon's idle timeout of `architecture.md:366` between two lines)
+//! e.g. the daemon's idle timeout of
+//! `architecture.md` ("Daemon transport and discovery") between two lines)
 //! shows a `lost:` line and the session is RE-OPENED before the next command
-//! (`architecture.md:432` "the interface restarts a daemon transparently"):
+//! (`architecture.md`, "Risks and Technical Debts": "the interface restarts a
+//! daemon transparently"):
 //! the next `Client::open` connects to a running daemon or spawns a fresh one,
 //! which is exactly the discovery rule of D2 and needs no special restart path
 //! of its own.
@@ -36,7 +39,8 @@ use tui::model::SessionModel;
 /// (one connection, one `hello`, many commands — `core-protocol.md`,
 /// "Transport": one connection per session), and a
 /// session that ended (`lost` or the daemon's answer to `shutdown`) is DROPPED
-/// so the next command opens a fresh one (`architecture.md:432`).
+/// so the next command opens a fresh one (`architecture.md`, "Risks and
+/// Technical Debts").
 struct Daemon {
     /// The resolved `--data-dir` (D2: the current directory when absent).
     data_dir: PathBuf,
@@ -54,9 +58,9 @@ impl CommandRunner for Daemon {
             // The transparent re-open: `Client::open` follows the whole D2
             // discovery rule (connect through a readable lock, else spawn),
             // and its failure text already names the configured address
-            // (`architecture.md:250`). A failed open leaves `None` in place,
-            // so the NEXT line tries again — the REPL never dies on one
-            // unreachable daemon.
+            // (`architecture.md`, "Interface start-up (connect or spawn)").
+            // A failed open leaves `None` in place, so the NEXT line tries
+            // again — the REPL never dies on one unreachable daemon.
             match session::Client::open(&self.data_dir, self.core_executable.as_str()) {
                 Err(reason) => {
                     return session::Outcome::Lost(reason);

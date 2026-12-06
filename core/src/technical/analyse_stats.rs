@@ -1,7 +1,8 @@
 //! Monthly statistics and the biggest spendings of a store — plan item 5.4,
 //! the third and fourth built-in analyses of requirement 005
-//! (`doc/architecture/architecture.md:220`: "monthly statistics, biggest
-//! spendings"). They live in ONE module because they share the month/aggregation
+//! (`doc/architecture/architecture.md`, "Analysis": "monthly statistics,
+//! biggest spendings"). They live in ONE module because they share the
+//! month/aggregation
 //! shape and belong to one plan item.
 //!
 //! Like [`crate::technical::analyse_categories::income_expense_by_category`]

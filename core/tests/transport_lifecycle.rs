@@ -298,8 +298,9 @@ fn wait_for_daemon_exit(_child: &std::process::Child, host: String, port: i64) -
     // REFUSED; the moment the PROCESS EXITS the bind SUCCEEDS (the probe
     // listener is dropped at the end of the scope, releasing the port again).
     // That is the SOCKET the architecture names as the daemon's identity
-    // (`architecture.md:247`: the port and its handshake, NEVER a process
-    // id, is the liveness test). Unlike a connect-probe, a failed BIND
+    // (`architecture.md`, "Daemon transport and discovery": the port and its
+    // handshake, NEVER a process id, is the liveness test). Unlike a
+    // connect-probe, a failed BIND
     // attempt CANNOT reset the daemon's idle clock — the daemon never even
     // sees the attempt. Once a BIND SUCCEEDS the process has ALREADY EXITED,
     // so the caller's `child.wait()` only REAPS the zombie and returns
@@ -411,8 +412,9 @@ fn start_daemon(
                 Ok(child) => {
                     // WAIT FOR THE LOCK FILE — the child binds THEN writes
                     // the lock THEN serves (decision 35's readiness signal;
-                    // `architecture.md:248`: interfaces find the daemon
-                    // THROUGH THE LOCK FILE), polled through the transport's
+                    // `architecture.md`, "Daemon transport and discovery":
+                    // interfaces find the daemon THROUGH THE LOCK FILE),
+                    // polled through the transport's
                     // OWN `read_lock`. A child that NEVER came up hands
                     // back an EMPTY NONCE and EVERY caller asserts on it.
                     let mut tries: i64 = 0;
@@ -475,7 +477,8 @@ fn a_daemon_child_handed_only_a_handshake_exits_on_its_idle_timeout_and_removes_
     // ACCEPT LOOP MEASURES ITS IDLE TIMEOUT AND THE PROCESS EXITS:
     // `wait()` answers, the exit code is main's CLEAN 0 (`daemon_status`:
     // `IdleExit` + lock REMOVED → 0) AND THE LOCK FILE IS GONE — both
-    // halves of `architecture.md:248`'s "removed on exit" seen from
+    // halves of the "removed on exit" rule of `architecture.md` ("Daemon
+    // transport and discovery"), seen from
     // OUTSIDE the process. THE ONE-SECOND `--idle-timeout=` is the SAME
     // VALUE channel plan 3.5 will drive (decision 34), 15 minutes being
     // the DEFAULT OF that value rather than a DIFFERENT code path.
@@ -801,8 +804,9 @@ fn live_session_work(spec: LiveSessionSpec) {
     // already uses), so the endpoint, NONCE and output paths arrive as
     // the BYTES of `LiveSessionSpec`. What the thread does: CONNECT +
     // HANDSHAKE — which the CHILD's scheduler answers ONLY WHEN IT
-    // FINISHED THE FIRST READER'S SESSION, the doc's one-connection-at-
-    // a-time boundary (`architecture.md:389`: a second live connection
+    // FINISHED THE FIRST READER'S SESSION, the doc's one-connection-per-
+    // session boundary (`architecture.md`, "Daemon transport and discovery":
+    // the core serializes its commands, and here a second live connection
     // WAITS in the backlog) — then write `answered` as FAST as the
     // handshake is up so the MAIN THREAD SEES the MOMENT this session
     // STARTED, then the `report` command and the `shutdown` line through
@@ -987,7 +991,8 @@ fn two_live_interfaces_on_one_spawned_daemon_interleave_whole_command_by_whole_c
     // NEVER A LINE INSIDE THE WRONG COMMAND'S BLOCK — PLUS THE
     // CONNECTION-LEVEL serialization ONLY A LIVE CHILD EXPOSES: READER
     // B'S handshake is answered ONLY AFTER READER A'S SESSION ENDS
-    // (`architecture.md:389`: the backlog waits). Frame of the test:
+    // (`architecture.md`, "Daemon transport and discovery": the core
+    // serializes; in this build the backlog waits). Frame of the test:
     // the CHILD's daemon runs with a 60 s idle timeout — NEVER the
     // trigger here — and `shutdown` ENDS IT, whose exit is CONFIRMED by
     // THE FREE-PORT OBSERVATION (`wait_for_daemon_exit`), and the lock
@@ -1097,7 +1102,10 @@ fn two_live_interfaces_on_one_spawned_daemon_interleave_whole_command_by_whole_c
                     // would KILL THE CHILD and prove NOTHING about the session
                     // boundary; EOF is A's closing the connection, and the
                     // connection close IS a session end of this build's frame
-                    // model:
+                    // model — the rule of `core-protocol.md` ("Transport",
+                    // one connection per session) read together with this
+                    // build's `SessionEnd::PeerClosed` is an INFERENCE, not a
+                    // quoted rule:
                     match connection_a.text.reader.shutdown(std::net::Shutdown::Write) {
                         Err(_) => {}
                         Ok(_) => {}

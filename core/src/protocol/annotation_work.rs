@@ -1,9 +1,10 @@
 //! The pending-link confirmation pair of plan item 6.3 — `list-pending` and
 //! `confirm-annotation` wired into the interpreter (requirement R002,
-//! `doc/architecture/architecture.md:271-272`: "An annotation is linked
-//! automatically to a transaction when date, amount and counterparty fit; the
-//! link carries a confidence value. Low confidence links are kept as *pending*
-//! and are listed by the UI so the user can confirm or reject them.").
+//! `doc/architecture/architecture.md`, "Mail as annotation (R002)": "An
+//! annotation is linked automatically to a transaction when date, amount and
+//! counterparty fit; the link carries a confidence value. Low confidence
+//! links are kept as *pending* and are listed by the UI so the user can
+//! confirm or reject them.").
 //!
 //! [`interpret::WiredNowhere`] refused both verbs with the `io` code naming
 //! this plan item; this module is what it deferred, and it is NOT touched (D7

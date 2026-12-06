@@ -11,7 +11,8 @@
 //!   [`SessionModel::handle_line`] answers `false` and NOTHING is appended and
 //!   NOTHING is run. The end of the REPL never sends `shutdown` (D9: an
 //!   interface leaving never ends the daemon; the idle timeout of
-//!   `architecture.md:366` does), and the `shutdown` VERB exists for the user
+//!   `architecture.md` ("Daemon transport and discovery") does), and the
+//!   `shutdown` VERB exists for the user
 //!   who wants to end the daemon.
 //! * an empty or whitespace-only line does nothing and answers `true`.
 //! * every other line is the verb plus its arguments, parsed by
@@ -29,8 +30,8 @@
 //!   list has no room for ([`cli::session::Outcome::Ended`] exists precisely
 //!   because that command has no terminal event), and a lost connection
 //!   appends `lost: <text>` (the REPL in `main` re-opens the session before the
-//!   next command — `architecture.md:432` "the interface restarts a daemon
-//!   transparently").
+//!   next command — `architecture.md`, "Risks and Technical Debts" ("the
+//!   interface restarts a daemon transparently").
 //!
 //! The interface of this module is the seam AND the words: [`CommandRunner`]
 //! takes the command by VALUE because `proto`'s frames are not `Clone` and
@@ -116,7 +117,8 @@ impl SessionModel {
                         self.out.push(String::from("ended: daemon shut down"));
                     }
                     // The REPL's `main` re-opens the session before the NEXT
-                    // command (architecture.md:432); this line only says what
+                    // command (`architecture.md`, "Risks and Technical
+                    // Debts"); this line only says what
                     // happened since the last one.
                     Outcome::Lost(reason) => {
                         self.out.push(format!("lost: {reason}"));

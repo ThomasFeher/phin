@@ -421,7 +421,7 @@ fn clone_annotation(annotation: &Annotation) -> Annotation {
 /// `overrides.csv` is append-only and a superseded entry stays in the file,
 /// so a NEWER override for an id already on file is NOT skipped — both lines
 /// survive and the LAST one wins on read, matching the `.rev()` scan in
-/// [`crate::domain::classify::classify`] (line 86).
+/// [`crate::domain::classify::classify`].
 pub fn append_override(
     text: &str,
     entry: &Override,
@@ -673,7 +673,7 @@ fn duplicate_override_for_the_same_id_keeps_both_lines_and_the_last_wins_on_read
     assert!(rows[0].category == "food:supermarket".to_string());
     assert!(rows[1].category == "leisure:games".to_string());
     // The LAST line wins, exactly as the `.rev()` scan in
-    // [`crate::domain::classify::classify`] (line 86) sees it.
+    // [`crate::domain::classify::classify`] sees it.
     let row = crate::domain::transaction::from_stored(
         "39945b2fed",
         "2024-01-03",

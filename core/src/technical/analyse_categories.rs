@@ -1,5 +1,6 @@
 //! Income and expense per category, per year — plan item 5.2, the first
-//! built-in analysis of requirement 005 (`doc/architecture/architecture.md:220`).
+//! built-in analysis of requirement 005 (`doc/architecture/architecture.md`,
+//! "Analysis").
 //!
 //! An analysis does NOT read a store on its own: [`income_expense_by_category`]
 //! takes the entries [`crate::technical::view::read_view`] already derived and

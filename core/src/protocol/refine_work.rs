@@ -1,5 +1,6 @@
 //! The `set-category` command wired into the interpreter — plan item 6.2,
-//! requirement R004 (`doc/architecture/architecture.md:13`: "A correction made
+//! requirement R004 (`doc/architecture/architecture.md`, "Requirements
+//! Overview": "A correction made
 //! by the user is stored as an override *and* teaches a rule that is applied to
 //! existing and future transactions.").
 //!
@@ -18,7 +19,8 @@
 //! refusal table of that fallback stays the contract it is). The
 //! [`interpret::Work`] seam is NOT widened (phase-4 amendment A6 still holds).
 //!
-//! What the command does is the Runtime View of `architecture.md:252-266` and
+//! What the command does is the Runtime View of `architecture.md`
+//! ("Refinement of a classification (R004)") and
 //! the contract of `doc/architecture/core-protocol.md` ("Commands", the
 //! `core-command-set-category` / `core-event-result-affected` pair):
 //!
@@ -35,9 +37,9 @@
 //! * the command answers ONE `result` whose payload is `affected`, "the number
 //!   of transactions the learned rule now covers" — the affected count
 //!   [`learn`] computed, seed included, and `0` when learning was refused, in
-//!   which case the override still worked (`architecture.md:322`: "The category
-//!   of a transaction is a pure function of (transaction, rules, overrides).
-//!   Nothing stores a category");
+//!   which case the override still worked (`architecture.md`, "Classification
+//!   is Derived, never Stored": "The category of a transaction is a pure
+//!   function of (transaction, rules, overrides). Nothing stores a category");
 //! * an id that names no stored transaction, a category the tree of
 //!   `categories.csv` does not name, and a wire parameter no store line can hold
 //!   (a `reason` carrying a line break) are answered with the ONE `error` event
@@ -1105,7 +1107,8 @@ fn a_correction_stores_an_override_and_learns_a_rule() {
 
 #[test]
 fn the_learned_rule_reapplies_on_next_read_and_transactions_csv_stays_byte_identical() {
-    // architecture.md:322: nothing stores a category — the store gains a RULE,
+    // `architecture.md`, "Classification is Derived, never Stored": nothing
+    // stores a category — the store gains a RULE,
     // never a category column, and the transactions keep their bytes.
     let (store, rows) = fixture_store(
         "the_learned_rule_reapplies_on_next_read_and_transactions_csv_stays_byte_identical"

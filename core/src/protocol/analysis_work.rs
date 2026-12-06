@@ -1,5 +1,6 @@
 //! The `analyze` and `report` commands wired into the interpreter — plan item
-//! 5.8b, requirement 005 (`doc/architecture/architecture.md:15`: "Analyses are
+//! 5.8b, requirement 005 (`doc/architecture/architecture.md`, "Requirements
+//! Overview": "Analyses are
 //! rendered as Markdown or HTML; PDF and LibreOffice/ODS output is delegated to
 //! external converters.").
 //!
@@ -33,11 +34,13 @@
 //!   progress event after the write carries it.
 //! * an unknown analysis name and an unknown report format are answered by the
 //!   documented `unknown-command` code naming what is known (decision D-H: no
-//!   new error code appears, and the five of the doc stay the five).
+//!   new error code appears — the fixed list `core-protocol.md` ("Events")
+//!   names is used unchanged).
 //! * a converter that is not installed is a `log` warning PLUS the documented
-//!   `converter-missing` code, and NO file is written (decision D-E's "missing
-//!   converters mean missing export formats", `architecture.md:300`); a
-//!   converter that ran and failed is `plugin-failed`, because an external
+//!   `converter-missing` code, and NO file is written (decision D-E's
+//!   "Missing converters mean missing export formats", `architecture.md`,
+//!   "External converters"); a converter that ran and failed is
+//!   `plugin-failed`, because an external
 //!   process that failed is the same class of failure an importer failing is
 //!   (decision 26).
 //!
@@ -120,7 +123,8 @@ const EXTENSION_PDF: &str = "pdf";
 const EXTENSION_ODS: &str = "ods";
 
 /// The four built-in analyses, in the order a report renders them
-/// (decision 16: `architecture.md:220` names exactly these four), and the
+/// (decision 16: the "Analysis" section of `architecture.md` names exactly
+/// these four), and the
 /// canonical slugs `analyze` names them with (decision D-C).
 pub const BUILTIN_ANALYSES: [&str; 4] = [
     analyse_categories::NAME,
@@ -607,7 +611,8 @@ impl AnalysisWork {
                         match outcome {
                             ConvertFailure::Missing(hint) => {
                                 // "Missing converters mean missing export
-                                // formats" (architecture.md:300): the warning
+                                // formats" (`architecture.md`, "External
+                                // converters"): the warning
                                 // goes out first, then the documented code, and
                                 // NO FILE is written.
                                 log_line(stream, sink, LEVEL_WARN.to_string(), hint.to_string());
@@ -619,7 +624,7 @@ impl AnalysisWork {
                             ConvertFailure::RanAndFailed(complaint) => {
                                 // Decision 26: a converter IS an external
                                 // process, the same class as a plugin, and the
-                                // five documented codes name no other code for
+                                // the documented codes name no other code for
                                 // it than `plugin-failed`.
                                 return interpret::Answered::AnswerWith(
                                     ErrorReason::PluginFailed,
