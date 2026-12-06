@@ -23,12 +23,12 @@
 //! it cannot invent a command the interface cannot pronounce (plan items
 //! 3.3-3.6 are the consumers that will check parameters on their way out). A parameter the row does not name is ignored, which is what lets
 //! an older core read a line written by a newer interface; a required parameter
-//! that is missing is [`crate::codec::CodecError.MissingField`] naming that
+//! that is missing is [`crate::codec::CodecError::MissingField`] naming that
 //! parameter, one of the wrong JSON type is
-//! [`crate::codec::CodecError.WrongType`], a command name the table does not
-//! contain is [`crate::codec::CodecError.UnknownCommand`], and the two
+//! [`crate::codec::CodecError::WrongType`], a command name the table does not
+//! contain is [`crate::codec::CodecError::UnknownCommand`], and the two
 //! alternatives of a row are never both present
-//! ([`crate::codec::CodecError.ConflictingFields`]).
+//! ([`crate::codec::CodecError::ConflictingFields`]).
 //!
 //! [`take_fields`] reads the parameters of a row out of an object addressed by
 //! command name, [`text_value`], [`optional_int_value`] and [`take_alternative`]
@@ -41,7 +41,7 @@
 //! which is why [`row_name`] and [`position_of`] relate a typed command to a row
 //! by position in the table, why neither the command names nor the parameter
 //! names of the vocabulary are written anywhere but in this module, and why
-//! [`every_typed_command_writes_the_parameters_of_the_row_it_names`] checks
+//! `every_typed_command_writes_the_parameters_of_the_row_it_names` checks
 //! every row of the table against the typed view it stands for, in both
 //! directions — a position of one view drifting onto another row would write a
 //! command name its values do not belong to, and read back as another command.
@@ -147,7 +147,7 @@ pub struct Parameter {
     pub kind: ValueKind,
     /// Whether the parameter must be present. The members of the `either` pair
     /// of a row are optional here, because the pair decides together which one
-    /// of the two must be present (see [`CommandSpec.either`]).
+    /// of the two must be present (see [`CommandSpec::either`]).
     pub required: bool,
 }
 
@@ -162,9 +162,9 @@ pub struct CommandSpec {
     pub parameters: Vec<Parameter>,
     /// The two parameters of which exactly one must be present, as the doc
     /// writes them: `confirm-annotation` takes `id` | `reject`, so a line
-    /// carrying both is [`crate::codec::CodecError.ConflictingFields`] (one of
+    /// carrying both is [`crate::codec::CodecError::ConflictingFields`] (one of
     /// them would silently win) and a line carrying neither is
-    /// [`crate::codec::CodecError.MissingField`] naming the parameter the doc
+    /// [`crate::codec::CodecError::MissingField`] naming the parameter the doc
     /// lists first. [`None`] when the command has no alternative.
     pub either: Option<(String, String)>,
 }
@@ -299,7 +299,7 @@ pub fn position_of(rows: &Vec<CommandSpec>, name: String) -> Option<usize> {
 /// command with no row in the vocabulary then has no name, and
 /// [`crate::codec::encode_frame`] writes no `cmd` field for it, so the line
 /// [`crate::codec::decode_line`] reads is refused as
-/// [`crate::codec::CodecError.MissingDiscriminator`] rather than answering for
+/// [`crate::codec::CodecError::MissingDiscriminator`] rather than answering for
 /// a command nobody named.
 pub fn row_name(rows: &Vec<CommandSpec>, position: usize) -> String {
     if let Some(row) = rows.get(position) {
@@ -313,8 +313,8 @@ pub fn row_name(rows: &Vec<CommandSpec>, position: usize) -> String {
 /// A parameter the line carries must have the wire type the row declares, a
 /// required parameter the line does not carry is an error naming that parameter,
 /// and the `either` pair of the row must be present exactly once: both present
-/// is [`crate::codec::CodecError.ConflictingFields`] and neither present is
-/// [`crate::codec::CodecError.MissingField`] naming the parameter the doc lists
+/// is [`crate::codec::CodecError::ConflictingFields`] and neither present is
+/// [`crate::codec::CodecError::MissingField`] naming the parameter the doc lists
 /// first. Fields the row does not name are ignored, so a line written by a
 /// newer interface is still readable.
 ///
@@ -369,7 +369,7 @@ pub fn check_parameters(row: &CommandSpec, fields: &Map<String, Value>) -> Resul
 /// "this line does not carry this parameter", which is what lets the typed
 /// read of [`crate::command`] tell an absent optional parameter from a value
 /// without inventing a type of its own. A `name` the table does not contain is
-/// [`crate::codec::CodecError.UnknownCommand`].
+/// [`crate::codec::CodecError::UnknownCommand`].
 pub fn take_fields(
     rows: &Vec<CommandSpec>,
     fields: &mut Map<String, Value>,
@@ -442,7 +442,7 @@ pub fn optional_number(value: Option<i64>) -> Value {
 /// having to know either name.
 ///
 /// A row with no pair, or a line that carries neither of the two, is the typed
-/// error [`crate::codec::CodecError.MissingField`] naming the parameter the doc
+/// error [`crate::codec::CodecError::MissingField`] naming the parameter the doc
 /// lists first — the same error [`check_parameters`] has already raised for
 /// such a line, so [`crate::command`] cannot reach it through a line a peer
 /// sends, only through a row and a typed command disagreeing.
@@ -501,8 +501,8 @@ fn parameter_name(rows: &Vec<CommandSpec>, name: String, index: usize) -> String
 /// The text value of the parameter at `index` of the command named `name`,
 /// among the values [`take_fields`] took: a parameter the line does not carry
 /// (`Value::Null`, the absent marker, or no value at that position) is
-/// [`crate::codec::CodecError.MissingField`] and a value that is not a JSON
-/// string is [`crate::codec::CodecError.WrongType`], each naming the parameter
+/// [`crate::codec::CodecError::MissingField`] and a value that is not a JSON
+/// string is [`crate::codec::CodecError::WrongType`], each naming the parameter
 /// the row holds at that position through [`parameter_name`].
 ///
 /// [`check_parameters`] has already refused such a line, so these two errors
@@ -529,10 +529,10 @@ pub fn text_value(
 }
 
 /// The integer value of the optional parameter at `index` of the command named
-/// `name` among the values [`take_fields`] took — the [`ValueKind.Integer`]
+/// `name` among the values [`take_fields`] took — the [`ValueKind::Integer`]
 /// parameter `year` of `report`: [`None`] when the line does not carry it, the
 /// JSON integer the row declares for it when it does, and a value that is not an
-/// integer is [`crate::codec::CodecError.WrongType`] naming the parameter the
+/// integer is [`crate::codec::CodecError::WrongType`] naming the parameter the
 /// row holds at that position.
 pub fn optional_int_value(
     rows: &Vec<CommandSpec>,
@@ -564,7 +564,7 @@ pub fn optional_int_value(
 /// `result` event is written as the remaining fields of the line, a `cmd` key
 /// among them would overwrite the name of the command the result belongs to.
 /// `codec`'s encoder refuses such a message with
-/// [`crate::codec::CodecError.ReservedField`] instead of writing a frame that
+/// [`crate::codec::CodecError::ReservedField`] instead of writing a frame that
 /// cannot be read back, so nothing is silently dropped.
 pub fn reserved_field(fields: &Map<String, Value>) -> Option<String> {
     for name in [PROTOCOL_FIELD, EVENT_FIELD, COMMAND_FIELD].to_vec() {

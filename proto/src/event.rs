@@ -12,7 +12,7 @@
 //! [`event_fields`] feed the encoder ([`crate::codec::encode_frame`]) and
 //! [`event_from_fields`] is called by [`crate::codec::decode_line`] once `v`
 //! and `event` have been split off. An event name outside that set is the
-//! typed error [`crate::codec::CodecError.UnknownEvent`], never a panic, and
+//! typed error [`crate::codec::CodecError::UnknownEvent`], never a panic, and
 //! fields the doc does not mention are ignored.
 //!
 //! There is no I/O here: emitting the lines to a stream is the event writer of
@@ -62,7 +62,7 @@ pub enum Event {
 /// The values are the draft list of `doc/architecture/core-protocol.md`
 /// ("Events"): `unknown-command`, `plugin-failed`, `converter-missing`, `io`,
 /// `busy`. A code the doc does not name is kept verbatim in
-/// [`ErrorReason.Other`] so that a newer core is still readable by an older
+/// [`ErrorReason::Other`] so that a newer core is still readable by an older
 /// interface instead of being rejected.
 #[derive(Debug, Eq, PartialEq)]
 pub enum ErrorReason {
@@ -179,10 +179,10 @@ pub fn event_fields(event: &Event) -> Map<String, Value> {
 
 /// Decode the parameter fields of the event named `name`.
 ///
-/// A required parameter that is missing is [`crate::codec::CodecError.MissingField`]
+/// A required parameter that is missing is [`crate::codec::CodecError::MissingField`]
 /// and one of the wrong JSON type
-/// [`crate::codec::CodecError.WrongType`]; an event name outside the set the
-/// doc lists is [`crate::codec::CodecError.UnknownEvent`]. For a `result` event
+/// [`crate::codec::CodecError::WrongType`]; an event name outside the set the
+/// doc lists is [`crate::codec::CodecError::UnknownEvent`]. For a `result` event
 /// every field that is not `cmd` becomes the payload, so re-encoding the
 /// event writes them again unchanged.
 pub fn event_from_fields(name: &str, fields: &mut Map<String, Value>) -> Result<Event, CodecError> {

@@ -29,7 +29,7 @@
 //! `every_typed_command_writes_the_parameters_of_the_row_it_names` checks.
 //!
 //! A command name that the table does not contain is the typed error
-//! [`crate::codec::CodecError.UnknownCommand`], never a panic, and the daemon
+//! [`crate::codec::CodecError::UnknownCommand`], never a panic, and the daemon
 //! answers with an `error` event and stays alive. A field the table does not
 //! mention is ignored, which is what lets an older core read a line written by
 //! a newer interface.
@@ -85,12 +85,12 @@ pub enum Command {
 ///
 /// The row of `crate::commands::command_rows` for `confirm-annotation` writes
 /// the parameters of the command as `id` | `reject` (see
-/// `doc/architecture/core-protocol.md`, and [`crate::commands::CommandSpec.either`]
+/// `doc/architecture/core-protocol.md`, and [`crate::commands::CommandSpec::either`]
 /// which carries that pair), so the line carries either the `id` of the link
 /// the user accepts or the `reject` marker (JSON `true`) for the link the user
 /// rejects. A line carrying neither is
-/// [`crate::codec::CodecError.MissingField`], a line carrying both is
-/// [`crate::codec::CodecError.ConflictingFields`] (the table writes the two as
+/// [`crate::codec::CodecError::MissingField`], a line carrying both is
+/// [`crate::codec::CodecError::ConflictingFields`] (the table writes the two as
 /// alternatives, so neither may be dropped), and `reject` is only the marker
 /// when it is the JSON value `true` (the [`crate::commands::ValueKind`] the row
 /// declares for that parameter).
@@ -221,10 +221,10 @@ fn command_parameters(command: &Command) -> (usize, Vec<Value>) {
 ///
 /// [`crate::commands::take_fields`] is the vocabulary check of plan item 3.2:
 /// it refuses a `name` the command table does not contain as
-/// [`crate::codec::CodecError.UnknownCommand`], checks the fields against the
+/// [`crate::codec::CodecError::UnknownCommand`], checks the fields against the
 /// row the line named (a required parameter that is missing is
-/// [`crate::codec::CodecError.MissingField`] naming that parameter, a value of
-/// the wrong JSON type is [`crate::codec::CodecError.WrongType`], and the
+/// [`crate::codec::CodecError::MissingField`] naming that parameter, a value of
+/// the wrong JSON type is [`crate::codec::CodecError::WrongType`], and the
 /// `id` | `reject` alternative of `confirm-annotation` must be present exactly
 /// once), and takes the parameters out of `fields` in the order of that row.
 /// Fields the row does not name are ignored, so the caller does not have to

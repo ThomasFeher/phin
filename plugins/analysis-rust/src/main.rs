@@ -160,7 +160,7 @@ fn table_line(name: &str, months: &[Month]) -> Value {
 
 /// The request's `year` slot: [`None`] for JSON `null` — the whole dataset,
 /// which is what `null` MEANS and not year 0 — [`Some`] for an integer year,
-/// and `false`-looking [`Err(())`] when the key is absent or names neither a
+/// and `false`-looking `Err(())` when the key is absent or names neither a
 /// number nor `null`.
 fn request_year(request: &Value) -> Result<Option<i64>, ()> {
     return match request.get("year") {

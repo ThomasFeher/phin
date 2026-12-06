@@ -18,8 +18,8 @@ VCS: git | branch: main | base: 8925a0b552c3a52480ed6d637b3332a1895214d5 | plan 
 | T9b | DONE | 1 | `1c16dd7` |
 | T9c | DONE | 1 | `c658328` |
 | T10 | DONE | 1 | `bfa3197` |
-| T11 | DONE | 1 | (see next commit) |
-| T12a | TODO | 0 |  |
+| T11 | DONE | 1 | `1a0be9c` |
+| T12a | DONE | 1 | (this commit) |
 | T12b | TODO | 0 |  |
 | T12c | TODO | 0 |  |
 | T12d | TODO | 0 |  |
@@ -250,3 +250,11 @@ VCS: git | branch: main | base: 8925a0b552c3a52480ed6d637b3332a1895214d5 | plan 
 - [AMENDMENT A10 — two more follow-ups from T11's review]
   - **T15:** `pub enum Why` (`core/src/technical/transport.rs:534`) is dead surface — 0 constructions, 0 type positions tree-wide; `pub` hides it from `dead_code`. Task: delete it or wire it (and its `NoLockFile`/`LockUnreadable` docs).
   - **T16:** `proto/src/handshake.rs:113-115` still asserts "A lock file this module cannot read is NOT fatal to the transport: it means 'no lock file', and the discovery flow starts a daemon that overwrites it" — contradicted by A6's accepted rule and by `transport.rs:868-895` (unreadable lock REFUSES, no spawn). Task: fix that module doc.
+- [T12 SCOPE CORRECTION] the A8 figure of 94 was `cargo doc -p core -p proto` only. A full-workspace measurement is larger: **162 unresolved-link occurrences / 100 unique names in 38 files** (proto 49, core 107, cli 2, gui 3, plugins/importer-rust 1 initially attributed — actually `analysis-rust` 1, importer-rust 0, tui/tests 0). Ledger split into T12a-d.
+- [T12a RUNS] developer `01M963GT78HM593D8RFZFH4XVP` (868.3 K in / 20.1 K out) -> OK; reviewer `01M964Z8N13SXBCFXH7H1NH6J2` (847.7 K in / 18.4 K out, 36 tools) -> **APPROVE**.
+- [T12a WHAT] 50 sites: 48 path fixes (`[`CodecError.X`]` -> `[`CodecError::X`]` etc.), 2 justified de-links (`every_typed_command_writes_the_parameters_of_the_row_it_names` is `#[test]`-gated so rustdoc can never resolve it; `Err(())` is an expression, not an item path).
+- [T12a REVIEW-STRENGTHENING] the reviewer's span-level opcode census (difflib over the 50 changed pairs) found **exactly 48 `'.' -> '::'` spans + 2 bracket-removal spans and 0 other content change** — stricter than the orchestrator's bracket-stripping check (98/100 text-identical), which cannot distinguish the de-links. This is the method to reuse for the remaining link sweeps.
+- [T12a FOLLOW-UPS, reviewer-confirmed, user decision pending]
+  - **T17:** 19 further `.`-vs-`::` dead links in docs rustdoc does NOT render (private items `fn row`/`fn parameter`/`fn reason_of`/`fn confirm_annotation`/`enum AnswerLine`/`fn frame_of`, plus `//` comments inside test bodies): `proto/src/commands.rs:253,742,744,791,849,854,951,1000,1085,1121,1498`, `event.rs:235`, `handshake.rs:392,796,1023`, `command.rs:317,318`, `codec.rs:248,859`. Reviewer's census: 19 left in proto, 118 elsewhere. Acceptable to leave for A8's gate, latent once an item goes public. **For T12b-d the reviewer recommends gating on `cargo doc --workspace --no-deps --document-private-items` so private-item docs are swept too.**
+  - **T18:** `cargo doc -p proto` still emits 10 "links to private item" warnings (`command_parameters`, `read_typed_command`, `parameter_name`, `NONCE_HEX_CHARS`), pre-existing at HEAD, not part of A8's gate (`command.rs:21,27,107,110,122`, `commands.rs:506`, `handshake.rs:34,91,151,289`).
+- [T12a ORCHESTRATOR VERIFICATION] my own checks before committing: 100 changed lines / 0 non-comment; prose-drift check (normalise `[`..`]` and treat `.`/`::` as equal) -> 98/100 text-identical, the 2 exceptions being exactly the declared de-links; `cargo doc --workspace --no-deps | grep -c "unresolved link"` 162 -> 112 (= 162 - 50, rest belongs to T12b-d); fmt clean; `cargo test --workspace` 558 passed / 0 failed / 0 ignored; scratch clean; no orphan core/cli processes; 0 source-file line citations.

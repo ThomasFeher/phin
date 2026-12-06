@@ -141,9 +141,9 @@ pub enum Message {
 /// exactly one object is expected. `v` is checked first (see [`read_version`]),
 /// then the `event` field makes the line an event and the `cmd` field a command
 /// (see [`decode_fields`] for why `event` is checked first); a line with neither
-/// is [`CodecError.MissingDiscriminator`]. Fields the interface or the doc does
+/// is [`CodecError::MissingDiscriminator`]. Fields the interface or the doc does
 /// not know are ignored, so a newer peer is still readable; nothing is defaulted,
-/// so a missing required parameter is [`CodecError.MissingField`] rather than a
+/// so a missing required parameter is [`CodecError::MissingField`] rather than a
 /// silent empty value.
 pub fn decode_line(line: &str) -> Result<Message, CodecError> {
     let mut parsed =
@@ -158,7 +158,7 @@ pub fn decode_line(line: &str) -> Result<Message, CodecError> {
 /// because the interpreter of plan item 3.4 may already hold a parsed object.
 ///
 /// The `event` field decides first, because no command parameter of the command
-/// table is named `event`, while `cmd` is NOT a safe discriminator on its own: `doc/architecture/core-protocol.md` writes `cmd` inside `progress`, `result`, `error` and `cancelled` events to name the command the event is about. A line with `cmd` only is a command; a line with neither is [`CodecError.MissingDiscriminator`], and fields neither knows are ignored.
+/// table is named `event`, while `cmd` is NOT a safe discriminator on its own: `doc/architecture/core-protocol.md` writes `cmd` inside `progress`, `result`, `error` and `cancelled` events to name the command the event is about. A line with `cmd` only is a command; a line with neither is [`CodecError::MissingDiscriminator`], and fields neither knows are ignored.
 pub fn decode_fields(fields: &mut Map<String, Value>) -> Result<Message, CodecError> {
     read_version(fields)?;
     if let Some(held) = fields.remove(EVENT_FIELD) {
@@ -190,7 +190,7 @@ pub fn decode_fields(fields: &mut Map<String, Value>) -> Result<Message, CodecEr
 /// byte-for-byte comparison against the doc (plan item 7.5) has to
 /// canonicalize the key order itself.
 ///
-/// Writing is refused with [`CodecError.ReservedField`] when the message carries
+/// Writing is refused with [`CodecError::ReservedField`] when the message carries
 /// a field the framing also writes for itself: a frame is one JSON object, so
 /// it can hold each name once, and a parameter of the command table or a payload
 /// key of a `result` event named `v` / `event` / `cmd` would be overwritten
@@ -266,9 +266,9 @@ fn frame_of(
 /// The version field of one line, checked and removed.
 ///
 /// Absent `v` means [`PROTOCOL_VERSION`] ("Versioning", draft: an absent `v`
-/// means 1). A `v` that is not an integer is [`CodecError.WrongType`], and one
+/// means 1). A `v` that is not an integer is [`CodecError::WrongType`], and one
 /// higher than this build supports is
-/// [`CodecError.UnsupportedVersion`], which is what the daemon turns into an
+/// [`CodecError::UnsupportedVersion`], which is what the daemon turns into an
 /// `error` event naming the version. A lower `v` is accepted: this build reads
 /// what older peers wrote.
 pub fn read_version(fields: &mut Map<String, Value>) -> Result<i64, CodecError> {
@@ -308,8 +308,8 @@ pub fn put_number(fields: &mut Map<String, Value>, name: &str, value: i64) {
 
 /// The text of a required field of a command or event, removed from `fields`.
 ///
-/// Absent is [`CodecError.MissingField`] and a non-string is
-/// [`CodecError.WrongType`], so the interface gets the parameter named back.
+/// Absent is [`CodecError::MissingField`] and a non-string is
+/// [`CodecError::WrongType`], so the interface gets the parameter named back.
 pub fn take_text(fields: &mut Map<String, Value>, name: &str) -> Result<String, CodecError> {
     let held = fields
         .remove(name)
@@ -322,7 +322,7 @@ pub fn take_text(fields: &mut Map<String, Value>, name: &str) -> Result<String, 
 
 /// The text of an optional field of a command or event, removed from `fields`;
 /// absent is read as [`None`], a non-string as
-/// [`CodecError.WrongType`] — an optional parameter may be left out, never
+/// [`CodecError::WrongType`] — an optional parameter may be left out, never
 /// written as the wrong type.
 pub fn take_optional_text(
     fields: &mut Map<String, Value>,
@@ -335,8 +335,8 @@ pub fn take_optional_text(
 }
 
 /// The integer value of a required field of a command or event, removed from
-/// `fields`; absent is [`CodecError.MissingField`] and a non-integer (a float,
-/// a string, `null`) is [`CodecError.WrongType`], because the protocol writes
+/// `fields`; absent is [`CodecError::MissingField`] and a non-integer (a float,
+/// a string, `null`) is [`CodecError::WrongType`], because the protocol writes
 /// numbers as JSON integers.
 pub fn take_int(fields: &mut Map<String, Value>, name: &str) -> Result<i64, CodecError> {
     let held = fields
@@ -390,7 +390,7 @@ pub fn split_lines(text: &str) -> (Vec<String>, String) {
 /// chunk completed, keeping whatever follows the last `\n` pending.
 ///
 /// A chunk that ends mid-line yields the lines before it and leaves the
-/// half-line in [`Framing.partial`], so the next chunk continues the same line
+/// half-line in [`Framing::partial`], so the next chunk continues the same line
 /// instead of starting a new one.
 pub fn feed(framing: &mut Framing, chunk: &str) -> Vec<String> {
     framing.partial += chunk;

@@ -50,8 +50,8 @@
 //!   discovery") fixes NEITHER side, it never writes an empty `address=` nor
 //!   an empty `nonce=`, so this
 //!   build goes ONE way for BOTH keys: an EMPTY value is a TYPED REFUSAL with
-//!   NO record handed out next to the complaint — [`LockIssue.BadAddress`] for
-//!   `address=`, [`LockIssue.BadNonce`] for `nonce=` — exactly as a lock file
+//!   NO record handed out next to the complaint — [`LockIssue::BadAddress`] for
+//!   `address=`, [`LockIssue::BadNonce`] for `nonce=` — exactly as a lock file
 //!   naming only ONE of the two keys identifies no daemon instance. The way
 //!   had to be chosen rather than left asymmetric (reviewer finding 2 on
 //!   plan item 3.6a cycle 2), it is pinned by the test of [`parse_lock`] below
@@ -139,7 +139,7 @@ pub enum LockIssue {
     /// empty text is what was seen. RECORDED EDGE (`core-protocol.md` ("Lock
     /// file and discovery") fixes neither an empty `address=` nor an empty
     /// `nonce=`): this build
-    /// refuses it, SYMMETRIC with [`LockIssue.BadNonce`] — reviewer finding 2
+    /// refuses it, SYMMETRIC with [`LockIssue::BadNonce`] — reviewer finding 2
     /// on plan item 3.6a asked for ONE way, and the way chosen is that an
     /// empty value on EITHER key is a typed issue and no record, never a
     /// record holding an empty field while the other empty value is refused;
@@ -157,14 +157,14 @@ pub enum LockIssue {
 ///
 /// Whitespace around a key, around the `=` and around a value is TRIMMED
 /// (RECORDED EDGE: the doc fixes neither). A repeated key reports
-/// [`LockIssue.DuplicateKey`] and the last value wins. A record is returned ONLY
+/// [`LockIssue::DuplicateKey`] and the last value wins. A record is returned ONLY
 /// when the text carries BOTH keys with usable values, because the doc's
 /// format section writes both lines into the one file.
 ///
 /// A RECORDED EDGE of its own (the doc fixes neither side): an EMPTY VALUE is
 /// refused the SAME WAY on BOTH keys — an empty `address=` is
-/// [`LockIssue.BadAddress`] and an empty `nonce=` is
-/// [`LockIssue.BadNonce`] — and in either case NO record is handed out next to
+/// [`LockIssue::BadAddress`] and an empty `nonce=` is
+/// [`LockIssue::BadNonce`] — and in either case NO record is handed out next to
 /// the complaint, because a lock file naming an empty address identifies no
 /// daemon instance any more than a lock file naming a non-nonce does. This is
 /// a CHOICE of this build, not a rule of the doc; `core-protocol.md` ("Lock
@@ -442,7 +442,7 @@ fn read_answer_line(line: &str) -> AnswerLine {
 /// whose version is not this build's with an `error` event rather than a `hello`,
 /// so a peer of another protocol version reaches this build as a line carrying
 /// either a `v` [`read_version`] refuses or a `hello` claiming another `version`
-/// — both are a [`HandshakeCheck.VersionMismatch`], which is NEITHER "our
+/// — both are a [`HandshakeCheck::VersionMismatch`], which is NEITHER "our
 /// daemon" NOR "the address is taken by an unrelated process", and an interface
 /// may send no commands in either case.
 pub fn check_handshake_answer(nonce_sent: &str, line: &str) -> HandshakeCheck {
