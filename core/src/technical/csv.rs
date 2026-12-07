@@ -8,7 +8,7 @@
 //! | Separator | `;` between the fields of one record. |
 //! | Comments | A line whose first character is `#` is a comment and is kept verbatim; empty and whitespace-only lines are ignored on read. |
 //! | Quoting | A field is wrapped in `"` when it contains `;` or `"`, or starts/ends with a space; a `"` inside a quoted field is doubled (`""`). |
-//! | Newlines | A field must never contain a line break; writing one would split the record over two lines, which is the hard error [`CodecError.NewlineInField`]. |
+//! | Newlines | A field must never contain a line break; writing one would split the record over two lines, which is the hard error [`CodecError::NewlineInField`]. |
 //! | Line endings | CRLF is tolerated on read (one trailing `\r` is dropped per line), LF is written. |
 //! | Empty columns | Optional columns may be empty, i.e. nothing between two separators. |
 //! | Header | There is no header line; the column order is fixed by the spec and documented in a `# columns:` comment at the top of the file. |
@@ -148,7 +148,7 @@ pub fn parse_record(line: &str) -> Result<Vec<String>, CodecError> {
 /// read would drop, so that field is quoted (a quoted field starts with `"`,
 /// hence is not a comment).
 ///
-/// A field containing a line break is the typed error [`CodecError.NewlineInField`],
+/// A field containing a line break is the typed error [`CodecError::NewlineInField`],
 /// never a silently split record.
 pub fn render_record(fields: &Vec<String>) -> Result<String, CodecError> {
     if fields.len() == 0 {

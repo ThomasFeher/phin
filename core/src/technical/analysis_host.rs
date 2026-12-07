@@ -120,9 +120,9 @@ pub struct AnalysisPlugin {
 ///   keys: an array of executable path STRINGS, relative paths resolved
 ///   against the DATA DIRECTORY, absolute paths kept as given.
 /// * A malformed key is the typed [`ConfigIssue::PluginsNotStrings`] of
-///   [`transport_cfg::analysis_plugins_from_config`] with an EMPTY plugin list
-///   — nothing is handed out from a half-read list — and a missing key or file
-///   is the plugin-less run with NO complaint.
+///   [`crate::technical::transport_cfg::analysis_plugins_from_config`] with an
+///   EMPTY plugin list — nothing is handed out from a half-read list — and a
+///   missing key or file is the plugin-less run with NO complaint.
 /// * A configured entry that cannot be started is the typed
 ///   [`ConfigIssue::PluginNotFound`] (missing, or a directory) or
 ///   [`ConfigIssue::PluginNotExecutable`] (mode carries no executable bit,

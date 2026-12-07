@@ -21,10 +21,10 @@
 //!
 //! ORPHANS AND DANGLING REFS (decision 10: typed return values, no events):
 //! an override naming no stored transaction id comes back in
-//! [`View.orphan_overrides`] — [`crate::technical::store_sidefiles::read_overrides`]
+//! [`View::orphan_overrides`] — [`crate::technical::store_sidefiles::read_overrides`]
 //! already reports it, this module only forwards it — and an annotation whose
 //! non-empty `ref` names no stored transaction id comes back in
-//! [`View.dangling_refs`]. An EMPTY `ref` is the orphan/pending form of
+//! [`View::dangling_refs`]. An EMPTY `ref` is the orphan/pending form of
 //! `annotations.csv` (`doc/architecture/data-files.md`, section
 //! "`annotations.csv`", the `ref` column), not a dangling one,
 //! so it is not reported. Both checks use EXACT id equality, the same comparison
@@ -32,9 +32,9 @@
 //!
 //! A file that cannot be opened contributes no text: the store may legitimately
 //! be empty before the first import. A line that fails to parse is counted in
-//! [`View.corrupt_lines`] (the per-line detail stays with the store readers),
+//! [`View::corrupt_lines`] (the per-line detail stays with the store readers),
 //! and a rule file that fails to parse contributes its [`crate::domain::rule::RuleError`]
-//! to [`View.rule_errors`] instead of half its rules.
+//! to [`View::rule_errors`] instead of half its rules.
 
 use super::store_sidefiles::read_annotations;
 use super::store_sidefiles::read_overrides;

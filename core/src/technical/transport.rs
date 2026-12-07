@@ -48,7 +48,7 @@
 //!   (nothing listens at the endpoint) -> start a core daemon which binds
 //!   the configured address, writes the lock and serves it; a lock that
 //!   EXISTS but CANNOT BE READ (`transport_cfg`'s typed
-//!   [`LockReading.Unreadable`]) is a TYPED refusal NAMING THE CONFIGURED
+//!   [`LockReading::Unreadable`]) is a TYPED refusal NAMING THE CONFIGURED
 //!   ADDRESS with NO SPAWN — the doc's rule is that an EXISTING lock means
 //!   CONNECT-and-HANDSHAKE, and NOTHING here may declare its writer GONE;
 //!   a port held by an unrelated process fails the handshake and is an error
@@ -110,7 +110,7 @@
 //!   29/30): the interpreter cannot see ordering across a session boundary, so
 //!   [`open_session`] writes the handshake frame, reads exactly ONE answer line,
 //!   and hands out the connection ONLY if `proto::handshake::check_handshake_answer`
-//!   answers [`proto::handshake::HandshakeCheck.Echoed`]. Nothing else is ever
+//!   answers [`proto::handshake::HandshakeCheck::Echoed`]. Nothing else is ever
 //!   written to a peer that failed that check, which is what makes
 //!   "never sends commands to an unknown process" (`architecture.md`,
 //!   "Interface start-up (connect or spawn)")
@@ -233,7 +233,7 @@ pub const PENDING_MAX_BYTES: usize = 65_536;
 /// writes (GitHub issue #1, the user's option 1 of 2026-12-01: the DAEMON
 /// enforces the handshake). `core-protocol.md` names the code in the list of its
 /// "Events" section; a code carried verbatim by
-/// [`proto::event::ErrorReason.Other`] — plan 3.3's escape hatch for codes an
+/// [`proto::event::ErrorReason::Other`] — plan 3.3's escape hatch for codes an
 /// older interface must still read — rather than by an invented variant of that
 /// enum.
 pub const HANDSHAKE_REQUIRED: &str = "handshake-required";
@@ -263,8 +263,8 @@ pub struct StreamText {
     /// Set once a read failed or the peer closed its side, so nothing more can
     /// arrive. "Ended" and "failed" stay DIFFERENT, exactly as `StdinText` of
     /// `core/src/main.rs` keeps them apart, because plan 3.4's exit-code table
-    /// reads that difference: [`interpret::TextRead.Done`] versus
-    /// [`interpret::TextRead.Unreadable`].
+    /// reads that difference: [`interpret::TextRead::Done`] versus
+    /// [`interpret::TextRead::Unreadable`].
     pub ended: bool,
 
     /// Why the stream broke, when it broke rather than ended.
@@ -306,9 +306,10 @@ pub struct StreamText {
 /// Hand out the next text of the connection.
 ///
 /// A read blocks until a line end arrives, the peer closes, or the timeout of
-/// [`serve_connection`] fires; a chunk that ends mid-line is handed out ONLY at
-/// the end of the stream, where nothing can complete it any more, which is what
-/// keeps the half line PENDING in the interpreter's framing rather than decoded.
+/// [`serve_one_connection`] fires; a chunk that ends mid-line is handed out
+/// ONLY at the end of the stream, where nothing can complete it any more,
+/// which is what keeps the half line PENDING in the interpreter's framing
+/// rather than decoded.
 impl interpret::TextInput for StreamText {
     fn read_text(&mut self) -> interpret::TextRead {
         if self.ended {
@@ -601,7 +602,7 @@ pub enum SessionFailure {
     /// `architecture.md`, "Daemon transport and discovery"), so this flow
     /// REFUSES with NO SPAWN of a
     /// SECOND daemon. The texts are the CONFIGURED ADDRESS and `std::io`'s
-    /// OWN complaint (`transport_cfg`'s typed [`LockReading.Unreadable`]).
+    /// OWN complaint (`transport_cfg`'s typed [`LockReading::Unreadable`]).
     LockUnreadable(String, String),
     NotAtEndpoint(String, String),
     /// The endpoint could not be read from the configuration file; the list
@@ -680,7 +681,7 @@ impl Spawner for SpawnByArgv {
 /// The arguments of the daemon child, as DATA: the daemon mode flag and the
 /// four parameter flags ([`DAEMON_FLAG`], [`ADDRESS_FLAG`], [`PORT_FLAG`],
 /// [`DATA_DIR_FLAG`], [`IDLE_FLAG`]) carrying the endpoint, the data directory
-/// and the idle timeout, each flag and its value as ONE argv entry. ([`Spawner.start`]
+/// and the idle timeout, each flag and its value as ONE argv entry. ([`Spawner::start`]
 /// takes the EXECUTABLE path separately, as DATA: `std::process::self_exe_path`
 /// does NOT exist in this toolchain — E0425, a toolchain fact of this row —
 /// so the CALLER's `argv[0]` is what `core/src/main.rs` hands, and the
@@ -689,7 +690,7 @@ impl Spawner for SpawnByArgv {
 /// [`None`] is the ONE refusal this leaves the caller: a data directory whose
 /// path cannot be handed over as text at all (`to_str`), which no argument
 /// could carry faithfully; `connect_or_spawn` reports it as
-/// [`SessionFailure.SpawnRefused`].
+/// [`SessionFailure::SpawnRefused`].
 pub fn spawn_arguments(
     endpoint: &Endpoint,
     data_dir: &std::path::Path,
@@ -827,7 +828,7 @@ fn refuse(attempt: Attempt, address: String) -> Vec<SessionFailure> {
 ///   listens at the endpoint) means SPAWN ([`Spawner`] with [`spawn_arguments`]
 ///   -built flags) and then connect + HANDSHAKE with the nonce the
 ///   SPAWNED daemon itself wrote; a lock that EXISTS but CANNOT BE READ
-///   is the typed [`SessionFailure.LockUnreadable`] REFUSAL —
+///   is the typed [`SessionFailure::LockUnreadable`] REFUSAL —
 ///   `architecture.md` ("Interface start-up (connect or spawn)") states that
 ///   an unreadable lock is neither an absent one nor a failed handshake and
 ///   so starts NO daemon.
@@ -842,7 +843,7 @@ fn refuse(attempt: Attempt, address: String) -> Vec<SessionFailure> {
 ///   answer line and NOTHING else.
 ///
 /// A successful pair is handed to the caller ONLY after the checked answer
-/// of [`open_session`], so [`interpret.run_session`] CANNOT be entered
+/// of [`open_session`], so [`interpret::run_session`] CANNOT be entered
 /// before a pair exists; what the caller feeds it is clause (e)'s business.
 pub fn connect_or_spawn(
     executable: String,
@@ -1056,7 +1057,7 @@ pub fn connect_or_spawn(
 ///    CALLER (3.6a review finding 4; `transport_cfg` states the same
 ///    contract): a NONCE that is not a wellformed instance id is
 ///    refused BEFORE the socket is even opened, as a typed
-///    [`Attempt.FrameUnwritten`], and NO frame is ever asked for;
+///    [`Attempt::FrameUnwritten`], and NO frame is ever asked for;
 /// 2. connect, with the idle timeout of `core-protocol.md` ("Transport") set
 ///    as the read timeout of the socket;
 /// 3. write the frame `proto::handshake::version_request_frame` builds;
@@ -1639,13 +1640,14 @@ pub enum SessionEnd {
     /// The connection sent `shutdown`: the daemon EXITS and removes the lock
     /// (`core-protocol.md`, "Shutdown").
     ShutDown,
-    /// The connection's stream broke mid-session ([`interpret.Stop.StreamBroken`]
+    /// The connection's stream broke mid-session ([`interpret::Stop::StreamBroken`]
     /// of the connection); the doc's "Unknown input ... the daemon stays
     /// alive" answers an unreadable line by ending THIS session only.
     Unreadable(String),
-    /// The peer closed with a half line pending: clean as [`PeerClosed`] —
-    /// "the stream never resynchronizes on a partial line" and at the end of
-    /// the input NOTHING can complete it; the text is that tail.
+    /// The peer closed with a half line pending: clean as
+    /// [`SessionEnd::PeerClosed`] — "the stream never resynchronizes on a
+    /// partial line" and at the end of the input NOTHING can complete it; the
+    /// text is that tail.
     HalfLine(String),
     /// The event sink latched: an event line could not be written (plan 3.3's
     /// obligation on the sink, see [`LatchSink`]); the session is over like
@@ -1655,8 +1657,8 @@ pub enum SessionEnd {
     /// line was not a well-formed `version` handshake, so exactly one `error`
     /// event carrying [`HANDSHAKE_REQUIRED`] went out and NOTHING else was read
     /// or run on that connection (`core-protocol.md` "Handshake": the handshake
-    /// comes before any other command). Like [`PeerClosed`] it ends THIS
-    /// connection only: the daemon stays, its lock file and its idle window
+    /// comes before any other command). Like [`SessionEnd::PeerClosed`] it ends
+    /// THIS connection only: the daemon stays, its lock file and its idle window
     /// untouched.
     HandshakeRefused,
 }
@@ -1802,7 +1804,7 @@ impl interpret::TextInput for Replayed<'_> {
 
 /// Serve ONE accepted connection: gate its FIRST line on the handshake, then
 /// hand the socket pair to plan 3.4's interpreter loop —
-/// [`interpret.run_session`] with the daemon's lock-DERIVED session id —
+/// [`interpret::run_session`] with the daemon's lock-DERIVED session id —
 /// exactly as [`open_session`] hands a pair to the same loop on the interface
 /// side. THE HANDSHAKE IS ENFORCED HERE (GitHub issue #1, the user's option 1 of
 /// 2026-12-01): `core-protocol.md`'s Handshake section says the `version`

@@ -114,7 +114,7 @@ fn is_blank(line: &str) -> bool {
 /// fields, handed to [`crate::domain::annotation::from_parts`] in contract
 /// column order `id;ref;text;items;source;confidence`. The `confidence` field
 /// is parsed to `f64` first (a non-decimal becomes
-/// [`ReadError.InvalidConfidenceNumber`]); range clamping is the domain's
+/// [`ReadError::InvalidConfidenceNumber`]); range clamping is the domain's
 /// [`crate::domain::annotation::clamp_confidence`]. Reading never aborts on
 /// corruption: rows that parsed and one [`ReadError`] per bad line are both
 /// returned.
@@ -238,7 +238,7 @@ pub fn read_overrides(
 /// ([`super::id::matches_base`] — the bare base or one of its `#N` occurrence
 /// forms), which is the annotation analogue of the idempotence rule of
 /// `doc/architecture/data-files.md`. A field the codec cannot render — a line
-/// break inside `text` — is the codec's own [`super::csv::CodecError.NewlineInField`].
+/// break inside `text` — is the codec's own [`super::csv::CodecError::NewlineInField`].
 pub fn append_annotation(
     text: &str,
     annotation: &Annotation,
@@ -482,7 +482,7 @@ pub struct Category {
 /// [`super::csv::write_document`] for the `testdata/` fixture shape.
 ///
 /// A corrupt line never aborts the read: it becomes a typed [`ReadError`]
-/// carrying its 1-BASED line number ([`ReadError.WrongColumnCount`] when the
+/// carrying its 1-BASED line number ([`ReadError::WrongColumnCount`] when the
 /// line did not hold exactly [`CATEGORY_COLUMN_COUNT`] fields) and the lines
 /// before and after it survive in both returned lists.
 pub fn read_categories(text: &str) -> (Vec<Line>, Vec<Category>, Vec<ReadError>) {
@@ -537,7 +537,8 @@ pub fn write_categories(lines: &Vec<Line>) -> Result<String, CodecError> {
 /// The candidate is SKIPPED only when the EXACT row is already known (an
 /// identical [`Category`], compared with `==`): the file is append-only and
 /// hand-edited, so the reader does not fold rows and a duplicate would only
-/// be reported by [`crate::domain::category`]'s [`BuildError.DuplicateName`].
+/// be reported by [`crate::domain::category`]'s
+/// [`crate::domain::category::BuildError::DuplicateName`].
 pub fn append_category(
     text: &str,
     entry: &Category,

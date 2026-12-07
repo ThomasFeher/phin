@@ -1,7 +1,7 @@
 //! The technical half of phin's core: parsing files and PDFs, talking to the
 //! front ends over the wire protocol, and running helper processes.
 //!
-//! This is the counterpart of [`core::domain`], which stays pure. Anything that
+//! This is the counterpart of [`crate::domain`], which stays pure. Anything that
 //! performs I/O belongs here; the domain only ever sees the data this side
 //! produces.
 

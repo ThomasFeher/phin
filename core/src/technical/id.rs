@@ -27,7 +27,7 @@
 //! [`base_id_of_id`].
 //!
 //! Hashing lives on this side because it is a storage concern; the domain
-//! [`core::domain::transaction::Transaction`] only carries the finished `id`
+//! [`crate::domain::transaction::Transaction`] only carries the finished `id`
 //! string.
 
 use crate::domain::transaction::Transaction;

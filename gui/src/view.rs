@@ -1,7 +1,7 @@
 //! The thin window of the GUI — plan item 6.5, the draw half of the
 //! model/view split. NO logic here beyond reading [`UiModel`] and writing
 //! [`Inputs`]: every decision (which verbs a frame asks for, what each event
-//! means) lives in [`gui::model`], and the events log is exactly the lines
+//! means) lives in [`crate::model`], and the events log is exactly the lines
 //! `cli::render::render_event` already rendered. The analyze tables are shown
 //! as PLAIN rows — the GUI re-renders nothing specially.
 
@@ -14,7 +14,7 @@ use crate::model::UiModel;
 /// one row per verb (its text fields and its button), and the scrollable
 /// events log. Each button assigns its requested flag of `inputs` for THIS
 /// frame (`false` when not clicked); the entry point dispatches them through
-/// [`gui::model::dispatch_requests`] and runs what comes back.
+/// [`crate::model::dispatch_requests`] and runs what comes back.
 pub fn draw(ui: &mut Ui, model: &UiModel, inputs: &mut Inputs) {
     egui::CentralPanel::default().show(ui, |ui| {
         ui.label(format!("status: {}", model.status));

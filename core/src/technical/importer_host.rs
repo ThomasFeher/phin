@@ -959,7 +959,8 @@ fn plugin_child_failure(name: &str, what: &str, died: Summary) -> ImportError {
 /// * A configured entry whose executable does NOT exist is the typed
 ///   [`ConfigIssue::PluginNotFound`] naming the configured path, and no
 ///   importer is built for it (a DIRECTORY entry too — the shared
-///   [`plugin_program_issue`] check of [`transport_cfg`] pins that reading).
+///   [`plugin_program_issue`] check of [`crate::technical::transport_cfg`]
+///   pins that reading).
 ///   An entry that EXISTS but carries NO executable bit is the typed
 ///   [`ConfigIssue::PluginNotExecutable`] (upstream issue #2, planning
 ///   decision 29 — on unix the mode's `0o111` bits are tested; other targets

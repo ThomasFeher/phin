@@ -29,12 +29,12 @@
 //!   as long as an interface runs, leaves it alone; an interface that ends never
 //!   shuts the daemon down — the idle timeout of
 //!   `architecture.md` ("Daemon transport and discovery") does;
-//! * it never hangs at the end of a session: [`interpret::TextRead::Done`] (the
-//!   peer closed its side) and `Unreadable` (the read failed) both end the loop,
-//!   the first of them with [`Outcome::Lost`] because no terminal event arrived.
+//! * it never hangs at the end of a session: [`TextRead::Done`] (the peer
+//!   closed its side) and `Unreadable` (the read failed) both end the loop, the
+//!   first of them with [`Outcome::Lost`] because no terminal event arrived.
 //!
 //! The event LINES this module hands to the caller's closure are rendered by
-//! [`cli::render::render_event`] (D4: the TUI and the GUI share that renderer),
+//! [`crate::render::render_event`] (D4: the TUI and the GUI share that renderer),
 //! which is why nothing here prints anything.
 
 use core::protocol::interpret::TextInput;

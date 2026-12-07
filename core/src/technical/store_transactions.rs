@@ -76,7 +76,7 @@ pub enum ReadError {
 /// and ignored (the `# columns:` preamble and hand-written notes survive in
 /// the file, they simply produce no row). Every other line is decoded by
 /// [`super::csv::parse_record`], and a line the codec rejects becomes the
-/// typed error [`ReadError.MalformedLine`] carrying the codec's reason —
+/// typed error [`ReadError::MalformedLine`] carrying the codec's reason —
 /// reading never aborts on corruption.
 ///
 /// Lines are cut on `\n`; one trailing `\r` is dropped per line, tolerating a
@@ -84,7 +84,7 @@ pub enum ReadError {
 /// "CSV codec (all `.csv` files)", the Line endings row). A `\r` anywhere
 /// else stays part of the line, so
 /// [`super::csv::parse_record`] rejects it as
-/// [`super::csv::CodecError.NewlineInField`] — corruption, not a line ending.
+/// [`super::csv::CodecError::NewlineInField`] — corruption, not a line ending.
 ///
 /// Each record must hold exactly [`COLUMN_COUNT`] fields; the fields are
 /// handed to [`crate::domain::transaction::from_stored`] in contract column
@@ -199,7 +199,7 @@ pub enum AppendOutcome {
 ///
 /// A field the codec cannot render — a line break inside `description` or
 /// `counterparty` — is the codec's own
-/// [`super::csv::CodecError.NewlineInField`], returned unchanged.
+/// [`super::csv::CodecError::NewlineInField`], returned unchanged.
 pub fn append(text: &str, tx: &Transaction) -> Result<(String, AppendOutcome), CodecError> {
     let base = transaction_base_id(tx);
     let (rows, _) = read(text);

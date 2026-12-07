@@ -306,7 +306,7 @@ pub enum ConfigIssue {
 /// the idle timeout of `core-protocol.md` ("Transport") — 900 SECONDS, 15
 /// minutes "without commands" — is spelled by the key `core.idle_timeout` of
 /// `data-files.md` ("Configuration (TOML)"), and an ABSENT key means
-/// [`DEFAULT_IDLE_SECONDS`] of `transport.rs` = 900):
+/// [`crate::technical::transport::DEFAULT_IDLE_SECONDS`] of `transport.rs` = 900):
 ///
 /// * SAME typed route as [`endpoint_from_config`]: `basic_toml` reads the
 ///   DOTTED spelling of `data-files.md` ("Configuration (TOML)") into a
@@ -318,7 +318,7 @@ pub enum ConfigIssue {
 ///   daemon before any interface could reach it, the rule
 ///   `transport::DaemonFlagIssue.IdleTooSmall` already holds for the flag.
 /// * Only an ABSENT key, or an absent configuration FILE, means the default;
-///   an UNREADABLE file is [`ConfigIssue.NotReadable`], never a guess.
+///   an UNREADABLE file is [`ConfigIssue::NotReadable`], never a guess.
 ///
 /// WHAT the key does NOT win: the `--idle-timeout=` flag of the daemon child
 /// OVERRIDES it (`transport::daemon_settings` reads the flag FIRST and calls
@@ -489,7 +489,7 @@ fn int_of(
 ///   of this package — which keeps the values in the same typed JSON the codec
 ///   of plan 3.1 reads. THIS is the production use of the `basic-toml`
 ///   dependency, which cycle 1's reviewer found unused and warned about.
-/// * A file that EXISTS but CANNOT BE READ is [`ConfigIssue.NotReadable`]
+/// * A file that EXISTS but CANNOT BE READ is [`ConfigIssue::NotReadable`]
 ///   ("the configuration file exists but could not be read; the text is the
 ///   OS's own message" — that variant's own doc, WHICH this reading now
 ///   produces); only `NotFound` defaults. An unreadable configuration is

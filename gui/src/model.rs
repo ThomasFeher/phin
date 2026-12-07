@@ -1,12 +1,13 @@
 //! The screen model of the GUI — plan item 6.5, the half of the model/view
 //! split that is tested HEADLESS: no window, no toolkit, no I/O of any kind.
 //!
-//! [`UiModel`] is the structured state the window shows, [`apply_event`] the
-//! one way it grows: every event the daemon sent is rendered for the log by
-//! [`cli::render::render_event`] (D4 — the GUI does NOT re-implement the line
-//! renderer) AND folded into the structured fields the view reads: a
-//! `list-pending` result's `pending` entries give their `annotation` ids in
-//! order (`doc/architecture/core-protocol.md`, the `list-pending` result is
+//! [`UiModel`] is the structured state the window shows,
+//! [`UiModel::apply_event`] the one way it grows: every event the daemon sent
+//! is rendered for the log by [`cli::render::render_event`] (D4 — the GUI does
+//! NOT re-implement the line renderer) AND folded into the structured fields
+//! the view reads: a `list-pending` result's `pending` entries give their
+//! `annotation` ids in order (`doc/architecture/core-protocol.md`, the
+//! `list-pending` result is
 //! exactly "the fields a UI needs"), a `set-category` result's `affected` is
 //! the number of transactions the learned rule now covers, and an `analyze`
 //! result's `tables` are kept as they arrived on the wire
