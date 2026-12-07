@@ -54,9 +54,10 @@ start one.**
 
 1. The interface reads `core.address`/`core.port` from the configuration and
    `state/core.lock` from the data directory.
-2. If a lock file exists, the interface connects to the **configured** address
-   and performs the handshake, using the nonce read from the lock file. The
-   lock file is read for the nonce only, never for the address: the daemon
+2. If a lock file exists **and can be read**, the interface connects to the
+   **configured** address and performs the handshake, using the nonce read
+   from the lock file. The lock file is read for the nonce only, never for the
+   address: the daemon
    listens on the configured address, so a lock file that disagrees with the
    configuration fails the handshake and is treated as stale. On success the
    interface reuses the running daemon and does **not** remove the lock file
@@ -64,13 +65,24 @@ start one.**
    only that the interface "reads the lock file, connects and performs the
    handshake"; the choice of the configured address over the address in the
    lock file is the rule.
-3. On a failed or missing handshake the interface starts a core daemon
+3. A lock file that exists but **cannot be read** is neither an absent lock
+   file nor a failed handshake: no handshake can even be attempted, and the
+   interface reports an error naming the **configured** address and starts
+   **no** daemon, because the daemon that wrote the lock is not known to be
+   gone. As elsewhere in this list, liveness of a process id is never used as
+   the test, so nothing here establishes that the writer is gone: a daemon
+   started here would collide with one that may still be holding that address,
+   and the flow has no way to tell which listener is ours.
+   Fixed here (plan item 3.6, accepted in 7.5): architecture.md carries this
+   rule as a bullet; what this ordered list must add is that the case is cut
+   off BEFORE the spawn step, since it is decided at the lock read.
+4. On a failed or missing handshake the interface starts a core daemon
    process, which connects to the configured address, performs the handshake
    and writes the lock file. The child is started with its standard
    streams detached (`Stdio::null()`): a background daemon must not hold
    the interface's pipes or terminal open (a piped `phin import | grep`
    would otherwise wait for the daemon's idle timeout for EOF).
-4. A port occupied by an unrelated process fails the handshake and is
+5. A port occupied by an unrelated process fails the handshake and is
    reported as an error naming the configured address; the interface never
    sends commands to an unknown process. Liveness of a process id is never
    used as the test, because a port can be reused.
