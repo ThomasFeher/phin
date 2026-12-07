@@ -2,8 +2,9 @@
 //! overrides — the pure heart of plan item 1.6.
 //!
 //! Everything this function needs arrives as already-parsed DATA: the
-//! [`Transaction`] and the [`Rule`] list come from the technical layer, which
-//! reads `transactions.csv` and the `rules/` files; the [`Override`] list is
+//! [`transaction::Transaction`] and the [`rule::Rule`] list come from the
+//! technical layer, which reads `transactions.csv` and the `rules/` files; the
+//! [`Override`] list is
 //! the parsed content of `overrides.csv` (planning decision 11: the domain
 //! never reads a file). The category is therefore a pure function of data,
 //! never of the clock, the environment or a hash seed.
@@ -13,7 +14,7 @@
 //!    rule. If several overrides name the same id, the LAST one in the list
 //!    wins, because `overrides.csv` is append-only and a superseded entry stays
 //!    in the file (doc/interfaces/data-files.md).
-//! 2. Otherwise the LAST matching [`Rule`] in list order wins. A caller that
+//! 2. Otherwise the LAST matching [`rule::Rule`] in list order wins. A caller that
 //!    passes the built-in rules first and the learned rules last therefore gets
 //!    learned > built-in, exactly as plan item 1.6 requires, without this module
 //!    knowing anything about rule files or their numeric filename prefixes.
@@ -21,8 +22,8 @@
 //!
 //! MATCHING is against `transaction.description` ONLY — the merchant text the
 //! plan's "merchant/description pattern" wording and plan item 1.8 build on.
-//! [`PatternKind::Literal`] is a substring test, [`PatternKind::Words`] needs
-//! EVERY listed word to be present, [`PatternKind::Regex`] is
+//! [`rule::PatternKind::Literal`] is a substring test, [`rule::PatternKind::Words`] needs
+//! EVERY listed word to be present, [`rule::PatternKind::Regex`] is
 //! `regex::Regex::is_match`. Word presence is a plain substring test, so
 //! `words:NIGHT` also matches `MIDNIGHT`; tokenizing on punctuation is left to
 //! the pattern author, who can use a `regex:` rule with `\b` instead.
@@ -45,7 +46,7 @@ use crate::domain::rule;
 use crate::domain::transaction;
 
 /// Maximum description length, in Unicode code points, that is offered to a
-/// regular-expression engine. Longer descriptions skip every [`PatternKind::Regex`]
+/// regular-expression engine. Longer descriptions skip every [`rule::PatternKind::Regex`]
 /// rule (see the module doc for why).
 pub const MAX_REGEX_INPUT: usize = 512;
 
@@ -75,7 +76,7 @@ pub enum Classification {
 /// deterministic.
 ///
 /// Precedence is documented in the module doc: an [`Override`] for this `id`
-/// beats every rule, otherwise the LAST matching [`Rule`] in list order wins,
+/// beats every rule, otherwise the LAST matching [`rule::Rule`] in list order wins,
 /// otherwise [`Classification::Unknown`].
 ///
 /// Matching reads `transaction.description` only. Literal and Words patterns

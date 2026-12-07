@@ -214,7 +214,7 @@ pub fn column_of(table: &Table, name: &str) -> Option<usize> {
 /// a column that is not [`Kind::Money`] fails with
 /// [`SumError::NotMoney(column, kind)`]. The remaining cells are folded with
 /// [`i64::checked_add`], and a total that would exceed `i64` fails with
-/// [`SumError::Overflow(column`]`] instead of wrapping around (Q1). A table with
+/// [`SumError::Overflow`] (column) instead of wrapping around (Q1). A table with
 /// no rows sums to `Ok(0)`.
 ///
 /// [`add_row`] rejects a mismatched cell, so a table built through it cannot

@@ -6,7 +6,7 @@
 //! derived from the rules and annotations, not stored here.
 //! There are two ways to build one, one per caller: [`from_parts`] takes the
 //! raw display-form text a bank parser produced and runs the `date` and
-//! `amount` fields through [`core::domain::date`] and [`core::domain::money`];
+//! `amount` fields through [`crate::domain::date`] and [`crate::domain::money`];
 //! [`from_stored`] takes the values exactly as `transactions.csv` stores them
 //! — an already-canonical `YYYY-MM-DD` date and an `i64` minor-unit count —
 //! and delegates the shared validation. Either way a stored transaction always
@@ -22,10 +22,10 @@ use super::money::parse as money_parse;
 /// Reason a transaction could not be built from its raw text fields.
 #[derive(Debug)]
 pub enum BuildError {
-    /// The date field was rejected by [`core::domain::date::parse`]; the reason
+    /// The date field was rejected by [`crate::domain::date::parse`]; the reason
     /// is carried through unchanged.
     InvalidDate(DateParseError),
-    /// The amount field was rejected by [`core::domain::money::parse`].
+    /// The amount field was rejected by [`crate::domain::money::parse`].
     InvalidAmount(MoneyParseError),
     /// [`from_stored`] was handed a date that names a real day but is not
     /// already in canonical `YYYY-MM-DD` storage form, e.g. `03.01.2024`; the
@@ -132,7 +132,7 @@ pub fn from_parts(
 /// The `amount` is taken as the stored minor-unit count as-is; no textual
 /// parsing happens, so the CSV field `-3999` stays `-3999`. The `date` must
 /// already be canonical `YYYY-MM-DD`: it is round-tripped through
-/// [`core::domain::date::parse`] and rejected with [`BuildError.NonCanonicalDate`]
+/// [`crate::domain::date::parse`] and rejected with [`BuildError::NonCanonicalDate`]
 /// if the round trip changes it (e.g. `03.01.2024`), and with the parser's own
 /// reason if it does not parse at all. A rejected date is a typed [`BuildError`],
 /// never a panic.

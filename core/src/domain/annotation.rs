@@ -9,22 +9,22 @@
 //!
 //! The CSV rendering (annotations.csv columns `id;ref;text;items;source;confidence`)
 //! keeps `items` as one `|`-separated string, while the domain — and the JSON
-//! plugin protocol — keep it as a list. [`domain::annotation::from_parts`] reads
-//! the CSV form, [`domain::annotation::items_to_text`] writes it back.
+//! plugin protocol — keep it as a list. [`crate::domain::annotation::from_parts`] reads
+//! the CSV form, [`crate::domain::annotation::items_to_text`] writes it back.
 //!
 //! Inside `items` only, `\` is an escape character: `\|` denotes a literal `|`
 //! and `\\` a literal `\`; every other sequence denotes itself (see
-//! [`domain::annotation::items_to_text`] and
-//! [`domain::annotation::from_parts`] — GitHub issue #6). No other column is
+//! [`crate::domain::annotation::items_to_text`] and
+//! [`crate::domain::annotation::from_parts`] — GitHub issue #6). No other column is
 //! escaped: the outer CSV codec quotes `;` and `"`, and a `|` inside `text` or
 //! `source` is harmless there because those columns never split on `|`.
 //!
 //! Confidence is stored as a plain `f64`. That is deliberate: confidence is a
 //! bounded heuristic measure between 0 and 1, not money, so it never takes part
 //! in an exact sum and never needs the `i64` minor-unit representation that
-//! [`domain::money`] uses. The plugin protocol already carries it as a JSON
+//! [`crate::domain::money`] uses. The plugin protocol already carries it as a JSON
 //! decimal. A fixed-point integer representation was the alternative and was
-//! not chosen; [`domain::annotation::clamp_confidence`] keeps the value inside
+//! not chosen; [`crate::domain::annotation::clamp_confidence`] keeps the value inside
 //! `0…1` on construction, so out-of-range input cannot leak into the model.
 
 /// An annotation record: its own id, the transaction it refers to (possibly
@@ -76,7 +76,7 @@ pub fn clamp_confidence(value: f64) -> f64 {
 /// `items_joined` is the `|`-separated CSV text: an empty string yields an
 /// EMPTY item list (not one empty item), a trailing `|` yields no phantom item,
 /// and whitespace around each item is trimmed. `confidence` is passed through
-/// [`domain::annotation::clamp_confidence`].
+/// [`crate::domain::annotation::clamp_confidence`].
 ///
 /// The split happens on UNESCAPED `|` only. Inside `items_joined`, `\` is an
 /// escape character: `\|` decodes to a literal `|`, `\\` to a literal `\`; a
@@ -113,7 +113,7 @@ pub fn from_parts(
 /// Render an item list as the `|`-separated CSV text.
 ///
 /// An empty list renders as an empty string. For the lists this codec produces,
-/// [`domain::annotation::from_parts`] splitting the result returns the original
+/// [`crate::domain::annotation::from_parts`] splitting the result returns the original
 /// list.
 ///
 /// Each item is escaped before joining: every `\` becomes `\\` and every `|`

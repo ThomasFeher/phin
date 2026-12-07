@@ -63,7 +63,7 @@ pub enum RuleError {
     /// A rule whose category path names a segment the category tree does not
     /// contain; the payload is the 1-based rule line, the offending segment and
     /// the names that were available at that point in the path, taken from
-    /// [`domain::category`]'s [`PathError.UnknownCategory`] payload.
+    /// [`crate::domain::category`]'s [`category::PathError::UnknownCategory`] payload.
     UnknownCategory(usize, String, Vec<String>),
 }
 
@@ -153,11 +153,11 @@ pub fn parse_rules(text: &str) -> Result<Vec<Rule>, RuleError> {
 /// Check every rule's category path against the category tree.
 ///
 /// Returns the validated `parent:child` category paths in rule order. Each
-/// path is checked with [`domain::category::validate`], so an unknown segment
-/// yields [`RuleError.UnknownCategory`] naming the offending rule line, the
+/// path is checked with [`crate::domain::category::validate`], so an unknown segment
+/// yields [`RuleError::UnknownCategory`] naming the offending rule line, the
 /// segment and the candidate names the tree offered at that point. A path with
 /// an empty segment (which has no segment to name) is reported as
-/// [`RuleError.MalformedRule`] for that line instead.
+/// [`RuleError::MalformedRule`] for that line instead.
 pub fn validate_rule_categories(
     rules: Vec<Rule>,
     tree: &category::Tree,

@@ -8,7 +8,7 @@
 //! therefore unique across the whole tree: a `parent` column names a node, not
 //! a path, so the same name under two different parents (or twice in the file)
 //! would make that parent reference ambiguous. That is the stricter reading the
-//! plan leaves open, and it is a typed error, [`BuildError.DuplicateName`],
+//! plan leaves open, and it is a typed error, [`BuildError::DuplicateName`],
 //! naming the duplicated node — silently keeping the first row would let one
 //! row's parent quietly shadow another's.
 //!
@@ -164,7 +164,7 @@ fn first_cycle_node(parent: &Vec<usize>) -> Option<usize> {
 /// `parent` that is either empty (root) or names exactly one other row. Node
 /// names must be unique across the file (see the module doc). Forward parent
 /// references are allowed: parents are resolved once the whole text has been
-/// read. A cycle in the `parent` relations is a typed [`BuildError.Cycle`],
+/// read. A cycle in the `parent` relations is a typed [`BuildError::Cycle`],
 /// detected by a colouring walk that terminates on cyclic input.
 pub fn from_csv(text: &str) -> Result<Tree, BuildError> {
     let mut parent_names = Vec::<String>::new();
@@ -235,7 +235,7 @@ pub fn children(tree: &Tree, name: &str) -> Vec<String> {
 /// immediate child of the node reached so far, so a path is exactly a chain of
 /// node names. Depth is uncapped: `finance:expense:transport` (three levels)
 /// and deeper chains are as valid as `food:supermarket`. An unknown segment
-/// yields [`PathError.UnknownCategory`] carrying that segment and the names
+/// yields [`PathError::UnknownCategory`] carrying that segment and the names
 /// that were available at that point, so the message can suggest what the
 /// caller meant.
 pub fn validate(tree: &Tree, path: &str) -> Result<String, PathError> {

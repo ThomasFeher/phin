@@ -17,7 +17,7 @@
 //! - The candidate is the longest such prefix that is a PROPER prefix of the
 //!   description (at most `tokens.len() - 1` tokens) and has at least 2
 //!   tokens; it renders as the tokens joined by single spaces.
-//! - The candidate becomes a [`PatternKind::Literal`] rule, NOT a `words:`
+//! - The candidate becomes a [`rule::PatternKind::Literal`] rule, NOT a `words:`
 //!   rule: merchant names are contiguous prefixes (`REWE MARKT`, not
 //!   `REWE`+`MARKT` anywhere), and Literal's case-insensitive substring
 //!   semantics keep that contiguity, while `words:` would also match
@@ -44,7 +44,7 @@
 //! - The affected count is "transactions this rule would classify", computed
 //!   by handing a one-rule list to [`classify::classify`] (reusing plan item
 //!   1.6's matching semantics, never re-implementing them) and counting
-//!   [`Classification::Category`] results; the seed transaction itself is
+//!   [`classify::Classification::Category`] results; the seed transaction itself is
 //!   included, because a candidate is only ever offered once 1.6 has matched
 //!   it against the seed.
 //! - The proposed rule must re-parse via plan item 1.5: [`rule_to_text`]
@@ -56,7 +56,7 @@ use crate::domain::rule;
 use crate::domain::transaction;
 
 /// A typed refusal: why nothing could be learned. These are RESULT values the
-/// caller shows the user, not [`BuildError`]-style failures.
+/// caller shows the user, not `BuildError`-style failures.
 #[derive(Debug, Eq, PartialEq)]
 pub enum RefusalReason {
     /// The description shares no leading token with any other transaction.
@@ -85,14 +85,14 @@ pub enum Proposal {
 /// Render a rule as the text [`crate::domain::rule::parse_rules`] accepts, so
 /// a learned rule round-trips through plan item 1.5's parser.
 ///
-/// A [`PatternKind::Literal`] rule renders as its plain pattern. A
-/// [`PatternKind::Words`] rule renders with the `words:` marker and its word
+/// A [`rule::PatternKind::Literal`] rule renders as its plain pattern. A
+/// [`rule::PatternKind::Words`] rule renders with the `words:` marker and its word
 /// list joined by `, ` — the canonical form of the pattern, rebuilt from the
 /// parsed word list rather than the raw text, so re-parsing is stable AND
 /// identical: [`crate::domain::rule::parse_rules`] splits on `,` and trims
 /// each word, so `words:REWE, MARKT` reparses to the same `pattern` and the
 /// same word list, making the round-trip a full-struct equality. A
-/// [`PatternKind::Regex`] rule renders with the `regex:` marker. Every form
+/// [`rule::PatternKind::Regex`] rule renders with the `regex:` marker. Every form
 /// ends with ` -> category`.
 pub fn rule_to_text(rule: &rule::Rule) -> String {
     let body: String = match rule.kind {
@@ -213,7 +213,7 @@ fn count_affected(
 /// 2-token floor, and re-verified, and a candidate that still fails yields
 /// [`RefusalReason::PatternDoesNotMatchSeed`]. The rule that is offered
 /// therefore always classifies the seed, so the affected count includes it.
-/// It becomes a [`PatternKind::Literal`] rule with `line: 0` — learned rules
+/// It becomes a [`rule::PatternKind::Literal`] rule with `line: 0` — learned rules
 /// are not read from a rule file, so there is no source line to report; the
 /// core appends the rendered text later and [`crate::domain::rule::parse_rules`]
 /// stamps the line at that point.
