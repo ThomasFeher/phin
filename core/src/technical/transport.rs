@@ -533,50 +533,6 @@ pub enum Attempt {
     PendingFull(String, usize),
 }
 
-/// Why the endpoint cannot be handed a session at all.
-#[derive(Debug, Eq, PartialEq)]
-pub enum Why {
-    /// The data directory holds no `state/core.lock` file, and nothing listens
-    /// at the endpoint either: `architecture.md`, "Interface start-up (connect
-    /// or spawn)".
-    NoLockFile,
-    /// A lock file is there, but this build cannot read it; its text is the
-    /// `std::io` complaint `transport_cfg`'s `read_lock` hands back as
-    /// `LockReading::Unreadable`, embedded in the ASSEMBLED message the live
-    /// [`SessionFailure::LockUnreadable`] carries ("the lock file of [..]
-    /// exists but could not be read (kind): message"). The daemon that wrote
-    /// it is NOT in
-    /// charge here, and the daemon this flow starts OVERWRITES the file
-    /// (`data-files.md`'s "`state/`" says the one lock file belongs to the
-    /// current daemon; `core-protocol.md` ("Lock file and discovery") fixes
-    /// that it is written again at daemon start-up).
-    LockUnreadable(String),
-    /// Nothing listens at the endpoint the lock (or the configuration) names,
-    /// which is how a lock left behind by a daemon that has since EXITED reads:
-    /// clause (c). The text is the endpoint.
-    NothingAt(String),
-    /// The peer at the endpoint reports a different protocol version, and the
-    /// endpoint is already taken, so starting another core there is NOT this
-    /// plan's job (a version transition is plan 3.13's). Both numbers are
-    /// kept.
-    VersionOf(i64, i64),
-    /// Something listens, but it is not a core daemon: clause (d), and the
-    /// text is `proto`'s complaint.
-    Foreign(String),
-    /// A handshake answer carried no `version` field, and the version this
-    /// build speaks was NOT substituted.
-    NoVersionAnswer,
-    /// The version request frame could not be written to the endpoint.
-    FrameUnwritten,
-    /// The stream broke before an answer line ended.
-    Broke,
-    /// A frame of the answer could not be decoded by plan 3.1's codec.
-    Undecodable,
-    /// The peer streamed more than [`PENDING_MAX_BYTES`] bytes without a line
-    /// end.
-    PendingFull,
-}
-
 /// Why a session was not handed out. Clause (d) depends on the FIRST text naming
 /// the configured address, so the complaint is assembled here rather than
 /// left for a caller to invent.
@@ -601,8 +557,11 @@ pub enum SessionFailure {
     /// daemon that wrote it GONE (process-id liveness is NEVER the test,
     /// `architecture.md`, "Daemon transport and discovery"), so this flow
     /// REFUSES with NO SPAWN of a
-    /// SECOND daemon. The texts are the CONFIGURED ADDRESS and `std::io`'s
-    /// OWN complaint (`transport_cfg`'s typed [`LockReading::Unreadable`]).
+    /// SECOND daemon. The texts are the CONFIGURED ADDRESS and a message
+    /// ASSEMBLED by `connect_or_spawn` that EMBEDDS `std::io`'s OWN complaint
+    /// (`transport_cfg`'s typed [`LockReading::Unreadable`]), namely "the lock
+    /// file of [..] exists but could not be read (kind): message" — so the
+    /// SECOND text is that assembled message, never the bare complaint.
     LockUnreadable(String, String),
     NotAtEndpoint(String, String),
     /// The endpoint could not be read from the configuration file; the list
@@ -3577,8 +3536,15 @@ fn an_unreadable_lock_file_refuses_the_session_naming_the_address_and_starts_no_
     }
     assert!(held.1.len() == 1);
     match &held.1[0] {
-        SessionFailure::LockUnreadable(at, _) => {
+        SessionFailure::LockUnreadable(at, text) => {
             assert!(at == &endpoint_text(DEFAULT_ADDRESS.to_string(), port));
+            // THE SECOND TEXT IS THE ASSEMBLED MESSAGE, and THIS is what the
+            // variant's own doc quotes — the doc would rot silently if the
+            // `format!` changed under it, so the shape is pinned here.
+            assert!(text.starts_with("the lock file of ["));
+            assert!(text.contains(" exists but could not be read ("));
+            let dir_text = dir.to_string_lossy().to_string();
+            assert!(text.contains(dir_text.as_str()));
         }
         _ => {
             assert!(false);
