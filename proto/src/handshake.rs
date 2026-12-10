@@ -110,9 +110,14 @@ pub struct LockRecord {
     pub nonce: String,
 }
 
-/// Why a lock file's text could not be taken as one record. A lock file this
-/// module cannot read is NOT fatal to the transport: it means "no lock file",
-/// and the discovery flow starts a daemon that overwrites it.
+/// Why a lock file's text could not be taken as one record. These variants
+/// CLASSIFY the text `parse_lock` was given and NOTHING more. This module never
+/// OPENS a file, so no variant here says whether a lock file COULD be read at
+/// all — a text reaches these variants only AFTER something read it — and no
+/// variant promises what an interface does about a refusal. What the CALLER does
+/// is NOT this module's decision and is deliberately NOT spelled out here:
+/// `core`'s `connect_or_spawn` states it, and `architecture.md` ("Interface
+/// start-up (connect or spawn)") fixes it.
 #[derive(Debug, Eq, PartialEq, Clone)]
 pub enum LockIssue {
     /// A line that is neither a comment, nor empty, nor `key=value`; the text
@@ -148,8 +153,8 @@ pub enum LockIssue {
     BadAddress(String),
     /// The text holds no `nonce=` line.
     NoNonce,
-    /// A `nonce=` value that is not [`NONCE_HEX_CHARS`] lowercase hex characters
-    /// ("no lock file" for the transport); the text is the value seen.
+    /// A `nonce=` value that is not [`NONCE_HEX_CHARS`] lowercase hex characters;
+    /// the text is the value seen.
     BadNonce(String),
 }
 
@@ -733,9 +738,10 @@ fn a_lock_record_round_trips_and_comments_and_blank_lines_are_allowed() {
 
 #[test]
 fn a_lock_file_the_protocol_cannot_read_is_reported_not_guessed() {
-    // A nonce that is not a nonce makes the whole file unreadable: the
-    // transport treats that as "no lock file" and starts a daemon that
-    // overwrites it.
+    // A nonce that is not a nonce leaves NO usable record, exactly as a missing
+    // key does: the text was READ fine, so it is NOT the reader's UNREADABLE
+    // case — the CALLER falls through to its SPAWN path, exactly as for a
+    // missing lock.
     let (broken, issues_a) = parse_lock("address=127.0.0.1:1\nnonce=NOT_A_NONCE\n");
     assert!(broken == None);
     assert!(issues_a.contains(&LockIssue::BadNonce("NOT_A_NONCE".to_string())));
@@ -760,7 +766,10 @@ fn a_lock_file_the_protocol_cannot_read_is_reported_not_guessed() {
     let (junk, issues_c) = parse_lock("nonsense line\n");
     assert!(junk == None);
     assert!(issues_c.contains(&LockIssue::MalformedLine("nonsense line".to_string())));
-    // The empty file is "no lock file", not a parse failure.
+    // The EMPTY text is READABLE, so it is never the reader's UNREADABLE case,
+    // and it is REFUSED as a parse complaint, not excused: `NoAddress` and
+    // `NoNonce` ARE raised for it. With no usable pair it reaches the caller's
+    // SPAWN path.
     let (empty, issues_d) = parse_lock("");
     assert!(empty == None);
     assert!(issues_d.contains(&LockIssue::NoAddress));
@@ -796,10 +805,14 @@ fn an_empty_value_of_either_lock_key_is_a_typed_issue_and_no_record() {
     // [`LockIssue.BadAddress`] for `address=`, [`LockIssue.BadNonce`] for
     // `nonce=` — and NO record is handed out next to the complaint, exactly
     // as the one-of-two-values rule above refuses a record naming half a
-    // daemon instance. A lock file this module cannot read is "no lock file"
-    // for the transport, which starts a daemon that overwrites it; a record
-    // with an empty `address` would instead be a lock file that CAN be read
-    // and that names an address no daemon ever listens on.
+    // daemon instance. What the CALLER does about a refused text is `core`'s
+    // decision, stated in `core`'s `connect_or_spawn` and fixed by `architecture.md`
+    // ("Interface start-up (connect or spawn)") — NOT something this module
+    // claims, and this test does not need the claim: the point here is that an
+    // EMPTY value and an UNREADABLE file are different states. An unreadable file
+    // is the READER's failure and this module never sees its text at all; the
+    // empty `address=` WAS read, and a record carrying it would name an address
+    // no daemon ever listens on.
     let (address_empty, issues_a) = parse_lock("address=\nnonce=6f2c1a48e0b7d9c3\n");
     assert!(address_empty == None);
     assert!(issues_a.contains(&LockIssue::BadAddress("".to_string())));

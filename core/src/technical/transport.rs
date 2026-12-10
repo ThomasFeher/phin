@@ -15,12 +15,15 @@
 //! the `phin.toml` reading (`endpoint_from_config`), the `state/core.lock`
 //! file (`lock_path`/`read_lock`/`write_lock`/`remove_lock`) and the nonce
 //! mint (`mint_nonce`) — lives in the sibling module
-//! `core/src/technical/transport_cfg.rs` with its OWN tests; what stays
-//! HERE is the connection gate, the daemon side, the spawn seam and
-//! `connect_or_spawn`, and this module RE-EXPORTS those names (see the
-//! `pub use` block below) only until sub-row 3.6c rewires the two callers
-//! that still name them through `transport::` (`core/src/main.rs` and
-//! `core/tests/transport_lifecycle.rs`).
+//! `core/src/technical/transport_cfg.rs` with its OWN tests; what stays HERE is
+//! the connection gate, the daemon side, the spawn seam and `connect_or_spawn`.
+//! THIS module is no second home for those names and carries no re-export block:
+//! it CONSUMES `transport_cfg` through ordinary `use` lines (see the comment and
+//! the `use` lines below), and every caller names each module
+//! DIRECTLY for the half it wants — `core/src/main.rs`'s daemon branch and
+//! `core/tests/transport_lifecycle.rs` take the daemon-side and connect-or-spawn
+//! items from HERE and the configuration, lock, endpoint and nonce items from
+//! `core::technical::transport_cfg`.
 //!
 //! # What the interface docs fix
 //!
