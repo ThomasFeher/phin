@@ -314,8 +314,8 @@ fn read_typed_command(
 /// (JSON `true`) and the accepted `id` are told apart BY THE TABLE, without this
 /// module naming either parameter. [`crate::commands::check_parameters`] has
 /// already refused a line carrying both of them
-/// ([`crate::codec::CodecError.ConflictingFields`]) or neither of them
-/// ([`crate::codec::CodecError.MissingField`] naming the parameter the doc lists
+/// ([`crate::codec::CodecError::ConflictingFields`]) or neither of them
+/// ([`crate::codec::CodecError::MissingField`] naming the parameter the doc lists
 /// first, which is the error [`crate::commands::take_alternative`] answers with
 /// here too), and a value that is neither the marker nor a text is the typed
 /// error naming the parameter the line carried it under.

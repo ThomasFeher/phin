@@ -105,7 +105,7 @@ pub fn classify(
 
 /// Does one rule match the description, honouring the regex length guard?
 ///
-/// `false` for a [`PatternKind::Regex`] rule when `regex_allowed` is false. A
+/// `false` for a [`crate::domain::rule::PatternKind::Regex`] rule when `regex_allowed` is false. A
 /// Regex rule whose pattern fails to compile is treated as not matching rather
 /// than a panic; [`crate::domain::rule::parse_rules`] already rejects such
 /// patterns, so this is only defensive.

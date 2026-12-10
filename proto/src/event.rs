@@ -232,7 +232,7 @@ pub fn event_from_fields(name: &str, fields: &mut Map<String, Value>) -> Result<
 /// Five of the six FIXED codes `doc/architecture/core-protocol.md` ("Events")
 /// names — `unknown-command`, `plugin-failed`, `converter-missing`, `io`,
 /// `busy` — map to their variants, and the sixth, `handshake-required`, is
-/// carried verbatim by [`ErrorReason.Other`], as is every code that section
+/// carried verbatim by [`ErrorReason::Other`], as is every code that section
 /// names for a single command (`unknown-transaction`, `unknown-category`,
 /// `invalid-parameter`, `unknown-annotation`) and any code the doc does not
 /// name at all, which is what lets an older interface read the error of a

@@ -26,8 +26,12 @@ VCS: git | branch: main | base: 8925a0b552c3a52480ed6d637b3332a1895214d5 | plan 
 | T13 | DONE | 1 | `01c52e5` |
 | T14 | DONE | 2 | `93b5b2f` |
 | T15 | DONE | 1 | `981d4f4` |
-| T16 | DONE | 2 | (this commit) |
+| T16 | DONE | 2 | `7496603` |
+| T17 | DONE (PART 1 ONLY) | 1 | (this commit) |
+| T17b | TODO | 0 |  |
+| T18 | TODO | 0 |  |
 | T19 | TODO | 0 |  |
+| T20 | TODO | 0 |  |
 
 ## Findings log (implementation)
 
@@ -133,6 +137,44 @@ VCS: git | branch: main | base: 8925a0b552c3a52480ed6d637b3332a1895214d5 | plan 
 ### A9 — two more follow-ups, found by T10's review (user standing order: every follow-up is its own task)
 - **T13 (doc symmetry):** `core-protocol.md`'s numbered "Discovery strategy (accepted)" list (`:52-79`) still omits the unreadable-lock step that `architecture.md` now carries, so the two accepted lists are asymmetric. Fix = add it there (that file DOES use "Fixed here (plan item ...)" markers, `architecture.md` must not).
 - **T14 (test coverage):** `transport_cfg.rs:931-936` says "MALFORMED falls to the SPAWN path of a STALE lock", a simplification of `transport.rs:891-910` (a parser-refused text that still carries a wellformed nonce handshakes THROUGH and never spawns). No end-to-end test drives a malformed lock through `connect_or_spawn`. Fix = two tests: `address=.. + nonce=<wellformed> + ghost=1` -> reuse with `spawner.starts.len() == 0`; `address=..` alone -> `starts.len() == 1`.
+
+### A11 — the class A8's gate could not see, and a second blind spot (tasks T17, T17b, T18, T19, T20)
+
+Measured by the orchestrator, not assumed. **rustdoc only checks intra-doc links on
+items it actually RENDERS.** A doc comment on a private/unrendered item is never
+checked, so a link there can be broken and invisible. `RUSTDOCFLAGS="
+--document-private-items" cargo doc --workspace --no-deps` therefore reveals sites
+that A8's gate certified as clean: **17** of them, all now fixed by T17.
+The same fact has a second half: `cargo doc --workspace` documents LIBS ONLY. Adding
+`--bins` to the same tree reveals **6** more unresolved links in
+`core/src/main.rs` (`:33`, `:34`, `:57`, `:58`, `:157`, `:182`) — that is **T19**, and
+its gate MUST be `--bins`-based or the task would pass while changing nothing
+(`cargo doc --workspace | grep main.rs` -> 0 hits). Even `--bins` misses two sites
+that warn in neither class: `cli/src/main.rs:9` and `gui/src/main.rs:4`, so T19 needs
+a grep as well as the `--bins` build.
+
+- **T17** (this commit, PART 1): the 17 rustdoc-visible sites. Ledger honesty note from
+  the reviewer: this is NOT the whole of what T17 was scoped to be.
+- **T17b**: the **51 remaining** dead `.`-vs-`::` bracket forms that no gate can see —
+  47 inside `//` comments (incl. `core/tests/transport_lifecycle.rs`,
+  `transport.rs`, `handshake.rs`, `codec.rs`, `commands.rs`) and 4 inside `///` on
+  `#[cfg(test)]` items (`commands.rs:849,854`, `transport.rs:2604`,
+  `interpret.rs:1323`). Grep-driven; **no rustdoc gate exists for this class**.
+- **T18**: 40 `private_intra_doc_links` warnings in `core` (10 in `proto`, 2 in `cli`,
+  2 in `gui`). Deliberately not de-linked in A8: de-linking a WORKING link to lower a
+  count makes docs worse. A task must justify a change per site (make the item public,
+  or leave it).
+- **T19**: the 6 `core/src/main.rs` bin-target links + the 2 self-name-qualified sites
+  in `cli`/`gui` `main.rs`; gate = `--bins` private-items build + grep.
+- **T20**: a second blind spot with NO rustdoc lint at all — **17 doc blocks use `//`
+  as a continuation of a `///` block**, so rustdoc silently DROPS those sentences from
+  the rendered docs (verified in rendered `enum.ConfigIssue.html`):
+  `core/src/technical/transport_cfg.rs:263,266,269,275,293,942,947,953,961` and
+  `core/src/technical/transport.rs:262,292,298,304,1240,1247,1250,1919`. One link
+  (`transport_cfg.rs:276`'s `[`ConfigIssue.WrongType`]`) sits in such a dropped
+  continuation and is inert text. Gate = a `///`-followed-by-`//` adjacency grep.
+  NOT folded into T18 (opposite lint) or T19 (bin targets): the edit form differs from
+  T17's link-form-only rule because it ADDS prose back into rendered docs.
 
 ## Decision log (implementation)
 
@@ -312,3 +354,15 @@ VCS: git | branch: main | base: 8925a0b552c3a52480ed6d637b3332a1895214d5 | plan 
 - [T17 CENSUS ADDITIONS FROM T16] pre-existing, untouched: `handshake.rs:242` (the only in-module sentence spelling out caller behaviour, now the sole copy — T17 may end it at "...is no record at all."); dead `.`-vs-`::` links `[`LockIssue.BadAddress`]` at `:806` and `[`HandshakeCheck.UnreadableAnswer`]` at `:1037`.
 - [T16 CENSUS STATEMENT — do not repeat the cycle-1 wording] after T16, `grep -n "no lock file" proto/src/handshake.rs` -> exactly ONE hit, `:318` (`interpret::DEFAULT_SESSION` because it had no lock file = the pre-3.6 session-id history, TRUE and unrelated to lock classification). `grep -n "wellformed nonce" proto/src/handshake.rs` -> 0 hits; the pair rule lives only in `parse_lock`'s own untouched doc ("a record is returned ONLY when the text carries BOTH keys with usable values").
 - [T16 ORCHESTRATOR VERIFICATION] gate BEFORE the message at the final content: `cargo test --workspace` -> 28 suites, **562 passed / 0 failed / 0 ignored**; `cargo test -p proto` -> 35/0; `cargo fmt --all -- --check` clean; `cargo doc -p proto --no-deps` -> 0 unresolved links, 10 `links to private item` (T18 baseline); `cargo doc -p core --no-deps` -> 0 unresolved links, 40 `links to private item`; `#[test]` count in `handshake.rs` 11 -> 11 and its fn-name set byte-identical (no test removed or weakened); no line-number citation in the diff; no `doc/` or ``` fence touched; scratch clean; no orphan core/cli processes.
+- [T17 RUNS] developer `01M9GVS9JQT3M39RJBBQZF6CWS` (639.8 K in / 19.9 K out) -> OK; reviewer `01M9GX09M2R6R469S7403M0CHH` (1.54 M in / 35.8 K out, 51 tools) -> **APPROVE WITH NITS**. 11 files, 32 changed lines, 0 non-comment. Scope of THIS commit: the 17 sites a `--document-private-items` doc build names.
+- [HOW A8's GATE WAS PROVEN BLIND, and the isolated proof] in a scratch crate, `[`CommandSpec.either`]` yields `unresolved link to 'CommandSpec.either'` / "no item named `CommandSpec.either` in scope" and renders as LITERAL bracket text; on a private item the same defect produces NO warning at all. That is why A8's `grep -c "unresolved link"` read 0 while 17 broken links existed. Two lint classes were never to be conflated and remain so: `unresolved link` (A8) vs `links to private item` (T18).
+- [MY BRIEF WAS WRONG ABOUT THE DEFECT FORM, developer corrected it] I asserted all 17 were dotted-bracket `Type.member` forms and prescribed `.`->`::`. Four were not: `handshake.rs:387` was a bare `[`decode_line`]` (fixed by qualifying to `crate::codec::decode_line`); `learn.rs:148` and `classify.rs:108` already used `::` and were broken only because `PatternKind` is not imported in those modules (fixed by qualifying with `crate::domain::rule::`); `annotation.rs:150` used a module-RELATIVE path (rustdoc resolves relative to the current module, so it failed; fixed to `crate::domain::annotation::from_parts`). A literal reading of my instruction would have LEFT TWO BROKEN LINKS BROKEN.
+- [SAME-NAMED-TARGET AUDIT, done by the developer and independently confirmed by the reviewer] `CodecError` exists in proto's `codec` AND core's `csv`; `WriteError` in `technical::fs_atomic` AND `protocol::writer`; `from_parts` in `domain::annotation` AND `domain::transaction`. The chosen targets were proved by the prose the link sits in plus the file's own `use` lines (e.g. `annotation::from_parts` was chosen because `split_items`' only caller is `annotation::from_parts`, which does the trim/drop the prose credits; `transaction::from_parts` builds a `Transaction` with no `items`). A resolving link to the WRONG item would have passed the gate, so this audit was the real check, not the count.
+- [T17 NIT APPLIED BY THE ORCHESTRATOR] `learn.rs:148` was qualified more deeply than the file needs (`crate::domain::rule::PatternKind::Literal`, 98 cols — the widest comment line in the file, next 90). Since `learn.rs:55` already has `use crate::domain::rule;`, it now reads `[`rule::PatternKind::Literal`]` (83 cols) and still resolves (private-items gate re-run: 0). `classify.rs:108` was left as-is: its own comment already uses the `crate::domain::rule::` form at `:110`.
+- [DEVELOPER'S RENDERED-TEXT NOTE, ACCEPTED] two sites changed the visible link TEXT as well as the target path (`core::technical::fs_atomic.WriteError` -> `crate::technical::fs_atomic::WriteError`; `decode_line` -> `crate::codec::decode_line`) because the link text WAS the broken path. Accepted over markdown aliasing (`[text](path)`): it is the strictly smaller change and the rendered text still names the same item.
+- [THE 51, AND WHY THIS COMMIT IS ONLY PART 1] the dead `.`-vs-`::` bracket form still occurs 51 times where no rustdoc lint can ever see it: 47 in plain `//` comments (incl. `core/tests/transport_lifecycle.rs`, `transport.rs`, `handshake.rs`, `codec.rs`, `commands.rs`) and 4 in `///` on `#[cfg(test)]` items (`commands.rs:849,854`, `transport.rs:2604`, `interpret.rs:1323`). They are inert prose, not links — but they mislead a human reader who thinks they link. Opened as **T17b**, grep-driven.
+- [T20 OPENED] 17 doc blocks use `//` as a continuation of a `///` block, so rustdoc DROPS those sentences from the rendered docs (verified in the rendered `enum.ConfigIssue.html` page: a sentence ends early with its continuation missing). Sites: `transport_cfg.rs:263,266,269,275,293,942,947,953,961`; `transport.rs:262,292,298,304,1240,1247,1250,1919`. One link (`transport_cfg.rs:276`) is inert text inside such a continuation. NO rustdoc lint detects this class; gate is a `///`-then-`//` adjacency grep.
+- [T19'S GATE CORRECTED BEFORE DISPATCH] `cargo doc --workspace` provably documents LIBS ONLY (the same tree gains 6 unresolved links the moment `--bins` is added, and `main.rs` appears 0 times in the plain run). The developer's claim that "Documenting core covers the bin target" is FALSE. T19's gate: `RUSTDOCFLAGS="--document-private-items" cargo doc --workspace --no-deps --bins` (names exactly `core/src/main.rs:33,34,57,58,157,182`) PLUS a grep for the two sites that warn in neither class (`cli/src/main.rs:9`, `gui/src/main.rs:4`). Corollary cargo already warns about: bin and lib targets of `core`/`cli`/`gui`/`tui` share one doc output path, so a `--bins` build OVERWRITES the lib pages — every doc-evidence claim must say which build produced it.
+- [BOOKKEEPING GAP THE REVIEWER FOUND IN ME] `02_impl.md` had no T17/T18 rows and no A11 text: amendments A9+ have existed only in dispatch prose, so caps and scope were unverifiable from the tree. Fixed in this commit (A11 section + T17/T17b/T18/T19/T20 rows). Future briefs are to be written to `briefs/TN.md` before dispatch.
+- [T17 ORCHESTRATOR VERIFICATION] gate BEFORE the message at the final content: `cargo test --workspace` -> 28 suites, **562 passed / 0 failed / 0 ignored**; private-items doc gate -> **0** unresolved links (was 17), forced fresh with `touch` (cargo caches per-crate doc builds); plain `cargo doc --workspace --no-deps` -> 0 unresolved (A8 stays closed); `links to private item` -> 40 core / 10 proto (T18 untouched); `--bins` -> exactly the 6 `main.rs` sites (T19 intact, not accidentally fixed); `cargo fmt --all -- --check` clean; no `doc/` or ``` fence touched; no line-number citation in the diff; scratch clean; no orphan processes.
+- [REVIEWER BUDGET RULING] the developer's 7 cargo calls against my cap of 6 were ruled benign: the extra calls were the `--bins` and plain-gate runs required to prove A8 stayed closed and T19 was untouched. The reviewer again noted its own cap was unverifiable from the repo (no `briefs/T17.md`) — the same criticism as T15's, now fixed going forward.

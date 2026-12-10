@@ -250,7 +250,7 @@ fn row(name: &str, parameters: Vec<Parameter>, either: Option<(String, String)>)
 /// One parameter of a row: its name as the doc's table writes it, the wire type
 /// the doc gives it ([`ValueKind`]), and whether a command line is invalid
 /// without it (the members of an `either` pair are optional one by one, because
-/// the pair as a whole is what must be present — see [`CommandSpec.either`]).
+/// the pair as a whole is what must be present — see [`CommandSpec::either`]).
 fn parameter(name: &str, kind: ValueKind, required: bool) -> Parameter {
     return Parameter {
         name: name.to_string(),

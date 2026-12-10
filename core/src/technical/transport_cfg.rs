@@ -421,7 +421,7 @@ pub fn idle_timeout_or_default(data_dir: &std::path::Path) -> (i64, Vec<ConfigIs
 }
 
 /// The text a configuration key holds, [`None`] when the key is absent; a key
-/// present with the wrong JSON type pushes [`ConfigIssue.WrongType`] naming
+/// present with the wrong JSON type pushes [`ConfigIssue::WrongType`] naming
 /// `complaint` onto the caller's list.
 fn text_of(
     fields: &Map<String, Value>,
@@ -446,8 +446,8 @@ fn text_of(
 }
 
 /// The integer a configuration key holds, [`None`] when the key is absent; a
-/// present-but-wrong type pushes [`ConfigIssue.WrongType`] and an unbindable
-/// port pushes [`ConfigIssue.PortOutOfRange`] onto the caller's list.
+/// present-but-wrong type pushes [`ConfigIssue::WrongType`] and an unbindable
+/// port pushes [`ConfigIssue::PortOutOfRange`] onto the caller's list.
 fn int_of(
     fields: &Map<String, Value>,
     key: &str,

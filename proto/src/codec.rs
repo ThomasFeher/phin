@@ -245,7 +245,7 @@ fn reserved_payload_field(event: &Event) -> Option<String> {
 ///
 /// A field of `fields` already named `v` or `discriminator` would be
 /// overwritten by the framing, so the frame is refused with
-/// [`CodecError.ReservedField`]; a field holding exactly the value the framing
+/// [`CodecError::ReservedField`]; a field holding exactly the value the framing
 /// writes is harmless and is accepted.
 fn frame_of(
     mut fields: Map<String, Value>,

@@ -384,7 +384,7 @@ pub enum HandshakeCheck {
 ///
 /// The three readings are `proto`'s OWN: [`read_version`] for the version of the
 /// line and [`decode_fields`] for the message it carries — which is exactly
-/// what [`decode_line`] does, except that `decode_line` throws the version away
+/// what [`crate::codec::decode_line`] does, except that `decode_line` throws the version away
 /// after checking it, and the version of the ANSWER line is precisely what
 /// `doc/architecture/core-protocol.md` ("Versioning": "the handshake compares versions
 /// before any command is sent") needs compared, so this module reads the two
@@ -394,7 +394,7 @@ enum AnswerLine {
     /// The version the line carries, and the message decoded from its rest.
     Read(i64, Message),
     /// The line carries a `v` above the version this build speaks, which
-    /// [`read_version`] refuses with [`CodecError.UnsupportedVersion`] carrying
+    /// [`read_version`] refuses with [`CodecError::UnsupportedVersion`] carrying
     /// that version: the version itself is the finding, so it is NOT reported
     /// as an unreadable line.
     RefusedVersion(i64),

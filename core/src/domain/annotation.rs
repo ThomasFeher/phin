@@ -147,7 +147,7 @@ fn escape_item(item: &str) -> String {
 /// Split the `items` column on unescaped `|` and decode the escapes.
 ///
 /// The segments are returned decoded, untrimmed and unfiltered;
-/// [`domain::annotation::from_parts`] does the trimming and drops the empty
+/// [`crate::domain::annotation::from_parts`] does the trimming and drops the empty
 /// ones. A `\` before anything other than `|` or `\` stays a literal `\`.
 fn split_items(items_joined: &str) -> Vec<String> {
     let mut segments = Vec::<String>::new();

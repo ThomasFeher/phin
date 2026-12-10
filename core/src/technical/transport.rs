@@ -1413,7 +1413,7 @@ fn bind_port(endpoint: &Endpoint) -> Option<u16> {
 // The daemon side: start-up, serving, idle exit, lock removal
 // =============================================================================
 
-/// The text of plan 2.5's [`core::technical::fs_atomic.WriteError`]: it is a
+/// The text of plan 2.5's [`crate::technical::fs_atomic::WriteError`]: it is a
 /// typed error WITHOUT a `Display` (its data is the path, the
 /// [`std::io::ErrorKind`] and the OS text of the failed step), so the transport
 /// renders it itself rather than let the lock's failure reason be lost.
@@ -1647,7 +1647,7 @@ pub enum SessionSilence {
 /// VERBATIM, so the session continues exactly as it did before the gate existed
 /// — the FIRST complete line of that text, `None` when the stream ended before
 /// one arrived, and the way the read ENDED if it ended at all (the
-/// [`interpret::TextRead.Done`] or [`interpret::TextRead.Unreadable`] the gate
+/// [`interpret::TextRead::Done`] or [`interpret::TextRead::Unreadable`] the gate
 /// reached, handed to the loop AFTER the replay so that the END of the session
 /// stays the interpreter's answer, never the gate's).
 struct FirstRead {

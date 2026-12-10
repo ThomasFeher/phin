@@ -202,7 +202,7 @@ fn join(parts: Vec<String>, separator: String) -> String {
 /// (`doc/architecture/data-files.md`, "CSV codec (all `.csv` files)", the Line
 /// endings row). A `\r` anywhere else stays
 /// part of the line, so [`parse_record`] rejects it as
-/// [`CodecError.NewlineInField`] — a stray carriage return in the middle of a
+/// [`CodecError::NewlineInField`] — a stray carriage return in the middle of a
 /// field is corruption, not a line ending.
 ///
 /// A trailing line ending does not produce an extra empty line.

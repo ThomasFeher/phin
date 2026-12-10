@@ -145,7 +145,7 @@ fn common_prefix_length(left: &Vec<String>, right: &Vec<String>) -> usize {
     return length;
 }
 
-/// A one-rule list holding a single [`PatternKind::Literal`] rule: the shape
+/// A one-rule list holding a single [`rule::PatternKind::Literal`] rule: the shape
 /// [`propose_rule`] hands to [`classify::classify`]. `line` is 0 because the
 /// rule was learned, not read from a file, and `category` is only carried for
 /// [`classify`]'s result; matching never reads it.
