@@ -933,10 +933,9 @@ pub fn lock_path(data_dir: &std::path::Path) -> std::path::PathBuf {
 /// to be gone." The
 /// CALLER (`transport.rs`'s `connect_or_spawn`) decides from the difference:
 /// ABSENT may spawn, UNREADABLE must NOT (the refusal is typed there and
-/// names the CONFIGURED address), and MALFORMED falls to the SPAWN path of
-/// a STALE lock (clause (c): a lock whose text gives no usable nonce hand-
-/// shaked nothing, the handshake FAILED, and the daemon this flow starts
-/// OVERWRITES the file).
+/// names the CONFIGURED address), and MALFORMED is a text that was READ but
+/// refused by `proto`'s parser: what the CALLER does depends on the partial
+/// record it still carries, which the `Malformed` variant itself describes.
 #[derive(Debug, Eq, PartialEq)]
 pub enum LockReading {
     /// The file was read and `proto`'s parser accepted it WHOLE: the record

@@ -3590,6 +3590,501 @@ fn an_unreadable_lock_file_refuses_the_session_naming_the_address_and_starts_no_
 }
 
 #[test]
+fn a_malformed_lock_naming_a_wellformed_nonce_handshakes_through_and_starts_no_daemon() {
+    // THE HALF OF THE MALFORMED READING THE UNREADABLE-LOCK TEST ABOVE DOES NOT
+    // COVER: `proto`'s parser REFUSED the text (here an UNKNOWN KEY of the
+    // "a newer core may write keys this build does not know" shape
+    // `parse_lock` records) BUT the text STILL NAMES A WELLFORMED NONCE, so the
+    // file says WHO the daemon is and `connect_or_spawn` CONNECTS AND HANDSHAKES
+    // through the complaint. `architecture.md`, "Interface start-up (connect or
+    // spawn)" says "If a lock file exists, the interface connects and sends the
+    // handshake" and says NOTHING about a text `proto`'s parser refused, so
+    // HANDSHAKING THROUGH A PARSE COMPLAINT RATHER THAN SPAWNING BLINDLY IS AN
+    // INFERENCE OF THIS BUILD, not a doc quote — and the test below on the same
+    // text opposite a FOREIGN listener is what pins that the handshake really was
+    // ASKED.
+    // REUSE therefore: the recorder-spawner was NEVER asked (`spawner.starts`
+    // EMPTY), and the lock file STAYS EXACTLY AS IT WAS, malformed text and all
+    // (nothing on the reuse path removes or rewrites a lock).
+    let dir = scratch_dir(
+        "a_malformed_lock_naming_a_wellformed_nonce_handshakes_through_and_starts_no_daemon"
+            .to_string(),
+    );
+    let port = free_port(41001);
+    write_config(&dir, port);
+    let nonce = "6f2c1a48e0b7d9c3".to_string();
+    // THE TEXT IS WRITTEN BY HAND, NOT VIA `write_lock`: `render_lock` writes
+    // only the two keys of `core-protocol.md` ("Lock file and discovery") and
+    // can therefore never produce the PARSED-REFUSED-BUT-USABLE shape. The
+    // unknown `pid=` key is what makes `proto` REFUSE the text while the record
+    // SURVIVES (`parse_lock`: an unknown key is REPORTED, and the record the
+    // GOOD lines carry is handed out next to the issue list).
+    let malformed = format!(
+        "address={at}\nnonce={held_nonce}\npid=4242\n",
+        at = endpoint_text(DEFAULT_ADDRESS.to_string(), port),
+        held_nonce = nonce.to_string()
+    );
+    // THE `state/` SEGMENT FIRST: `lock_path` names `state/core.lock` below the
+    // data directory (`data-files.md`, "`state/`"), and unlike `write_lock`
+    // (which goes through `fs_atomic` and creates what it needs) a HAND-WRITTEN
+    // text needs the segment to EXIST.
+    match std::fs::create_dir_all(dir.join(STATE_DIR_NAME.to_string())) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
+    }
+    match std::fs::write(&lock_path(&dir), malformed.to_string()) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
+    }
+    // THE SEAM FIRST, THE SHAPE IT PINES: the parser DID refuse and the partial
+    // record DID survive — otherwise this test would be testing the READ path.
+    match read_lock(&dir) {
+        LockReading::Malformed(partial, issues) => {
+            match partial {
+                Some(record) => {
+                    assert!(record.nonce == nonce.to_string());
+                }
+                None => {
+                    assert!(false);
+                }
+            }
+            assert!(issues.contains(&proto::handshake::LockIssue::UnknownKey("pid".to_string())));
+        }
+        _ => {
+            assert!(false);
+        }
+    }
+    start_fake_daemon(DEFAULT_ADDRESS.to_string(), port, session_id_of(&nonce));
+    let endpoint = Endpoint {
+        host: DEFAULT_ADDRESS.to_string(),
+        port: port,
+    };
+    // The listener is UP before the discovery runs (else the test would read an
+    // EMPTY port and take the spawn path of the stale lock instead).
+    match wait_for_handshake(&endpoint, nonce.to_string()) {
+        Attempt::Handshook(_, _) => {}
+        _ => {
+            assert!(false);
+        }
+    }
+    let mut spawner = FakeSpawner {
+        starts: Vec::<Vec<String>>::new(),
+        succeed_start: true,
+        plays_daemon: false,
+        host: DEFAULT_ADDRESS.to_string(),
+        port: port,
+        data_dir_text: dir.to_string_lossy().to_string(),
+        new_nonce: "bbbbbbbbbbbbbbbb".to_string(),
+        new_session: String::new(),
+    };
+    let held = connect_or_spawn(
+        "/marker/executable".to_string(),
+        &dir,
+        DEFAULT_IDLE_SECONDS,
+        HANDSHAKE_TIMEOUT_SECONDS,
+        1,
+        &mut spawner,
+    );
+    match held.0 {
+        Some(connection) => {
+            assert!(connection.session == session_id_of(&nonce));
+            assert!(connection.address == endpoint_text(DEFAULT_ADDRESS.to_string(), port));
+        }
+        None => {
+            assert!(false);
+        }
+    }
+    assert!(held.1.len() == 0);
+    // NO SECOND DAEMON: the parse complaint talked the flow INTO the handshake,
+    // not into a spawn.
+    assert!(spawner.starts.len() == 0);
+    // THE LOCK FILE IS LEFT IN PLACE, BYTE FOR BYTE: reuse removes nothing, and a
+    // flow that REUSED the daemon has no right to rewrite a lock it did not write.
+    let seen_text = match std::fs::read_to_string(&lock_path(&dir)) {
+        Err(_) => {
+            assert!(false);
+            String::new()
+        }
+        Ok(text) => text,
+    };
+    assert!(seen_text == malformed);
+    cleanup_scratch(&dir);
+}
+
+#[test]
+fn a_malformed_lock_naming_no_usable_nonce_takes_the_spawn_path_and_the_child_overwrites_it() {
+    // THE OTHER HALF OF THE MALFORMED READING: the text is PARSED-REFUSED and
+    // names NO USABLE NONCE (here a `nonce=` value that is not 16 lowercase hex
+    // characters, next to a line HOLDING NO `=` SIGN AT ALL, which is no
+    // `key=value` pair in any part), so NO HANDSHAKE IS EVEN POSSIBLE — and the
+    // flow takes the SPAWN path. `architecture.md`, "Interface start-up (connect
+    // or spawn)" starts a daemon "On a failed or missing handshake"; READING AN
+    // IMPOSSIBLE HANDSHAKE AS A FAILED ONE IS AN INFERENCE OF THIS BUILD, the doc
+    // never naming the refused-text case. The recorder PLAYS the freshly started
+    // daemon (it
+    // writes the lock as `daemon_start` does), so the test pins BOTH halves of
+    // clause (c): the SEAM was handed the executable path and the documented
+    // flag list as DATA, and the malformed file is OVERWRITTEN by the NEW
+    // daemon's OWN fresh nonce — never the stale unusable one.
+    let dir = scratch_dir(
+        "a_malformed_lock_naming_no_usable_nonce_takes_the_spawn_path_and_the_child_overwrites_it"
+            .to_string(),
+    );
+    let port = free_port(41051);
+    write_config(&dir, port);
+    let malformed = format!(
+        "a junk line holding no equals sign at all\naddress={at}\nnonce={held_nonce}\n",
+        at = endpoint_text(DEFAULT_ADDRESS.to_string(), port),
+        held_nonce = "NOT_A_NONCE".to_string()
+    );
+    // The `state/` SEGMENT of `lock_path` (see the same step of the test above).
+    match std::fs::create_dir_all(dir.join(STATE_DIR_NAME.to_string())) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
+    }
+    match std::fs::write(&lock_path(&dir), malformed.to_string()) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
+    }
+    // THE SHAPE THE SPAWN PATH RUNS ON: refused, and with NO partial record at
+    // all (`parse_lock` hands out NO record whose nonce is not a nonce).
+    match read_lock(&dir) {
+        LockReading::Malformed(partial, issues) => {
+            assert!(partial == None);
+            assert!(issues.contains(&proto::handshake::LockIssue::BadNonce(
+                "NOT_A_NONCE".to_string()
+            )));
+            assert!(issues.contains(&proto::handshake::LockIssue::MalformedLine(
+                "a junk line holding no equals sign at all".to_string()
+            )));
+        }
+        _ => {
+            assert!(false);
+        }
+    }
+    let fresh = "bbbbbbbbbbbbbbbb".to_string();
+    let mut spawner = FakeSpawner {
+        starts: Vec::<Vec<String>>::new(),
+        succeed_start: true,
+        plays_daemon: true,
+        host: DEFAULT_ADDRESS.to_string(),
+        port: port,
+        data_dir_text: dir.to_string_lossy().to_string(),
+        new_nonce: fresh.to_string(),
+        new_session: session_id_of(&fresh),
+    };
+    let held = connect_or_spawn(
+        "/marker/executable".to_string(),
+        &dir,
+        DEFAULT_IDLE_SECONDS,
+        HANDSHAKE_TIMEOUT_SECONDS,
+        2,
+        &mut spawner,
+    );
+    // THE SPAWN HAPPENED — once, and with the documented flags.
+    assert!(spawner.starts.len() == 1);
+    let recorded = &spawner.starts[0];
+    assert!(recorded[0] == "/marker/executable");
+    assert!(contains_string(recorded, DAEMON_FLAG.to_string()));
+    assert!(contains_string(
+        recorded,
+        format!(
+            "{flag}{host}",
+            flag = ADDRESS_FLAG,
+            host = DEFAULT_ADDRESS.to_string()
+        )
+    ));
+    assert!(contains_string(
+        recorded,
+        format!("{flag}{value}", flag = PORT_FLAG, value = port.to_string())
+    ));
+    assert!(contains_string(
+        recorded,
+        format!(
+            "{flag}{value}",
+            flag = DATA_DIR_FLAG,
+            value = dir.to_string_lossy().to_string()
+        )
+    ));
+    assert!(contains_string(
+        recorded,
+        format!(
+            "{flag}{value}",
+            flag = IDLE_FLAG,
+            value = DEFAULT_IDLE_SECONDS.to_string()
+        )
+    ));
+    // The handshake of the fresh daemon answered, so the session is there.
+    match held.0 {
+        Some(connection) => {
+            assert!(connection.session == session_id_of(&fresh));
+        }
+        None => {
+            assert!(false);
+        }
+    }
+    assert!(held.1.len() == 0);
+    // CLAUSE (c)'S "LOCK OVERWRITTEN" SEEN FROM THE FILE: the refused text is
+    // GONE and the lock now READS, holding the FRESH nonce the daemon minted.
+    match read_lock(&dir) {
+        LockReading::Read(now) => {
+            assert!(now.nonce == fresh.to_string());
+            assert!(now.address == endpoint_text(DEFAULT_ADDRESS.to_string(), port));
+        }
+        _ => {
+            assert!(false);
+        }
+    }
+    cleanup_scratch(&dir);
+}
+
+#[test]
+fn a_malformed_lock_naming_a_wellformed_nonce_behind_a_dead_endpoint_falls_through_to_spawn() {
+    // WHAT THIS TEST PINS, AND ONLY THIS: a PARSED-REFUSED lock text is NOT the
+    // UNREADABLE refusal (the file WAS read, so the flow does NOT stop at the
+    // typed [`SessionFailure::LockUnreadable`] the test above pins), and of the
+    // handshake refusals [`Attempt::NothingListening`] is the ONE that is NOT
+    // final: at an endpoint that holds NOTHING the daemon that wrote the lock is
+    // not there, and the SPAWN path below runs. The test does NOT claim the
+    // handshake was ASKED of this peer — that is what the foreign-listener test
+    // below pins — it claims the FALL-THROUGH, and the recorder REFUSING the
+    // START hands back the typed [`SessionFailure::SpawnRefused`] NAMING THE
+    // CONFIGURED ADDRESS: the spawn HAVING BEEN ATTEMPTED, exactly once.
+    let dir = scratch_dir(
+        "a_malformed_lock_naming_a_wellformed_nonce_behind_a_dead_endpoint_falls_through_to_spawn"
+            .to_string(),
+    );
+    let port = free_port(41101);
+    write_config(&dir, port);
+    let nonce = "6f2c1a48e0b7d9c3".to_string();
+    // The `state/` SEGMENT of `lock_path` (see the same step of the first test).
+    match std::fs::create_dir_all(dir.join(STATE_DIR_NAME.to_string())) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
+    }
+    let malformed = format!(
+        "address={at}\nnonce={held_nonce}\npid=4242\n",
+        at = endpoint_text(DEFAULT_ADDRESS.to_string(), port),
+        held_nonce = nonce.to_string()
+    );
+    match std::fs::write(&lock_path(&dir), malformed.to_string()) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
+    }
+    // NO LISTENER AT ALL on this port: `free_port` released its probe, and this
+    // test starts NOTHING on it.
+    match read_lock(&dir) {
+        LockReading::Malformed(partial, _) => {
+            // THE PARTIAL RECORD STILL NAMES THE NONCE the handshake will ask for.
+            match partial {
+                Some(record) => {
+                    assert!(record.nonce == nonce.to_string());
+                }
+                None => {
+                    assert!(false);
+                }
+            }
+        }
+        _ => {
+            assert!(false);
+        }
+    }
+    let mut spawner = FakeSpawner {
+        starts: Vec::<Vec<String>>::new(),
+        succeed_start: false,
+        plays_daemon: false,
+        host: DEFAULT_ADDRESS.to_string(),
+        port: port,
+        data_dir_text: dir.to_string_lossy().to_string(),
+        new_nonce: "bbbbbbbbbbbbbbbb".to_string(),
+        new_session: String::new(),
+    };
+    let held = connect_or_spawn(
+        "/marker/executable".to_string(),
+        &dir,
+        DEFAULT_IDLE_SECONDS,
+        HANDSHAKE_TIMEOUT_SECONDS,
+        1,
+        &mut spawner,
+    );
+    match held.0 {
+        Some(_) => {
+            assert!(false);
+        }
+        None => {}
+    }
+    assert!(held.1.len() == 1);
+    let expected_at = endpoint_text(DEFAULT_ADDRESS.to_string(), port);
+    match &held.1[0] {
+        SessionFailure::SpawnRefused(at, _) => {
+            assert!(at == &expected_at);
+        }
+        _ => {
+            assert!(false);
+        }
+    }
+    // THE SPAWN PATH WAS TAKEN, EXACTLY ONCE: the failed handshake of a lock
+    // whose endpoint is EMPTY is NOT final.
+    assert!(spawner.starts.len() == 1);
+    // And the handshake attempt REMOVED NOTHING: no daemon was started, so the
+    // stale text is STILL there for the NEXT reader.
+    let seen_text = match std::fs::read_to_string(&lock_path(&dir)) {
+        Err(_) => {
+            assert!(false);
+            String::new()
+        }
+        Ok(text) => text,
+    };
+    assert!(seen_text == malformed);
+    cleanup_scratch(&dir);
+}
+
+#[test]
+fn a_malformed_lock_naming_a_wellformed_nonce_opposite_a_foreign_listener_refuses_without_spawning()
+{
+    // THE TEST THAT PINS THE HANDSHAKE WAS ACTUALLY ASKED OF A PARSED-REFUSED
+    // LOCK: the SAME malformed-but-USABLE text as the two tests above (an unknown
+    // key next to a WELLFORMED NONCE), but the CONFIGURED ADDRESS is held by a
+    // FOREIGN listener that answers our version request with something that is NOT
+    // a `hello`. The refusal is then the typed [`SessionFailure::NotAtEndpoint`]
+    // NAMING THE CONFIGURED ADDRESS and NO SPAWN HAPPENS — `architecture.md`,
+    // "Interface start-up (connect or spawn)": "A port occupied by an unrelated
+    // process fails the handshake and is reported as an error naming the
+    // configured address; the interface never sends commands to an unknown
+    // process."
+    // WHY THIS IS THE DISCRIMINATING SHAPE, and the test above is not: a flow that
+    // IGNORED the partial record the parser still hands back would never ask this
+    // peer anything, would read an EMPTY-looking attempt, and would spawn; a flow
+    // that treated the refused text as ABSENT would spawn into an address that is
+    // TAKEN. The `NotAtEndpoint` failure COMBINED WITH an empty seam list is
+    // therefore reachable ONLY by handshaking the nonce the refused text names.
+    // So the SEAM COUNT here, and not the failure text alone, is the proof.
+    let dir = scratch_dir("a_malformed_lock_naming_a_wellformed_nonce_opposite_a_foreign_listener_refuses_without_spawning".to_string());
+    let port = free_port(41201);
+    write_config(&dir, port);
+    let nonce = "6f2c1a48e0b7d9c3".to_string();
+    // The `state/` SEGMENT of `lock_path` (see the same step of the first test).
+    match std::fs::create_dir_all(dir.join(STATE_DIR_NAME.to_string())) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
+    }
+    let malformed = format!(
+        "address={at}\nnonce={held_nonce}\npid=4242\n",
+        at = endpoint_text(DEFAULT_ADDRESS.to_string(), port),
+        held_nonce = nonce.to_string()
+    );
+    match std::fs::write(&lock_path(&dir), malformed.to_string()) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
+    }
+    // THE SEAM OF THE FIXTURE: the refused text, and a partial record that STILL
+    // names the nonce this flow will shake hands with (`LockIssue::UnknownKey` is
+    // the ONLY complaint, and it is a complaint, NOT a bad value).
+    match read_lock(&dir) {
+        LockReading::Malformed(partial, issues) => {
+            assert!(issues.contains(&proto::handshake::LockIssue::UnknownKey("pid".to_string())));
+            match partial {
+                Some(record) => {
+                    assert!(record.nonce == nonce.to_string());
+                }
+                None => {
+                    assert!(false);
+                }
+            }
+        }
+        _ => {
+            assert!(false);
+        }
+    }
+    // A FOREIGN listener AT THE CONFIGURED ADDRESS: it answers the version request
+    // with a line this build can DECODE but that is NOT a `hello`.
+    let log_path = dir.join("peer_saw.log".to_string()).to_path_buf();
+    start_foreign_listener(
+        DEFAULT_ADDRESS.to_string(),
+        port,
+        log_path.to_string_lossy().to_string(),
+    );
+    let endpoint = Endpoint {
+        host: DEFAULT_ADDRESS.to_string(),
+        port: port,
+    };
+    // The FOREIGN peer is up BEFORE the discovery runs, else this test would read
+    // an EMPTY port and fall through to the spawn path of the test above.
+    match wait_for_handshake(&endpoint, nonce.to_string()) {
+        Attempt::NotOurDaemon(_, _) => {}
+        _ => {
+            assert!(false);
+        }
+    }
+    let mut spawner = FakeSpawner {
+        starts: Vec::<Vec<String>>::new(),
+        succeed_start: true,
+        plays_daemon: false,
+        host: DEFAULT_ADDRESS.to_string(),
+        port: port,
+        data_dir_text: dir.to_string_lossy().to_string(),
+        new_nonce: "bbbbbbbbbbbbbbbb".to_string(),
+        new_session: String::new(),
+    };
+    let held = connect_or_spawn(
+        "/marker/executable".to_string(),
+        &dir,
+        DEFAULT_IDLE_SECONDS,
+        HANDSHAKE_TIMEOUT_SECONDS,
+        1,
+        &mut spawner,
+    );
+    match held.0 {
+        Some(_) => {
+            assert!(false);
+        }
+        None => {}
+    }
+    assert!(held.1.len() == 1);
+    let expected_at = endpoint_text(DEFAULT_ADDRESS.to_string(), port);
+    match &held.1[0] {
+        SessionFailure::NotAtEndpoint(at, _) => {
+            assert!(at == &expected_at);
+        }
+        _ => {
+            assert!(false);
+        }
+    }
+    // NO SPAWN — THE PROOF ITSELF: the refused text NAMED a daemon, the handshake
+    // named the address as TAKEN, and a TAKEN address forbids starting a SECOND
+    // core whatever the parse complaint is. A flow that skipped the handshake
+    // could NOT hand back this pair of facts.
+    assert!(spawner.starts.len() == 0);
+    // The lock file is STILL the refused text, byte for byte: nothing on a refused
+    // handshake REMOVES it or REWRITES it.
+    let seen_text = match std::fs::read_to_string(&lock_path(&dir)) {
+        Err(_) => {
+            assert!(false);
+            String::new()
+        }
+        Ok(text) => text,
+    };
+    assert!(seen_text == malformed);
+    cleanup_scratch(&dir);
+}
+
+#[test]
 fn the_connection_gate_refuses_a_hand_built_endpoint_the_configuration_would_refuse() {
     // `parse_endpoint` (transport_cfg) WIRED into the connection gate by
     // this sub-row — it had NO production caller, dead surface the 0-warning
