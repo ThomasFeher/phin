@@ -30,8 +30,8 @@
 //!
 //! A session ends, and BOTH halves of that I/O report their own failure instead
 //! of pretending the session ended cleanly: a read of stdin that fails arrives as
-//! [`interpret::TextRead.Unreadable`] and stops the loop with
-//! [`interpret::Stop.StreamBroken`], and a write of stdout that fails is latched
+//! [`interpret::TextRead::Unreadable`] and stops the loop with
+//! [`interpret::Stop::StreamBroken`], and a write of stdout that fails is latched
 //! inside the sink. [`exit_code`] turns that pair into the process status — and
 //! because the decision is a pure function of those two values, the table is
 //! unit-tested here without starting the process, as is the sink, which is
@@ -54,8 +54,8 @@ struct StdinText {
     /// Whether the end of stdin was already reached, or a read of it already
     /// failed; after either, there is no more text to hand out, and the difference
     /// between "ended" and "failed" was reported once, when it happened: the
-    /// end of the stream is [`interpret::TextRead.Done`] and a FAILED read is
-    /// [`interpret::TextRead.Unreadable`], so an I/O error on this stream is
+    /// end of the stream is [`interpret::TextRead::Done`] and a FAILED read is
+    /// [`interpret::TextRead::Unreadable`], so an I/O error on this stream is
     /// never mistaken for a clean end of input (see [`exit_code`] for what the
     /// difference is worth at the exit).
     pub ended: bool,
@@ -154,7 +154,7 @@ impl<W: Write> EventSink for LatchLines<W> {
 /// items 3.5/3.6 add the lock file and the idle timeout around that), and a
 /// half line left at the end of the input because "Unknown input" forbids
 /// resynchronizing on it and nothing can ever complete it. A failure is NOT
-/// clean: [`interpret::Stop.StreamBroken`] means a line of the input could not be
+/// clean: [`interpret::Stop::StreamBroken`] means a line of the input could not be
 /// read — which is what `StdinText` reports for a failing read of stdin — and
 /// `sink_broken` means a line of the OUTPUT could not be written. Stdout is the
 /// only thing this daemon may write, so both are told with the exit code and
@@ -179,7 +179,7 @@ fn exit_code(stop: interpret::Stop, sink_broken: bool) -> i32 {
 /// The process's own argv as DATA, [`argv[0]`] FIRST (it is the executable
 /// PATH a caller of `transport::connect_or_spawn` needs as the spawn seam's
 /// executable — `std::process::self_exe_path` does NOT exist in this toolchain
-/// (E0425, a toolchain fact of this row), so the caller's own argv[0] IS the
+/// (E0425, a toolchain fact of this row), so the caller's own `argv[0]` IS the
 /// executable path; plan item 6.1's CLI is what wires that call, and the
 /// integration tests of 3.6 pass `CARGO_BIN_EXE_core` instead).
 ///
