@@ -260,26 +260,26 @@ pub fn read_address(text: &str) -> (String, Option<i64>, Vec<EndpointIssue>) {
 #[derive(Debug, Eq, PartialEq, Clone)]
 pub enum ConfigIssue {
     /// The configuration file exists but could not be read; the text is the
-    //  OS's own message.
+    /// OS's own message.
     NotReadable(String),
     /// The configuration file is not TOML; the text is `basic_toml`'s own
-    //  message plus its `line_col()` pair, destructured rather than assumed.
+    /// message plus its `line_col()` pair, destructured rather than assumed.
     NotTOML(String),
     /// The `core` table is not a table, `core.address` is not text, or
-    //  `core.port` is not an integer: a key that is PRESENT with the wrong type
-    //  must not read as absent and fall back to the documented default.
+    /// `core.port` is not an integer: the ENDPOINT key that is PRESENT with the wrong type
+    /// must not read as absent and fall back to the documented default.
     WrongType(String),
     /// `core.port` is outside the range a listener can bind.
     PortOutOfRange(i64),
     /// The `plugins` key is not an ARRAY, or one of its ENTRIES is not a
-    //  string (`data-files.md`, plan item 4.4b): the same rule as
-    //  [`ConfigIssue::WrongType`] — a key PRESENT with the wrong shape must
-    //  not read as absent — but it NAMES the `plugins` key's own contract
-    //  ("an array of executable path strings"). Added by plan item 4.4b,
-    //  which is why the enum carries it rather than reusing `WrongType`.
-    //  From plan item 5.5 (decision D-C) the SAME variant carries the
-    //  `analysis_plugins` key's malformed list too; the text names which key
-    //  it is about.
+    /// string (`data-files.md`, plan item 4.4b): the same rule as
+    /// [`ConfigIssue::WrongType`] — a key PRESENT with the wrong shape must
+    /// not read as absent — but it NAMES the `plugins` key's own contract
+    /// ("an array of executable path strings"). Added by plan item 4.4b,
+    /// which is why the enum carries it rather than reusing `WrongType`.
+    /// From plan item 5.5 (decision D-C) the SAME variant carries the
+    /// `analysis_plugins` key's malformed list too; the text names which key
+    /// it is about.
     PluginsNotStrings(String),
     /// A `plugins` ENTRY names an executable that is NOT THERE (plan item
     /// 4.4b, `plugin-protocol.md`: "a plugin must be executable"). The string
@@ -290,15 +290,15 @@ pub enum ConfigIssue {
     /// here, the TARGET is missing.
     PluginNotFound(String),
     /// A `plugins` ENTRY names a program that IS THERE but CANNOT BE STARTED:
-    //  the file exists, but its mode carries NO executable bit (upstream issue
-    //  #2, fixed by plan item T9; `plugin-protocol.md`: "a plugin must be
-    //  executable"). The string is the CONFIGURED path, verbatim, exactly as
-    //  [`ConfigIssue::PluginNotFound`] carries it. Reported at DISCOVERY for
-    //  the SAME reason — an unspawnable plugin would decline every file it is
-    //  handed, so a `plugins` entry without the executable bit would be
-    //  INVISIBLE forever. The bit check is UNIX-ONLY (planning decision 29):
-    //  on a NON-UNIX target the discovery check stays existence-only and this
-    //  variant is NEVER produced — documented, not silently skipped.
+    /// the file exists, but its mode carries NO executable bit (upstream issue
+    /// #2, fixed by plan item T9; `plugin-protocol.md`: "a plugin must be
+    /// executable"). The string is the CONFIGURED path, verbatim, exactly as
+    /// [`ConfigIssue::PluginNotFound`] carries it. Reported at DISCOVERY for
+    /// the SAME reason — an unspawnable plugin would decline every file it is
+    /// handed, so a `plugins` entry without the executable bit would be
+    /// INVISIBLE forever. The bit check is UNIX-ONLY (planning decision 29):
+    /// on a NON-UNIX target the discovery check stays existence-only and this
+    /// variant is NEVER produced — documented, not silently skipped.
     PluginNotExecutable(String),
 }
 
@@ -939,30 +939,30 @@ pub fn lock_path(data_dir: &std::path::Path) -> std::path::PathBuf {
 #[derive(Debug, Eq, PartialEq)]
 pub enum LockReading {
     /// The file was read and `proto`'s parser accepted it WHOLE: the record
-    //  (address + wellformed nonce) is exactly what `core-protocol.md` ("Lock file and
-    //  discovery")
-    //  describes.
+    /// (address + nonce) is exactly what `core-protocol.md` ("Lock file and
+    /// discovery")
+    /// describes.
     Read(LockRecord),
     /// There is NO `state/core.lock` file (`std::io`'s `NotFound`) — the
-    //  reading of `architecture.md` ("Interface start-up (connect or spawn)")
-    //  that answers with "start a daemon" (the same section also starts a
-    //  daemon on a FAILED handshake — this is the ONE case that reads as
-    //  absent).
+    /// reading of `architecture.md` ("Interface start-up (connect or spawn)")
+    /// that answers by starting a daemon (the same section also starts a
+    /// daemon on a FAILED handshake — this is the ONE case that reads as
+    /// absent).
     Absent,
     /// The file EXISTS but this build could not READ it (permissions, the
-    //  path going through a NON-DIRECTORY, the file being a DIRECTORY);
-    //  the texts are the `std::io` kind and the OS's OWN message. The
-    //  daemon that wrote it is NOT known to be gone — process-id liveness
-    //  is never the test (`architecture.md`, "Daemon transport and
-    //  discovery") and this module never
-    //  inspects a pid — so NOTHING here may start a SECOND daemon.
+    /// path going through a NON-DIRECTORY, the file being a DIRECTORY);
+    /// the texts are the `std::io` kind and the OS's OWN message. The
+    /// daemon that wrote it is NOT known to be gone — process-id liveness
+    /// is never the test (`architecture.md`, "Daemon transport and
+    /// discovery") and this module never
+    /// inspects a pid — so NOTHING here may start a SECOND daemon.
     Unreadable(std::io::ErrorKind, String),
     /// The text was READ but `proto`'s parser refused it (a missing or
-    //  malformed VALUE, an unknown key, a repeated key): the issues are the
-    //  `LockIssue`s `proto::handshake::parse_lock` answers with, and the
-    //  optional partial record is what the GOOD lines carried — `transport.rs`
-    //  handshakes through it when it holds a wellformed nonce, and otherwise
-    //  takes the SPAWN path of a stale lock.
+    /// malformed VALUE, an unknown key, a repeated key): the issues are the
+    /// `LockIssue`s `proto::handshake::parse_lock` answers with, and the
+    /// optional partial record is what the GOOD lines carried — `transport.rs`
+    /// handshakes through it when it holds a wellformed nonce, and otherwise
+    /// takes the SPAWN path of a stale lock.
     Malformed(Option<LockRecord>, Vec<LockIssue>),
 }
 

@@ -259,7 +259,7 @@ pub struct StreamText {
 
     /// The text received after the last line end, kept exactly as `proto`'s
     /// framing keeps a partial line — "the stream never resynchronizes on a
-    //  partial line" (`core-protocol.md`, "Unknown input") — and bounded by
+    /// partial line" (`core-protocol.md`, "Unknown input") — and bounded by
     /// [`PENDING_MAX_BYTES`] (see the module doc).
     pub pending: String,
 
@@ -287,21 +287,21 @@ pub struct StreamText {
     /// ([`open_session`]) the FULL timeout, since that session owns its own clock;
     /// on a connection ACCEPTED by the daemon ([`serve_one_connection`]) the
     /// REMAINDER of the daemon's ONE shared window (decision 39: the idle
-    /// window of `core-protocol.md` ("Transport") is 15 minutes counted
+    /// window of `core-protocol.md` ("Transport") — `core.idle_timeout`, default 15 minutes —
     /// "without commands", measured from the last COMMAND LINE
-    //   read ANYWHERE, so 3.6d hands a connection what is LEFT, never a fresh
-    //   window).
+    /// read ANYWHERE, so 3.6d hands a connection what is LEFT, never a fresh
+    /// window).
     pub window_seconds: i64,
 
     /// WHEN the last COMMAND LINE of this stream was READ, and the only
-    /// moment the read deadline below is ever measured from: a connection
-    //   ARRIVING does NOT touch it (decision 39), a line read HERE does.
+    /// moment the read deadline below is ever measured from: ARRIVAL sets it
+    /// (never EXTENDS the shared window, decision 39), a line read HERE does.
     pub last_command: Instant,
 
     /// How many COMMAND LINES this session has READ. The daemon needs the
     /// difference between "the silence SINCE the last line read HERE" and
     /// "NOTHING was ever read HERE", in which case the WHOLE session length
-    //   is the silence the shared window must LOSE (see
+    /// is the silence the shared window must LOSE (see
     /// [`serve_one_connection`]'s doc).
     pub commands_read: i64,
 }
@@ -1237,17 +1237,18 @@ pub fn open_session(
 #[derive(Debug, Eq, PartialEq)]
 enum AnswerLine {
     /// The one line, WITHOUT its `\\n`; anything the peer sent after the line
-    //  end is NOT read here (the handshake reads ONE line and nothing else,
-    //  and a peer that answered twice before being asked a second question
-    //  is not this build's peer to begin with).
+    /// end is NOT read here (the handshake reads ONE line and nothing else,
+    /// and a peer that answered twice before being asked a second question
+    /// is not this build's peer to begin with).
     Got(String),
     /// The read reached the timeout before a line end arrived.
     Expired,
-    /// The stream broke (an OS failure, or the peer closed its side mid-line);
-    //  the text is the complaint.
+    /// The stream broke (an OS failure, the peer closing its side before the
+    /// line ended, or non-UTF-8 bytes): the text is the OS's complaint or a
+    /// fixed sentence.
     Broken(String),
     /// The peer streamed more than [`PENDING_MAX_BYTES`] bytes without a line
-    //  end: the size seen, the same bound [`StreamText`] applies to a session.
+    /// end: the size seen, the same bound [`StreamText`] applies to a session.
     TooLong(usize),
 }
 
@@ -1915,8 +1916,8 @@ pub fn serve_one_connection(
 /// [`connect_or_spawn`] and [`remove_lock`]'s docs).
 #[derive(Debug, Eq, PartialEq)]
 pub enum DaemonExit {
-    /// The idle timeout passed with no connection in hand and no command
-    //  seen: exit, as `core-protocol.md` ("Transport") orders.
+    /// The idle window ran out with no command seen: exit, as
+    /// `core-protocol.md` ("Transport") orders.
     IdleExit(Removal),
     /// A connection sent `shutdown`: exit.
     ShutdownExit(Removal),
