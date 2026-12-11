@@ -5518,7 +5518,7 @@ fn a_session_that_reads_no_command_line_consumes_its_whole_length_of_the_window(
     // NOTHING AT ALL, and holds its socket OPEN silently for 3 SECONDS — so
     // the SESSION is 3 SECONDS LONG and ends at EOF, reading no command line,
     // which makes its WHOLE length the silence the shared clock must LOSE
-    // ([`SessionSilence::Silent]). The window is therefore spent at ~6 s (the
+    // ([`SessionSilence::Silent`]). The window is therefore spent at ~6 s (the
     // 2.5 s the ACCEPT loop polled PLUS the 3 s of silence) and the `shutdown`
     // interface arriving at 7.5 s is NEVER served — 1.5 s of margin. MUTANT:
     // ignoring what the session REPORTED and treating every session as if it
