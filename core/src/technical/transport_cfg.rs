@@ -273,7 +273,7 @@ pub enum ConfigIssue {
     PortOutOfRange(i64),
     /// The `plugins` key is not an ARRAY, or one of its ENTRIES is not a
     //  string (`data-files.md`, plan item 4.4b): the same rule as
-    //  [`ConfigIssue.WrongType`] — a key PRESENT with the wrong shape must
+    //  [`ConfigIssue::WrongType`] — a key PRESENT with the wrong shape must
     //  not read as absent — but it NAMES the `plugins` key's own contract
     //  ("an array of executable path strings"). Added by plan item 4.4b,
     //  which is why the enum carries it rather than reusing `WrongType`.
@@ -502,7 +502,7 @@ pub fn endpoint_from_config(data_dir: &std::path::Path) -> (Option<Endpoint>, Ve
             // ONLY "there is NO such file" defaults
             // (`core-protocol.md`, "Transport", the address default); anything else the
             // OS refused is a
-            // typed [`ConfigIssue.NotReadable`] naming ITS OWN message,
+            // typed [`ConfigIssue::NotReadable`] naming ITS OWN message,
             // never a guess.
             if reason.kind() == std::io::ErrorKind::NotFound {
                 return (
@@ -1422,7 +1422,7 @@ fn a_configuration_that_is_not_toml_refuses_the_endpoint_rather_than_defaulting(
 fn only_an_absent_configuration_defaults_and_an_unreadable_one_is_a_typed_complaint() {
     // The two READINGS of a missing/unreadable file: ABSENT -> the
     // documented default of `core-protocol.md` ("Transport") with NO complaint;
-    // PRESENT but NOT READABLE -> [`ConfigIssue.NotReadable`] carrying the
+    // PRESENT but NOT READABLE -> [`ConfigIssue::NotReadable`] carrying the
     // OS's OWN message (that variant's doc, which this build now PRODUCES)
     // and NEVER a guessed endpoint. The unreadable form used here is a
     // `phin.toml` that is a DIRECTORY: `read_to_string` then fails with an
@@ -1519,9 +1519,9 @@ fn the_lock_file_lands_at_state_core_lock_in_the_data_dir_and_round_trips_throug
     // `data-files.md` ("`state/`"): `state/core.lock` INSIDE the data
     // directory —
     // [`lock_path`]'s composition IS the assertion — and EVERY write goes
-    // through plan 2.5's [`fs_atomic.write_atomic`] (temporary file plus
+    // through plan 2.5's [`fs_atomic::write_atomic`] (temporary file plus
     // rename): a SECOND write's text round-trips through [`read_lock`],
-    // the outcome says [`fs_atomic.BackupOutcome.PreviousKept`], and the
+    // the outcome says [`fs_atomic::BackupOutcome::PreviousKept`], and the
     // PREVIOUS text sits at the `<lock>.bak` sibling `fs_atomic` promises
     // — which is what PROVES the route was the atomic writer, not
     // `std::fs::write`.
@@ -1848,12 +1848,12 @@ fn the_lock_reading_is_typed_absent_unreadable_or_malformed_and_never_a_bare_non
     // the interface connects and sends the handshake" and names the
     // UNREADABLE case outright: an unreadable lock is neither an absent one
     // nor a failed handshake, and it starts no daemon.
-    // The THREE readings are DISTINCT here: a FRESH dir is [`LockReading.Absent`]
+    // The THREE readings are DISTINCT here: a FRESH dir is [`LockReading::Absent`]
     // (ONLY `NotFound` reads that way); a `core.lock` that is a DIRECTORY
     // (`std::io`'s `IsADirectory`, the file EXISTS) is
-    // [`LockReading.Unreadable`] carrying the kind AND the OS's OWN message
+    // [`LockReading::Unreadable`] carrying the kind AND the OS's OWN message
     // — NEVER Absent; readable-but-REFUSED text is
-    // [`LockReading.Malformed`], and a refusal that still carried the
+    // [`LockReading::Malformed`], and a refusal that still carried the
     // NONCE keeps the PARTIAL record (the sibling gate handshakes through
     // it), while a missing value holds NO record at all.
     let dir = scratch_dir(

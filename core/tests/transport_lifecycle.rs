@@ -20,7 +20,7 @@
 // "the caller's OWN argv[0] IS the executable path" (the transport
 // module's decision 36: `std::process::self_exe_path` does not exist in
 // this toolchain), started through `main.rs`'s OWN daemon branch with the
-// flag list [`transport.spawn_arguments`] ITSELF BUILDS — so THIS file
+// flag list [`transport::spawn_arguments`] ITSELF BUILDS — so THIS file
 // pins `spawn_arguments` and `main.rs`'s `daemon_settings` AGREE on
 // EVERY flag: if EITHER side drifts, the child never reads its settings
 // and the lock wait below FAILS the test. THE IDLE TIMEOUT TRAVELS TO THE
@@ -472,7 +472,7 @@ fn shutdown_frame() -> String {
 #[test]
 fn a_daemon_child_handed_only_a_handshake_exits_on_its_idle_timeout_and_removes_its_lock() {
     // Clause (f). THE interface of THIS test IS THE HANDSHAKE ITSELF —
-    // the version request of [`transport.open_session`] answered and
+    // the version request of [`transport::open_session`] answered and
     // CHECKED by the CHILD — and NOTHING ELSE was EVER SENT ("WITHOUT
     // COMMANDS"). WHEN the connection DIES (the session's sockets closing
     // at the end of its scope = the interface VANISHING) THE DAEMON'S
@@ -629,7 +629,7 @@ fn a_real_interface_sending_shutdown_ends_the_daemon_child_and_the_lock_is_gone(
     // shutdown test already pins `shutdown` → `DaemonExit::ShutdownExit(
     // Removal::Removed)` and the file GONE): THE DAEMON PROCESS ITSELF
     // EXITING ON a shutdown sent through A REAL interface. The interface
-    // here IS the connection [`transport.open_session`] HANDS OUT against
+    // here IS the connection [`transport::open_session`] HANDS OUT against
     // the live CHILD writing the DOCUMENTED shutdown line on its OWN
     // sink, THEN DYING. `interpret::run_session` STOPS on the command (the
     // `Command::Shutdown` arm of `interpret::serve`), the transport answers
@@ -979,7 +979,7 @@ fn two_live_interfaces_on_one_spawned_daemon_interleave_whole_command_by_whole_c
  {
     // CLAUSE (e) AT PROCESS GRANULARITY. The IN-PROCESS scheduler test
     // of the same clause drives THE SAME THREE FUNCTIONS
-    // ([`transport.serve_daemon`] -> [`transport.serve_one_connection`]
+    // ([`transport::serve_daemon`] -> [`transport::serve_one_connection`]
     // -> `interpret::run_session`) IN ONE PROCESS with TWO REAL SOCKET
     // CONNECTIONS AND AN INJECTED MULTI-LINE `Work` — the SAME CODE PATH
     // the SPAWNED CHILD RUNS INSIDE ITSELF. This test drives those

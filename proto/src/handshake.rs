@@ -802,7 +802,7 @@ fn an_empty_value_of_either_lock_key_is_a_typed_issue_and_no_record() {
     // writes an empty value), so ONE way had to be chosen, and the way this module goes
     // is the SYMMETRIC
     // REFUSAL: an empty value on EITHER key is a typed `LockIssue` —
-    // [`LockIssue.BadAddress`] for `address=`, [`LockIssue.BadNonce`] for
+    // [`LockIssue::BadAddress`] for `address=`, [`LockIssue::BadNonce`] for
     // `nonce=` — and NO record is handed out next to the complaint, exactly
     // as the one-of-two-values rule above refuses a record naming half a
     // daemon instance. What the CALLER does about a refused text is `core`'s
@@ -1033,7 +1033,7 @@ fn a_hello_answer_at_another_protocol_version_is_a_version_mismatch() {
     // not discarded by decoding: the doc's answer example, rebuilt field by field
     // with a `v` this build does not speak, is refused by the codec, and that
     // refusal is reported as the version that was read — NOT as
-    // [`HandshakeCheck.UnreadableAnswer`], which is for a line that is not one
+    // [`HandshakeCheck::UnreadableAnswer`], which is for a line that is not one
     // JSON object at all.
     let mut fields = serde_json::Map::<String, Value>::new();
     crate::codec::put_number(

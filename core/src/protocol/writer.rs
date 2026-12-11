@@ -436,7 +436,7 @@ pub fn run(
     // smaller than the item list would otherwise let the counter of the stream
     // report more items than were promised, so the mismatch is refused BEFORE the
     // first item is started, with nothing written and the stream left
-    // [`Terminal.Open`]. The two counts are walked down together because this
+    // [`Terminal::Open`]. The two counts are walked down together because this
     // module turns no length into a protocol number and no number into a length.
     let mut promised = stream.total;
     let mut left = items.len();
@@ -958,7 +958,7 @@ fn cancel_requested_after_three_of_ten_items_writes_exactly_one_cancelled_event_
 
 #[test]
 fn cancel_noticed_by_the_work_of_an_item_ends_the_stream_without_a_result() {
-    // The other way a cancel reaches the loop ([`ItemOutcome.Cancelled`], for work
+    // The other way a cancel reaches the loop ([`ItemOutcome::Cancelled`], for work
     // that reads the `cancel` command of the interface itself): the item it was
     // working on is left unfinished, so the interface saw three items and one
     // `cancelled` event and no `result`.
@@ -1037,7 +1037,7 @@ fn progress_numbers_of_a_full_run_are_strictly_monotonic_and_never_pass_total() 
 fn an_item_list_longer_than_the_promised_total_is_refused_before_any_item_starts() {
     // The mismatch case of the two INDEPENDENT inputs of [`start`] and [`run`]: a
     // `total` of two for a list of five files cannot be caught at [`start`], so
-    // [`run`] refuses it with [`WriteError.TotalPassed`] — NO item of the list is
+    // [`run`] refuses it with [`WriteError::TotalPassed`] — NO item of the list is
     // started, NO line is written and the stream stays OPEN, so the caller of
     // plan item 3.4 can still end such a command with its `error` event. The same
     // rule then holds on the path of a caller that drives the loop itself: after
@@ -1208,7 +1208,7 @@ fn only_the_cancelled_event_may_follow_a_cancel_request() {
     // "Cancellation": once the interface sent `cancel`, the core finishes the current
     // item and answers `cancelled`; every event that would report work AFTER that —
     // `progress`, `log`, `result`, `error` — is the typed error
-    // [`WriteError.CancelRequested`] and writes nothing, while the `cancelled`
+    // [`WriteError::CancelRequested`] and writes nothing, while the `cancelled`
     // event itself is still allowed, exactly once.
     let mut collected = collector();
     let mut stream = start("import".to_string(), 10);

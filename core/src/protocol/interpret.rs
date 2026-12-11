@@ -199,7 +199,7 @@ pub enum Answered {
 /// ([`writer::start`], [`writer::progress`], [`writer::log`], [`writer::succeed`]
 /// and the cancel flag), which is what the test work of this module does, BECAUSE
 /// [`writer::run`] and [`writer::CommandWork`] of plan 3.3 are still a TEST-ONLY
-/// convenience here: [`writer::CommandWork.do_item`][`writer::CommandWork`] hands
+/// convenience here: [`writer::CommandWork::do_item`][`writer::CommandWork`] hands
 /// back no per-item value and the `payload` of [`writer::run`] is fixed BEFORE the
 /// items run, so a command whose `result` summarizes its items — `affected` of
 /// `set-category`, the `path`/`format`/`year` of `report` — cannot be driven through
@@ -631,7 +631,7 @@ fn cancel_last(sink: &mut dyn EventSink, most_recent: String) -> Step {
     if most_recent.len() == 0 {
         // Nothing was ever run on this connection, so no partial result was
         // discarded, and the doc's `cancelled` event carries the `cmd` field only
-        // when the command is known ([`proto::event::Event.Cancelled`] takes it
+        // when the command is known ([`proto::event::Event::Cancelled`] takes it
         // optionally). There is no command stream to close either — a stream belongs
         // to a command — so the line is framed by `proto` and handed to the same
         // sink, which is the only case in this module where an event line does not
@@ -1175,7 +1175,7 @@ fn a_half_line_stays_pending_until_the_rest_of_it_arrives() {
 fn a_partial_line_left_at_end_of_input_exits_without_an_answer() {
     // The end of the input can never complete a half line, and the doc forbids
     // resynchronizing on it, so the tail is left EXACTLY as it is: not decoded,
-    // not answered, not repaired, and the exit is clean. [`Stop.HalfLineAtEnd`]
+    // not answered, not repaired, and the exit is clean. [`Stop::HalfLineAtEnd`]
     // carries the tail so the caller and the tests can tell the two clean ends
     // apart, which is the choice this item makes for that case.
     let mut out = collecting();
@@ -1320,7 +1320,7 @@ fn every_frame_is_one_line_ending_in_a_line_feed_and_no_text_field_forges_anothe
 /// work (this interpreter cannot know how many files an import found), so such
 /// work drives plan 3.3's [`writer::CommandStream`] itself — the `progress` lines
 /// and all — and then tells the interpreter that it already ended the command,
-/// [`Answered.EndedWith`], so the interpreter writes nothing more for it.
+/// [`Answered::EndedWith`], so the interpreter writes nothing more for it.
 #[cfg(test)]
 struct Importer {
     pub started: i64,
@@ -1942,7 +1942,7 @@ fn shutdown_answers_no_line_at_all_stops_the_loop_and_leaves_the_rest_of_the_ses
     // written before it (the handshake) is the last thing the interface ever
     // receives, `shutdown` writes NOTHING, and the `cancel` and `list-pending`
     // lines sent after it are not read at all, which is what a closed stream
-    // means to the interface. The loop stops with [`Stop.ShutdownRequested`], and
+    // means to the interface. The loop stops with [`Stop::ShutdownRequested`], and
     // the exit-code table of `core/src/main.rs` keeps that end at status 0 (see
     // its own test of [`exit_code`]); removing `state/core.lock` around that end
     // is plan item 3.6's transport, untouched HERE.

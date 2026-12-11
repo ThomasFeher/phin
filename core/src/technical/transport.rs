@@ -1217,7 +1217,7 @@ pub fn open_session(
                             // arm of the [`HandshakeCheck`] switch returns, so
                             // the scope DIVERGES without a tail: the
                             // "no version field" reading of
-                            // [`Attempt.NoVersionField`] is NOT produced by
+                            // [`Attempt::NoVersionField`] is NOT produced by
                             // `proto::handshake::check_handshake_answer` (an
                             // absent `v` means THIS build's version there, see
                             // `proto::codec::read_version`), and this module
@@ -1792,7 +1792,7 @@ pub fn serve_one_connection(
     // the read timeout of the socket IS the idle timeout of `core-protocol.md`
     // ("Transport"). It
     // is the REMAINDER `window_seconds` the daemon hands out (decision 39),
-    // NOT the full timeout, and [`StreamText.read_text`] RE-ARMS it from
+    // NOT the full timeout, and [`StreamText::read_text`] RE-ARMS it from
     // there on, so the arrival of an interface NEVER extends anything.
     match stream.set_nonblocking(false) {
         Err(_) => {}
@@ -1881,7 +1881,7 @@ pub fn serve_one_connection(
                 SessionSilence::Silent(elapsed)
             };
             // The idle condition is read from the TEXT side, not from `stop`:
-            // a timed-out read hands the interpreter [`interpret.TextRead.Done`]
+            // a timed-out read hands the interpreter [`interpret::TextRead::Done`]
             // (see [`StreamText`]'s `read_text`), which ends the session as
             // `EndOfInput` — the FLAG says WHICH end of input it was.
             if text.timed_out {
@@ -2012,7 +2012,7 @@ pub fn serve_daemon(
                     SessionEnd::HalfLine(_) => {}
                     SessionEnd::SinkBroken => {}
                     // A refused connection ran NOTHING and ended at once: like
-                    // [`SessionEnd.PeerClosed`] it leaves the daemon standing.
+                    // [`SessionEnd::PeerClosed`] it leaves the daemon standing.
                     SessionEnd::HandshakeRefused => {}
                     SessionEnd::Unreadable(_) => {}
                 }
@@ -2601,7 +2601,7 @@ struct ListenerSpec {
 /// CALLING THREAD. The bind used to live INSIDE the spawned thread, so on a
 /// loaded box a test could exhaust the 2 SECOND budget of
 /// [`wait_for_handshake`] BEFORE that thread had bound its port and the
-/// attempt came down as [`Attempt.NothingListening`]; bound HERE the port is
+/// attempt came down as [`Attempt::NothingListening`]; bound HERE the port is
 /// LISTENING when the starter returns, so NO wait budget can be lost to
 /// thread-start latency. `None` keeps the old behaviour of a fake that got
 /// NO listener at all: its thread returns at once.
@@ -3091,7 +3091,7 @@ fn no_daemon_and_no_lock_take_the_spawn_path_and_hand_the_child_its_flags_as_dat
     // list as DATA ([`spawn_arguments`]: `--serve`,
     // `--address=`, `--port=`, `--data-dir=`, `--idle-timeout=`).
     // The recorder starts NOTHING and REFUSES the START, so the typed
-    // [`SessionFailure.SpawnRefused`] naming the CONFIGURED ADDRESS closes
+    // [`SessionFailure::SpawnRefused`] naming the CONFIGURED ADDRESS closes
     // the test — the spawn HAVING BEEN ATTEMPTED is what clause (a) asserts.
     let dir = scratch_dir(
         "no_daemon_and_no_lock_take_the_spawn_path_and_hand_the_child_its_flags_as_data"
@@ -3172,7 +3172,7 @@ fn no_daemon_and_no_lock_take_the_spawn_path_and_hand_the_child_its_flags_as_dat
 fn a_spawned_daemon_that_never_answers_hands_back_a_typed_unreachable() {
     // The other half of clause (a)'s machinery: the START SUCCEEDED
     // (recorder) and NOTHING ever wrote a fresh lock nor answered at the
-    // endpoint -> typed [`SessionFailure.SpawnedUnreachable`] naming the
+    // endpoint -> typed [`SessionFailure::SpawnedUnreachable`] naming the
     // CONFIGURED ADDRESS, and the STALE NONCE was never handshaked.
     let dir = scratch_dir(
         "a_spawned_daemon_that_never_answers_hands_back_a_typed_unreachable".to_string(),
@@ -3493,7 +3493,7 @@ fn an_unreadable_lock_file_refuses_the_session_naming_the_address_and_starts_no_
     // for. Here `state/core.lock` is a DIRECTORY (the file EXISTS, `std::io`
     // refuses the READ with something that is NOT `NotFound`), so
     // [`connect_or_spawn`] REFUSES with the typed
-    // [`SessionFailure.LockUnreadable`] NAMING THE CONFIGURED ADDRESS, and
+    // [`SessionFailure::LockUnreadable`] NAMING THE CONFIGURED ADDRESS, and
     // the recorder-spawner shows NO SPAWN HAPPENED.
     let dir = scratch_dir("an_unreadable_lock_file_refuses_the_session_naming_the_address_and_starts_no_second_daemon".to_string());
     let port = free_port(40901);
@@ -4060,7 +4060,7 @@ fn the_connection_gate_refuses_a_hand_built_endpoint_the_configuration_would_ref
     // gate cannot flag for a `pub mod` of a bin crate. A HAND-BUILT
     // [`Endpoint`] with a port OUTSIDE `0..65_535` or an EMPTY HOST names
     // NOTHING that could answer a version request, so [`open_session`]
-    // REFUSES with the typed [`Attempt.FrameUnwritten`] NAMING THE ENDPOINT
+    // REFUSES with the typed [`Attempt::FrameUnwritten`] NAMING THE ENDPOINT
     // TEXT THE CALLER GAVE and opens NO SOCKET: on the EMPTY-host case the
     // port is FREE, so the ABSENCE of the `NothingListening` reading IS the
     // PROOF the connect never happened (same proof style as the
@@ -4364,7 +4364,7 @@ fn an_illformed_nonce_is_refused_before_the_peer_is_asked_for_a_version_request(
     // SWALLOWS a codec refusal into `String::new`
     // (its doc states the obligation on the CALLER), so the nonce is validated
     // with `is_wellformed_nonce` BEFORE a frame is asked for — and BEFORE the
-    // socket is opened at all: the typed [`Attempt.FrameUnwritten`] NAMES
+    // socket is opened at all: the typed [`Attempt::FrameUnwritten`] NAMES
     // the CONFIGURED ADDRESS and NOTHING could have reached whatever
     // listens there. The endpoint port is a FREE port, so the ABSENCE of
     // the `NothingListening` reading is itself the PROOF that the refusal
@@ -4730,7 +4730,7 @@ fn a_connection_sending_shutdown_ends_the_daemon_and_lock_removal_is_reported() 
     // `state/core.lock`")
     // makes [`serve_one_connection`] answer `ShutDown`, and [`serve_daemon`]
     // EXITS THEN REMOVING THE LOCK: the lock file is written up front, GONE
-    // after, and the reported [`DaemonExit.ShutdownExit`] carries the
+    // after, and the reported [`DaemonExit::ShutdownExit`] carries the
     // [`Removal`] result — which is exactly what plan 3.5's daemon exit path
     // will report. Clause (g) PROCESS-LEVEL form (a real daemon child, a
     // real shutdown through a real interface) lives in the integration file.
@@ -4858,7 +4858,7 @@ fn a_hello_answer_echoing_another_nonce_is_refused_as_not_our_daemon() {
     // (`core-protocol.md` ("Handshake"): a nonce that does not echo means the
     // listener is not our daemon, and "Lock file and discovery" fixes that the
     // nonce of the lock identifies WHICH
-    // daemon), so [`open_session`] REFUSES with [`Attempt.NotOurDaemon`] and
+    // daemon), so [`open_session`] REFUSES with [`Attempt::NotOurDaemon`] and
     // hands out NO pair. Pinning it HERE is what makes the refusal of the
     // ECHO belong to this row's gate: the check itself lives in `proto`,
     // but the OUTCOME the interface reports is this module's.
@@ -4897,9 +4897,9 @@ fn a_hello_answer_at_another_protocol_version_is_reported_as_the_spoken_version_
     // ROUTE 2, THE VERSION-MISMATCH OUTCOME (the carry-forward obligation of
     // the 3.6a/3.6b reviews): a peer answering the version request with a
     // hello that CLAIMS a version this build does not speak reaches
-    // [`Attempt.VersionProblem`] with the version SEEN, the version this
+    // [`Attempt::VersionProblem`] with the version SEEN, the version this
     // build speaks and the configured address, and [`refuse`] turns THAT into
-    // [`SessionFailure.VersionSpoken`] — a version TRANSITION is plan 3.13's,
+    // [`SessionFailure::VersionSpoken`] — a version TRANSITION is plan 3.13's,
     // so this transport starts NO second daemon there and the caller is NOT
     // told the address is occupied or that a foreign listener answered.
     // Asserting the reported FAILURE also pins the ATTEMPT, since `refuse`
@@ -5107,9 +5107,9 @@ fn a_connection_that_never_sends_a_line_ends_the_session_as_the_connections_idle
     // timeout of the open stream (the doc's clause, and the reason the
     // handshake's SHORT timeout is WIDENED in [`open_session`] before the
     // pair goes out). A timed-out read hands plan 3.4's loop
-    // [`interpret.TextRead.Done`], so the END OF INPUT it ended on is told
+    // [`interpret::TextRead::Done`], so the END OF INPUT it ended on is told
     // apart ONLY by `StreamText`'s FLAG — hence the assertion HERE on
-    // [`SessionEnd.IdleTimeout`] itself, which NOTHING in the suite checked
+    // [`SessionEnd::IdleTimeout`] itself, which NOTHING in the suite checked
     // before (the live lifecycle test is satisfied by the accept clock alone,
     // see the two tests below). ONE SECOND stands in for the 15 MINUTES;
     // the peer's write end stays OPEN, so the session CANNOT end at end-of-
@@ -5517,7 +5517,7 @@ fn a_session_that_reads_no_command_line_consumes_its_whole_length_of_the_window(
     // NOTHING AT ALL, and holds its socket OPEN silently for 3 SECONDS — so
     // the SESSION is 3 SECONDS LONG and ends at EOF, reading no command line,
     // which makes its WHOLE length the silence the shared clock must LOSE
-    // ([`SessionSilence.Silent]). The window is therefore spent at ~6 s (the
+    // ([`SessionSilence::Silent]). The window is therefore spent at ~6 s (the
     // 2.5 s the ACCEPT loop polled PLUS the 3 s of silence) and the `shutdown`
     // interface arriving at 7.5 s is NEVER served — 1.5 s of margin. MUTANT:
     // ignoring what the session REPORTED and treating every session as if it
@@ -5595,7 +5595,7 @@ fn a_session_that_used_its_window_leaves_only_the_remainder_for_the_next_connect
     // THE SCENARIO AS THE CODE SEES IT: window 6 SECONDS; the first interface
     // reads a `version` COMMAND LINE, so the shared clock restarts from THAT
     // line, and its session then sits silent until its socket drops at 4 s —
-    // the session reports [`SessionSilence.Restarted`] of ~4 SECONDS, which is
+    // the session reports [`SessionSilence::Restarted`] of ~4 SECONDS, which is
     // what `serve_daemon` puts into `since_command_ms`; the next interface is
     // then accepted with the REMAINDER of the window, never the window.
     const WINDOW_SECONDS: i64 = 6;
@@ -5692,7 +5692,7 @@ fn a_session_that_used_its_window_leaves_only_the_remainder_for_the_next_connect
 #[test]
 fn a_command_line_read_inside_a_session_restarts_the_window_of_that_connection() {
     // Clause (iii): a COMMAND LINE read INSIDE a session DOES restart that
-    // session's window, because [`StreamText.read_text`] refreshes
+    // session's window, because [`StreamText::read_text`] refreshes
     // `last_command` and the socket deadline is RE-ARMED to the window's
     // REMAINDER before EVERY blocking read. THE interface ARRIVES and is
     // ACCEPTED AT ONCE (window 6 SECONDS) but writes its FIRST command line
@@ -5700,7 +5700,7 @@ fn a_command_line_read_inside_a_session_restarts_the_window_of_that_connection()
     // a COMMAND LINE into the MIDDLE of a session), then holds its socket OPEN
     // until 7.5 s. Re-armed from the line read at t=3 s the deadline of THAT
     // session runs to 9 s, so the session reaches EOF at 7.5 s (1.5 s of
-    // margin) and charges [`SessionSilence.Restarted`] of 4.5 SECONDS to the
+    // margin) and charges [`SessionSilence::Restarted`] of 4.5 SECONDS to the
     // shared clock, and the `shutdown` interface arriving at 7.8 s IS SERVED
     // inside the re-armed window (1.2 s before that window would run out, and
     // 0.3 s AFTER the EOF that made the first session end, so it could not be

@@ -519,7 +519,7 @@ struct Refusing {
 #[cfg(test)]
 impl Write for Refusing {
     /// The one method [`std::io::Write`] requires: every write is recorded and
-    /// refused, and [`std::io::Write.write_all`] — what the sink of
+    /// refused, and [`std::io::Write::write_all`] — what the sink of
     /// [`LatchLines`] calls — takes the failure straight from it.
     fn write(&mut self, input: &[u8]) -> Result<usize, std::io::Error> {
         self.refused.push(input.len());
@@ -576,7 +576,7 @@ struct FlushRefusing {
 
 #[cfg(test)]
 impl Write for FlushRefusing {
-    /// Every write is accepted and recorded; [`std::io::Write.write_all`] of the
+    /// Every write is accepted and recorded; [`std::io::Write::write_all`] of the
     /// sink of [`LatchLines`] therefore reaches its flush call — as it does for
     /// a real buffered stdout — instead of failing at the write.
     fn write(&mut self, input: &[u8]) -> Result<usize, std::io::Error> {

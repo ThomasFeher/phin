@@ -739,9 +739,9 @@ fn command_table_holds_exactly_the_commands_of_the_documented_table() {
     // doc's own table is the source of truth, so this test reads it AT TEST TIME
     // and compares every row of it with the row of [`command_rows`] at the same
     // position -- the `cmd` name, the parameter names in the order the doc lists
-    // them, the optional parameters (the [`Parameter.required`] flags of the
+    // them, the optional parameters (the [`Parameter::required`] flags of the
     // row, read back through [`optional_parameter_names`], a helper of this
-    // test), and the alternative pair of [`CommandSpec.either`]. A command
+    // test), and the alternative pair of [`CommandSpec::either`]. A command
     // added to, renamed in, retyped or added to, renamed in, retyped or
     // dropped from either side fails here, naming the row that disagrees.
     let text = read_core_protocol_doc();
@@ -788,7 +788,7 @@ fn command_table_holds_exactly_the_commands_of_the_documented_table() {
             Some(pair) => {
                 // The members of an alternative pair are optional one by one: the
                 // pair as a whole is what a line must carry (see
-                // [`CommandSpec.either`]), so the doc's `optional` entries plus
+                // [`CommandSpec::either`]), so the doc's `optional` entries plus
                 // the two members of the pair are the optional parameters the
                 // table holds.
                 let (first, second) = pair;
@@ -846,12 +846,12 @@ fn the_documented_command_rows_are_nine_now() {
 }
 
 /// The names of the parameters of the row `row` a command line may leave out,
-/// read back out of the row's own [`Parameter.required`] flags: the table stores
+/// read back out of the row's own [`Parameter::required`] flags: the table stores
 /// one `required` flag per parameter instead of a separate list of optional
 /// names, so the test cross-checks the doc's `optional` markers against the flag
 /// of the parameter itself (the two members of the row's `either` pair carry
 /// `required = false` one by one because the pair as a whole is what must be
-/// present — see [`CommandSpec.either`]).
+/// present — see [`CommandSpec::either`]).
 #[cfg(test)]
 fn optional_parameter_names(row: &CommandSpec) -> Vec<String> {
     let mut names = Vec::<String>::new();
@@ -948,7 +948,7 @@ fn appending_a_row_to_the_command_table_validates_the_new_command_with_no_other_
     // The typed [`crate::command::Command`] view of the vocabulary is the SECOND
     // description this check does NOT reach: reading the very same line for
     // the appended command back through the production codec is still
-    // [`crate::codec::CodecError.UnknownCommand`], so a row of the table alone
+    // [`crate::codec::CodecError::UnknownCommand`], so a row of the table alone
     // validates a command without inventing it in the typed view.
     let archived = crate::codec::decode_line("{\"v\":1,\"cmd\":\"archive\",\"path\":\"/x\"}");
     assert!(archived.unwrap_err() == CodecError::UnknownCommand("archive".to_string()));
@@ -997,7 +997,7 @@ fn a_missing_required_parameter_is_the_typed_error_naming_that_parameter() {
             == CodecError::MissingField("format".to_string())
     );
     // `confirm-annotation` with the annotation but without either of the
-    // alternatives of [`CommandSpec.either`]: the error names the first one the
+    // alternatives of [`CommandSpec::either`]: the error names the first one the
     // doc lists, so the interface is told what to send.
     let mut target_fields = Map::<String, Value>::new();
     target_fields.insert("annotation".to_string(), Value::String("a1".to_string()));
@@ -1082,7 +1082,7 @@ fn import_row(rows: &Vec<CommandSpec>) -> CommandSpec {
 
 #[test]
 fn an_optional_parameter_of_the_table_may_be_left_out_of_a_line() {
-    // An alternative of [`CommandSpec.either`] and a parameter the doc marks
+    // An alternative of [`CommandSpec::either`] and a parameter the doc marks
     // `optional` are the two ways a parameter of a row can be absent, and
     // plan item 3.2 requires that the optional one is NOT an error: `report`
     // asks for the `format` to report in and leaves the `year` to report on
@@ -1118,7 +1118,7 @@ fn an_optional_parameter_of_the_table_may_be_left_out_of_a_line() {
     assert!(written.len() == 2);
     assert!(written.contains_key("year"));
     // The optional parameters of the row are the data of the table, not a
-    // rule of the reader: the [`Parameter.required`] flag of the row says the
+    // rule of the reader: the [`Parameter::required`] flag of the row says the
     // same for `report` as the doc does, and
     // [`command_table_holds_exactly_the_commands_of_the_documented_table`]
     // keeps that claim checked against the doc.
@@ -1495,7 +1495,7 @@ fn a_payload_field_the_framing_uses_is_the_typed_error_naming_it() {
     // one -- must NOT be silently dropped when a caller uses one of them to
     // carry a payload. The table owns those names, so it answers which one a
     // set of fields carries; `proto/src/codec.rs` turns the answer into
-    // [`CodecError.ReservedField`] instead of writing a frame whose payload
+    // [`CodecError::ReservedField`] instead of writing a frame whose payload
     // key would be overwritten on the way out (see the test of `codec`).
     let mut carrying = Map::<String, Value>::new();
     carrying.insert("state".to_string(), Value::String("pending".to_string()));

@@ -856,7 +856,7 @@ fn a_payload_field_the_framing_uses_is_refused_rather_than_dropped() {
     // an inbound one -- must NOT be silently droppable as a field of the free
     // payload of a `result` event. Writing such a frame would overwrite the
     // value on the way out and read it back as framing rather than as data,
-    // so `encode_frame` refuses with [`CodecError.ReservedField`] naming the
+    // so `encode_frame` refuses with [`CodecError::ReservedField`] naming the
     // field. The names come from the vocabulary of `proto/src/commands.rs`
     // ([`crate::commands::reserved_field`], whose own test is in that module),
     // and the three names iterated below are the constants of that very module
