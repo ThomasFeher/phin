@@ -408,3 +408,24 @@ a grep as well as the `--bins` build.
 - [NITS THE REVIEWER GAVE AND I APPLIED] (1) "the text names the FILE" -> "the text IS the FILE's own name" (the carried text is the bare name `phin.toml`, not a path); (2) "naming the SECTION's own name" (ambiguous: could read as "the section name is wrong") -> "the carried text IS the section name `core`"; (3) "REPLACES the settings the default would have produced" -> "then hands back NO settings at all, so the default it paired with the complaint is never used" — the real code returns `(None, [ConfigRejected])`, i.e. it REMOVES the settings, which my wording had got wrong.
 - [THREE FOLLOW-UPS OPENED, one commit each] **T25**: the plain `//` section banner "The configuration: where the endpoint comes from" (three lines above the corrected header, now visibly contradicting it; rustdoc ignores it) plus the module doc's endpoint-scoped framing — under-scoped, not false. **T26**: `PortOutOfRange(i64)`'s doc names only `core.port`, but the variant also carries an unbindable port read out of the `core.address` TEXT — the same path bullet 4 of `WrongType` now describes. **T27**: CODE task — the four mirrored renderers (`core/src/main.rs:213`, `cli/src/session.rs:315`, `core/src/protocol/import_work.rs:1245`, `core/src/protocol/analysis_work.rs:890`) all print `WrongType` as "a configuration key holds the wrong type: {text}", so a RANGE complaint (and a file-name complaint) surfaces under a type-framed sentence; string literals plus their tests, all four in one task.
 - [T23 ORCHESTRATOR VERIFICATION] gate BEFORE the message at final content: `cargo test --workspace` -> 28 suites, **562 passed / 0 failed / 0 ignored**; `cargo doc --workspace --no-deps` -> 0 `unresolved link`, 54 `links to private item` (40/10/2/2); `--document-private-items` and `--bins` builds -> 0 unresolved; `cargo test -p core --lib` -> 421/0; T20's adjacency grep -> 0; `cargo fmt --all -- --check` and `cargo check --workspace` clean; 1 file, 37 changed lines, 0 non-comment; scratch clean; no orphan processes. Rendered page inspected from a LIBS-ONLY build (`cargo doc -p core --no-deps`) after an earlier `--bins` run had overwritten `target/doc/core`.
+
+## A12 — the user's decisions on the three open judgement calls (recorded before dispatch)
+
+- **T18 (`links to private item`: 40 core / 10 proto / 2 cli / 2 gui) -> NO CHANGE.** The user
+  decided the API boundary stands: the items are NOT made public, the links are NOT
+  removed, and the warnings stay as a known, documented condition. Closing T18 as
+  "decided: leave as-is" rather than executing it. The census (which item, which
+  page) is preserved in the A11 section above for any future change of mind. This
+  also means the 54 warnings are EXPECTED at every gate, not defects: do not
+  "fix" a count, and do not de-link a working link to make one go away.
+- **T21 (the bin/lib rustdoc output collision) -> RENAME THE BIN TARGETS.** The user chose the
+  structural fix over `doc = false` and over documenting the caveat. Consequence
+  accepted: the installed executables change name, which reaches D5's sibling
+  rule (`architecture.md`, "Daemon transport and discovery"), the
+  `option_env!("CARGO_BIN_EXE_core")` lookups, the sibling fallback path
+  `<dir of own exe>/../<name>`, the README's `./target/debug/cli ...` examples,
+  and the integration tests that resolve the binaries. Propagation to
+  `architecture.md` must land in the SAME commit as the rename, since that file is
+  the source of truth for the rule.
+- **T27 (the four mirrored renderers calling every `WrongType` a type error) -> YES.**
+  Executed as a code task, user-visible message wording included.
