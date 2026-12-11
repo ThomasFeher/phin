@@ -256,7 +256,13 @@ pub fn read_address(text: &str) -> (String, Option<i64>, Vec<EndpointIssue>) {
 // The configuration: where the endpoint comes from
 // ----------------------------------------------------------------------------
 
-/// Why the endpoint could not be taken from the configuration.
+/// Why the CONFIGURATION could not be taken as written: the typed complaint a
+/// resolver of `<data dir>/phin.toml` hands back when what the file says
+/// cannot be used. NOT endpoint-only: the SAME type carries the complaints of
+/// [`idle_timeout_or_default`], [`plugins_from_config`] and
+/// [`analysis_plugins_from_config`] as well as [`endpoint_from_config`]'s, and
+/// the two plugin ENTRY variants come from [`plugin_program_issue`], which
+/// checks a configured entry ON THE FILE SYSTEM instead of reading the file.
 #[derive(Debug, Eq, PartialEq, Clone)]
 pub enum ConfigIssue {
     /// The configuration file exists but could not be read; the text is the
@@ -265,9 +271,32 @@ pub enum ConfigIssue {
     /// The configuration file is not TOML; the text is `basic_toml`'s own
     /// message plus its `line_col()` pair, destructured rather than assumed.
     NotTOML(String),
-    /// The `core` table is not a table, `core.address` is not text, or
-    /// `core.port` is not an integer: the ENDPOINT key that is PRESENT with the wrong type
-    /// must not read as absent and fall back to the documented default.
+    /// What is PRESENT in the configuration but REFUSED — the ENDPOINT keys
+    /// are only ONE producer of this variant:
+    ///
+    /// * the FILE ROOT is not a table: the text IS the FILE's own name, not a
+    ///   key, and ALL FOUR resolvers of `phin.toml` push it, the two
+    ///   plugin-list resolvers included;
+    /// * the `core` SECTION is not a table: pushed by [`endpoint_from_config`]
+    ///   and [`idle_timeout_or_default`]; the carried text IS the section name
+    ///   `core`;
+    /// * an endpoint key PRESENT with the wrong JSON TYPE — `core.address` not
+    ///   TEXT, `core.port` not an INTEGER — pushed by [`endpoint_from_config`]
+    ///   through the private key readers it calls;
+    /// * a `core.address` TEXT whose `host:port` CONTENT is refused (an empty
+    ///   host, or a port that is not a number): the key's TYPE is fine there,
+    ///   and the text is [`endpoint_complaint`]'s own wording;
+    /// * `core.idle_timeout` of the wrong type, AND `core.idle_timeout` that
+    ///   IS an INTEGER but ZERO or NEGATIVE — there the TYPE is fine and the
+    ///   RANGE is not, and the text says so ("must be a POSITIVE number of
+    ///   seconds"). Pushed by [`idle_timeout_or_default`].
+    ///
+    /// Neither shape ever reads as absent: [`endpoint_from_config`] hands back
+    /// NO endpoint at all, and [`idle_timeout_or_default`] pairs its default
+    /// WITH the complaint so its caller can refuse it —
+    /// [`crate::technical::transport::DaemonFlagIssue::ConfigRejected`] of
+    /// `transport::daemon_settings` then hands back NO settings at all, so the
+    /// default it paired with the complaint is never used.
     WrongType(String),
     /// `core.port` is outside the range a listener can bind.
     PortOutOfRange(i64),
