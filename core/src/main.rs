@@ -209,10 +209,7 @@ fn config_refusal_text(issue: &transport_cfg::ConfigIssue) -> String {
             return format!("the configuration file is not TOML: {text}", text = text);
         }
         transport_cfg::ConfigIssue::WrongType(text) => {
-            return format!(
-                "a configuration key holds the wrong type: {text}",
-                text = text
-            );
+            return format!("the configuration was refused: {text}", text = text);
         }
         transport_cfg::ConfigIssue::PortOutOfRange(value) => {
             return format!("the configured port {value} cannot be bound", value = value);
@@ -616,4 +613,35 @@ fn the_sink_latches_at_a_flush_that_fails_on_an_already_written_line() {
     assert!(sink.out.accepted.len() == 1);
     assert!(sink.out.accepted[0] == 4);
     assert!(sink.broken);
+}
+
+#[test]
+fn the_wrong_type_refusal_text_is_pinned_in_full() {
+    // What a user sees for one `transport_cfg::ConfigIssue::WrongType` is this
+    // renderer's sentence PLUS the complaint the variant carries, so the
+    // sentence is pinned here in full. `WrongType` carries more than a wrong
+    // JSON type: a refused RANGE, refused CONTENT inside a TEXT key, and the
+    // NAME of the file root or of a section all ride in the same variant, and a
+    // sentence claiming a type would lie about three of those four. The carried
+    // texts below are verbatim out of the producers of `transport_cfg`; mutating
+    // this renderer's sentence fails this test.
+    let range = "core.idle_timeout must be a POSITIVE number of seconds, saw -5".to_string();
+    let content = "core.address has an empty host".to_string();
+    let root = "phin.toml".to_string();
+    let shown_range = config_refusal_text(&transport_cfg::ConfigIssue::WrongType(range));
+    let shown_content = config_refusal_text(&transport_cfg::ConfigIssue::WrongType(content));
+    let shown_root = config_refusal_text(&transport_cfg::ConfigIssue::WrongType(root));
+    assert!(
+        shown_range
+            == "the configuration was refused: core.idle_timeout must be a POSITIVE number of seconds, saw -5",
+        "the refusal text names what was refused, never a kind of defect: {shown_range}"
+    );
+    assert!(
+        shown_content == "the configuration was refused: core.address has an empty host",
+        "the refusal text names what was refused, never a kind of defect: {shown_content}"
+    );
+    assert!(
+        shown_root == "the configuration was refused: phin.toml",
+        "the refusal text names what was refused, never a kind of defect: {shown_root}"
+    );
 }

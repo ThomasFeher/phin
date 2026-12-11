@@ -312,7 +312,7 @@ fn config_issue_text(issue: &transport_cfg::ConfigIssue) -> String {
             return format!("the configuration file is not TOML: {text}");
         }
         transport_cfg::ConfigIssue::WrongType(text) => {
-            return format!("a configuration key holds the wrong type: {text}");
+            return format!("the configuration was refused: {text}");
         }
         transport_cfg::ConfigIssue::PortOutOfRange(value) => {
             return format!("the configured port {value} cannot be bound");
@@ -433,6 +433,33 @@ mod tests {
         assert_eq!(
             failures_text(Vec::<transport::SessionFailure>::new()),
             "the session failed without a reason"
+        );
+    }
+
+    #[test]
+    fn t2_wrong_type_refusal_text_is_pinned_in_full() {
+        // The rendering of one `transport_cfg::ConfigIssue::WrongType` is the
+        // sentence below PLUS the complaint the variant carries, so the whole
+        // text is pinned here. `WrongType` carries a refused RANGE, refused
+        // CONTENT inside a TEXT key and the NAME of the file root or a section
+        // as well as a wrong JSON type, so the sentence may name nothing but
+        // the refusal itself — a sentence about a type lies about three of the
+        // four. The carried texts are verbatim out of the producers of
+        // `transport_cfg`; mutating this renderer's sentence fails this test.
+        let range = "core.idle_timeout must be a POSITIVE number of seconds, saw -5".to_string();
+        let content = "core.address has an empty host".to_string();
+        let root = "phin.toml".to_string();
+        assert_eq!(
+            config_issue_text(&transport_cfg::ConfigIssue::WrongType(range)),
+            "the configuration was refused: core.idle_timeout must be a POSITIVE number of seconds, saw -5"
+        );
+        assert_eq!(
+            config_issue_text(&transport_cfg::ConfigIssue::WrongType(content)),
+            "the configuration was refused: core.address has an empty host"
+        );
+        assert_eq!(
+            config_issue_text(&transport_cfg::ConfigIssue::WrongType(root)),
+            "the configuration was refused: phin.toml"
         );
     }
 }

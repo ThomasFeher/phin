@@ -887,7 +887,7 @@ fn config_issue_text(issue: &transport_cfg::ConfigIssue) -> String {
             return format!("the configuration file is not TOML: {text}");
         }
         transport_cfg::ConfigIssue::WrongType(text) => {
-            return format!("a configuration key holds the wrong type: {text}");
+            return format!("the configuration was refused: {text}");
         }
         transport_cfg::ConfigIssue::PortOutOfRange(value) => {
             return format!("the configured port {value} cannot be bound");
@@ -2025,4 +2025,36 @@ fn the_overflow_marker_row_survives_the_wire_and_refuses_the_sum() {
             == Err(result::SumError::NotMoney(1, result::Kind::Text))
     );
     scratch_release(&store);
+}
+
+#[test]
+fn the_wrong_type_refusal_text_is_pinned_in_full() {
+    // What the event stream shows for one `transport_cfg::ConfigIssue::WrongType`
+    // is this renderer's sentence PLUS the complaint the variant carries, so the
+    // whole text is pinned here. `WrongType` carries more than a wrong JSON
+    // type — a refused RANGE, refused CONTENT inside a TEXT key, and the NAME of
+    // the file root or of a section — so the sentence may name nothing but the
+    // refusal itself; a sentence claiming a type lies about three of the four.
+    // This is one of the FOUR renderers that must agree word-for-word, and the
+    // carried texts below are verbatim out of the producers of `transport_cfg`:
+    // mutating this renderer's sentence fails this test.
+    let range = "core.idle_timeout must be a POSITIVE number of seconds, saw -5".to_string();
+    let content = "core.address has an empty host".to_string();
+    let root = "phin.toml".to_string();
+    let shown_range = config_issue_text(&transport_cfg::ConfigIssue::WrongType(range));
+    let shown_content = config_issue_text(&transport_cfg::ConfigIssue::WrongType(content));
+    let shown_root = config_issue_text(&transport_cfg::ConfigIssue::WrongType(root));
+    assert!(
+        shown_range
+            == "the configuration was refused: core.idle_timeout must be a POSITIVE number of seconds, saw -5",
+        "the refusal text names what was refused, never a kind of defect: {shown_range}"
+    );
+    assert!(
+        shown_content == "the configuration was refused: core.address has an empty host",
+        "the refusal text names what was refused, never a kind of defect: {shown_content}"
+    );
+    assert!(
+        shown_root == "the configuration was refused: phin.toml",
+        "the refusal text names what was refused, never a kind of defect: {shown_root}"
+    );
 }
