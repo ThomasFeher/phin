@@ -1,8 +1,9 @@
 //! The CONFIG half of the daemon transport of plan item 3.6 — the module
 //! the row of the plan puts under `core/src/technical/`: the names
 //! `127.0.0.1:47623` (the DEFAULT of `core-protocol.md`, "Transport", the address row),
-//! the `phin.toml` READING that names the endpoint (`basic_toml` over the
-//! DOTTED spelling of `data-files.md` ("Configuration (TOML)"), the
+//! the `phin.toml` READING that names the endpoint, the idle timeout and the two
+//! plugin lists (`basic_toml` over the DOTTED spelling of `data-files.md`
+//! ("Configuration (TOML)"), the
 //! `state/core.lock` file (path, read, atomic write, removal), and the nonce
 //! the DAEMON MINTS for its lock file.
 
@@ -61,7 +62,11 @@
 //!   `basic_toml`'s parse failure, a file that EXISTS but CANNOT BE READ
 //!   (`ConfigIssue.NotReadable`, "the OS's own message") and a key that
 //!   is PRESENT with the wrong type are typed `ConfigIssue`s and NEVER
-//!   fall back to a default endpoint.
+//!   fall back to a default endpoint. The other readings of `phin.toml` below
+//!   — [`idle_timeout_or_default`], [`plugins_from_config`] and
+//!   [`analysis_plugins_from_config`] — carry the SAME rule for the keys they
+//!   read, so this bullet's endpoint-default sentence speaks about the ENDPOINT
+//!   default only.
 //! * **The handshake-request contract (3.6a review finding 4; the OBLIGATION
 //!   ON THE CALLER that `proto::handshake::version_request_frame` states in
 //!   its own doc):** `version_request_frame` SWALLOWS a codec refusal into
@@ -253,7 +258,9 @@ pub fn read_address(text: &str) -> (String, Option<i64>, Vec<EndpointIssue>) {
 }
 
 // ----------------------------------------------------------------------------
-// The configuration: where the endpoint comes from
+// The configuration: what `phin.toml` fixes — the endpoint, the idle timeout
+// and the two plugin lists — the readings of the file, the typed complaints
+// they hand back, and the executable checks a plugin entry gets
 // ----------------------------------------------------------------------------
 
 /// Why the CONFIGURATION could not be taken as written: the typed complaint a
