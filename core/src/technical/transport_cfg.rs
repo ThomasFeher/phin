@@ -276,7 +276,11 @@ pub enum ConfigIssue {
     /// OS's own message.
     NotReadable(String),
     /// The configuration file is not TOML; the text is `basic_toml`'s own
-    /// message plus its `line_col()` pair, destructured rather than assumed.
+    /// message, WHOLE, with NOTHING appended to it. That message already names
+    /// its OWN line and column, 1-BASED, in the parser's own wording; the
+    /// `line_col()` accessor answers a 0-BASED pair, so appending it would show
+    /// the SAME defect at TWO contradicting locations — which is why these
+    /// producers destructure NOTHING from that accessor.
     NotTOML(String),
     /// What is PRESENT in the configuration but REFUSED — the ENDPOINT keys
     /// are only ONE producer of this variant:
@@ -388,17 +392,12 @@ pub fn idle_timeout_or_default(data_dir: &std::path::Path) -> (i64, Vec<ConfigIs
             // and is never asked whether it is one.
             match basic_toml::from_str::<Map<String, Value>>(&text) {
                 Err(reason) => {
-                    let mut where_text = String::new();
-                    match reason.line_col() {
-                        None => {}
-                        Some((line, column)) => {
-                            where_text = format!(" at line {line} column {column}");
-                        }
-                    }
+                    // The parser's OWN message, with NOTHING appended to it: it
+                    // locates the refusal by itself — see [`ConfigIssue::NotTOML`].
                     let message = format!("{reason}");
                     return (
                         crate::technical::transport::DEFAULT_IDLE_SECONDS,
-                        [ConfigIssue::NotTOML(format!("{message}{where_text}"))].to_vec(),
+                        [ConfigIssue::NotTOML(message)].to_vec(),
                     );
                 }
                 Ok(root) => {
@@ -557,16 +556,11 @@ pub fn endpoint_from_config(data_dir: &std::path::Path) -> (Option<Endpoint>, Ve
             // and is never asked whether it is one.
             match basic_toml::from_str::<Map<String, Value>>(&text) {
                 Err(reason) => {
-                    let mut where_text = String::new();
-                    match reason.line_col() {
-                        None => {}
-                        Some((line, column)) => {
-                            where_text = format!(" at line {line} column {column}");
-                        }
-                    }
+                    // The parser's OWN message, with NOTHING appended to it: it
+                    // locates the refusal by itself — see [`ConfigIssue::NotTOML`].
                     let message = format!("{reason}");
                     let mut not_toml = Vec::<ConfigIssue>::new();
-                    not_toml.push(ConfigIssue::NotTOML(format!("{message}{where_text}")));
+                    not_toml.push(ConfigIssue::NotTOML(message));
                     return (None, not_toml);
                 }
                 Ok(root) => {
@@ -732,17 +726,12 @@ pub fn plugins_from_config(data_dir: &std::path::Path) -> (Vec<String>, Vec<Conf
             // and is never asked whether it is one.
             match basic_toml::from_str::<Map<String, Value>>(&text) {
                 Err(reason) => {
-                    let mut where_text = String::new();
-                    match reason.line_col() {
-                        None => {}
-                        Some((line, column)) => {
-                            where_text = format!(" at line {line} column {column}");
-                        }
-                    }
+                    // The parser's OWN message, with NOTHING appended to it: it
+                    // locates the refusal by itself — see [`ConfigIssue::NotTOML`].
                     let message = format!("{reason}");
                     return (
                         Vec::<String>::new(),
-                        [ConfigIssue::NotTOML(format!("{message}{where_text}"))].to_vec(),
+                        [ConfigIssue::NotTOML(message)].to_vec(),
                     );
                 }
                 Ok(root) => {
@@ -814,17 +803,12 @@ pub fn analysis_plugins_from_config(data_dir: &std::path::Path) -> (Vec<String>,
         Ok(text) => {
             match basic_toml::from_str::<Map<String, Value>>(&text) {
                 Err(reason) => {
-                    let mut where_text = String::new();
-                    match reason.line_col() {
-                        None => {}
-                        Some((line, column)) => {
-                            where_text = format!(" at line {line} column {column}");
-                        }
-                    }
+                    // The parser's OWN message, with NOTHING appended to it: it
+                    // locates the refusal by itself — see [`ConfigIssue::NotTOML`].
                     let message = format!("{reason}");
                     return (
                         Vec::<String>::new(),
-                        [ConfigIssue::NotTOML(format!("{message}{where_text}"))].to_vec(),
+                        [ConfigIssue::NotTOML(message)].to_vec(),
                     );
                 }
                 Ok(root) => match root.get(ANALYSIS_PLUGINS_KEY) {
@@ -1426,6 +1410,53 @@ fn a_configuration_that_is_not_toml_refuses_the_endpoint_rather_than_defaulting(
         }
         _ => {
             assert!(false);
+        }
+    }
+    cleanup_scratch(&dir);
+}
+
+#[test]
+fn the_not_toml_text_carries_the_parser_message_alone() {
+    // The PRODUCER's OWN text, pinned here (the renderer-side pins of the four
+    // refusal sites repeat the SAME string): a `phin.toml` of `bareword` yields
+    // exactly [`ConfigIssue::NotTOML`] carrying `basic_toml`'s own message —
+    // ONE location, the parser's own 1-based one, and NOTHING appended. The
+    // 0-based `line_col()` pair the producers used to destructure would add a
+    // SECOND, contradicting location (`... at line 1 column 9 at line 0 column
+    // 8`) and fail this pin, which is the whole point: the user must not be
+    // shown the same defect at two disagreeing places. ALL FOUR resolvers are
+    // asked, because all FOUR build this complaint.
+    let expected = "expected an equals, found a newline at line 1 column 9".to_string();
+    let dir = scratch_dir("the_not_toml_text_carries_the_parser_message_alone".to_string());
+    match std::fs::write(
+        &dir.join(CONFIG_FILE_NAME.to_string()),
+        "bareword\n".to_string(),
+    ) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
+    }
+    let mut readings = Vec::<Vec<ConfigIssue>>::new();
+    readings.push(endpoint_from_config(&dir).1);
+    readings.push(idle_timeout_or_default(&dir).1);
+    readings.push(plugins_from_config(&dir).1);
+    readings.push(analysis_plugins_from_config(&dir).1);
+    for issues in readings {
+        assert!(issues.len() == 1);
+        match &issues[0] {
+            ConfigIssue::NotTOML(text) => {
+                assert!(
+                    text == &expected,
+                    "the carried text is the parser's own message, ONE 1-based location: {text}"
+                );
+            }
+            other => {
+                assert!(
+                    false,
+                    "the complaint must be the typed NotTOML one: {other:?}"
+                );
+            }
         }
     }
     cleanup_scratch(&dir);

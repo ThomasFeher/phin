@@ -484,18 +484,17 @@ mod tests {
     #[test]
     fn t2_not_toml_refusal_text_is_pinned_in_full() {
         // One `transport_cfg::ConfigIssue::NotTOML` carries `basic_toml`'s OWN
-        // message — which already names its line and column — PLUS the
-        // ` at line L column C` pair the producers destructure from `line_col()`
-        // and append (that variant's doc). The text below is VERBATIM out of the
-        // producer for a `phin.toml` reading `bareword`, the DOUBLED location
-        // included: the duplication is the producer's and is REPORTED, not fixed
-        // here. The renderer's sentence is what this test pins: mutating it fails.
+        // message, which names its line and column in the PARSER'S OWN, 1-based
+        // wording and carries NO second location (that variant's doc: the
+        // producers append nothing). The text below is VERBATIM out of the
+        // producer for a `phin.toml` reading `bareword`; the PRODUCER's own text
+        // is pinned in `transport_cfg::the_not_toml_text_carries_the_parser_message_alone`,
+        // and what THIS test pins is the renderer's sentence: mutating it fails.
         assert_eq!(
             config_issue_text(&transport_cfg::ConfigIssue::NotTOML(
-                "expected an equals, found a newline at line 1 column 9 at line 0 column 8"
-                    .to_string()
+                "expected an equals, found a newline at line 1 column 9".to_string()
             )),
-            "the configuration file is not TOML: expected an equals, found a newline at line 1 column 9 at line 0 column 8"
+            "the configuration file is not TOML: expected an equals, found a newline at line 1 column 9"
         );
     }
 
