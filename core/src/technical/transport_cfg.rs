@@ -305,7 +305,15 @@ pub enum ConfigIssue {
     /// `transport::daemon_settings` then hands back NO settings at all, so the
     /// default it paired with the complaint is never used.
     WrongType(String),
-    /// `core.port` is outside the range a listener can bind.
+    /// An unbindable port the configuration NAMED — TWO producers, both reached
+    /// only through [`endpoint_from_config`]: the `core.port` KEY, where an
+    /// unbindable value makes the private integer reader it calls push THIS
+    /// variant, and the port parsed out of a `core.address` TEXT —
+    /// [`read_address`] hands that one over as
+    /// [`EndpointIssue::PortOutOfRange`] and the matching arm of
+    /// [`endpoint_from_config`] routes it into THIS variant rather than into
+    /// [`ConfigIssue::WrongType`]. The carried [`i64`] is THE PORT ITSELF —
+    /// the offending value — not a range boundary.
     PortOutOfRange(i64),
     /// The `plugins` key is not an ARRAY, or one of its ENTRIES is not a
     /// string (`data-files.md`, plan item 4.4b): the same rule as
