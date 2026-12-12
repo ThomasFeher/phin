@@ -283,25 +283,25 @@ fn free_port() -> i64 {
     return last;
 }
 
-/// The `cli` executable of THIS build (`CARGO_BIN_EXE_cli`, the spawn seam's
-/// executable AS DATA — this toolchain has no
+/// The `phin-cli` executable of THIS build (`CARGO_BIN_EXE_phin-cli`, the
+/// spawn seam's executable AS DATA — this toolchain has no
 /// `std::process::self_exe_path`).
 fn cli_executable() -> String {
-    return env!("CARGO_BIN_EXE_cli").to_string();
+    return env!("CARGO_BIN_EXE_phin-cli").to_string();
 }
 
 /// The `core` daemon executable THIS suite spawns through the client.
 ///
-/// `CARGO_BIN_EXE_core` names the daemon for the tests of a package that owns
-/// the `core` BINARY target; the `cli` package has `core` as a library
+/// `CARGO_BIN_EXE_phin-core` names the daemon for the tests of a package that
+/// owns the `phin-core` BINARY target; the `cli` package has `core` as a library
 /// dependency only, so that variable is NOT set for this suite (it is checked
 /// first, and honoured if a future toolchain does set it). The documented
-/// fallback of D2 applies instead: the `core` sibling of this package's own
-/// `cli` executable — exactly the location `cli::args` looks in,
-/// `target/debug/core` next to `target/debug/cli`, both built by the same
-/// `cargo test` of the workspace.
+/// fallback of D2 applies instead: the `phin-core` sibling of this package's own
+/// `phin-cli` executable — exactly the location `cli::args` looks in,
+/// `target/debug/phin-core` next to `target/debug/phin-cli`, both built by the
+/// same `cargo test` of the workspace.
 fn core_executable() -> String {
-    match option_env!("CARGO_BIN_EXE_core") {
+    match option_env!("CARGO_BIN_EXE_phin-core") {
         Some(held) => {
             return held.to_string();
         }
@@ -312,11 +312,11 @@ fn core_executable() -> String {
         None => {
             panic!("the cli executable has no directory: {own:?}");
         }
-        Some(dir) => dir.join("core"),
+        Some(dir) => dir.join("phin-core"),
     };
     if !sibling.is_file() {
         panic!(
-            "no core daemon next to the cli executable: {sibling:?} — `cargo test` AT THE WORKSPACE ROOT builds both; run it there, or name the daemon with --core-executable"
+            "no core daemon next to the phin-cli executable: {sibling:?} — `cargo test` AT THE WORKSPACE ROOT builds both; run it there, or name the daemon with --core-executable"
         );
     }
     return sibling.to_string_lossy().to_string();

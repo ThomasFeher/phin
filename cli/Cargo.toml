@@ -2,6 +2,13 @@
 name = "cli"
 edition = "2024"
 
+# T21: the bin target is renamed away from the package/lib name so cargo does
+# not document the lib and the bin into ONE `target/doc/cli` (rustdoc output
+# filename collision); the package, crate and library names are unchanged.
+[[bin]]
+name = "phin-cli"
+path = "src/main.rs"
+
 [dependencies]
 proto = { path = "../proto" }
 core = { path = "../core" }

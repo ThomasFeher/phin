@@ -6,7 +6,7 @@
 // plugins of `phin.toml` run through `technical::importer_host`, the store
 // append is idempotent by occurrence id (decision 24), and the mbox markers
 // decide the skip (`state::decide`). What THIS file pins is the same command
-// across a PROCESS boundary: a real daemon child (`CARGO_BIN_EXE_core`, the
+// across a PROCESS boundary: a real daemon child (`CARGO_BIN_EXE_phin-core`, the
 // spawn seam's executable AS DATA), a real TCP session behind a real
 // handshake, and real store files under a scratch data directory.
 //
@@ -304,10 +304,10 @@ fn free_port() -> i64 {
 
 #[cfg(test)]
 fn executable_path() -> String {
-    // `CARGO_BIN_EXE_core`: the executable of the spawn seam AS DATA (this
+    // `CARGO_BIN_EXE_phin-core`: the executable of the spawn seam AS DATA (this
     // toolchain has no `std::process::self_exe_path`). A MISSING variable is an
     // empty string here, and every caller asserts on the child IT produces.
-    match std::env::var("CARGO_BIN_EXE_core") {
+    match std::env::var("CARGO_BIN_EXE_phin-core") {
         Err(_) => {
             return String::new();
         }

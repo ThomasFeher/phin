@@ -9,7 +9,7 @@
 // `store_sidefiles::replace_annotation` (link -> target `ref` +
 // `link::CONF_LINKED`; reject -> EMPTY `ref` + `link::CONF_ORPHAN`), the
 // superseded row staying in the file. What THIS file pins is the pair across
-// a PROCESS boundary: a real daemon child (`CARGO_BIN_EXE_core`, the spawn
+// a PROCESS boundary: a real daemon child (`CARGO_BIN_EXE_phin-core`, the spawn
 // seam's executable AS DATA), a real TCP session behind a real handshake, and
 // real store files under a scratch data directory. That the chain of decision
 // D5 (`RefineWork → AnnotationWork → AnalysisWork → ImportWork →
@@ -299,10 +299,10 @@ fn free_port() -> i64 {
 
 #[cfg(test)]
 fn executable_path() -> String {
-    // `CARGO_BIN_EXE_core`: the executable of the spawn seam AS DATA (this
+    // `CARGO_BIN_EXE_phin-core`: the executable of the spawn seam AS DATA (this
     // toolchain has no `std::process::self_exe_path`). A MISSING variable is an
     // empty string here, and every caller asserts on the child IT produces.
-    match std::env::var("CARGO_BIN_EXE_core") {
+    match std::env::var("CARGO_BIN_EXE_phin-core") {
         Err(_) => {
             return String::new();
         }

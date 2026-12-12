@@ -181,7 +181,7 @@ fn exit_code(stop: interpret::Stop, sink_broken: bool) -> i32 {
 /// executable — `std::process::self_exe_path` does NOT exist in this toolchain
 /// (E0425, a toolchain fact of this row), so the caller's own `argv[0]` IS the
 /// executable path; plan item 6.1's CLI is what wires that call, and the
-/// integration tests of 3.6 pass `CARGO_BIN_EXE_core` instead).
+/// integration tests of 3.6 pass `CARGO_BIN_EXE_phin-core` instead).
 ///
 /// The pipe session of plan items 3.4/3.5 reads NONE of this: `--serve`
 /// SELECTS the daemon branch below and the default branch is byte-identical to

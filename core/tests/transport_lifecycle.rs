@@ -16,7 +16,7 @@
 //       `state/core.lock`).
 //
 // THE DAEMON HERE IS A REAL CHILD PROCESS — the executable of the spawn
-// seam handed as DATA: `CARGO_BIN_EXE_core`, the integration-test form of
+// seam handed as DATA: `CARGO_BIN_EXE_phin-core`, the integration-test form of
 // "the caller's OWN argv[0] IS the executable path" (the transport
 // module's decision 36: `std::process::self_exe_path` does not exist in
 // this toolchain), started through `main.rs`'s OWN daemon branch with the
@@ -328,13 +328,13 @@ fn wait_for_daemon_exit(_child: &std::process::Child, host: String, port: i64) -
 #[cfg(test)]
 fn executable_path() -> String {
     // The executable of the spawn seam AS DATA — cargo's
-    // `CARGO_BIN_EXE_core` (the integration-test form of "`main.rs`'s
+    // `CARGO_BIN_EXE_phin-core` (the integration-test form of "`main.rs`'s
     // OWN argv[0]": the transport hands the executable of the daemon
     // child as DATA because `std::process::self_exe_path` does not
     // exist). A MISSING variable is an EMPTY string HERE, and EVERY
     // caller asserts on the child it PRODUCES, so the absence FAILS
     // LOUDLY.
-    match std::env::var("CARGO_BIN_EXE_core") {
+    match std::env::var("CARGO_BIN_EXE_phin-core") {
         Err(_) => {
             return String::new();
         }

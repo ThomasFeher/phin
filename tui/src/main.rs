@@ -8,8 +8,9 @@
 //! `--data-dir=PATH` and `--core-executable=PATH`, hand-rolled here and nowhere
 //! else (D11), with the same defaults and the same `--flag=value` spelling
 //! `cli::args` documents: the data directory falls back to the current
-//! directory, the daemon executable to the sibling `core` of this program, else
-//! the bare `core` from PATH. Anything else on the startup line is a usage
+//! directory, the daemon executable to the sibling `phin-core` of this
+//! program, else the bare `phin-core` from PATH. Anything else on the startup
+//! line is a usage
 //! error: the whole table on stderr, exit code 2 (the 2 of D3).
 //!
 //! The REPL itself is [`tui::model`]: an empty line does nothing; `exit` /
@@ -44,7 +45,8 @@ use tui::model::SessionModel;
 struct Daemon {
     /// The resolved `--data-dir` (D2: the current directory when absent).
     data_dir: PathBuf,
-    /// The resolved `--core-executable` (D2: the sibling `core`, else PATH `core`).
+    /// The resolved `--core-executable` (D2: the sibling `phin-core`, else PATH
+    /// `phin-core`).
     core_executable: String,
     /// The session connection, [`None`] between "there is no session" and the
     /// next command's re-open (`None` at the very start too: the first command
@@ -161,7 +163,8 @@ const CORE_EXECUTABLE_FLAG: &str = "--core-executable";
 /// The two global startup flags (D2, hand-rolled for D11): their values, with
 /// last-occurrence-wins, the `--flag=VALUE` spelling only, the empty value
 /// refused, and the same defaults `cli::args::parse_invocation` documents
-/// (current directory; the sibling `core` of this program, else PATH `core`).
+/// (current directory; the sibling `phin-core` of this program, else PATH
+/// `phin-core`).
 /// `Err(())` is anything the startup line is not: an unknown word or flag, or
 /// an empty value — the caller shows the usage table and exits 2.
 fn startup(argv: &[String]) -> Result<(PathBuf, String), ()> {
@@ -206,7 +209,7 @@ fn startup(argv: &[String]) -> Result<(PathBuf, String), ()> {
 }
 
 /// D2's daemon-executable default read from THIS program, mirroring
-/// `cli::args`: the sibling `core` of the executable named by the process'
+/// `cli::args`: the sibling `phin-core` of the executable named by the process'
 /// `argv[0]` (or, if the OS hands out no argv, of its own executable path),
 /// else the bare [`args::FALLBACK_CORE_EXECUTABLE`] so the OS searches PATH.
 /// The private helper of `cli::args` cannot be reached from here, and D11 pins

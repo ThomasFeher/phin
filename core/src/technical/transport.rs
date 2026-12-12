@@ -131,7 +131,7 @@
 //!   (an invented limit, recorded; the docs fix no maximum line length).
 //! * **The executable of the daemon child is DATA** (`std::process::self_exe_path`
 //!   does not exist): the caller hands in its own `argv[0]`, and the
-//!   integration tests hand in `CARGO_BIN_EXE_core`. The daemon mode is selected
+//!   integration tests hand in `CARGO_BIN_EXE_phin-core`. The daemon mode is selected
 //!   in `core/src/main.rs` by the flag `--serve` — an invented flag, recorded
 //!   here and in `main.rs`, which plan 6.1's CLI will adopt; the pipe session of
 //!   plan items 3.4/3.5 stays the DEFAULT and its tests are unchanged.
@@ -647,7 +647,7 @@ impl Spawner for SpawnByArgv {
 /// takes the EXECUTABLE path separately, as DATA: `std::process::self_exe_path`
 /// does NOT exist in this toolchain — E0425, a toolchain fact of this row —
 /// so the CALLER's `argv[0]` is what `core/src/main.rs` hands, and the
-/// integration tests hand `CARGO_BIN_EXE_core`.)
+/// integration tests hand `CARGO_BIN_EXE_phin-core`.)
 ///
 /// [`None`] is the ONE refusal this leaves the caller: a data directory whose
 /// path cannot be handed over as text at all (`to_str`), which no argument

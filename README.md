@@ -48,7 +48,7 @@ Every interface takes the same two global flags ahead of the command, and only
 `--flag=value` is accepted (`--data-dir=PATH` also selects the data directory
 the daemon works in). This is the usage text `cli/src/args.rs` prints, verbatim
 — the header names the program `phin`, while the binaries actually built are
-`cli`, `tui`, `gui` and `core`:
+`phin-cli`, `phin-tui`, `phin-gui` and `phin-core`:
 
 ```text
 usage: phin [GLOBAL FLAGS] COMMAND [ARGUMENTS]
@@ -56,7 +56,7 @@ usage: phin [GLOBAL FLAGS] COMMAND [ARGUMENTS]
 global flags (ahead of the command; --flag=value, the last occurrence wins):
   --data-dir=PATH          the data directory to work in (default: the current directory)
   --core-executable=PATH   the core daemon to connect to or spawn (default: the core
-                           executable next to this program, else core from PATH)
+                           executable next to this program, else phin-core from PATH)
 
 commands:
   import PATH                        import one file or one directory of files
@@ -75,14 +75,14 @@ verbs: the interfaces send `version` themselves and offer no `cancel` verb.
 One session, from an empty data directory to a rendered document:
 
 ```sh
-./target/debug/cli --data-dir=/tmp/phin-demo import "$PWD/testdata"
-./target/debug/cli --data-dir=/tmp/phin-demo report markdown
-./target/debug/cli --data-dir=/tmp/phin-demo shutdown
+./target/debug/phin-cli --data-dir=/tmp/phin-demo import "$PWD/testdata"
+./target/debug/phin-cli --data-dir=/tmp/phin-demo report markdown
+./target/debug/phin-cli --data-dir=/tmp/phin-demo shutdown
 ```
 
 The report writes `/tmp/phin-demo/report/all.md` (the `report/` directory of
-the data directory). The `tui` and `gui` binaries reach the same daemon over
-the same connection-and-spawn path.
+the data directory). The `phin-tui` and `phin-gui` binaries reach the same
+daemon over the same connection-and-spawn path.
 
 The daemon's own flags (`--serve`, `--address=`, `--port=`, `--data-dir=`,
 `--idle-timeout=`) are normally not needed: the interfaces hand them to the

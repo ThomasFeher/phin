@@ -19,9 +19,9 @@
 //! `daemon_settings`. The two defaults are pinned by D2: the data directory
 //! defaults to THE CURRENT DIRECTORY (`doc/architecture/data-files.md` knows no
 //! XDG convention, and `daemon_settings` defaults it the same way), and the
-//! daemon executable defaults to the sibling `core` next to the interface's own
-//! executable, with the bare name `core` (hence PATH) as the fallback when that
-//! sibling is not there.
+//! daemon executable defaults to the sibling `phin-core` next to the
+//! interface's own executable, with that same name searched bare (hence PATH) as
+//! the fallback when that sibling is not there.
 //!
 //! Nothing here runs, reads or connects: an [`Invocation`] is a value, which is
 //! what makes the whole table testable without a daemon and what T2 (the CLI
@@ -55,10 +55,11 @@ const ID_FLAG: &str = "--id";
 /// carrying NO value (the wire form is `"reject":true`).
 const REJECT_FLAG: &str = "--reject";
 
-/// The fallback daemon executable name when the sibling `core` of the
+/// The fallback daemon executable name when the sibling `phin-core` of the
 /// interface's own executable is not there (D2): a bare name, so the OS finds it
-/// on PATH.
-pub const FALLBACK_CORE_EXECUTABLE: &str = "core";
+/// on PATH. A binary literally called `core` on PATH is a collision waiting to
+/// happen, hence the qualified name (T21).
+pub const FALLBACK_CORE_EXECUTABLE: &str = "phin-core";
 
 /// The `reason` of every `set-category` the interfaces send (D12): the user
 /// corrected the classification, which is what the worked example of
@@ -78,7 +79,7 @@ pub struct Invocation {
     /// the flag is absent (D2).
     pub data_dir: PathBuf,
     /// The daemon executable: the `--core-executable` value, or the sibling
-    /// `core` of this program, or [`FALLBACK_CORE_EXECUTABLE`] (D2).
+    /// `phin-core` of this program, or [`FALLBACK_CORE_EXECUTABLE`] (D2).
     pub core_executable: String,
     /// The command the words name, ready to encode as one frame.
     pub command: Command,
@@ -301,7 +302,7 @@ pub fn usage_text() -> String {
         "  --core-executable=PATH   the core daemon to connect to or spawn (default: the core\n",
     );
     text.push_str(
-        "                           executable next to this program, else core from PATH)\n",
+        "                           executable next to this program, else phin-core from PATH)\n",
     );
     text.push_str("\n");
     text.push_str("commands:\n");
@@ -557,9 +558,9 @@ fn own_core_executable() -> String {
     }
 }
 
-/// The daemon executable this interface would spawn, by D2: the `core` sibling
-/// of the executable named by `argv0` when it is there, otherwise the bare name
-/// [`FALLBACK_CORE_EXECUTABLE`] so the OS searches PATH.
+/// The daemon executable this interface would spawn, by D2: the `phin-core`
+/// sibling of the executable named by `argv0` when it is there, otherwise the
+/// bare name [`FALLBACK_CORE_EXECUTABLE`] so the OS searches PATH.
 fn default_core_executable(argv0: &str) -> String {
     let own = PathBuf::from(argv0);
     let sibling = match own.parent() {
@@ -1116,20 +1117,21 @@ mod tests {
     #[test]
     fn t1_default_core_executable_is_the_sibling_of_the_program() {
         // D2, the half that can be pinned without a PATH lookup: the sibling
-        // `core` of the program named by the process' argv[0] wins when it is
-        // there — the interface executable and its daemon sit side by side in
-        // the same build directory (`target/debug/cli` and `target/debug/core`).
+        // `phin-core` of the program named by the process' argv[0] wins when it
+        // is there — the interface executable and its daemon sit side by side in
+        // the same build directory (`target/debug/phin-cli` and
+        // `target/debug/phin-core`).
         let dir = scratch("sibling");
-        match std::fs::write(dir.join("core"), "not really an executable") {
+        match std::fs::write(dir.join("phin-core"), "not really an executable") {
             Err(reason) => {
                 panic!("cannot write the sibling core: {reason}");
             }
             Ok(_) => {}
         }
-        let own = dir.join("cli").to_string_lossy().to_string();
+        let own = dir.join("phin-cli").to_string_lossy().to_string();
         assert_eq!(
             default_core_executable(own.as_str()),
-            dir.join("core").to_string_lossy().to_string()
+            dir.join("phin-core").to_string_lossy().to_string()
         );
         remove_scratch(dir);
     }
@@ -1137,22 +1139,23 @@ mod tests {
     #[test]
     fn t1_default_core_executable_falls_back_when_the_sibling_is_not_there() {
         // The documented fallback string, and the case the plan pins by name.
-        assert_eq!(FALLBACK_CORE_EXECUTABLE, "core");
+        assert_eq!(FALLBACK_CORE_EXECUTABLE, "phin-core");
         let dir = scratch("no-sibling");
-        let own = dir.join("cli").to_string_lossy().to_string();
+        let own = dir.join("phin-cli").to_string_lossy().to_string();
         assert_eq!(
             default_core_executable(own.as_str()),
             FALLBACK_CORE_EXECUTABLE.to_string()
         );
         // A bare program name with no directory at all has no sibling either.
         assert_eq!(
-            default_core_executable("cli"),
+            default_core_executable("phin-cli"),
             FALLBACK_CORE_EXECUTABLE.to_string()
         );
         remove_scratch(dir);
 
         // The rule read through THIS test executable: the sibling of its parent
-        // joined "core" when that sibling exists, the fallback when it does not
+        // joined "phin-core" when that sibling exists, the fallback when it does
+        // not
         // (a test binary lives in `deps/`, where no daemon is ever built).
         let own_exe = match std::env::current_exe() {
             Err(_reason) => {
@@ -1187,7 +1190,7 @@ mod tests {
     fn t1_invocation_without_the_flag_uses_the_program_default() {
         // The command line carries no program name (T2 passes the words after
         // it), so the executable default comes from the running process. The
-        // test binary's directory holds no `core` sibling, so this run reads
+        // test binary's directory holds no `phin-core` sibling, so this run reads
         // the documented fallback; the sibling branch is pinned by the test
         // above, which injects the sibling.
         let argv = words("shutdown");

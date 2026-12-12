@@ -684,17 +684,17 @@ fn fixture_dir() -> PathBuf {
     }
 }
 
-/// The `tui` executable of this build.
+/// The `phin-tui` executable of this build.
 fn tui_executable() -> String {
-    return env!("CARGO_BIN_EXE_tui").to_string();
+    return env!("CARGO_BIN_EXE_phin-tui").to_string();
 }
 
-/// The `core` daemon executable: the `core` sibling of the `tui` executable,
-/// the D2 default location both binaries of the workspace land in (the
-/// pattern of the `cli` lifecycle suite; the variable is checked first and
+/// The `phin-core` daemon executable: the `phin-core` sibling of the `phin-tui`
+/// executable, the D2 default location both binaries of the workspace land in
+/// (the pattern of the `cli` lifecycle suite; the variable is checked first and
 /// honoured if a toolchain ever sets it).
 fn core_executable() -> String {
-    match option_env!("CARGO_BIN_EXE_core") {
+    match option_env!("CARGO_BIN_EXE_phin-core") {
         Some(held) => {
             return held.to_string();
         }
@@ -705,11 +705,11 @@ fn core_executable() -> String {
         None => {
             panic!("the tui executable has no directory: {own:?}");
         }
-        Some(dir) => dir.join("core"),
+        Some(dir) => dir.join("phin-core"),
     };
     if !sibling.is_file() {
         panic!(
-            "no core daemon next to the tui executable: {sibling:?} — `cargo test` AT THE WORKSPACE ROOT builds both"
+            "no core daemon next to the phin-tui executable: {sibling:?} — `cargo test` AT THE WORKSPACE ROOT builds both"
         );
     }
     return sibling.to_string_lossy().to_string();

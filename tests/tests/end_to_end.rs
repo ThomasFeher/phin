@@ -359,29 +359,29 @@ fn exe_sibling(name: &str) -> PathBuf {
     );
 }
 
-/// The `cli` executable of THIS build: the environment seam first (unset for a
-/// package that owns no bin target), then the sibling rule.
+/// The `phin-cli` executable of THIS build: the environment seam first (unset
+/// for a package that owns no bin target), then the sibling rule.
 fn cli_bin() -> PathBuf {
-    match option_env!("CARGO_BIN_EXE_cli") {
+    match option_env!("CARGO_BIN_EXE_phin-cli") {
         Some(held) => {
             return PathBuf::from(held);
         }
         None => {}
     }
-    return exe_sibling("cli");
+    return exe_sibling("phin-cli");
 }
 
 /// The `core` daemon executable the journey spawns THROUGH the client — the
 /// client is the one that spawns it, told which executable to spawn by
 /// `--core-executable=` (the D2 flag).
 fn core_bin() -> PathBuf {
-    match option_env!("CARGO_BIN_EXE_core") {
+    match option_env!("CARGO_BIN_EXE_phin-core") {
         Some(held) => {
             return PathBuf::from(held);
         }
         None => {}
     }
-    return exe_sibling("core");
+    return exe_sibling("phin-core");
 }
 
 /// The READ-ONLY `testdata/` fixture directory as an ABSOLUTE path: the daemon
