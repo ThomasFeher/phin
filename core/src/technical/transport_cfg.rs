@@ -281,9 +281,6 @@ pub enum ConfigIssue {
     /// What is PRESENT in the configuration but REFUSED — the ENDPOINT keys
     /// are only ONE producer of this variant:
     ///
-    /// * the FILE ROOT is not a table: the text IS the FILE's own name, not a
-    ///   key, and ALL FOUR resolvers of `phin.toml` push it, the two
-    ///   plugin-list resolvers included;
     /// * the `core` SECTION is not a table: pushed by [`endpoint_from_config`]
     ///   and [`idle_timeout_or_default`]; the carried text IS the section name
     ///   `core`;
@@ -298,8 +295,8 @@ pub enum ConfigIssue {
     ///   RANGE is not, and the text says so ("must be a POSITIVE number of
     ///   seconds"). Pushed by [`idle_timeout_or_default`].
     ///
-    /// Neither shape ever reads as absent: [`endpoint_from_config`] hands back
-    /// NO endpoint at all, and [`idle_timeout_or_default`] pairs its default
+    /// NONE of the shapes above ever reads as absent: [`endpoint_from_config`] hands
+    /// back NO endpoint at all, and [`idle_timeout_or_default`] pairs its default
     /// WITH the complaint so its caller can refuse it —
     /// [`crate::technical::transport::DaemonFlagIssue::ConfigRejected`] of
     /// `transport::daemon_settings` then hands back NO settings at all, so the
@@ -386,7 +383,10 @@ pub fn idle_timeout_or_default(data_dir: &std::path::Path) -> (i64, Vec<ConfigIs
             );
         }
         Ok(text) => {
-            match basic_toml::from_str::<Value>(&text) {
+            // The parse TARGET is the MAP of the root: a TOML document that parses
+            // at all IS a table at its root, so the root is a map BY CONSTRUCTION
+            // and is never asked whether it is one.
+            match basic_toml::from_str::<Map<String, Value>>(&text) {
                 Err(reason) => {
                     let mut where_text = String::new();
                     match reason.line_col() {
@@ -401,55 +401,44 @@ pub fn idle_timeout_or_default(data_dir: &std::path::Path) -> (i64, Vec<ConfigIs
                         [ConfigIssue::NotTOML(format!("{message}{where_text}"))].to_vec(),
                     );
                 }
-                Ok(held) => {
-                    match held.as_object() {
+                Ok(root) => {
+                    match root.get("core") {
                         None => {
                             return (
                                 crate::technical::transport::DEFAULT_IDLE_SECONDS,
-                                [ConfigIssue::WrongType(CONFIG_FILE_NAME.to_string())].to_vec(),
+                                Vec::<ConfigIssue>::new(),
                             );
                         }
-                        Some(root) => {
-                            match root.get("core") {
+                        Some(held_section) => {
+                            match held_section.as_object() {
                                 None => {
                                     return (
                                         crate::technical::transport::DEFAULT_IDLE_SECONDS,
-                                        Vec::<ConfigIssue>::new(),
+                                        [ConfigIssue::WrongType("core".to_string())].to_vec(),
                                     );
                                 }
-                                Some(held_section) => {
-                                    match held_section.as_object() {
+                                Some(section) => {
+                                    match section.get(IDLE_TABLE_KEY) {
                                         None => {
                                             return (
                                                 crate::technical::transport::DEFAULT_IDLE_SECONDS,
-                                                [ConfigIssue::WrongType("core".to_string())]
-                                                    .to_vec(),
+                                                Vec::<ConfigIssue>::new(),
                                             );
                                         }
-                                        Some(section) => {
-                                            match section.get(IDLE_TABLE_KEY) {
+                                        Some(held_value) => {
+                                            match held_value.as_i64() {
                                                 None => {
-                                                    return (crate::technical::transport::DEFAULT_IDLE_SECONDS, Vec::<ConfigIssue>::new());
+                                                    // A TEXT, a FLOAT or a BOOL where an INTEGER
+                                                    // of SECONDS belongs: the key is PRESENT, so it
+                                                    // must not read as absent.
+                                                    return (crate::technical::transport::DEFAULT_IDLE_SECONDS, [ConfigIssue::WrongType(IDLE_KEY.to_string())].to_vec());
                                                 }
-                                                Some(held_value) => {
-                                                    match held_value.as_i64() {
-                                                        None => {
-                                                            // A TEXT, a FLOAT or a BOOL where an INTEGER
-                                                            // of SECONDS belongs: the key is PRESENT, so it
-                                                            // must not read as absent.
-                                                            return (crate::technical::transport::DEFAULT_IDLE_SECONDS, [ConfigIssue::WrongType(IDLE_KEY.to_string())].to_vec());
-                                                        }
-                                                        Some(value) => {
-                                                            if value <= 0 {
-                                                                // ZERO or NEGATIVE: typed, never defaulted.
-                                                                return (crate::technical::transport::DEFAULT_IDLE_SECONDS, [ConfigIssue::WrongType(format!("{name} must be a POSITIVE number of seconds, saw {seen}", name = IDLE_KEY, seen = value.to_string()))].to_vec());
-                                                            }
-                                                            return (
-                                                                value,
-                                                                Vec::<ConfigIssue>::new(),
-                                                            );
-                                                        }
+                                                Some(value) => {
+                                                    if value <= 0 {
+                                                        // ZERO or NEGATIVE: typed, never defaulted.
+                                                        return (crate::technical::transport::DEFAULT_IDLE_SECONDS, [ConfigIssue::WrongType(format!("{name} must be a POSITIVE number of seconds, saw {seen}", name = IDLE_KEY, seen = value.to_string()))].to_vec());
                                                     }
+                                                    return (value, Vec::<ConfigIssue>::new());
                                                 }
                                             }
                                         }
@@ -526,12 +515,14 @@ fn int_of(
 ///   configuration naming a free port, so "the endpoint comes from the
 ///   configuration" is exercised rather than defaulted (planning decision 7:
 ///   the documented default port is never bound by a test).
-/// * `basic_toml::from_str<serde_json::Value>` reads the DOTTED spelling of
+/// * `basic_toml` read into a `serde_json::Map` of `serde_json::Value`s reads
+///   the DOTTED spelling of
 ///   `core.address` of `data-files.md` ("Configuration (TOML)") into a
 ///   `core` TABLE, so ONE lookup
 ///   path serves both spellings, and `serde_json::Value` is already a dependency
 ///   of this package — which keeps the values in the same typed JSON the codec
-///   of plan 3.1 reads. THIS is the production use of the `basic-toml`
+///   of plan 3.1 reads, and the ROOT table of the file is a map of them with no
+///   further CHECK. THIS is the production use of the `basic-toml`
 ///   dependency, which cycle 1's reviewer found unused and warned about.
 /// * A file that EXISTS but CANNOT BE READ is [`ConfigIssue::NotReadable`]
 ///   ("the configuration file exists but could not be read; the text is the
@@ -561,7 +552,10 @@ pub fn endpoint_from_config(data_dir: &std::path::Path) -> (Option<Endpoint>, Ve
             return (None, [ConfigIssue::NotReadable(message)].to_vec());
         }
         Ok(text) => {
-            match basic_toml::from_str::<Value>(&text) {
+            // The parse TARGET is the MAP of the root: a TOML document that parses
+            // at all IS a table at its root, so the root is a map BY CONSTRUCTION
+            // and is never asked whether it is one.
+            match basic_toml::from_str::<Map<String, Value>>(&text) {
                 Err(reason) => {
                     let mut where_text = String::new();
                     match reason.line_col() {
@@ -575,118 +569,98 @@ pub fn endpoint_from_config(data_dir: &std::path::Path) -> (Option<Endpoint>, Ve
                     not_toml.push(ConfigIssue::NotTOML(format!("{message}{where_text}")));
                     return (None, not_toml);
                 }
-                Ok(held) => {
+                Ok(root) => {
                     let mut issues = Vec::<ConfigIssue>::new();
-                    match held.as_object() {
+                    match root.get("core") {
                         None => {
-                            issues.push(ConfigIssue::WrongType(CONFIG_FILE_NAME.to_string()));
-                            return (None, issues);
+                            return (
+                                Some(Endpoint {
+                                    host: DEFAULT_ADDRESS.to_string(),
+                                    port: DEFAULT_PORT,
+                                }),
+                                Vec::<ConfigIssue>::new(),
+                            );
                         }
-                        Some(root) => {
-                            match root.get("core") {
+                        Some(held_section) => {
+                            match held_section.as_object() {
                                 None => {
+                                    issues.push(ConfigIssue::WrongType("core".to_string()));
+                                    return (None, issues);
+                                }
+                                Some(section) => {
+                                    let mut host = DEFAULT_ADDRESS.to_string();
+                                    let mut port = DEFAULT_PORT;
+                                    // `core.address` may carry the port
+                                    // (`core-protocol.md` ("Lock file and
+                                    // discovery") writes the address
+                                    // as `host:port`); an explicit `core.port`
+                                    // then OVERRIDES it, because
+                                    // `core-protocol.md`'s "Transport" address row
+                                    // names ONE address while the key list
+                                    // of `data-files.md` ("Configuration (TOML)")
+                                    // names TWO keys.
+                                    match text_of(
+                                        section,
+                                        ADDRESS_TABLE_KEY,
+                                        ADDRESS_KEY,
+                                        &mut issues,
+                                    ) {
+                                        None => {}
+                                        Some(address_text) => {
+                                            // `core.address` may carry the port
+                                            // (`core-protocol.md` ("Lock file
+                                            // and discovery") writes the address
+                                            // as `host:port`); an explicit `core.port`
+                                            // below OVERRIDES it.
+                                            let parsed_address = read_address(&address_text);
+                                            host = parsed_address.0;
+                                            match parsed_address.1 {
+                                                Some(held_port) => {
+                                                    port = held_port;
+                                                }
+                                                None => {}
+                                            }
+                                            for issue in &parsed_address.2 {
+                                                match issue {
+                                                    // The purpose-built `ConfigIssue::PortOutOfRange`
+                                                    // carries the PORT itself and is what
+                                                    // `core/src/main.rs` already renders
+                                                    // (finding of the review of plan item 3.6b:
+                                                    // mapping it to `WrongType` bypassed
+                                                    // that rendering); the OTHER endpoint
+                                                    // complaints keep the typed `WrongType`
+                                                    // naming the KEY, which is the honest reading of a TEXT key
+                                                    // holding a bad port.
+                                                    EndpointIssue::PortOutOfRange(value) => {
+                                                        issues.push(ConfigIssue::PortOutOfRange(
+                                                            *value,
+                                                        ));
+                                                    }
+                                                    _ => {
+                                                        issues.push(ConfigIssue::WrongType(
+                                                            endpoint_complaint(issue),
+                                                        ));
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    match int_of(section, PORT_TABLE_KEY, PORT_KEY, &mut issues) {
+                                        None => {}
+                                        Some(value) => {
+                                            port = value;
+                                        }
+                                    }
+                                    if issues.len() > 0 {
+                                        return (None, issues);
+                                    }
                                     return (
                                         Some(Endpoint {
-                                            host: DEFAULT_ADDRESS.to_string(),
-                                            port: DEFAULT_PORT,
+                                            host: host,
+                                            port: port,
                                         }),
                                         Vec::<ConfigIssue>::new(),
                                     );
-                                }
-                                Some(held_section) => {
-                                    match held_section.as_object() {
-                                        None => {
-                                            issues.push(ConfigIssue::WrongType("core".to_string()));
-                                            return (None, issues);
-                                        }
-                                        Some(section) => {
-                                            let mut host = DEFAULT_ADDRESS.to_string();
-                                            let mut port = DEFAULT_PORT;
-                                            // `core.address` may carry the port
-                                            // (`core-protocol.md` ("Lock file and
-                                            // discovery") writes the address
-                                            // as `host:port`); an explicit `core.port`
-                                            // then OVERRIDES it, because
-                                            // `core-protocol.md`'s "Transport" address row
-                                            // names ONE address while the key list
-                                            // of `data-files.md` ("Configuration (TOML)")
-                                            // names TWO keys.
-                                            match text_of(
-                                                section,
-                                                ADDRESS_TABLE_KEY,
-                                                ADDRESS_KEY,
-                                                &mut issues,
-                                            ) {
-                                                None => {}
-                                                Some(address_text) => {
-                                                    // `core.address` may carry the port
-                                                    // (`core-protocol.md` ("Lock file
-                                                    // and discovery") writes the address
-                                                    // as `host:port`); an explicit `core.port`
-                                                    // below OVERRIDES it.
-                                                    let parsed_address =
-                                                        read_address(&address_text);
-                                                    host = parsed_address.0;
-                                                    match parsed_address.1 {
-                                                        Some(held_port) => {
-                                                            port = held_port;
-                                                        }
-                                                        None => {}
-                                                    }
-                                                    for issue in &parsed_address.2 {
-                                                        match issue {
-                                                            // The purpose-built `ConfigIssue::PortOutOfRange`
-                                                            // carries the PORT itself and is what
-                                                            // `core/src/main.rs` already renders
-                                                            // (finding of the review of plan item 3.6b:
-                                                            // mapping it to `WrongType` bypassed
-                                                            // that rendering); the OTHER endpoint
-                                                            // complaints keep the typed `WrongType`
-                                                            // naming the KEY, which is the honest reading of a TEXT key
-                                                            // holding a bad port.
-                                                            EndpointIssue::PortOutOfRange(
-                                                                value,
-                                                            ) => {
-                                                                issues.push(
-                                                                    ConfigIssue::PortOutOfRange(
-                                                                        *value,
-                                                                    ),
-                                                                );
-                                                            }
-                                                            _ => {
-                                                                issues.push(
-                                                                    ConfigIssue::WrongType(
-                                                                        endpoint_complaint(issue),
-                                                                    ),
-                                                                );
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                            match int_of(
-                                                section,
-                                                PORT_TABLE_KEY,
-                                                PORT_KEY,
-                                                &mut issues,
-                                            ) {
-                                                None => {}
-                                                Some(value) => {
-                                                    port = value;
-                                                }
-                                            }
-                                            if issues.len() > 0 {
-                                                return (None, issues);
-                                            }
-                                            return (
-                                                Some(Endpoint {
-                                                    host: host,
-                                                    port: port,
-                                                }),
-                                                Vec::<ConfigIssue>::new(),
-                                            );
-                                        }
-                                    }
                                 }
                             }
                         }
@@ -721,8 +695,9 @@ pub fn endpoint_complaint(issue: &EndpointIssue) -> String {
 /// lifecycle" requires that the configuration, not a scan, discovers the
 /// plugin executables).
 ///
-/// * SAME typed route as [`endpoint_from_config`]: `basic_toml` over
-///   `serde_json::Value`, `NotFound` defaults (NO `plugins` key and no
+/// * SAME typed route as [`endpoint_from_config`]: `basic_toml` read into a
+///   `serde_json::Map` of `serde_json::Value`s, `NotFound` defaults (NO
+///   `plugins` key and no
 ///   configuration FILE both mean the plugin-less run of
 ///   `plugin-protocol.md`'s "Process lifecycle", with NO complaint), an
 ///   unreadable file is
@@ -752,7 +727,10 @@ pub fn plugins_from_config(data_dir: &std::path::Path) -> (Vec<String>, Vec<Conf
             );
         }
         Ok(text) => {
-            match basic_toml::from_str::<Value>(&text) {
+            // The parse TARGET is the MAP of the root: a TOML document that parses
+            // at all IS a table at its root, so the root is a map BY CONSTRUCTION
+            // and is never asked whether it is one.
+            match basic_toml::from_str::<Map<String, Value>>(&text) {
                 Err(reason) => {
                     let mut where_text = String::new();
                     match reason.line_col() {
@@ -767,19 +745,13 @@ pub fn plugins_from_config(data_dir: &std::path::Path) -> (Vec<String>, Vec<Conf
                         [ConfigIssue::NotTOML(format!("{message}{where_text}"))].to_vec(),
                     );
                 }
-                Ok(held) => {
-                    match held.as_object() {
+                Ok(root) => {
+                    match root.get(PLUGINS_KEY) {
                         None => {
-                            return (
-                                Vec::<String>::new(),
-                                [ConfigIssue::WrongType(CONFIG_FILE_NAME.to_string())].to_vec(),
-                            );
+                            return (Vec::<String>::new(), Vec::<ConfigIssue>::new());
                         }
-                        Some(root) => match root.get(PLUGINS_KEY) {
-                            None => {
-                                return (Vec::<String>::new(), Vec::<ConfigIssue>::new());
-                            }
-                            Some(held_list) => match held_list.as_array() {
+                        Some(held_list) => {
+                            match held_list.as_array() {
                                 None => {
                                     return (Vec::<String>::new(), [ConfigIssue::PluginsNotStrings(format!("{PLUGINS_KEY} is not an array of executable path strings"))].to_vec());
                                 }
@@ -797,8 +769,8 @@ pub fn plugins_from_config(data_dir: &std::path::Path) -> (Vec<String>, Vec<Conf
                                     }
                                     return (plugins, Vec::<ConfigIssue>::new());
                                 }
-                            },
-                        },
+                            }
+                        }
                     }
                 }
             }
@@ -836,29 +808,26 @@ pub fn analysis_plugins_from_config(data_dir: &std::path::Path) -> (Vec<String>,
                 [ConfigIssue::NotReadable(message)].to_vec(),
             );
         }
-        Ok(text) => match basic_toml::from_str::<Value>(&text) {
-            Err(reason) => {
-                let mut where_text = String::new();
-                match reason.line_col() {
-                    None => {}
-                    Some((line, column)) => {
-                        where_text = format!(" at line {line} column {column}");
+        // The parse TARGET is the MAP of the root: a TOML document that parses
+        // at all IS a table at its root, so the root is a map BY CONSTRUCTION
+        // and is never asked whether it is one.
+        Ok(text) => {
+            match basic_toml::from_str::<Map<String, Value>>(&text) {
+                Err(reason) => {
+                    let mut where_text = String::new();
+                    match reason.line_col() {
+                        None => {}
+                        Some((line, column)) => {
+                            where_text = format!(" at line {line} column {column}");
+                        }
                     }
-                }
-                let message = format!("{reason}");
-                return (
-                    Vec::<String>::new(),
-                    [ConfigIssue::NotTOML(format!("{message}{where_text}"))].to_vec(),
-                );
-            }
-            Ok(held) => match held.as_object() {
-                None => {
+                    let message = format!("{reason}");
                     return (
                         Vec::<String>::new(),
-                        [ConfigIssue::WrongType(CONFIG_FILE_NAME.to_string())].to_vec(),
+                        [ConfigIssue::NotTOML(format!("{message}{where_text}"))].to_vec(),
                     );
                 }
-                Some(root) => match root.get(ANALYSIS_PLUGINS_KEY) {
+                Ok(root) => match root.get(ANALYSIS_PLUGINS_KEY) {
                     None => {
                         return (Vec::<String>::new(), Vec::<ConfigIssue>::new());
                     }
@@ -882,8 +851,8 @@ pub fn analysis_plugins_from_config(data_dir: &std::path::Path) -> (Vec<String>,
                         }
                     },
                 },
-            },
-        },
+            }
+        }
     }
 }
 
