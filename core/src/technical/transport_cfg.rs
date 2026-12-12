@@ -2221,3 +2221,183 @@ fn plugin_program_path_rule_is_shared() {
     }
     cleanup_scratch(&dir);
 }
+
+#[test]
+fn a_core_section_that_is_not_a_table_carries_the_section_name_in_both_endpoint_resolvers() {
+    // The PRODUCER-side pin no rendered sentence can cover: the `core` SECTION of
+    // `phin.toml` that is NOT A TABLE pushes `ConfigIssue::WrongType` whose
+    // carried text IS THE SECTION NAME `core` — the NAME of the item refused, not
+    // the name of a key. BOTH resolvers that read the `core` table push it
+    // (`endpoint_from_config` refuses the endpoint entirely,
+    // `idle_timeout_or_default` PAIRS its default with the complaint so that
+    // `transport::daemon_settings` refuses the whole setting and that paired
+    // default is NEVER used).
+    let dir = scratch_dir(
+        "a_core_section_that_is_not_a_table_carries_the_section_name_in_both_endpoint_resolvers"
+            .to_string(),
+    );
+    match std::fs::write(
+        &dir.join(CONFIG_FILE_NAME.to_string()),
+        "core = 3\n".to_string(),
+    ) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
+    }
+    match endpoint_from_config(&dir) {
+        (Some(endpoint), _) => {
+            assert!(
+                false,
+                "a refused section gives NO endpoint, got {:?}",
+                endpoint
+            );
+        }
+        (None, issues) => {
+            assert!(issues.len() == 1, "exactly one typed complaint: {issues:?}");
+            match &issues[0] {
+                ConfigIssue::WrongType(text) => {
+                    assert!(
+                        text == "core",
+                        "the carried text NAMES THE SECTION, not a key: {text}"
+                    );
+                }
+                other => {
+                    assert!(false, "the section refusal is WrongType, got {other:?}");
+                }
+            }
+        }
+    }
+    let held = idle_timeout_or_default(&dir);
+    assert!(
+        held.0 == crate::technical::transport::DEFAULT_IDLE_SECONDS,
+        "the DEFAULT is paired with the complaint for its caller to refuse: {}",
+        held.0
+    );
+    assert!(
+        held.1.len() == 1,
+        "exactly one typed complaint: {:?}",
+        held.1
+    );
+    match &held.1[0] {
+        ConfigIssue::WrongType(text) => {
+            assert!(
+                text == "core",
+                "the carried text NAMES THE SECTION, not a key: {text}"
+            );
+        }
+        other => {
+            assert!(false, "the section refusal is WrongType, got {other:?}");
+        }
+    }
+    cleanup_scratch(&dir);
+}
+
+#[test]
+fn a_malformed_plugin_list_complaint_names_the_key_that_faulted_in_both_plugin_resolvers() {
+    // The PRODUCER-side pin of the two plugin resolvers: `PluginsNotStrings` is
+    // the variant, and the text it CARRIES names WHICH of the two plugin keys of
+    // `data-files.md` ("Configuration (TOML)") faulted and WHICH shape rule it
+    // broke — the SHAPE rule of the LIST (not an ARRAY of path strings at all) or
+    // of one ENTRY (not a STRING, index counted from ZERO). The existing tests of
+    // the route pin the variant and that a text exists; this one pins the text.
+    let dir = scratch_dir(
+        "a_malformed_plugin_list_complaint_names_the_key_that_faulted_in_both_plugin_resolvers"
+            .to_string(),
+    );
+    // The `plugins` key: the LIST shape refusal, then the ENTRY shape refusal.
+    match std::fs::write(
+        &dir.join(CONFIG_FILE_NAME.to_string()),
+        "plugins = 3\n".to_string(),
+    ) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
+    }
+    match &plugins_from_config(&dir).1[0] {
+        ConfigIssue::PluginsNotStrings(text) => {
+            assert!(
+                text == "plugins is not an array of executable path strings",
+                "the complaint names the KEY and its shape rule: {text}"
+            );
+        }
+        other => {
+            assert!(
+                false,
+                "the list-shape refusal is PluginsNotStrings, got {other:?}"
+            );
+        }
+    }
+    match std::fs::write(
+        &dir.join(CONFIG_FILE_NAME.to_string()),
+        "plugins = [\"./importers/bank-x\", 3]\n".to_string(),
+    ) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
+    }
+    match &plugins_from_config(&dir).1[0] {
+        ConfigIssue::PluginsNotStrings(text) => {
+            assert!(
+                text == "plugins entry 1 is not a string",
+                "the entry complaint names the KEY and the index of the entry (counted from ZERO): {text}"
+            );
+        }
+        other => {
+            assert!(
+                false,
+                "the entry-shape refusal is PluginsNotStrings, got {other:?}"
+            );
+        }
+    }
+    // The `analysis_plugins` key: the SAME typed route naming ITS OWN key.
+    match std::fs::write(
+        &dir.join(CONFIG_FILE_NAME.to_string()),
+        "analysis_plugins = 3\n".to_string(),
+    ) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
+    }
+    match &analysis_plugins_from_config(&dir).1[0] {
+        ConfigIssue::PluginsNotStrings(text) => {
+            assert!(
+                text == "analysis_plugins is not an array of executable path strings",
+                "the complaint names the KEY and its shape rule: {text}"
+            );
+        }
+        other => {
+            assert!(
+                false,
+                "the list-shape refusal is PluginsNotStrings, got {other:?}"
+            );
+        }
+    }
+    match std::fs::write(
+        &dir.join(CONFIG_FILE_NAME.to_string()),
+        "analysis_plugins = [3, \"./analysers/bank-x\"]\n".to_string(),
+    ) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
+    }
+    match &analysis_plugins_from_config(&dir).1[0] {
+        ConfigIssue::PluginsNotStrings(text) => {
+            assert!(
+                text == "analysis_plugins entry 0 is not a string",
+                "the entry complaint names the KEY and the index of the entry (counted from ZERO): {text}"
+            );
+        }
+        other => {
+            assert!(
+                false,
+                "the entry-shape refusal is PluginsNotStrings, got {other:?}"
+            );
+        }
+    }
+    cleanup_scratch(&dir);
+}

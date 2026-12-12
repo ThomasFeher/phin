@@ -2058,3 +2058,122 @@ fn the_wrong_type_refusal_text_is_pinned_in_full() {
         "the refusal text names what was refused, never a kind of defect: {shown_root}"
     );
 }
+
+#[test]
+fn the_not_readable_refusal_text_is_pinned_in_full() {
+    // The sentence below is what the `log` event of an analysis run shows for one
+    // `transport_cfg::ConfigIssue::NotReadable`, so the WHOLE text is pinned
+    // here. `NotReadable` carries the OS's OWN message for a configuration file
+    // that EXISTS but cannot be READ (that variant's doc); the text below is the
+    // SHAPE of that message (`read_to_string` of a `phin.toml` that is a
+    // DIRECTORY answers `Is a directory`), not a literal any producer contains.
+    // Mutating this renderer's `NotReadable` sentence fails this test.
+    let shown = config_issue_text(&transport_cfg::ConfigIssue::NotReadable(
+        "Is a directory (os error 21)".to_string(),
+    ));
+    assert!(
+        shown == "the configuration file could not be read: Is a directory (os error 21)",
+        "the reading sentence names the FILE and carries the OS's own message: {shown}"
+    );
+}
+
+#[test]
+fn the_not_toml_refusal_text_is_pinned_in_full() {
+    // One `transport_cfg::ConfigIssue::NotTOML` carries `basic_toml`'s OWN
+    // message — which already names its line and column — PLUS the
+    // ` at line L column C` pair the producers destructure from `line_col()` and
+    // append (that variant's doc). The text below is VERBATIM out of the producer
+    // for a `phin.toml` reading `bareword`, the DOUBLED location included: the
+    // duplication is the producer's and is REPORTED, not fixed here (no wording
+    // change in T28). The renderer's sentence is what this test pins: mutating it
+    // fails here.
+    let shown = config_issue_text(&transport_cfg::ConfigIssue::NotTOML(
+        "expected an equals, found a newline at line 1 column 9 at line 0 column 8".to_string(),
+    ));
+    assert!(
+        shown
+            == "the configuration file is not TOML: expected an equals, found a newline at line 1 column 9 at line 0 column 8",
+        "the parse sentence names the FORMAT and carries the parser's own message: {shown}"
+    );
+}
+
+#[test]
+fn the_port_out_of_range_refusal_text_is_pinned_in_full() {
+    // `transport_cfg::ConfigIssue::PortOutOfRange` carries THE PORT ITSELF (an
+    // `i64`, not a complaint text) and exists exactly because this rendering must
+    // not be bypassed by a `WrongType` mapping. BOTH refused edges of the range
+    // rule (`int_of`: below ZERO, above 65_535) are pinned, since the value is
+    // the whole payload and the sentence must show it. Mutating this renderer's
+    // port sentence fails this test.
+    let shown_high = config_issue_text(&transport_cfg::ConfigIssue::PortOutOfRange(70_000));
+    let shown_low = config_issue_text(&transport_cfg::ConfigIssue::PortOutOfRange(-1));
+    assert!(
+        shown_high == "the configured port 70000 cannot be bound",
+        "the port sentence carries the PORT, not a key name: {shown_high}"
+    );
+    assert!(
+        shown_low == "the configured port -1 cannot be bound",
+        "the port sentence carries the PORT, not a key name: {shown_low}"
+    );
+}
+
+#[test]
+fn the_plugins_not_strings_refusal_text_is_pinned_in_full() {
+    // One `transport_cfg::ConfigIssue::PluginsNotStrings` names WHICH plugin key
+    // is at fault and WHICH shape rule it broke — BOTH plugin keys of
+    // `data-files.md` ("Configuration (TOML)") and BOTH shape refusals (not an
+    // ARRAY at all, an ENTRY that is not a STRING) ride in this one variant, and
+    // the carried texts below are verbatim out of the producers of
+    // `transport_cfg` (the `analysis_plugins` key is the one THIS command reads).
+    // Mutating this renderer's plugin-list sentence fails this test.
+    let shown_shape = config_issue_text(&transport_cfg::ConfigIssue::PluginsNotStrings(
+        "analysis_plugins is not an array of executable path strings".to_string(),
+    ));
+    let shown_entry = config_issue_text(&transport_cfg::ConfigIssue::PluginsNotStrings(
+        "analysis_plugins entry 0 is not a string".to_string(),
+    ));
+    assert!(
+        shown_shape
+            == "the configured plugin list is malformed: analysis_plugins is not an array of executable path strings",
+        "the plugin-list sentence names the LIST and carries the shape complaint: {shown_shape}"
+    );
+    assert!(
+        shown_entry
+            == "the configured plugin list is malformed: analysis_plugins entry 0 is not a string",
+        "the plugin-list sentence names the LIST and carries the shape complaint: {shown_entry}"
+    );
+}
+
+#[test]
+fn the_plugin_not_found_refusal_text_is_pinned_in_full() {
+    // One `transport_cfg::ConfigIssue::PluginNotFound` carries the CONFIGURED
+    // path exactly as `data-files.md` spelled it (`plugin_program_issue`: the
+    // resolved path cannot be METADATA'd, or exists but is not a FILE). The
+    // sentence puts that path in BRACKETS, so the brackets are part of the
+    // user-facing text and are pinned with it. Mutating this renderer's
+    // missing-plugin sentence fails this test.
+    let shown = config_issue_text(&transport_cfg::ConfigIssue::PluginNotFound(
+        "./analysers/bank-x".to_string(),
+    ));
+    assert!(
+        shown == "the configured plugin [./analysers/bank-x] cannot be found in the data directory",
+        "the missing-plugin sentence names the CONFIGURED path as configured: {shown}"
+    );
+}
+
+#[test]
+fn the_plugin_not_executable_refusal_text_is_pinned_in_full() {
+    // One `transport_cfg::ConfigIssue::PluginNotExecutable` carries the
+    // CONFIGURED path of a file that EXISTS but whose mode carries no bit of
+    // `0o111` (upstream issue #2, planning decision 29). Distinct from
+    // `PluginNotFound` above: the file is THERE, it cannot be RUN, and the
+    // sentence says so. Mutating this renderer's unrunnable-plugin sentence fails
+    // this test.
+    let shown = config_issue_text(&transport_cfg::ConfigIssue::PluginNotExecutable(
+        "./analysers/unrunnable".to_string(),
+    ));
+    assert!(
+        shown == "the configured plugin [./analysers/unrunnable] is not executable",
+        "the unrunnable sentence names the CONFIGURED path and refuses only EXECUTION: {shown}"
+    );
+}

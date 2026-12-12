@@ -462,4 +462,113 @@ mod tests {
             "the configuration was refused: phin.toml"
         );
     }
+
+    #[test]
+    fn t2_not_readable_refusal_text_is_pinned_in_full() {
+        // The sentence below is what the client prints for one
+        // `transport_cfg::ConfigIssue::NotReadable`, the SAME rendering the core
+        // gives (`main.rs`, `import_work.rs`, `analysis_work.rs`), so the whole
+        // text is pinned here. `NotReadable` carries the OS's OWN message for a
+        // configuration file that EXISTS but cannot be READ (that variant's doc);
+        // the text below is the SHAPE of that message, not a literal any producer
+        // contains. Mutating this renderer's `NotReadable` sentence fails this
+        // test.
+        assert_eq!(
+            config_issue_text(&transport_cfg::ConfigIssue::NotReadable(
+                "Is a directory (os error 21)".to_string()
+            )),
+            "the configuration file could not be read: Is a directory (os error 21)"
+        );
+    }
+
+    #[test]
+    fn t2_not_toml_refusal_text_is_pinned_in_full() {
+        // One `transport_cfg::ConfigIssue::NotTOML` carries `basic_toml`'s OWN
+        // message — which already names its line and column — PLUS the
+        // ` at line L column C` pair the producers destructure from `line_col()`
+        // and append (that variant's doc). The text below is VERBATIM out of the
+        // producer for a `phin.toml` reading `bareword`, the DOUBLED location
+        // included: the duplication is the producer's and is REPORTED, not fixed
+        // here. The renderer's sentence is what this test pins: mutating it fails.
+        assert_eq!(
+            config_issue_text(&transport_cfg::ConfigIssue::NotTOML(
+                "expected an equals, found a newline at line 1 column 9 at line 0 column 8"
+                    .to_string()
+            )),
+            "the configuration file is not TOML: expected an equals, found a newline at line 1 column 9 at line 0 column 8"
+        );
+    }
+
+    #[test]
+    fn t2_port_out_of_range_refusal_text_is_pinned_in_full() {
+        // `transport_cfg::ConfigIssue::PortOutOfRange` carries THE PORT ITSELF
+        // (an `i64`, not a complaint text) and exists exactly because this
+        // rendering must not be bypassed by a `WrongType` mapping. BOTH refused
+        // edges of the range rule (`int_of`: below ZERO, above 65_535) are
+        // pinned, since the value is the whole payload and the sentence must
+        // show it. Mutating this renderer's port sentence fails this test.
+        assert_eq!(
+            config_issue_text(&transport_cfg::ConfigIssue::PortOutOfRange(70_000)),
+            "the configured port 70000 cannot be bound"
+        );
+        assert_eq!(
+            config_issue_text(&transport_cfg::ConfigIssue::PortOutOfRange(-1)),
+            "the configured port -1 cannot be bound"
+        );
+    }
+
+    #[test]
+    fn t2_plugins_not_strings_refusal_text_is_pinned_in_full() {
+        // One `transport_cfg::ConfigIssue::PluginsNotStrings` names WHICH plugin
+        // key is at fault and WHICH shape rule it broke — BOTH plugin keys of
+        // `data-files.md` ("Configuration (TOML)") and BOTH shape refusals (not
+        // an ARRAY at all, an ENTRY that is not a STRING) ride in this one
+        // variant, and the carried texts below are verbatim out of the producers
+        // of `transport_cfg`. Mutating this renderer's plugin-list sentence fails
+        // this test.
+        assert_eq!(
+            config_issue_text(&transport_cfg::ConfigIssue::PluginsNotStrings(
+                "plugins is not an array of executable path strings".to_string()
+            )),
+            "the configured plugin list is malformed: plugins is not an array of executable path strings"
+        );
+        assert_eq!(
+            config_issue_text(&transport_cfg::ConfigIssue::PluginsNotStrings(
+                "analysis_plugins entry 0 is not a string".to_string()
+            )),
+            "the configured plugin list is malformed: analysis_plugins entry 0 is not a string"
+        );
+    }
+
+    #[test]
+    fn t2_plugin_not_found_refusal_text_is_pinned_in_full() {
+        // One `transport_cfg::ConfigIssue::PluginNotFound` carries the CONFIGured
+        // path exactly as `data-files.md` spelled it (`plugin_program_issue`: the
+        // resolved path cannot be METADATA'd, or exists but is not a FILE). The
+        // sentence puts that path in BRACKETS, so the brackets are part of the
+        // user-facing text and are pinned with it. Mutating this renderer's
+        // missing-plugin sentence fails this test.
+        assert_eq!(
+            config_issue_text(&transport_cfg::ConfigIssue::PluginNotFound(
+                "./importers/bank-x".to_string()
+            )),
+            "the configured plugin [./importers/bank-x] cannot be found in the data directory"
+        );
+    }
+
+    #[test]
+    fn t2_plugin_not_executable_refusal_text_is_pinned_in_full() {
+        // One `transport_cfg::ConfigIssue::PluginNotExecutable` carries the
+        // CONFIGURED path of a file that EXISTS but whose mode carries no bit of
+        // `0o111` (upstream issue #2, planning decision 29). Distinct from
+        // `PluginNotFound` above: the file is THERE, it cannot be RUN, and the
+        // sentence says so. Mutating this renderer's unrunnable-plugin sentence
+        // fails this test.
+        assert_eq!(
+            config_issue_text(&transport_cfg::ConfigIssue::PluginNotExecutable(
+                "./importers/unrunnable".to_string()
+            )),
+            "the configured plugin [./importers/unrunnable] is not executable"
+        );
+    }
 }
