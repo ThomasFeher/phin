@@ -27,6 +27,14 @@
 //!   table of the name asked comes first, and the tables the configured
 //!   analysis plugins return follow it, in plugin order and never deduplicated
 //!   (decision 30).
+//! * `list-analyses` answers ONE `result` whose payload key `analyses` holds
+//!   the pairs `name` and `source` (`doc/architecture/core-protocol.md`, the
+//!   example `core-event-result-list-analyses`): every built-in name in
+//!   [`BUILTIN_ANALYSES`] order with the source `builtin`, then every name a
+//!   configured analysis plugin declares in lister order with the source
+//!   `plugin`, a name BOTH sides names riding exactly once as a built-in
+//!   (decision 8). The command reports and routes nothing (decision 10), and a
+//!   broken plugin is a `log` warning that costs nothing.
 //! * `report` answers ONE `result` whose payload keys are `format`, `year`
 //!   (again only when given) and `path`, and writes the rendered document to
 //!   `report/<year>.<ext>` — `report/all.<ext>` when no year was given
@@ -101,6 +109,15 @@ const LEVEL_WARN: &str = "warning";
 /// (decision D-B, and the `report/` entry `doc/architecture/data-files.md` and
 /// `architecture.md` document as GENERATED output).
 const REPORT_DIR: &str = "report";
+
+/// The `source` of a built-in analysis name in the `list-analyses` payload
+/// (decision 7: an interface is told WHERE a name comes from, never made to
+/// guess it).
+const SOURCE_BUILTIN: &str = "builtin";
+
+/// The `source` of a name a configured analysis plugin declared
+/// ([`analysis_host::list_plugin_analyses`], issue #14).
+const SOURCE_PLUGIN: &str = "plugin";
 
 /// The report format the core renders natively as Markdown.
 pub const FORMAT_MARKDOWN: &str = "markdown";
@@ -222,6 +239,9 @@ impl interpret::Work for AnalysisWork {
         match command {
             Command::Analyze(name, year) => {
                 return self.run_analyze(&verb, &name, year, sink);
+            }
+            Command::ListAnalyses => {
+                return self.run_list_analyses(&verb, sink);
             }
             Command::Report(format, year) => {
                 return self.report_verb(&verb, &format, year, sink);
@@ -441,6 +461,92 @@ impl AnalysisWork {
             }
         }
         payload.insert("tables".to_string(), tables_of(&run.tables));
+        match writer::succeed(&mut stream, sink, &payload) {
+            Err(_) => {}
+            Ok(_) => {}
+        }
+        return interpret::Answered::EndedWith;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The `list-analyses` verb
+// ---------------------------------------------------------------------------
+
+impl AnalysisWork {
+    /// Drive `list-analyses` through its own command stream: the built-in
+    /// analysis names in [`BUILTIN_ANALYSES`] order, followed by the names the
+    /// configured analysis plugins declare in lister order, as the ONE `result`
+    /// whose payload is the doc's `core-event-result-list-analyses` shape — the
+    /// `analyses` array of `{"name","source"}` objects (decision 7).
+    ///
+    /// The command REPORTS and ROUTES NOTHING (decision 10): dispatch stays
+    /// exactly as decision 22 has it, and the declared names are advisory — a
+    /// plugin that declares nothing loses nothing. A malformed
+    /// `analysis_plugins` key, a plugin that cannot be started, and a plugin
+    /// that answers the listing request wrongly are each ONE `log` warning, and
+    /// the command still answers its ONE `result`: a broken plugin must never
+    /// cost the user the list of the names they DO have.
+    fn run_list_analyses(&self, verb: &str, sink: &mut dyn EventSink) -> interpret::Answered {
+        let (plugins, issues) = analysis_host::analysis_plugins_from_config(&self.data_dir);
+        let (declared, lister_warnings) = analysis_host::list_plugin_analyses(&plugins);
+        // The complaints of THIS run: every plugin-config complaint of
+        // `phin.toml` first — the `{:?}` of the typed issue, this module's
+        // listing of a config problem never reaching the CLI's rendering —
+        // then every lister complaint, each naming its plugin. Neither kind is
+        // a failure: the command answers whatever names it has.
+        let mut warnings = Vec::<String>::new();
+        for issue in issues.iter() {
+            warnings.push(format!("config: {issue:?}"));
+        }
+        for warning in lister_warnings.iter() {
+            warnings.push(format!("analyses: {warning}"));
+        }
+        // The listed names: the built-ins first, then the declared names in the
+        // lister's own order, DEDUPLICATED (decision 8: a name the built-ins
+        // also name rides once, as a built-in) and a name TWO plugins declare
+        // also rides once, the FIRST occurrence winning (the plugin section
+        // stays free of its own duplicates).
+        let mut rows = Vec::<(String, String)>::new();
+        for name in BUILTIN_ANALYSES.iter() {
+            rows.push((name.to_string(), SOURCE_BUILTIN.to_string()));
+        }
+        for declared in declared.iter() {
+            let mut listed = false;
+            for (known, _source) in rows.iter() {
+                if known == declared {
+                    listed = true;
+                    break;
+                }
+            }
+            if listed {
+                continue;
+            }
+            rows.push((declared.to_string(), SOURCE_PLUGIN.to_string()));
+        }
+        // The `total` the stream promises: one item per listed name. NO
+        // `progress` line is written — the listing is one atomic read of the
+        // plugin configuration and the plugin children — and `writer` allows a
+        // `total` larger than the items actually reported (the `log` events
+        // below are the only way this stream has fewer items than it counted).
+        let mut stream = writer::start(verb.to_string(), rows.len() as i64);
+        for warning in warnings.iter() {
+            log_line(
+                &mut stream,
+                sink,
+                LEVEL_WARN.to_string(),
+                warning.to_string(),
+            );
+        }
+        let mut entries = Vec::<Value>::new();
+        for (name, source) in rows.iter() {
+            let mut entry = Map::<String, Value>::new();
+            entry.insert("name".to_string(), Value::String(name.to_string()));
+            entry.insert("source".to_string(), Value::String(source.to_string()));
+            entries.push(Value::Object(entry));
+        }
+        let mut payload = Map::<String, Value>::new();
+        payload.insert("analyses".to_string(), Value::Array(entries));
         match writer::succeed(&mut stream, sink, &payload) {
             Err(_) => {}
             Ok(_) => {}
@@ -1581,6 +1687,326 @@ fn analyze_cashflow_and_the_other_builtins_answer_tables() {
         assert!(tables.len() == 1, "{slug}: {} tables", tables.len());
         assert!(table_name(&tables[0]) == name.to_string());
     }
+    scratch_release(&store);
+}
+
+// --- the `list-analyses` verb (issue #14, decisions 7, 8 and 10) -----------
+
+/// The fake analysis-plugin fixture directory of `core/tests/fixtures`, walked
+/// up from the test's working directory the way `analysis_host`'s own fixture
+/// finder does (the workspace `testdata` finder above is a different directory).
+#[cfg(test)]
+fn find_plugin_fixture_dir() -> std::path::PathBuf {
+    let start = std::env::current_dir().unwrap_or(std::path::PathBuf::new());
+    let mut dir = start;
+    loop {
+        let candidate = dir.join("tests").join("fixtures");
+        if candidate.is_dir() {
+            return candidate;
+        }
+        match dir.parent() {
+            None => {
+                panic!(
+                    "analysis-work tests cannot find tests/fixtures relative to the test's working directory"
+                );
+            }
+            Some(parent) => {
+                dir = parent.to_path_buf();
+            }
+        }
+    }
+}
+
+/// Write `text` to `<store>/<rel>` and give it the EXECUTABLE bit: an
+/// `analysis_plugins` entry that is not runnable is refused outright (planning
+/// decision 29), so the listing tests below need the bit.
+#[cfg(test)]
+#[cfg(unix)]
+fn write_executable(store: &std::path::PathBuf, rel: &str, text: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    write_file(store, rel, text);
+    let path = store.join(rel);
+    match std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)) {
+        Err(reason) => {
+            panic!(
+                "cannot make the scratch analysis plugin [{}] executable: {reason}",
+                path.to_string_lossy()
+            );
+        }
+        Ok(_) => {}
+    }
+}
+
+/// The text of a scratch plugin script answering the listing request with the
+/// `names` array and the `end` terminator: enough for the dedupe test, which
+/// needs declarations the shipped fixture does not hold (a built-in name, and
+/// one plugin name declared by TWO plugins).
+#[cfg(test)]
+#[cfg(unix)]
+fn declaring_plugin_text(names: &str) -> String {
+    return r#"#!/bin/sh
+echo '{"v":1,"event":"analyses","names":[__NAMES_]}'
+echo '{"v":1,"event":"end"}'
+"#
+    .replace("__NAMES_", names);
+}
+
+/// The scratch plugin of the listing tests: an executable SHELL WRAPPER around
+/// `fake_analysis.py <mode>`, below the data directory. `analysis_plugins` is an
+/// array of executable PATHS (one argv element each), so a plugin taking an
+/// argument is configured as a wrapper — the shape `data-files.md` spells.
+#[cfg(test)]
+#[cfg(unix)]
+fn fake_plugin_wrapper(store: &std::path::PathBuf, rel: &str, mode: &str) {
+    let fixture = find_plugin_fixture_dir()
+        .join("fake_analysis.py")
+        .to_string_lossy()
+        .to_string();
+    write_executable(
+        store,
+        rel,
+        &format!("#!/bin/sh\nexec python3 {fixture} {mode}\n"),
+    );
+}
+
+/// The `analyses` array of a `list-analyses` payload: every entry checked to
+/// carry EXACTLY the two keys the doc example `core-event-result-list-analyses`
+/// shows, and rendered as one `(name, source)` pair.
+#[cfg(test)]
+fn analyses_of_payload(payload: &serde_json::Map<String, Value>) -> Vec<(String, String)> {
+    let rows = match payload.get("analyses") {
+        Some(Value::Array(held)) => held.to_vec(),
+        _ => {
+            panic!("the list-analyses payload carries no analyses array: {payload:?}");
+        }
+    };
+    let mut found = Vec::<(String, String)>::new();
+    for row in rows.iter() {
+        let held = match row {
+            Value::Object(held) => held,
+            _ => {
+                panic!("an analyses entry is not an object: {row}");
+            }
+        };
+        assert!(
+            held.len() == 2 && held.contains_key("name") && held.contains_key("source"),
+            "an analyses entry carries exactly the keys name and source: {row}"
+        );
+        let name = match held.get("name").and_then(Value::as_str) {
+            None => {
+                panic!("an analyses entry carries no name string: {row}");
+            }
+            Some(one) => one.to_string(),
+        };
+        let source = match held.get("source").and_then(Value::as_str) {
+            None => {
+                panic!("the analyses entry [{name}] carries no source string: {row}");
+            }
+            Some(one) => one.to_string(),
+        };
+        found.push((name, source));
+    }
+    return found;
+}
+
+/// The `level`/`text` pair of every `log` event, in the order written.
+#[cfg(test)]
+fn logs_of(events: &Vec<proto::event::Event>) -> Vec<(String, String)> {
+    let mut found = Vec::<(String, String)>::new();
+    for event in events.iter() {
+        match event {
+            proto::event::Event::Log(level, text) => {
+                found.push((level.to_string(), text.to_string()));
+            }
+            _ => {}
+        }
+    }
+    return found;
+}
+
+#[test]
+fn list_analyses_lists_the_four_builtins_when_no_plugins_configured() {
+    // Decision 7's built-in half, with NO `analysis_plugins` key in the store at
+    // all: exactly one `result` (no `progress`, no `log` — a plugin-less run
+    // complains of nothing), the four built-ins in `BUILTIN_ANALYSES` order, and
+    // every one of them sourced `builtin`.
+    let store = fixture_store("list_analyses_no_plugins".to_string());
+    let mut work = AnalysisWork::new(store.to_path_buf());
+    let mut out = collecting();
+    let answered = work.do_command(Command::ListAnalyses, &mut out);
+    assert!(answered == interpret::Answered::EndedWith);
+    let events = events_of(&out.frames);
+    assert!(kinds_of(&events) == ["result".to_string()].to_vec());
+    let listed = analyses_of_payload(&payload_of(&events));
+    assert_eq!(
+        listed,
+        vec![
+            ("categories".to_string(), "builtin".to_string()),
+            ("cashflow".to_string(), "builtin".to_string()),
+            ("monthly-stats".to_string(), "builtin".to_string()),
+            ("biggest-spendings".to_string(), "builtin".to_string()),
+        ]
+    );
+    scratch_release(&store);
+}
+
+#[test]
+#[cfg(unix)]
+fn list_analyses_lists_plugin_declared_names() {
+    // The plugin half of decision 7: the fake fixture that ANSWERS the listing
+    // request declares `fake-alpha` and `fake-beta`, and they ride AFTER the
+    // four built-ins, in the plugin's own declaration order, sourced `plugin`. A
+    // clean listing logs nothing and writes no `progress`.
+    let store = fixture_store("list_analyses_plugin_names".to_string());
+    fake_plugin_wrapper(&store, "analysis-plugins/declares", "analyses-answer");
+    write_file(
+        &store,
+        "phin.toml",
+        "analysis_plugins = [\"./analysis-plugins/declares\"]\n",
+    );
+    let mut work = AnalysisWork::new(store.to_path_buf());
+    let mut out = collecting();
+    let answered = work.do_command(Command::ListAnalyses, &mut out);
+    assert!(answered == interpret::Answered::EndedWith);
+    let events = events_of(&out.frames);
+    assert!(kinds_of(&events) == ["result".to_string()].to_vec());
+    let listed = analyses_of_payload(&payload_of(&events));
+    assert_eq!(
+        listed,
+        vec![
+            ("categories".to_string(), "builtin".to_string()),
+            ("cashflow".to_string(), "builtin".to_string()),
+            ("monthly-stats".to_string(), "builtin".to_string()),
+            ("biggest-spendings".to_string(), "builtin".to_string()),
+            ("fake-alpha".to_string(), "plugin".to_string()),
+            ("fake-beta".to_string(), "plugin".to_string()),
+        ]
+    );
+    scratch_release(&store);
+}
+
+#[test]
+#[cfg(unix)]
+fn list_analyses_dedupes_plugin_name_that_collides_with_builtin() {
+    // Decision 8 in BOTH pinned halves, through TWO plugins: the plugin naming a
+    // built-in (`cashflow`) contributes nothing at all, and the plugin name the
+    // two plugins declare rides exactly ONCE, the FIRST occurrence winning. The
+    // four built-ins keep their places at the front either way.
+    let store = fixture_store("list_analyses_dedupe".to_string());
+    write_executable(
+        &store,
+        "analysis-plugins/declares_builtin_name",
+        &declaring_plugin_text("\"cashflow\",\"shared-name\""),
+    );
+    write_executable(
+        &store,
+        "analysis-plugins/declares_again",
+        &declaring_plugin_text("\"shared-name\",\"fake-gamma\""),
+    );
+    write_file(
+        &store,
+        "phin.toml",
+        "analysis_plugins = [\"./analysis-plugins/declares_builtin_name\", \"./analysis-plugins/declares_again\"]\n",
+    );
+    let mut work = AnalysisWork::new(store.to_path_buf());
+    let mut out = collecting();
+    let answered = work.do_command(Command::ListAnalyses, &mut out);
+    assert!(answered == interpret::Answered::EndedWith);
+    let events = events_of(&out.frames);
+    assert!(kinds_of(&events) == ["result".to_string()].to_vec());
+    let listed = analyses_of_payload(&payload_of(&events));
+    assert_eq!(
+        listed,
+        vec![
+            ("categories".to_string(), "builtin".to_string()),
+            ("cashflow".to_string(), "builtin".to_string()),
+            ("monthly-stats".to_string(), "builtin".to_string()),
+            ("biggest-spendings".to_string(), "builtin".to_string()),
+            ("shared-name".to_string(), "plugin".to_string()),
+            ("fake-gamma".to_string(), "plugin".to_string()),
+        ]
+    );
+    scratch_release(&store);
+}
+
+#[test]
+#[cfg(unix)]
+fn list_analyses_warns_as_log_events_when_plugin_broken() {
+    // A plugin that does not answer the listing request (the fake fixture's
+    // `analyses-error` mode, the old-plugin shape the doc's Versioning rule
+    // names) is ONE `log` warning naming it, and the command STILL answers its
+    // one `result`: a broken plugin never costs the user the built-ins. The
+    // `log` precedes the `result`, and the lister's own warning wears the
+    // `analyses:` prefix.
+    let store = fixture_store("list_analyses_broken_plugin".to_string());
+    fake_plugin_wrapper(&store, "analysis-plugins/errors", "analyses-error");
+    write_file(
+        &store,
+        "phin.toml",
+        "analysis_plugins = [\"./analysis-plugins/errors\"]\n",
+    );
+    let mut work = AnalysisWork::new(store.to_path_buf());
+    let mut out = collecting();
+    let answered = work.do_command(Command::ListAnalyses, &mut out);
+    assert!(answered == interpret::Answered::EndedWith);
+    let events = events_of(&out.frames);
+    assert!(kinds_of(&events) == ["log".to_string(), "result".to_string()].to_vec());
+    let logged = logs_of(&events);
+    assert!(logged.len() == 1, "exactly one warning: {logged:?}");
+    assert!(
+        logged[0].0 == "warning",
+        "the listing warning is a warning-level log: {logged:?}"
+    );
+    assert!(
+        logged[0].1.starts_with("analyses: "),
+        "the listing warning carries the analyses prefix: {}",
+        logged[0].1
+    );
+    assert!(
+        logged[0].1.contains("./analysis-plugins/errors"),
+        "the warning names the plugin: {}",
+        logged[0].1
+    );
+    let listed = analyses_of_payload(&payload_of(&events));
+    let builtins: Vec<(String, String)> = listed
+        .iter()
+        .filter(|(_name, source)| source == "builtin")
+        .cloned()
+        .collect();
+    assert!(
+        builtins.len() == 4,
+        "the four built-ins still ride out: {listed:?}"
+    );
+    scratch_release(&store);
+}
+
+#[test]
+#[cfg(unix)]
+fn list_analyses_logs_a_malformed_plugin_key_and_still_succeeds() {
+    // The malformed-key edge: a non-array `analysis_plugins` value is the typed
+    // `ConfigIssue` of the config reader, logged as ONE `log` event carrying the
+    // `config:` prefix, and NOTHING else changes — the plugin-less listing is
+    // still the four built-ins plus the ONE terminal `result`.
+    let store = fixture_store("list_analyses_malformed_key".to_string());
+    write_file(&store, "phin.toml", "analysis_plugins = 3\n");
+    let mut work = AnalysisWork::new(store.to_path_buf());
+    let mut out = collecting();
+    let answered = work.do_command(Command::ListAnalyses, &mut out);
+    assert!(answered == interpret::Answered::EndedWith);
+    let events = events_of(&out.frames);
+    assert!(kinds_of(&events) == ["log".to_string(), "result".to_string()].to_vec());
+    let logged = logs_of(&events);
+    assert!(logged.len() == 1, "exactly one complaint: {logged:?}");
+    assert!(
+        logged[0].1.starts_with("config: "),
+        "the config complaint carries the config prefix: {}",
+        logged[0].1
+    );
+    let listed = analyses_of_payload(&payload_of(&events));
+    assert!(
+        listed.len() == 4 && listed.iter().all(|(_name, source)| source == "builtin"),
+        "a malformed key costs NO built-in: {listed:?}"
+    );
     scratch_release(&store);
 }
 
