@@ -3,9 +3,9 @@
 //
 // Phase 4 deferred the plugin doc test to plan item 7.5
 // (`.agents/plans/2026-11-23_phase-4-import-extraction/01_plan.md`), and
-// `analysis_host.rs` reads only ONE of the nine `test-example` markers of
+// `analysis_host.rs` reads only ONE of the eleven `test-example` markers of
 // `doc/architecture/plugin-protocol.md` (`plugin-analyse-request`, through its
-// own private copy of `proto`'s doc scan). So the other eight markers and their
+// own private copy of `proto`'s doc scan). So the other ten markers and their
 // fenced blocks were free to drift from the code. This file is the reader that
 // closes that gap: it walks the doc, and asserts what the shipped hosts
 // actually accept and produce, so a doc edit that renames, drops or reorders a
@@ -44,14 +44,18 @@ const DOC_PATH: &str = "doc/architecture/plugin-protocol.md";
 /// HTML comment so the doc renders as prose.
 const MARKER_PREFIX: &str = "<!-- test-example id=";
 
-/// THE nine examples of the plugin protocol doc, sorted for a set comparison:
-/// the pairs of three verbs, the transaction object, the annotation object, the
-/// analysis table and the error line. Exactly one occurrence of each; a tenth
-/// marker means the doc grew without this list growing with it, and a missing
-/// one means a contract the hosts still implement lost its documentation.
-const EXAMPLE_IDS: [&str; 9] = [
+/// THE eleven examples of the plugin protocol doc, sorted for a set
+/// comparison: the pairs of three verbs, the listing pair of the `analyses`
+/// request (issue #14), the transaction object, the annotation object, the
+/// analysis table and the error line. Exactly one occurrence of each; an
+/// eleventh marker means the doc grew without this list growing with it, and
+/// a missing one means a contract the hosts still implement lost its
+/// documentation.
+const EXAMPLE_IDS: [&str; 11] = [
     "plugin-analyse-request",
     "plugin-analyse-response",
+    "plugin-analyses-request",
+    "plugin-analyses-response",
     "plugin-error",
     "plugin-extract-annotation",
     "plugin-extract-request",
@@ -206,10 +210,11 @@ fn sorted(values: &[&str]) -> Vec<String> {
 
 #[test]
 fn every_test_example_marker_of_the_plugin_protocol_doc_is_unique_and_known() {
-    // NAMING: the doc's markers are exactly the nine known ids, each of them
-    // exactly once. A tenth, a missing, or a doubled marker all fail here, and
-    // every one of them is a doc bug the other three tests cannot point at (they
-    // look up blocks BY marker, so a renamed marker reads as an empty block).
+    // NAMING: the doc's markers are exactly the eleven known ids, each of
+    // them exactly once. An eleventh, a missing, or a doubled marker all
+    // fail here, and every one of them is a doc bug the other three tests
+    // cannot point at (they look up blocks BY marker, so a renamed marker
+    // reads as an empty block).
     let text = read_plugin_protocol_doc();
     let found = example_ids(&text);
     assert!(
@@ -227,7 +232,7 @@ fn every_test_example_marker_of_the_plugin_protocol_doc_is_unique_and_known() {
     }
     assert_eq!(
         sorted_found, expected,
-        "the doc's marker ids are not the nine documented ones"
+        "the doc's marker ids are not the eleven documented ones"
     );
 
     for id in EXAMPLE_IDS.iter() {
@@ -389,6 +394,77 @@ fn the_plugin_protocol_examples_carry_the_fields_the_core_reads() {
         keys_of(&analyse_request),
         sorted(&["v", "cmd", "name", "transactions", "categories", "year"]),
         "the analyse request names the dataset, the tree and the year"
+    );
+
+    // The `analyses` pair of issue #14 (the listing verb): the request
+    // carries NOTHING but `v` and `cmd` — and the request the host actually
+    // builds (`analysis_host::analyses_request_line`) carries the same SET of
+    // keys as the doc example. The response is ONE line, the `analyses`
+    // event; its `end` terminator is the very line the `analyse` example
+    // shows, named in the doc's prose, so the block holds only the event.
+    let analyses_request = one_object(
+        &fenced_block_after(
+            &text,
+            &format!("{MARKER_PREFIX}plugin-analyses-request -->"),
+        ),
+        "plugin-analyses-request",
+    );
+    assert_eq!(
+        keys_of(&analyses_request),
+        sorted(&["v", "cmd"]),
+        "the listing request carries no parameters at all"
+    );
+    assert_eq!(
+        analyses_request
+            .get("cmd")
+            .and_then(serde_json::Value::as_str),
+        Some("analyses"),
+        "the listing verb is `analyses`"
+    );
+    let built_analyses_request = match serde_json::from_str(&analysis_host::analyses_request_line())
+    {
+        Err(reason) => {
+            panic!("the host's listing request is not one JSON object: {reason}");
+        }
+        Ok(held) => held,
+    };
+    assert_eq!(
+        keys_of(&built_analyses_request),
+        keys_of(&analyses_request),
+        "the request the host builds carries exactly the doc example's keys"
+    );
+    let analyses_answer = one_object(
+        &fenced_block_after(
+            &text,
+            &format!("{MARKER_PREFIX}plugin-analyses-response -->"),
+        ),
+        "plugin-analyses-response",
+    );
+    assert_eq!(
+        keys_of(&analyses_answer),
+        sorted(&["v", "event", "names"]),
+        "the listing answer names the plugin's declared analyses"
+    );
+    assert_eq!(
+        analyses_answer
+            .get("event")
+            .and_then(serde_json::Value::as_str),
+        Some("analyses"),
+        "the listing event is `analyses`"
+    );
+    let declared = match analyses_answer
+        .get("names")
+        .and_then(serde_json::Value::as_array)
+    {
+        None => {
+            panic!("the listing example declares its names in a `names` array");
+        }
+        Some(rows) => rows.to_vec(),
+    };
+    assert_eq!(
+        declared,
+        vec![serde_json::Value::from("expense-count")],
+        "the doc example names the very name the contract test pins for the shipped example"
     );
 
     // The error line: `text` is what the core reports, `plugin` and `code` are

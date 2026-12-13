@@ -37,6 +37,20 @@ ONE fixture serves every `run_plugin_analyses` test:
         NOT part of this contract: the core must refuse it by name ("{name} is
         not an analysis plugin: it answered probe") instead of reading it as a
         table.
+  analyses-answer
+        answers the LISTING request (`cmd: "analyses"`, issue #14) with the
+        `analyses` event naming two names, then the `end` terminator; an
+        `analyse` request is declined with a bare `end`. This is the shape
+        `list_plugin_analyses` reads.
+  analyses-error
+        answers the listing request with the protocol's `error` event naming
+        the plugin, then exits: the old-plugin shape (a plugin that does not
+        know `analyses` answers `unknown-command` per the doc's Versioning
+        rule). The core turns it into ONE warning and keeps listing.
+  analyses-table
+        answers the listing request with a `table` line — an answer this
+        contract does not define: the core must warn once, name the plugin,
+        and finish the child.
 
 The plugin name it reports in its own events is `fake-analysis`; the core's
 configured plugin name is the configured `analysis_plugins` path string, not
@@ -99,6 +113,31 @@ def main():
 
     for line in sys.stdin:
         request = json.loads(line)
+
+        # The LISTING verb (issue #14) comes before the `analyse` gate: the
+        # modes below answer it, and every other mode falls into the
+        # unknown-command shape the doc's Versioning section pins.
+        if request.get("cmd") == "analyses":
+            if mode == "analyses-answer":
+                send({"v": 1, "event": "analyses",
+                      "names": ["fake-alpha", "fake-beta"]})
+                send({"v": 1, "event": "end"})
+                continue
+            if mode in ("analyses-error", "analyses-table"):
+                if mode == "analyses-error":
+                    send({"v": 1, "event": "error", "plugin": "fake-analysis",
+                          "code": "unknown-command",
+                          "text": "this plugin speaks only analyse"})
+                else:
+                    send({"v": 1, "event": "table", "name": "not for the lister",
+                          "columns": ["month"], "column_types": ["text"],
+                          "rows": [["2024-01"]]})
+                return 0
+            send({"v": 1, "event": "error", "plugin": "fake-analysis",
+                  "code": "unknown-command",
+                  "text": "this plugin speaks only analyse"})
+            continue
+
         if request.get("cmd") != "analyse":
             send({"v": 1, "event": "error", "plugin": "fake-analysis",
                   "code": "unknown-command", "text": "this plugin speaks only analyse"})

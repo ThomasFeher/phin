@@ -1449,6 +1449,26 @@ fn the_rust_analysis_example_answers_an_unknown_command_and_survives() {
     cleanup(&dir);
 }
 
+/// 7: the LISTING verb of issue #14: the example plugin answers the
+/// `analyses` request with exactly the ONE name it implements, and the
+/// core's lister hands that name back with ZERO warnings — no store is
+/// needed because listing never touches the dataset. The declaration is
+/// listing-only: the dispatch legs 1–3 above prove that the `analyse`
+/// path still routes exactly as decision 22 has it.
+#[test]
+fn the_rust_analysis_example_declares_its_analysis_name() {
+    let (names, warnings) = analysis_host::list_plugin_analyses(&[analysis_plugin()]);
+    assert!(
+        warnings.is_empty(),
+        "a clean declaration warns nothing: {warnings:?}"
+    );
+    assert_eq!(
+        names,
+        vec![ANALYSIS_NAME.to_string()],
+        "the example declares exactly the one name it implements"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // THE TWO TESTS of plan item 7.6 (task T4): the annotation event on the plugin
 // wire, seen THROUGH THE HARNESS. The annotation-emitting plugin here is the
