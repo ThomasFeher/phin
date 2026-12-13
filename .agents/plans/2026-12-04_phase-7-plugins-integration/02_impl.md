@@ -509,3 +509,39 @@ a grep as well as the `--bins` build.
 - [A CORRECTION THE DEVELOKER MADE AGAINST THE REVIEW, with a probe] the review's LOW-2 claimed a `'\u{0}'`-style char escape would make the scanner mis-slice a body because the escape's braces get counted. The developer showed that is FALSE: the braces in `\u{7d}` are balanced, so depth is unaffected, and its `rustc` probe of old vs new `literal_span` sliced at the same place either way. The residual hazard is quote-pairing, not brace depth. The fix still shipped (cheap and correct), but the diagnosis was not repeated as established fact. This is the third time in this run that a subagent's correction of a superior's brief/finding was the right call.
 - [STANDING RULE REINFORCED] every scratch build used `--target-dir` inside its own /tmp tree; the repo's `target/` was never written to by a mutated build, and the scratch tree was verified byte-identical to the repo afterwards (`diff -r -x target`). The parity test reads source files at RUNTIME, which makes mutation probing cheap: run the already-built scratch binary against mutated sources, no rebuild (the developer's five mutation probes used zero cargo calls).
 - [T30 ORCHESTRATOR VERIFICATION] gate at final content: `cargo test --workspace` -> **594 passed / 0 failed / 29 targets**; `cargo fmt --all -- --check` clean; `cargo check --workspace` clean; doc gate 0 `unresolved link` / 54 `links to private item` (40 core / 10 proto / 2 cli / 2 gui); the test file holds zero expected-sentence literals; nothing staged, `git status` shows only the new file and the plan dir.
+
+## Run closed (Phase 7, 2026-12-04 plan)
+
+All 32 tasks are DONE; T24 was investigated and CLOSED as not-a-defect. The plan
+file `01_plan.md` was never edited; every record lives in this file.
+
+Final state at close: workspace test gate **594 passed / 0 failed / 0 ignored
+across 29 targets**; `cargo fmt --all -- --check` and `cargo check --workspace`
+clean; rustdoc gate 0 `unresolved link` in all three render configurations
+(libs, libs+private, bins+private, the latter two after T17/T17b/T19/T21) and
+54 `links to private item` (40 core / 10 proto / 2 cli / 2 gui), which T18 closed
+as an expected condition; zero line-number citations to the four architecture
+docs remain (A5, A7); the four bin targets are `phin-core`, `phin-cli`,
+`phin-tui`, `phin-gui` (T21) with `FALLBACK_CORE_EXECUTABLE = "phin-core"`.
+
+Open issues not touched by this run: #11, #13 (a daemon-spawn/port race flake in
+`core/tests/import_lifecycle.rs`), #14.
+
+Standing rules this run produced, for the next one:
+- never `git commit -- .` (it leaked twice: `814aaa5`, `6d99c48`); stage explicit paths
+- the workspace gate runs BEFORE a commit message is written, doc-only diffs included
+- write the brief to `briefs/TN.md` before dispatch; briefs give a rule's LOCATION and the
+  accuracy standard, never the sentence; budgets count the brief's own enumerated gates
+  plus slack, never a round number nobody added up
+- `cargo test -p core --lib --bins` is the standing `core` test gate (`--lib` alone never
+  compiles `main.rs`)
+- a warnings-count gate is necessary, not sufficient: rustdoc is silent about links on
+  private items and about bin targets, and a rendered page can show dead brackets while
+  the count reads zero
+- a test is only a test if a mutation is shown to fail it; a doc comment citing a rule the
+  doc never states is labelled INFERENCE of this build
+- scratch builds live outside the repository's `target/` (one cycle poisoned it and a
+  later gate run reused the mutated binaries, reporting a false failure)
+- no side work while a subagent runs; mechanical sweeps belong to the orchestrator;
+  "if you get stuck, write what you have and submit" beats an exhaustive review that
+  never lands
