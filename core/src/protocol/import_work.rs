@@ -2211,11 +2211,14 @@ fn the_wrong_type_refusal_text_is_pinned_in_full() {
     // is this renderer's sentence PLUS the complaint the variant carries, so the
     // whole text is pinned here. `WrongType` carries more than a wrong JSON
     // type — a refused RANGE, refused CONTENT inside a TEXT key, and the NAME of
-    // the file root or of a section — so the sentence may name nothing but the
-    // refusal itself; a sentence claiming a type lies about three of the four.
-    // This is one of the FOUR renderers that must agree word-for-word, and the
-    // carried texts below are verbatim out of the producers of `transport_cfg`:
-    // mutating this renderer's sentence fails this test.
+    // a SECTION — so the sentence may name nothing but the refusal itself; a
+    // sentence claiming a type lies about three of the four. This is one of the
+    // FOUR renderers that must agree word-for-word. The `range` and `content`
+    // texts below are verbatim out of the producers of `transport_cfg`; the bare
+    // `root` text is NOT: no producer emits a bare file name, and it is kept
+    // exactly to pin the renderer over a name with nothing around it (the
+    // variant accepts any string). Mutating this renderer's sentence fails this
+    // test.
     let range = "core.idle_timeout must be a POSITIVE number of seconds, saw -5".to_string();
     let content = "core.address has an empty host".to_string();
     let root = "phin.toml".to_string();

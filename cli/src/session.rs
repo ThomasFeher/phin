@@ -441,11 +441,14 @@ mod tests {
         // The rendering of one `transport_cfg::ConfigIssue::WrongType` is the
         // sentence below PLUS the complaint the variant carries, so the whole
         // text is pinned here. `WrongType` carries a refused RANGE, refused
-        // CONTENT inside a TEXT key and the NAME of the file root or a section
-        // as well as a wrong JSON type, so the sentence may name nothing but
-        // the refusal itself — a sentence about a type lies about three of the
-        // four. The carried texts are verbatim out of the producers of
-        // `transport_cfg`; mutating this renderer's sentence fails this test.
+        // CONTENT inside a TEXT key and the NAME of a SECTION as well as a wrong
+        // JSON type, so the sentence may name nothing but the refusal itself — a
+        // sentence about a type lies about three of the four. The `range` and
+        // `content` texts are verbatim out of the producers of `transport_cfg`;
+        // the bare `root` text is NOT: no producer emits a bare file name, and
+        // it is kept exactly to pin the renderer over a name with nothing around
+        // it (the variant accepts any string). Mutating this renderer's sentence
+        // fails this test.
         let range = "core.idle_timeout must be a POSITIVE number of seconds, saw -5".to_string();
         let content = "core.address has an empty host".to_string();
         let root = "phin.toml".to_string();
