@@ -12,16 +12,19 @@ VCS: git | branch: main | base: f502376483b838689efd5bed9ec5d956a2854acf | plan 
 |----|-------------------------------|--------|--------------|----------------|
 | T1 | DONE                          | 1      | 7a0a60c8b118 | dev:01M9R1KG6YTW79KE4XX3F1RQRF/tasks:0; rev:01M9R2DBJ6DGMSNQV2NYH8XRR3/tasks:0 |
 | T2 | DONE                          | 1      | ef5bc84e5937 | dev:01M9R2VYMYES8950HH7CMQ8NXY/tasks:0; rev:01M9R4QD5ZG021BDAJS0EYJ2YM/tasks:0 |
-| T3 | REVIEW                        | 1      |              | dev:01M9R7XE4WYN91G077QKPT7YHB/tasks:0; rev:01M9R9FHCTDXZB4QH7ABTQKMKC/tasks:0 |
-| T4 | TODO                          | 0      |              |                |
+| T3 | DONE                          | 1      | f08b77426665 | dev:01M9R7XE4WYN91G077QKPT7YHB/tasks:0; rev:01M9R9FHCTDXZB4QH7ABTQKMKC/tasks:0 |
+| T4 | REVIEW | 1 | | dev:01M9RAFCP0E42693TKDP8VJMXX/tasks:0 (gen1+2 corrupted no-op; gen3-6 small-step completion); rev:01M9RH577M8B78ZTKQHD1EJ32G/tasks:0 |
 
 ## Findings log (implementation)
 - [developer] T2: CMD_ANALYSE is actually a private const (brief said "pub like CMD_ANALYSE" — new consts made pub per interfaces); plugin-analyse-response doc block is actually two lines (table+end), but the explicit single-fenced-line instruction was followed for the new markers — dev handoff, reviewer accepted
 - [developer] T2: warning shape implemented as house shape `analysis plugin {name} reported: {text}` (matches ask_one) instead of brief sketch `"{name}: {text}"` — reviewer: intentional, satisfies "contains plugin name"
 - [reviewer] T2 gate re-run: cargo test --workspace all ok (core lib 441); fmt clean; dispatch provably untouched (zero deletion lines in analysis_host diff) — reviewer run 01M9R4QD5ZG021BDAJS0EYJ2YM
-- [reviewer] T2 low/cosmetic: plugin-protocol.md Versioning paragraph wraps mid-phrase across the inserted sentence — left as-is, renders fine
+- [reviewer] T3 gate re-run: cargo test --workspace green (core lib 446, 5 new list_analyses_* tests); fmt clean; diff additions-only 426/0 — decision-22 dispatch and refusal text byte-unchanged — reviewer run 01M9R9FHCTDXZB4QH7ABTQKMKC
+- [reviewer] T3 info: `config: {issue:?}` is a 5th user-visible ConfigIssue rendering alongside the four config_issue_text renderers pinned by tests/tests/config_renderer_parity.rs — plan gap, brief pinned the text; reviewer suggests optional follow-up to unify, not part of this plan
+- [reviewer] T3: cli cli_lifecycle t2_error_exit_of_an_unknown_analysis flake not reproducible (5x standalone + full workspace runs all ok) — pre-existing environment flake, not attributable to the diff
 - [developer] T1: adding list-analyses also required updating the fifth positional test `appending_a_row_to_the_command_table_validates_the_new_command_with_no_other_change` (commands.rs) — its pins (documented 9→10, appended 10→11, archive position 9→10) shift because list-analyses took position 9 — dev handoff, verified by reviewer
 - [reviewer] T1 gate re-run: cargo test --workspace all suites ok; cargo fmt --all -- --check clean — reviewer run 01M9R2DBJ6DGMSNQV2NYH8XRR3
+- [reviewer] T2 low/cosmetic: plugin-protocol.md Versioning paragraph wraps mid-phrase across the inserted sentence — left as-is, renders fine
 
 ## Decision log (implementation)
 | # | decision | rationale | decider (agent|user) | status (JUSTIFIED | NEEDS_USER resolved) |

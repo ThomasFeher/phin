@@ -7,6 +7,7 @@
 
 use egui::Ui;
 
+use crate::model::AnalysisChoice;
 use crate::model::Inputs;
 use crate::model::UiModel;
 
@@ -36,11 +37,10 @@ pub fn draw(ui: &mut Ui, model: &UiModel, inputs: &mut Inputs) {
             "path",
             &mut inputs.import_requested,
         );
-        verb_field(
+        analyze_field(
             ui,
-            "analyze",
+            &model.analyses,
             &mut inputs.analyze_name,
-            "name",
             &mut inputs.analyze_requested,
         );
         ui.horizontal(|ui| {
@@ -86,6 +86,46 @@ fn verb_field(ui: &mut Ui, label: &str, field: &mut String, hint: &str, requeste
         ui.label(label);
         ui.add(egui::TextEdit::singleline(field).hint_text(hint));
         *requested = ui.button(label).clicked();
+    });
+}
+
+/// The analyze row: the analysis name comes from the drop-down the daemon's
+/// `list-analyses` answer fed (built-ins and plugin-declared names in two
+/// labeled sections, so the distinction is clear at drop-down time), NOT
+/// from free text — the free-text field is replaced outright. The button
+/// assigns the frame's requested flag exactly as [`verb_field`] did; an
+/// empty field with a clicked button stays no command (the model's rule).
+/// A `field` holding a name outside the listed choices (a stale default) is
+/// shown by the combo regardless — harmless.
+fn analyze_field(
+    ui: &mut Ui,
+    choices: &[AnalysisChoice],
+    field: &mut String,
+    requested: &mut bool,
+) {
+    ui.horizontal(|ui| {
+        ui.label("analyze");
+        egui::ComboBox::from_id_salt("analyze-name")
+            .selected_text(field.clone())
+            .show_ui(ui, |ui| {
+                if choices.len() == 0 {
+                    ui.label("no analyses listed");
+                } else {
+                    ui.label("built-in analyses");
+                    for choice in choices.iter() {
+                        if choice.source == "builtin" {
+                            ui.selectable_value(field, choice.name.clone(), choice.name.clone());
+                        }
+                    }
+                    ui.label("plugin analyses");
+                    for choice in choices.iter() {
+                        if choice.source == "plugin" {
+                            ui.selectable_value(field, choice.name.clone(), choice.name.clone());
+                        }
+                    }
+                }
+            });
+        *requested = ui.button("analyze").clicked();
     });
 }
 
