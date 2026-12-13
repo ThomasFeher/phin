@@ -3,7 +3,7 @@
 //! The vocabulary is exactly the command table of
 //! `doc/architecture/core-protocol.md` ("Commands", "All known commands"): verb
 //! first, the JSON field `cmd` names the command, and the parameter names the
-//! table fixes are the JSON fields of the line. All nine documented commands
+//! table fixes are the JSON fields of the line. All ten documented commands
 //! are modelled; nothing that the doc does not name exists here.
 //!
 //! [`Command`] is the TYPED VIEW of one row of that table, which plan item 3.2
@@ -23,9 +23,10 @@
 //! position is the position of the row in the order the doc lists its
 //! commands, so a row inserted into the doc's table shifts the positions of
 //! the rows behind it: `analyze` stands at position 3 because the doc lists it
-//! directly after `report`, and `set-category` through `shutdown` are at 4
-//! through 8 — in [`command_parameters`] and in [`read_typed_command`] alike,
-//! which the test
+//! directly after `report`, `set-category` through `shutdown` are at 4 through
+//! 8, and a row may only be appended at the end of the table (`list-analyses`
+//! stands last at 9) — in [`command_parameters`] and in
+//! [`read_typed_command`] alike, which the test
 //! `every_typed_command_writes_the_parameters_of_the_row_it_names` checks.
 //!
 //! A command name that the table does not contain is the typed error
@@ -79,6 +80,10 @@ pub enum Command {
     Cancel,
     /// `shutdown` — exit the daemon and remove `state/core.lock`.
     Shutdown,
+    /// `list-analyses` — ask which analysis names `analyze` accepts; the
+    /// `result` payload of the command names them under `analyses` (see
+    /// `doc/architecture/core-protocol.md`, "Commands").
+    ListAnalyses,
 }
 
 /// What a `confirm-annotation` command refers to.
@@ -214,6 +219,9 @@ fn command_parameters(command: &Command) -> (usize, Vec<Value>) {
         Command::Shutdown => {
             return (8, Vec::<Value>::new());
         }
+        Command::ListAnalyses => {
+            return (9, Vec::<Value>::new());
+        }
     }
 }
 
@@ -297,6 +305,9 @@ fn read_typed_command(
             }
             8 => {
                 return Ok(Command::Shutdown);
+            }
+            9 => {
+                return Ok(Command::ListAnalyses);
             }
             _ => {
                 return Err(CodecError::UnknownCommand(name.to_string()));

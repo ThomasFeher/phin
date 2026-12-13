@@ -12,7 +12,8 @@
 //! the number of transactions the learned rule now covers, and an `analyze`
 //! result's `tables` are kept as they arrived on the wire
 //! ([`serde_json::Value`], shown by the view as plain rows — the GUI does NOT
-//! re-render tables specially).
+//! re-render tables specially), and a `list-analyses` result's `analyses`
+//! entries name the drop-down choices the analyze row picks from.
 //!
 //! [`Inputs`] is the raw widget state of one frame — the text fields and the
 //! buttons the user touched — and [`dispatch_requests`] is the ONLY reading of
@@ -41,6 +42,24 @@ use serde_json::Value;
 /// protocol asks for is exactly `"user"`.
 const REASON_USER: &str = "user";
 
+/// The two `source` kinds the daemon's `list-analyses` answer uses (the
+/// `analyses` entries of the doc example `core-event-result-list-analyses`),
+/// spelled exactly as on the wire. An entry naming any other source is
+/// skipped (forward compatibility with later daemons).
+const SOURCE_BUILTIN: &str = "builtin";
+const SOURCE_PLUGIN: &str = "plugin";
+
+/// One analysis name the daemon accepts: an entry of the `analyses` array of
+/// a `list-analyses` result, its `name` and its `source` exactly as the wire
+/// delivered them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AnalysisChoice {
+    /// The analysis name, as an `analyze` command would name it.
+    pub name: String,
+    /// Where the name comes from: [`SOURCE_BUILTIN`] or [`SOURCE_PLUGIN`].
+    pub source: String,
+}
+
 /// The structured state of the GUI window, as the tests below pin it: the
 /// status line, the events log, the pending annotation ids the last
 /// `list-pending` listed, the last `affected` count, and the tables of the
@@ -63,6 +82,11 @@ pub struct UiModel {
     /// The `tables` payload of the LAST `analyze` result, as the
     /// [`serde_json::Value`] the wire carried (the view shows plain rows).
     pub last_tables: Option<Value>,
+    /// The `analyses` of the LAST `list-analyses` result: every analysis
+    /// name the daemon accepts, built-ins first and plugin-declared names
+    /// after — the drop-down the view shows. Empty until the daemon has
+    /// answered one.
+    pub analyses: Vec<AnalysisChoice>,
 }
 
 impl UiModel {
@@ -74,6 +98,7 @@ impl UiModel {
             pending: Vec::<String>::new(),
             affected: None,
             last_tables: None,
+            analyses: Vec::<AnalysisChoice>::new(),
         };
     }
 
@@ -127,6 +152,42 @@ impl UiModel {
                 match payload.get("tables") {
                     Some(tables) => {
                         self.last_tables = Some(tables.clone());
+                    }
+                    None => {}
+                }
+                // The `analyses` of a `list-analyses` result (the doc
+                // example `core-event-result-list-analyses`): an entry's
+                // `name` and `source` keys, both strings; a `source` of an
+                // unknown kind skips the entry (forward compatibility), and
+                // so does an entry missing either key. A listed NON-array
+                // clears the list; a result without the key at all leaves
+                // the LAST listing standing.
+                match payload.get("analyses") {
+                    Some(Value::Array(entries)) => {
+                        let mut choices = Vec::<AnalysisChoice>::new();
+                        for entry in entries.iter() {
+                            let name = match entry.get("name") {
+                                Some(Value::String(name)) => name.to_string(),
+                                _other => continue,
+                            };
+                            let source = match entry.get("source") {
+                                Some(Value::String(source))
+                                    if source.as_str() == SOURCE_BUILTIN
+                                        || source.as_str() == SOURCE_PLUGIN =>
+                                {
+                                    source.to_string()
+                                }
+                                _other => continue,
+                            };
+                            choices.push(AnalysisChoice {
+                                name: name,
+                                source: source,
+                            });
+                        }
+                        self.analyses = choices;
+                    }
+                    Some(_other) => {
+                        self.analyses = Vec::<AnalysisChoice>::new();
                     }
                     None => {}
                 }

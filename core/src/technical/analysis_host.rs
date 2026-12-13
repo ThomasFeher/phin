@@ -14,6 +14,13 @@
 //! name ([`probe_refusal`] again NAMES the plugin, the way Phase 4 pinned its
 //! importer-side refusals).
 //!
+//! The module also carries the LISTING verb `analyses`
+//! ([`list_plugin_analyses`], issue #14): the plugin binary ITSELF states
+//! which analysis NAMES it provides. Listing is ADVISORY — the declaration
+//! never routes dispatch, planning decision 22 stays exactly as it was: the
+//! `analyse` verb still goes to EVERY plugin and a decline is still a bare
+//! `end`.
+//!
 //! Two rules of plan item 5.5 hold this module together:
 //!
 //! * **A plugin failure is never fatal.** Every warning is collected and the
@@ -86,11 +93,23 @@ const WIRE_VERSION: i64 = 1;
 /// analyses").
 const CMD_ANALYSE: &str = "analyse";
 
+/// The LISTING verb of an analysis plugin (`plugin-protocol.md`:
+/// "`analyses` (analysis plugin)"): it asks which analysis names the plugin
+/// provides. Answering it is listing-only (issue #14) — it never grants or
+/// refuses anything, dispatch stays with decision 22. Public for the
+/// core/GUI side that assembles the list of analysable names.
+pub const CMD_ANALYSES: &str = "analyses";
+
 /// Plugin events of the `analyse` conversation.
 const EVENT_TABLE: &str = "table";
 const EVENT_END: &str = "end";
 const EVENT_ERROR: &str = "error";
 const EVENT_PROBE: &str = "probe";
+
+/// The event with which an analysis plugin answers [`CMD_ANALYSES`]
+/// (`plugin-protocol.md`, the `analyses` example); public like the verb it
+/// belongs to.
+pub const EVENT_ANALYSES: &str = "analyses";
 
 /// One configured analysis plugin: an executable argv plus the name the host
 /// reports failures under (the CONFIGURED path string of `analysis_plugins`,
@@ -210,6 +229,19 @@ pub fn analyse_request_line(
     // plainly; the insertion order above is the doc's reading order and the
     // plugin protocol's objects are matched by KEY, not by position — which is
     // what the doc-shape test asserts (the same SET of keys).
+    return Value::Object(request).to_string();
+}
+
+/// The `analyses` request of `doc/architecture/plugin-protocol.md` as one
+/// wire line: the LISTING verb that asks which analysis names the plugin
+/// provides, carrying NOTHING but `v` and `cmd` — no dataset, no name, no
+/// year. Same key-order caveat as [`analyse_request_line`]: the map writes
+/// `cmd` before `v`, the doc example shows the doc's reading order, and the
+/// wire is matched by KEY.
+pub fn analyses_request_line() -> String {
+    let mut request = Map::<String, Value>::new();
+    request.insert("v".to_string(), Value::from(WIRE_VERSION));
+    request.insert("cmd".to_string(), Value::from(CMD_ANALYSES));
     return Value::Object(request).to_string();
 }
 
@@ -596,6 +628,189 @@ fn ask_one(
             }
         }
     }
+}
+
+/// The core's OWN listing pass over the analysis plugins (issue #14, user
+/// decision on names): every plugin is asked — through a child of its own —
+/// which analysis names it provides, via the `analyses` request of
+/// `plugin-protocol.md` ([`analyses_request_line`]). The declared names come
+/// back in CONFIGURATION order, each plugin's own declaration order kept.
+///
+/// Listing is ADVISORY: a declared name only JOINS THE LIST of analysable
+/// names. Dispatch stays exactly as decision 22 has it — every requested
+/// name still goes to every plugin, and a plugin that never answers the
+/// `analyses` request (an old plugin's `error unknown-command`, or a timeout)
+/// simply declares nothing and loses nothing.
+///
+/// Every warning NAMES its plugin and never stops the listing: the next
+/// plugin still gets its turn, no branch panics or retries, and every child
+/// is finished on every path — exactly the lifecycle rule of
+/// [`run_one_plugin`].
+pub fn list_plugin_analyses(plugins: &[AnalysisPlugin]) -> (Vec<String>, Vec<String>) {
+    let mut names = Vec::<String>::new();
+    let mut warnings = Vec::<String>::new();
+    for plugin in plugins.iter() {
+        warnings.extend(list_one_plugin(plugin, &mut names));
+    }
+    return (names, warnings);
+}
+
+/// One plugin's listing turn: start its child, send the ONE `analyses`
+/// request line, and read its answer until the `end` terminator — the
+/// declared names are APPENDED to `names`, and the returned [`Vec`] holds
+/// this plugin's warnings (empty when it declared cleanly). A non-string
+/// entry of the `names` array is SKIPPED with a warning of its own; the
+/// answer is then read to its terminator (partial collection is allowed).
+///
+/// Every branch ends the child through [`ProcessHandle::finish`], the one
+/// exit path of every child; the timeout is the plugin's OWN window, no new
+/// timeout constant exists.
+fn list_one_plugin(plugin: &AnalysisPlugin, names: &mut Vec<String>) -> Vec<String> {
+    let mut complaints = Vec::<String>::new();
+    let mut process =
+        match plugin_proc::start(&plugin.argv, plugin.name.as_str(), plugin.timeout_secs) {
+            Ok(process) => process,
+            Err(reason) => {
+                complaints.push(start_failure(plugin.name.as_str(), reason));
+                return complaints;
+            }
+        };
+    match process.send(&analyses_request_line()) {
+        Ok(()) => {}
+        // The child's stdin pipe is gone: the crashed-child shape, naming the
+        // plugin, exactly as `ask_one` reports a request it could not write.
+        Err(RunError::Io(reason)) => {
+            let died = process.finish();
+            complaints.push(child_failure(
+                plugin.name.as_str(),
+                &format!("its analyses request could not be written ({reason})"),
+                died,
+            ));
+            return complaints;
+        }
+        Err(RunError::Closed) => {
+            let died = process.finish();
+            complaints.push(child_failure(
+                plugin.name.as_str(),
+                "closed its input before the analyses request",
+                died,
+            ));
+            return complaints;
+        }
+    }
+    loop {
+        match process.read_line() {
+            LineRead::Text(line) => {
+                let held = match parse_line(&line) {
+                    None => {
+                        let _ = process.finish();
+                        complaints.push(invalid_line(plugin.name.as_str()));
+                        return complaints;
+                    }
+                    Some(held) => held,
+                };
+                match event_of(&held) {
+                    Some(EVENT_ANALYSES) => match held.get("names") {
+                        None => {
+                            let _ = process.finish();
+                            complaints.push(names_failure(plugin.name.as_str()));
+                            return complaints;
+                        }
+                        Some(Value::Array(rows)) => {
+                            for row in rows.iter() {
+                                match row.as_str() {
+                                    None => {
+                                        complaints.push(format!(
+                                            "analysis plugin {} declared a name that is not a string",
+                                            plugin.name
+                                        ));
+                                    }
+                                    Some(declared) => {
+                                        names.push(declared.to_string());
+                                    }
+                                }
+                            }
+                        }
+                        Some(_other) => {
+                            let _ = process.finish();
+                            complaints.push(names_failure(plugin.name.as_str()));
+                            return complaints;
+                        }
+                    },
+                    Some(EVENT_END) => {
+                        let _ = process.finish();
+                        return complaints;
+                    }
+                    Some(EVENT_ERROR) => {
+                        // The SAME reported shape `ask_one` pins: the plugin
+                        // named by its CONFIGURED path, the text it reported.
+                        let reported = match held.get("text").and_then(Value::as_str) {
+                            None => {
+                                format!("error line: [{line}]")
+                            }
+                            Some(text) => text.to_string(),
+                        };
+                        let _ = process.finish();
+                        complaints.push(format!(
+                            "analysis plugin {plugin_name} reported: {reported}",
+                            plugin_name = plugin.name
+                        ));
+                        return complaints;
+                    }
+                    // Anything else (`table`, `probe`, an unknown event, a
+                    // line with no `event`): this child is done declaring.
+                    _other => {
+                        let _ = process.finish();
+                        complaints.push(unexpected_answer(plugin.name.as_str()));
+                        return complaints;
+                    }
+                }
+            }
+            LineRead::TimedOut => {
+                let _ = process.finish();
+                complaints.push(timeout_warning(
+                    plugin.name.as_str(),
+                    process.timeout_secs(),
+                ));
+                return complaints;
+            }
+            LineRead::Closed => {
+                let died = process.finish();
+                complaints.push(child_failure(
+                    plugin.name.as_str(),
+                    "closed its output before the end terminator of the analyses answer",
+                    died,
+                ));
+                return complaints;
+            }
+            LineRead::Io(reason) => {
+                let died = process.finish();
+                complaints.push(child_failure(
+                    plugin.name.as_str(),
+                    &format!("its output could not be read ({reason})"),
+                    died,
+                ));
+                return complaints;
+            }
+        }
+    }
+}
+
+/// The pinned warning of an `analyses` answer whose `names` is no array at
+/// all (the key missing or a non-array value): the plugin declared nothing
+/// usable, and the LIST is advisory so nothing else changes.
+fn names_failure(plugin_name: &str) -> String {
+    return format!(
+        "analysis plugin {plugin_name} answered the analyses request without a names array"
+    );
+}
+
+/// The pinned warning of an `analyses` answer that is not the `analyses`
+/// event — a `table`, a `probe`, an unknown event or a line without one.
+fn unexpected_answer(plugin_name: &str) -> String {
+    return format!(
+        "analysis plugin {plugin_name} answered the analyses request with an unexpected answer"
+    );
 }
 
 /// Why [`plugin_proc::start`] could not start one configured plugin at all.
@@ -1390,6 +1605,71 @@ f9aeec83dc;2024-04-26;-2999;EUR;"TAXI AIRPORT; NIGHT";TAXI BERLIN;mail_paypal.mb
             elapsed.as_secs_f64().to_string()
         );
         remove_scratch(store);
+    }
+
+    #[test]
+    fn analyses_lister_collects_declared_names() {
+        // The new listing pass (issue #14): a plugin that answers the
+        // `analyses` request with its names and the `end` terminator hands
+        // back exactly those names, in the ORDER it declared them, and a
+        // clean answer warns nothing. No store is needed: listing never
+        // touches the dataset.
+        let plugins = vec![fake_plugin("analyses-answer", "./fake-declares", 30)];
+        let (names, warnings) = list_plugin_analyses(&plugins);
+        assert!(
+            warnings.is_empty(),
+            "a clean declaration warns nothing: {warnings:?}"
+        );
+        assert_eq!(
+            names,
+            vec!["fake-alpha".to_string(), "fake-beta".to_string()],
+            "the declared names ride in the plugin's own declaration order"
+        );
+    }
+
+    #[test]
+    fn analyses_lister_warns_on_error_answer_and_continues() {
+        // An old or broken plugin answers the listing request with an
+        // `error` (shipped behaviour: `unknown-command`): ONE warning
+        // naming it, and the plugin behind it still gets its turn.
+        let plugins = vec![
+            fake_plugin("analyses-error", "./fake-errors", 30),
+            fake_plugin("analyses-answer", "./fake-declares", 30),
+        ];
+        let (names, warnings) = list_plugin_analyses(&plugins);
+        assert!(
+            warnings.len() == 1,
+            "exactly one warning, from the erroring plugin: {warnings:?}"
+        );
+        assert!(
+            warnings[0].contains("./fake-errors"),
+            "the warning names the plugin: {}",
+            warnings[0]
+        );
+        assert_eq!(
+            names,
+            vec!["fake-alpha".to_string(), "fake-beta".to_string()],
+            "the plugin behind the error still declared its names"
+        );
+    }
+
+    #[test]
+    fn analyses_lister_treats_unexpected_answer_as_warning() {
+        // A `table` line in answer to the listing request is not part of
+        // this contract: the child is finished, the plugin declared
+        // nothing, and the warning names it once.
+        let plugins = vec![fake_plugin("analyses-table", "./fake-table", 30)];
+        let (names, warnings) = list_plugin_analyses(&plugins);
+        assert!(
+            names.is_empty(),
+            "an unexpected answer declares nothing: {names:?}"
+        );
+        assert!(warnings.len() == 1, "one warning: {warnings:?}");
+        assert!(
+            warnings[0].contains("./fake-table"),
+            "the warning names the plugin: {}",
+            warnings[0]
+        );
     }
 
     #[test]

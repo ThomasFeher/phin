@@ -11,6 +11,7 @@
 // toolkit and no I/O of its own, checked by grepping the module's source.
 // ============================================================================
 
+use gui::model::AnalysisChoice;
 use gui::model::Inputs;
 use gui::model::UiModel;
 use gui::model::dispatch_requests;
@@ -211,6 +212,72 @@ fn analyze_tables_captured_as_json() {
             );
         }
     }
+}
+
+#[test]
+fn list_analyses_result_folds_into_choices() {
+    // The doc's own `list-analyses` result (example id
+    // `core-event-result-list-analyses`): five entries, `name` and `source`
+    // taken exactly as the wire spells them — the four built-ins in the
+    // daemon's order, the plugin-declared name after.
+    let mut model = UiModel::new();
+    model.apply_event(&decode_event(
+        doc_example("core-event-result-list-analyses").as_str(),
+    ));
+    assert_eq!(
+        model.analyses,
+        [
+            AnalysisChoice {
+                name: "categories".to_string(),
+                source: "builtin".to_string(),
+            },
+            AnalysisChoice {
+                name: "cashflow".to_string(),
+                source: "builtin".to_string(),
+            },
+            AnalysisChoice {
+                name: "monthly-stats".to_string(),
+                source: "builtin".to_string(),
+            },
+            AnalysisChoice {
+                name: "biggest-spendings".to_string(),
+                source: "builtin".to_string(),
+            },
+            AnalysisChoice {
+                name: "expense-count".to_string(),
+                source: "plugin".to_string(),
+            },
+        ]
+    );
+
+    // An entry whose `source` is of an unknown kind (a later daemon) or
+    // which misses either key is SKIPPED, not guessed at; the known entry
+    // stands, replacing the last listing.
+    let forward = "{\"v\":1,\"event\":\"result\",\"cmd\":\"list-analyses\",\
+                   \"analyses\":[{\"name\":\"categories\",\"source\":\"builtin\"},\
+                                {\"name\":\"later-thing\",\"source\":\"tomorrow\"},\
+                                {\"name\":\"no-source\"},\
+                                {\"source\":\"plugin\"}]}";
+    model.apply_event(&decode_event(forward));
+    assert_eq!(
+        model.analyses,
+        [AnalysisChoice {
+            name: "categories".to_string(),
+            source: "builtin".to_string(),
+        }]
+    );
+
+    // A listed NON-array (the wrong type) CLEARS the choices — the mirror
+    // of the `pending` fold — while a result without the key at all leaves
+    // the last listing standing (tested by the analyze example above, which
+    // carries no `analyses` key at all).
+    let wrong_type = "{\"v\":1,\"event\":\"result\",\"cmd\":\"list-analyses\",\"analyses\":7}";
+    model.apply_event(&decode_event(wrong_type));
+    assert_eq!(model.analyses, Vec::<AnalysisChoice>::new());
+    model.apply_event(&decode_event(
+        doc_example("core-event-result-analyze").as_str(),
+    ));
+    assert_eq!(model.analyses, Vec::<AnalysisChoice>::new());
 }
 
 #[test]

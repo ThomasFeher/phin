@@ -14,7 +14,10 @@ Restates the accepted decision "Plugin interface as external process" in
   gets a fresh one), one process per plugin per run for an analysis plugin
   (one request per requested analysis name). Fixed here (plan item 7.5, the
   wording architecture.md leaves open): architecture.md only says plugin
-  processes are "started and stopped on demand by the core".
+  processes are "started and stopped on demand by the core". Fixed here
+  (issue #14): the child that answers an `analyses` listing request MAY be
+  the same child or a separate spawn — the core's lister uses its own spawn,
+  finished like every other plugin child.
 - Plugins are discovered from the configuration (list of executables):
   importer plugins from the `plugins` key, analysis plugins from the
   `analysis_plugins` key (see `data-files.md`).
@@ -185,11 +188,40 @@ the roots in `categories.csv` file order; `year` is `null` when the request
 asked for no year (a plugin analyses the whole dataset then); and a transaction
 the core could not classify carries `"category": "unknown"`.
 
+### `analyses` (analysis plugin)
+
+The LISTING verb, asking which analysis names the plugin provides (issue #14:
+the plugin binary itself is the single source of truth for its names; copying
+them into the configuration was rejected). Core → plugin:
+
+<!-- test-example id=plugin-analyses-request -->
+```json
+{"v":1,"cmd":"analyses"}
+```
+
+Plugin → core, the names it provides (the `end` terminator shown under
+"`analyse`" then closes the answer, exactly as it closes an `analyse` answer):
+
+<!-- test-example id=plugin-analyses-response -->
+```json
+{"v":1,"event":"analyses","names":["expense-count"]}
+```
+
+Every analysis plugin SHOULD answer this request. A plugin that answers
+`error` (for a plugin that does not know the request, the shipped
+`unknown-command` answer of "Versioning") or that times out simply declares
+NOTHING: the listing is ADVISORY. A declaration never routes the dispatch of
+`analyse` — every requested name still goes to every plugin and a plugin
+still declines a name it does not know with a bare `end` (decision 22, and
+the `analyses` answer grants or refuses nothing).
+
 ## Versioning
 
 Same rule as the Core Protocol: every line carries an integer `v`. Fixed here
 (plan item 7.5): an absent `v` means `1`; a plugin that receives an unknown
-`cmd` must answer an `error` event and keep running. The event names the
+`cmd` must answer an `error` event and keep running. Fixed here (issue #14):
+the new `analyses` cmd/event PAIR; the wire version is unchanged — `v` stays
+`1`. The event names the
 plugin, as architecture.md requires for plugin errors:
 
 <!-- test-example id=plugin-error -->

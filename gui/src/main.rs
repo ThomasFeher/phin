@@ -62,6 +62,17 @@ impl Gui {
         }
     }
 
+    /// The ONE startup fetch of the analysis names (pinned decision: one
+    /// blocking round-trip through `run_command`, no retry loop and no
+    /// timer): the list is asked for ONLY while the window starts, so a
+    /// failed fetch (daemon unreachable) leaves `analyses` empty — the
+    /// drop-down shows "no analyses listed" — until the NEXT app start asks
+    /// again; a stale list surviving a later `lost` session is acceptable
+    /// for the same reason (it is the same static set of names).
+    fn fetch_analyses(&mut self) {
+        self.run_command(Command::ListAnalyses);
+    }
+
     /// Run the ONE command over the ONE session, folding every event into the
     /// model as it arrives. The session is opened on demand first, exactly as
     /// the TUI's `Daemon` does (the transparent re-open after a lost session,
@@ -154,6 +165,10 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // The startup open BEFORE the window exists: its failure is the status
     // label the first frame shows, and the window still opens.
     app.open_at_startup();
+    // The analysis names for the drop-down, fetched once BEFORE the window
+    // exists: blocking here costs exactly one command round-trip over the
+    // session the startup open just made (or re-opens on demand).
+    app.fetch_analyses();
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_inner_size([860.0, 640.0]),
         ..Default::default()

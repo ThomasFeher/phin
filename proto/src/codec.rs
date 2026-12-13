@@ -793,6 +793,7 @@ fn every_command_of_the_command_table_round_trips() {
     assert_frame_round_trips(Message::Inbound(Command::ListPending), "list-pending");
     assert_frame_round_trips(Message::Inbound(Command::Cancel), "cancel");
     assert_frame_round_trips(Message::Inbound(Command::Shutdown), "shutdown");
+    assert_frame_round_trips(Message::Inbound(Command::ListAnalyses), "list-analyses");
 }
 
 #[test]

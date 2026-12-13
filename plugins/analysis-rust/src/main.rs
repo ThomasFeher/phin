@@ -45,6 +45,10 @@
 //!   survived" rule of "Versioning";
 //! * the plugin never answers `probe`: that verb belongs to importers, and the
 //!   core refuses an analysis plugin that answers it;
+//! * the plugin answers the listing verb `analyses` with the ONE name it
+//!   implements (`analyses_answer_line`) plus the `end` terminator — a
+//!   declaration that is listing-only: it never changes which names the
+//!   plugin is ASKed for;
 //! * a request this plugin cannot work out is the `invalid-request` error line
 //!   followed by the `end` terminator, and the plugin never panics.
 //!
@@ -126,6 +130,22 @@ fn end_line() -> Value {
     let mut fields = serde_json::Map::new();
     fields.insert("v".to_string(), Value::from(PROTOCOL));
     fields.insert("event".to_string(), Value::from("end"));
+    return Value::Object(fields);
+}
+
+/// The `analyses` answer line, the LISTING answer of
+/// `plugin-protocol.md`'s "`analyses` (analysis plugin)": the `names` array
+/// holds exactly the one name of [`ANALYSIS`] — this plugin's single source
+/// of truth about itself. The declaration is listing-only: it tells the core
+/// which name this plugin implements, it never routes or grants anything.
+fn analyses_answer_line() -> Value {
+    let mut fields = serde_json::Map::new();
+    fields.insert("v".to_string(), Value::from(PROTOCOL));
+    fields.insert("event".to_string(), Value::from("analyses"));
+    fields.insert(
+        "names".to_string(),
+        Value::Array(vec![Value::from(ANALYSIS)]),
+    );
     return Value::Object(fields);
 }
 
@@ -350,6 +370,12 @@ fn answer_request(request: &Value) -> Vec<Value> {
     match cmd.as_str() {
         "analyse" => {
             return answer_analyse(request);
+        }
+        // The listing verb: the names THIS plugin provides, then the
+        // terminator — and the loop keeps running, exactly like for an
+        // `analyse` answer.
+        "analyses" => {
+            return vec![analyses_answer_line(), end_line()];
         }
         _given => {
             return vec![error_line(

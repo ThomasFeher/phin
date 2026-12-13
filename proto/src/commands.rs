@@ -11,7 +11,7 @@
 //! (`confirm-annotation`'s `id` | `reject`, which the doc writes as
 //! alternatives, so neither may be silently dropped).
 //!
-//! [`command_rows`] is the table, seeded with exactly the nine commands the
+//! [`command_rows`] is the table, seeded with exactly the ten commands the
 //! doc lists and nothing else; [`command_names`] and [`parameter_names`] hand
 //! out what a row holds, which is what the tests of plan item 3.2 compare
 //! against the doc. [`check_parameters`] is the vocabulary check of one command
@@ -232,6 +232,10 @@ pub fn command_rows() -> Vec<CommandSpec> {
         row("list-pending", Vec::<Parameter>::new(), None),
         row("cancel", Vec::<Parameter>::new(), None),
         row("shutdown", Vec::<Parameter>::new(), None),
+        // Appended LAST on purpose: the typed view of
+        // `proto/src/command.rs` relates a variant to a row BY POSITION, so a
+        // row inserted before this one would shift every row behind it.
+        row("list-analyses", Vec::<Parameter>::new(), None),
     ]
     .to_vec();
 }
@@ -818,7 +822,7 @@ fn command_table_holds_exactly_the_commands_of_the_documented_table() {
 }
 
 #[test]
-fn the_documented_command_rows_are_nine_now() {
+fn the_documented_command_rows_are_ten_now() {
     // The count the tests of plan item 3.2 pinned at eight grew to NINE with
     // plan item 5.8a (decision D-A of the Phase-5 plan): the `analyze` command
     // of `doc/architecture/core-protocol.md` is the ninth row of the table,
@@ -829,8 +833,12 @@ fn the_documented_command_rows_are_nine_now() {
     // row BY POSITION: `analyze` stands at 3 and what followed it shifted by
     // one, so a drift in that numbering would pair a typed command with the
     // wrong row (see `every_typed_command_writes_the_parameters_of_the_row_it_names`).
+    // The count grew to TEN with `list-analyses` (decision 6 of the
+    // GUI-analyses plan): the row is APPENDED LAST, after `shutdown`, because
+    // inserting it anywhere else would shift the position of every row behind
+    // it and re-wire the existing verbs on the wire.
     let rows = command_rows();
-    assert!(rows.len() == 9);
+    assert!(rows.len() == 10);
     let names = command_names(&rows);
     assert!(names[3] == "analyze".to_string());
     assert!(names[4] == "set-category".to_string());
@@ -843,6 +851,14 @@ fn the_documented_command_rows_are_nine_now() {
     assert!(analyze.either == None);
     assert!(position_of(&rows, "analyze".to_string()) == Some(3));
     assert!(row_name(&rows, 3) == "analyze".to_string());
+    // The appended row: last of the table, position 9, taking no parameter.
+    assert!(names[9] == "list-analyses".to_string());
+    let list_analyses = rows.get(9).unwrap();
+    assert!(parameter_names(list_analyses) == Vec::<String>::new());
+    assert!(optional_parameter_names(list_analyses) == Vec::<String>::new());
+    assert!(list_analyses.either == None);
+    assert!(position_of(&rows, "list-analyses".to_string()) == Some(9));
+    assert!(row_name(&rows, 9) == "list-analyses".to_string());
 }
 
 /// The names of the parameters of the row `row` a command line may leave out,
@@ -897,8 +913,8 @@ fn appending_a_row_to_the_command_table_validates_the_new_command_with_no_other_
     let documented_rows = command_rows();
     let mut rows = command_rows().to_vec();
     rows.push(extra.clone());
-    assert!(documented_rows.len() == 9);
-    assert!(rows.len() == 10);
+    assert!(documented_rows.len() == 10);
+    assert!(rows.len() == 11);
     assert!(position_of(&rows, "archive".to_string()) != None);
 
     // A complete command line for the appended command validates against its row.
@@ -921,8 +937,8 @@ fn appending_a_row_to_the_command_table_validates_the_new_command_with_no_other_
     assert!(written.len() == 1);
     // The position and the name of the new row come from the table, not from a
     // caller that knows the vocabulary by heart.
-    assert!(position_of(&rows, "archive".to_string()).unwrap() == 9);
-    assert!(row_name(&rows, 9) == "archive".to_string());
+    assert!(position_of(&rows, "archive".to_string()).unwrap() == 10);
+    assert!(row_name(&rows, 10) == "archive".to_string());
     assert!(parameter_names(&extra) == ["path".to_string()].to_vec());
     assert!(optional_parameter_names(&extra) == Vec::<String>::new());
     // A line for the appended command that leaves the required parameter out is
@@ -1166,6 +1182,7 @@ fn typed_view() -> Vec<crate::command::Command> {
     typed.push(crate::command::Command::ListPending);
     typed.push(crate::command::Command::Cancel);
     typed.push(crate::command::Command::Shutdown);
+    typed.push(crate::command::Command::ListAnalyses);
     return typed;
 }
 
