@@ -155,6 +155,7 @@ Commands are verb first. All known commands:
 | `list-pending` | – | List low-confidence (pending) annotation links. |
 | `cancel` | – | Cancel the command currently running. |
 | `shutdown` | – | Exit the daemon and remove the lock file. |
+| `list-analyses` | – | Answer one `result` whose payload names every analysis name the daemon accepts: the built-ins and the names declared by configured analysis plugins. |
 
 The parameter names of `confirm-annotation` and `list-pending` are fixed here;
 architecture.md only requires that pending links are "listed by the UI so the
@@ -259,6 +260,23 @@ analyses.
 <!-- test-example id=core-event-result-analyze -->
 ```json
 {"v":1,"event":"result","cmd":"analyze","name":"biggest-spendings","year":2024,"tables":[{"name":"biggest spendings 2024","columns":["date","description","amount"],"column_types":["date","text","money"],"rows":[["2024-01-24","MEGA MART 04",-123456]]}]}
+```
+
+`list-analyses` takes no parameter and answers one `result` whose `analyses`
+is the list of the names `analyze` accepts: every built-in analysis and every
+name a configured analysis plugin declares. Each entry carries the `name` and
+the `source` of where it comes from (`builtin` or `plugin`), so an interface
+can show the analysis names without holding a list of them of its own. A name
+listed here is a name `analyze` accepts; an unknown `name` stays refused as
+above.
+
+<!-- test-example id=core-command-list-analyses -->
+```json
+{"v":1,"cmd":"list-analyses"}
+```
+<!-- test-example id=core-event-result-list-analyses -->
+```json
+{"v":1,"event":"result","cmd":"list-analyses","analyses":[{"name":"categories","source":"builtin"},{"name":"cashflow","source":"builtin"},{"name":"monthly-stats","source":"builtin"},{"name":"biggest-spendings","source":"builtin"},{"name":"expense-count","source":"plugin"}]}
 ```
 
 `confirm-annotation` answers one `result` naming the confirmed `annotation`
