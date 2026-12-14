@@ -60,6 +60,21 @@ pub struct AnalysisChoice {
     pub source: String,
 }
 
+/// One entry of the `browse` popup's listing: the name of a directory entry
+/// as the `browse` module named it, the full path to show on picking it, and
+/// whether it is a directory (a symlink counts as a file). Built by
+/// `crate::browser`, never by anything in this module.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BrowseEntry {
+    /// The entry's name, the last component of its path.
+    pub name: String,
+    /// The entry's full path, absolute (the machine-local fact filling
+    /// `inputs.import_path` on a pick).
+    pub path: String,
+    /// Whether the entry names a directory.
+    pub is_dir: bool,
+}
+
 /// The structured state of the GUI window, as the tests below pin it: the
 /// status line, the events log, the pending annotation ids the last
 /// `list-pending` listed, the last `affected` count, and the tables of the

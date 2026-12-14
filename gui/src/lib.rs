@@ -4,5 +4,6 @@
 //! [`view`] is the thin draw over it, and `src/main.rs` is the thin toolkit
 //! entry that owns the ONE [`cli::session::Client`] of the process.
 
+pub mod browser;
 pub mod model;
 pub mod view;

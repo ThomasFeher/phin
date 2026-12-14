@@ -46,7 +46,7 @@ Plan format: detailed-v2
 ## Task index
 | id | title | depends on | files | success check | size |
 |----|-------|------------|-------|---------------|------|
-| T1 | [T1 - Headless browse module](./02_T1_browser-module.md) | - | Create gui/src/browser.rs; Modify gui/src/main.rs (mod decl), gui/src/model.rs (BrowseEntry type) | `cargo test --workspace` green incl. new `gui::browser` unit tests | 3 files, ~80-140 + ~70-110 test LOC |
+| T1 | [T1 - Headless browse module](./02_T1_browser-module.md) | - | Create gui/src/browser.rs; Modify gui/src/lib.rs (mod decl), gui/src/model.rs (BrowseEntry type) | `cargo test --workspace` green incl. new `gui::browser` unit tests | 3 files, ~80-140 + ~70-110 test LOC |
 | T2 | [T2 - Browse popup in import row](./02_T2_browse-popup.md) | T1 | Modify gui/src/model.rs, gui/src/view.rs, gui/src/main.rs, gui/tests/model_headless.rs, doc/architecture/architecture.md | `cargo test --workspace` + `cargo fmt --all -- --check` green; manual: `browse` fills field with absolute path (see T2 acceptance) | 5 files, ~140-220 + ~20-40 test LOC |
 
 ## Checkpoints

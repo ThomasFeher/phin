@@ -16,14 +16,14 @@ Plan: [02_plan.md](./02_plan.md)
 - gui/src/main.rs currently declares the modules top-level; it already uses `std::path::PathBuf` (startup returns `(PathBuf, String)`, main.rs:202). No `mod browser;` exists yet.
 - Hygiene gate pins gui/src/model.rs source text against 8 forbidden substrings (`eframe`, `egui`, `std::fs`, `std::io`, `std::env`, `std::net`, `std::process`, `std::path`) — gui/tests/model_headless.rs:384-414. It reads **model.rs only** — a sibling module may use std::fs/std::path freely.
 - Core's sort convention: whole list sorted by path string — core/src/protocol/import_work.rs:575-582.
-- There is NO `gui/src/lib.rs`; modules hang off main.rs.
+- ~~There is NO `gui/src/lib.rs`; modules hang off main.rs.~~ **AMENDED (impl):** `gui/src/lib.rs` DOES exist (tracked since 6e6440a), declaring `pub mod model;` / `pub mod view;`; main.rs consumes them as `gui::model`/`gui::view`. `mod browser;` therefore goes in lib.rs (verified by orchestrator `git log -- gui/src/lib.rs`, 2026-12-14).
 
 **Already done / do not redo:** core directory-import support (`enumerate_items`, import_work.rs:583-615) and its tests — do not touch core/proto/cli/tui. Do not add any dependency.
 
 **Files:**
 - Create: `gui/src/browser.rs`
 - Modify: `gui/src/model.rs` — add the `BrowseEntry` struct only (pinned below, near `AnalysisChoice`); nothing else there
-- Modify: `gui/src/main.rs` — add `mod browser;` next to the other module declarations near the top (same block where `mod model;`, `mod view;` are declared; if the declaration style differs, match it)
+- Modify: `gui/src/main.rs` — add `mod browser;` next to the other module declarations near the top (same block where `mod model;`, `mod view;` are declared; if the declaration style differs, match it). **AMENDED (impl):** declare `pub mod browser;` in `gui/src/lib.rs` instead (see Current-state amendment; `crate::model::BrowseEntry` only resolves inside the lib crate).
 - Read first: `gui/src/main.rs` (module declarations + existing test module), `gui/tests/model_headless.rs:384-414` (gate scope), `AGENTS.md` (fmt rule)
 
 **Interfaces:**
@@ -43,7 +43,7 @@ Plan: [02_plan.md](./02_plan.md)
 4. `parent_of(path)`: Linux path semantics only. Strip trailing `/`s (but keep root). No `/` in the remainder -> return `"."`. Otherwise cut after the last `/`; if the prefix is empty -> `"/"`. Examples (pin exactly): `"/x/y/z.pdf" -> "/x/y"`, `"/a" -> "/"`, `"rel" -> "."`, `"/" -> "/"`, `"a/" -> "."`.
 5. `start_dir(import_value, data_dir)`: if `import_value` is empty -> `data_dir.to_string()`. Else if `Path::new(import_value).is_dir()` -> `import_value.to_string()`. Else -> `parent_of(import_value)`.
 6. Add `#[cfg(test)] mod tests` in browser.rs. Test-only helper creating a temp dir: `std::env::temp_dir().join(format!("phin-browser-{}-{}", std::process::id(), <ns from std::time::SystemTime>))`, `std::fs::create_dir_all`, and `remove_dir_all` at the end of each test (also at start, ignore error, to avoid stale leftovers).
-7. Add `mod browser;` to gui/src/main.rs.
+7. Add `pub mod browser;` to `gui/src/lib.rs` (amended: not main.rs — see Current state).
 
 **Pinned decisions:** decision 4 (I/O lives in browser.rs, types in model.rs); decision 5 (sort/hidden/UTF-8/error semantics).
 
