@@ -8,6 +8,7 @@
 use egui::Ui;
 
 use crate::model::AnalysisChoice;
+use crate::model::BrowseState;
 use crate::model::Inputs;
 use crate::model::UiModel;
 
@@ -16,7 +17,7 @@ use crate::model::UiModel;
 /// events log. Each button assigns its requested flag of `inputs` for THIS
 /// frame (`false` when not clicked); the entry point dispatches them through
 /// [`crate::model::dispatch_requests`] and runs what comes back.
-pub fn draw(ui: &mut Ui, model: &UiModel, inputs: &mut Inputs) {
+pub fn draw(ui: &mut Ui, model: &UiModel, inputs: &mut Inputs, data_dir: &str) {
     egui::CentralPanel::default().show(ui, |ui| {
         ui.label(format!("status: {}", model.status));
         if model.pending.len() > 0 {
@@ -30,13 +31,16 @@ pub fn draw(ui: &mut Ui, model: &UiModel, inputs: &mut Inputs) {
         }
         draw_tables(ui, model);
         ui.separator();
-        verb_field(
+        import_field(
             ui,
-            "import",
             &mut inputs.import_path,
-            "path",
+            &mut inputs.import_browse,
             &mut inputs.import_requested,
+            data_dir,
         );
+        if inputs.import_browse.open {
+            browse_popup(ui, &mut inputs.import_path, &mut inputs.import_browse);
+        }
         analyze_field(
             ui,
             &model.analyses,
@@ -81,12 +85,132 @@ pub fn draw(ui: &mut Ui, model: &UiModel, inputs: &mut Inputs) {
 /// One verb row: its label, its single text field, its button. The button
 /// assigns the frame's requested flag — the model decides whether the field
 /// is enough for a command.
+#[allow(
+    dead_code,
+    reason = "the import row grew its own row fn (the browse button); the other rows build their blocks inline — the helper stays as the pattern for the next single-field verb row"
+)]
 fn verb_field(ui: &mut Ui, label: &str, field: &mut String, hint: &str, requested: &mut bool) {
     ui.horizontal(|ui| {
         ui.label(label);
         ui.add(egui::TextEdit::singleline(field).hint_text(hint));
         *requested = ui.button(label).clicked();
     });
+}
+
+/// The import row, [`verb_field`] extended with the `browse` button: the
+/// text field stays free-typed (pinned decision 2) and the `import` button
+/// assigns the frame's requested flag EXACTLY as [`verb_field`] did, so an
+/// empty field with a clicked button is still no command (the model's rule,
+/// untouched). The `browse` button only opens the popup — it never touches
+/// `requested` — and starts the browsing at [`crate::browser::start_dir`]
+/// (the typed value's directory, else `data_dir`, pinned decision 7). The
+/// `listed_dir` sentinel `""` forces the popup's first frame to list.
+fn import_field(
+    ui: &mut Ui,
+    field: &mut String,
+    browse: &mut BrowseState,
+    requested: &mut bool,
+    data_dir: &str,
+) {
+    ui.horizontal(|ui| {
+        ui.label("import");
+        ui.add(egui::TextEdit::singleline(field).hint_text("path"));
+        *requested = ui.button("import").clicked();
+        if ui.button("browse").clicked() {
+            *browse = BrowseState {
+                open: true,
+                dir: crate::browser::start_dir(field.as_str(), data_dir),
+                listed_dir: String::new(),
+                listing: Vec::new(),
+                listing_error: false,
+            };
+        }
+    });
+}
+
+/// The `browse` popup: an egui-drawn file/directory browser (no native
+/// dialog, no new dependency). The listing is computed ONLY when `dir`
+/// differs from `listed_dir` — a state transition (a click, a navigation),
+/// never per frame (the immediate-mode rule of 6.5). Clicking a directory
+/// navigates into it (and `..` steps up); picking the browsed directory
+/// itself is the `use this directory` button's one job (pinned decision 6),
+/// and clicking a file fills the absolute path and closes the popup. A
+/// failed listing shows one error row and the popup stays (the user can
+/// `..` out).
+///
+/// (The egui 0.38 borrow of `.open(&mut bool)` lives across the whole
+/// `show`, so the state is destructured into disjoint field references and
+/// a pick sets a local `close` that the popup applies to `open` AFTER the
+/// window is drawn — the observable behavior is the pinned one: the X
+/// button and a pick both leave `open` false.)
+fn browse_popup(ui: &mut Ui, field: &mut String, browse: &mut BrowseState) {
+    if browse.listed_dir != browse.dir {
+        let held = crate::browser::list_dir(browse.dir.as_str());
+        browse.listed_dir = browse.dir.clone();
+        match held {
+            Ok(entries) => {
+                browse.listing = entries;
+                browse.listing_error = false;
+            }
+            Err(()) => {
+                browse.listing = Vec::new();
+                browse.listing_error = true;
+            }
+        }
+    }
+    let BrowseState {
+        open,
+        dir,
+        listing,
+        listing_error,
+        ..
+    } = browse;
+    let mut close = false;
+    egui::Window::new("pick a path")
+        .id(egui::Id::unique("phin-import-browse"))
+        .open(open)
+        .show(ui, |ui| {
+            if *listing_error {
+                ui.label("cannot list this directory");
+                return;
+            }
+            ui.horizontal(|ui| {
+                let parent = crate::browser::parent_of(dir.as_str());
+                if parent != *dir {
+                    if ui.button("..").clicked() {
+                        *dir = parent;
+                    }
+                }
+            });
+            // The listing is CLONED for the loop so a click can move `dir`
+            // (or fill `field`) without a borrow conflict of the state.
+            egui::ScrollArea::vertical()
+                .max_height(240.0)
+                .show(ui, |ui| {
+                    for entry in listing.clone().iter() {
+                        let label = if entry.is_dir {
+                            format!("/ {}", entry.name)
+                        } else {
+                            entry.name.clone()
+                        };
+                        if ui.button(label).clicked() {
+                            if entry.is_dir {
+                                *dir = entry.path.clone();
+                            } else {
+                                *field = entry.path.clone();
+                                close = true;
+                            }
+                        }
+                    }
+                });
+            if ui.button("use this directory").clicked() {
+                *field = dir.clone();
+                close = true;
+            }
+        });
+    if close {
+        *open = false;
+    }
 }
 
 /// The analyze row: the analysis name comes from the drop-down the daemon's
