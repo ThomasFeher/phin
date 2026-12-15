@@ -127,7 +127,12 @@ impl eframe::App for Gui {
         // The thin draw first: it fills `inputs` with this frame's fields and
         // clicked buttons. Then the model's one reading of them, and every
         // command asked for runs over the ONE session.
-        view::draw(ui, &self.model, &mut self.inputs);
+        view::draw(
+            ui,
+            &self.model,
+            &mut self.inputs,
+            self.data_dir.to_str().unwrap_or("."),
+        );
         let commands = model::dispatch_requests(&self.inputs);
         if commands.len() > 0 {
             for command in commands.into_iter() {

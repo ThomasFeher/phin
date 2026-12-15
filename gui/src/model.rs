@@ -60,6 +60,44 @@ pub struct AnalysisChoice {
     pub source: String,
 }
 
+/// One entry of the `browse` popup's listing: the name of a directory entry
+/// as the `browse` module named it, the full path to show on picking it, and
+/// whether it is a directory (a symlink counts as a file). Built by
+/// `crate::browser`, never by anything in this module.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BrowseEntry {
+    /// The entry's name, the last component of its path.
+    pub name: String,
+    /// The entry's full path, absolute (the machine-local fact filling
+    /// `inputs.import_path` on a pick).
+    pub path: String,
+    /// Whether the entry names a directory.
+    pub is_dir: bool,
+}
+
+/// The frame state of the `browse` popup of the `import` row: whether it is
+/// open, the directory it is browsing, the directory its current `listing`
+/// came from (the refresh guard — a listing is computed by
+/// `crate::browser::list_dir` ONLY when `dir` differs from this, never per
+/// frame), the listing itself, and whether the last listing attempt failed
+/// (the popup's error row). The view owns every field; `dispatch_requests`
+/// never reads any of them.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct BrowseState {
+    /// Whether the popup is showing (`false` after a pick or the X button).
+    pub open: bool,
+    /// The directory the popup is browsing right now.
+    pub dir: String,
+    /// The directory the current `listing` was made from — the guard that
+    /// keeps the listing to one `list_dir` call per directory change.
+    pub listed_dir: String,
+    /// The entries of `listed_dir`, in the browser's pinned order.
+    pub listing: Vec<BrowseEntry>,
+    /// The last listing attempt failed: the popup shows one error row and
+    /// stays open.
+    pub listing_error: bool,
+}
+
 /// The structured state of the GUI window, as the tests below pin it: the
 /// status line, the events log, the pending annotation ids the last
 /// `list-pending` listed, the last `affected` count, and the tables of the
@@ -221,6 +259,9 @@ pub struct Inputs {
     pub list_requested: bool,
     /// `import` was clicked this frame.
     pub import_requested: bool,
+    /// The frame state of the `browse` popup of the `import` row. Only the
+    /// view writes it; no command is ever asked for by it.
+    pub import_browse: BrowseState,
     /// `analyze` was clicked this frame.
     pub analyze_requested: bool,
     /// `report` (markdown) was clicked this frame.

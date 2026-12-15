@@ -229,7 +229,7 @@ CFG -> ANA
 
 ### White Box User Interface
 
-:   Three sibling black boxes at this level: **CLI** (argument parsing, renders events as text), **TUI** (terminal UI, same), **GUI** (windowed UI, toolkit: `egui`). They contain no financial logic; they only map user actions to commands and events to screen. The GUI's analyze verb picks its name from a drop-down fed by the daemon's `list-analyses` answer (the built-ins and the plugin-declared names, fetched once at startup) — still purely UI-state, no financial logic.
+:   Three sibling black boxes at this level: **CLI** (argument parsing, renders events as text), **TUI** (terminal UI, same), **GUI** (windowed UI, toolkit: `egui`). They contain no financial logic; they only map user actions to commands and events to screen. The GUI's analyze verb picks its name from a drop-down fed by the daemon's `list-analyses` answer (the built-ins and the plugin-declared names, fetched once at startup) — still purely UI-state, no financial logic. The GUI import row offers an egui-drawn file/directory browser that fills the path — no native dialog, no new dependency.
 
 # Runtime View
 

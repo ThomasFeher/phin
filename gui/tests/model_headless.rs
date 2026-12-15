@@ -299,6 +299,7 @@ fn dispatch_maps_inputs_to_commands() {
         confirm_annotation: "ann00000001".to_string(),
         confirm_ref: "3f9a1c7e".to_string(),
         reject_toggle: false,
+        ..Inputs::default()
     };
     assert_eq!(
         dispatch_requests(&all),
@@ -378,6 +379,33 @@ fn dispatch_maps_inputs_to_commands() {
             Command::ListPending
         ]
     );
+}
+
+#[test]
+fn browse_state_still_runs_nothing_when_closed() {
+    // The browse popup is pure UI state: opening it and browsing a real
+    // directory asks for NO command — the popup never feeds
+    // `dispatch_requests`. Only a filled path plus a clicked `import`
+    // sends one (the pinned import rule, unchanged by the popup).
+    let mut inputs = Inputs::default();
+    inputs.import_browse.open = true;
+    inputs.import_browse.dir = "/tmp".to_string();
+    assert!(dispatch_requests(&inputs).is_empty());
+
+    inputs.import_path = "/tmp/statements/x.pdf".to_string();
+    inputs.import_requested = true;
+    match dispatch_requests(&inputs).as_slice() {
+        [Command::Import(path)] => {
+            assert_eq!(path, "/tmp/statements/x.pdf");
+        }
+        other => {
+            panic!("the browse state asks for no command but the import rule, got {other:?}");
+        }
+    }
+
+    // A closed popup is the default: `open` false, no listing held.
+    assert!(!Inputs::default().import_browse.open);
+    assert!(Inputs::default().import_browse.listing.is_empty());
 }
 
 #[test]
