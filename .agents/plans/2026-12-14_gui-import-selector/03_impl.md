@@ -11,7 +11,7 @@ VCS: git | branch: main | base: 9cc44618124490985aeca8689d1c376cd10617fb | plan 
 | id | status (TODO | DOING | REVIEW | USER_REVIEW | DONE | BLOCKED(user-decision)) | cycles | commit (sha) | dsa (optional) |
 |----|-------------------------------|--------|--------------|----------------|
 | T1 | DONE                         | 1      | 8ca1242087dd490129820c0d1ecbc9eed231b76a | dev:01M9V2SRZN8W8HTAQHXTASDD3C; rev:01M9V3PG6JZC8WEB9RC9A690F9 |
-| T2 | USER_REVIEW                          | 1      |              | dev:01M9V4H16RTWXRRRRJQXEM909Z; rev:01M9V5ZX7MPMHACWEAHRR4FP98 |
+| T2 | DONE                          | 1      | 21ad91592b597c62c8f1d23ddfc35fefe241c8e0 | dev:01M9V4H16RTWXRRRRJQXEM909Z; rev:01M9V5ZX7MPMHACWEAHRR4FP98 |
 
 Checkpoint B1 (review after T2) is a barrier on the T2 row — no separate Item-state row.
 
@@ -28,7 +28,7 @@ Checkpoint B1 (review after T2) is a barrier on the T2 row — no separate Item-
 | # | decision | rationale | decider (agent|user) | status (JUSTIFIED | NEEDS_USER resolved) |
 |---|----------|-----------|----------------------|-----------------------|
 | I1 | Keep `#[allow(dead_code, reason=...)]` on `verb_field` (repo's only `#[allow]`) | brief pins "keep verb_field"; its only caller was the import row (C1#4); deleting violates the pin; bare would warn; reason is self-documenting | reviewer | JUSTIFIED |
-| I2 | listing_error popup shows only the label (no `..` row); escape = X button | implementation follows the brief's prescribed code; the brief's edge-case wording was internally inconsistent — flagged for the user at B1 | reviewer/ orchestrator | NEEDS_USER |
+| I2 | listing_error popup shows only the label (no `..` row); escape = X button | implementation follows the brief's prescribed code; the brief's edge-case wording was internally inconsistent — flagged for the user at B1 | reviewer/ orchestrator | NEEDS_USER resolved — user approved as-is at B1 (no `..` row in error state) |
 
 ## Plan amendments
 
@@ -46,10 +46,10 @@ Checkpoint B1 (review after T2) is a barrier on the T2 row — no separate Item-
 
 ## User review log (implementation)
 <!-- append-only. The newest `pending` entry is the review packet shown on resume. -->
-### B1 (after T2) - pending
+### B1 (after T2) - approved
 - Change: uncommitted — gui/src/model.rs (BrowseState + import_browse field), gui/src/view.rs (import_field + browse_popup + draw(data_dir) param + #[allow(dead_code)] verb_field), gui/src/main.rs (draw call passes data_dir), gui/tests/model_headless.rs (new browse_state_still_runs_nothing_when_closed + ..Inputs::default()), doc/architecture/architecture.md (one sentence). Internal gates: `cargo test --workspace` + `cargo fmt --all -- --check` + zero-warning build all green (reviewer re-ran).
 - Run: `mkdir -p /tmp/phin-15-demo/in && touch /tmp/phin-15-demo/in/one.txt && cargo run -p gui -- --data-dir /tmp/phin-15-demo`
 - Expect: T2 acceptance — click `browse` → popup "pick a path" listing /tmp/phin-15-demo with `/ in` first; click `in` → lists `one.txt`; click `one.txt` → popup closes, field shows `/tmp/phin-15-demo/in/one.txt`; reopen → `use this directory` → field shows `/tmp/phin-15-demo/in`; type a path in the field then `browse` → popup starts there; empty field + click `import` → nothing happens (daemon events unchanged). Also check the popup never goes stale after navigating (plan UNVERIFIED item). NOTE flagged finding (decision I2, NEEDS_USER): on an unreadable/missing dir the popup shows only "cannot list this directory" and you escape via the window X — no `..` row in that state; reviewer flagged the brief as internally inconsistent.
 - Provisional after this: none pending (B1 feedback may spawn a follow-up task).
-- Verdict: pending (approved | changes | rejected | re-plan)
+- Verdict: approved (verbatim: "approved") — user approved including the flagged error-state behavior (I2); no follow-up task spawned; committed as 21ad91592b597c62c8f1d23ddfc35fefe241c8e0
 
