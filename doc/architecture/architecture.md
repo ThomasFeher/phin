@@ -33,7 +33,7 @@ title: Phin Architecture Documentation
 | Constraint | Explanation |
 |------------|-------------|
 | Implemented in Rust | Because I want to learn Rust. |
-| Local only | Nothing leaves the user's computer; no cloud, no account, no server. |
+| Local only | Nothing leaves the user's computer; no cloud, no account, no server. All computation and all user data stay on the machine. The single exception: the weights of the optional decision model are downloaded once from a built-in, hash-pinned registry; no user data ever leaves the machine and all inference runs locally on the user's CPU (see "Decision Model" and the `models/` cache in `data-files.md`). |
 | Two processes | The core runs as a daemon; the user interface is a separate process that talks to it over a serialized protocol. |
 | Single currency | Only one settlement currency is modelled for now; the currency is still carried as a field so that multi-currency remains a data change. |
 | CSV / text files | Storage and rules are plain, human editable text files. |
@@ -56,7 +56,11 @@ title: Phin Architecture Documentation
 
 ## Technical Context
 
-Currently no external parts outside the user's computer are planned. The mail
+Currently no external parts outside the user's computer are planned, with
+one exception: the weights of the optional decision model are downloaded
+once from a built-in, hash-pinned registry (sha256-verified before use); no
+user data ever leaves the machine and all inference runs locally on the
+user's CPU. The mail
 data of the user is large (≈ 4.4 GB of mbox files across four accounts), so
 the mail importer has to be incremental. The Thunderbird databases may be
 locked while Thunderbird is running, so they must be opened read-only and
@@ -183,6 +187,7 @@ Fulfilled Requirements
 rectangle "Command Interpreter\n(session, cancel, events)" as CI
 rectangle "Import & Extraction" as IMP
 rectangle "Domain Model\n(pure)" as DOM
+rectangle "Decision Model\n(optional, local CPU)" as CLS
 rectangle "Data Store" as DS
 rectangle "Analysis" as ANA
 rectangle "Document Generation" as DOC
@@ -191,6 +196,9 @@ rectangle "Configuration" as CFG
 CI -> IMP
 IMP -> DS
 DS <-> DOM
+CFG -> CLS
+DS -> CLS
+CLS -> DOM
 CI -> ANA
 ANA -> DOC
 CFG -> CI
@@ -209,11 +217,15 @@ CFG -> ANA
 
 #### Domain Model
 
-:   The pure part: `Financial Transaction` (id, date, amount as integer minor units, currency, description, counterparty, source), `Category` tree, `Annotation`, `Rule`, and the rule engine that derives the category of a transaction from rules plus overrides. No file access, no process management, no protocol. Everything here is unit testable on its own.
+:   The pure part: `Financial Transaction` (id, date, amount as integer minor units, currency, description, counterparty, source), `Category` tree, `Annotation`, `Rule`, and the rule engine that derives the category of a transaction from rules plus overrides, extended by the Decision Model's score when a model is configured. No file access, no process management, no protocol. Everything here is unit testable on its own.
+
+#### Decision Model
+
+:   Optional: present only when the configuration names a model (`classifier.model`); without that key the layer is off and classification stays rules plus overrides. A multilingual sentence-embedding encoder running locally on the user's CPU: transaction descriptions the rules did not match are embedded and scored against the embeddings of the category names; the result is used only when its best score reaches the configured threshold (`classifier.threshold`, default `0.4`), otherwise the transaction stays `unknown`. The weights are downloaded once, sha256-verified against a built-in, hash-pinned registry, and cached in the data directory (`models/`, see `data-files.md`). The score is derived on every read and never stored.
 
 #### Data Store
 
-:   Append-only reader/writer for the text files: `transactions.csv` (facts, never rewritten), `annotations.csv`, `overrides.csv`, `categories.csv`, `rules/` (plain text rule files). Writes are atomic (write temporary file, rename). Merges the side files on read.
+:   Append-only reader/writer for the text files: `transactions.csv` (facts, never rewritten), `annotations.csv`, `overrides.csv`, `categories.csv` (still hand-editable, but now seeded by the core when the file is absent and appended by the `add-category` command), `rules/` (plain text rule files). Writes are atomic (write temporary file, rename). Merges the side files on read. The data directory also holds the `models/` cache of downloaded decision-model weights (machine state, regenerable; see `data-files.md`).
 
 #### Analysis
 
@@ -240,7 +252,7 @@ CFG -> ANA
 - The importer is started as a process, `extract` returns candidate transactions as JSON-Lines.
 - The Data Store computes the content-hash id for every candidate and appends only the ones whose id is not yet known (idempotence).
 - For every file the core emits `{"event":"progress","done":12,"total":30,…}`; the UI renders it.
-- Classification is *not* stored; it is derived on every read from `rules/` plus `overrides.csv`.
+- Classification is *not* stored; it is derived on every read from `rules/` plus `overrides.csv` plus, when a model is configured, the optional Decision Model (see "Classification is Derived, never Stored").
 
 ## Interface start-up (connect or spawn)
 
@@ -281,7 +293,7 @@ UI -> CORE : {"cmd":"report","format":"html","year":2024}
 
 ## Infrastructure Level 1
 
-- One machine, one user, no network.
+- One machine, one user, no network for the user's data and computations: the only outbound connection is the one-time download of hash-pinned model weights for the optional decision model.
 - Process topology at runtime: exactly one core process plus one interface process; plugin processes are started and stopped on demand by the core; converter processes are started for export only. The core listens on one configurable local address (`127.0.0.1`, default port `47623`) and records it in `state/core.lock`.
 - The data directory (default: current directory, configurable) holds all state; deleting it loses everything, copying it to another machine is a full backup.
 - The Thunderbird profile is read-only input and is never modified.
@@ -294,7 +306,7 @@ UI -> CORE : {"cmd":"report","format":"html","year":2024}
 
 ### Data directory
 
-:   `transactions.csv`, `annotations.csv`, `overrides.csv`, `categories.csv`, `rules/` (user rule files `*.rules`, the core-appended learned file `rules/90-learned.txt`), `state/` (import markers), `report/` (generated documents: the rendered analysis documents, which are core-written output and are never read back). The store files are all human editable, all plain text; `report/` is regenerated, see `data-files.md` ("Generated documents").
+:   `transactions.csv`, `annotations.csv`, `overrides.csv`, `categories.csv`, `rules/` (user rule files `*.rules`, the core-appended learned file `rules/90-learned.txt`), `state/` (import markers), `report/` (generated documents: the rendered analysis documents, which are core-written output and are never read back), `models/` (cached decision-model weights, re-downloadable machine state). The store files are all human editable, all plain text; `report/` is regenerated, see `data-files.md` ("Generated documents").
 
 ### External converters
 
@@ -320,7 +332,13 @@ Categories are a user-extensible tree (`food:supermarket`), stored as data in `c
 
 ## Classification is Derived, never Stored
 
-The category of a transaction is a pure function of (transaction, rules, overrides). Nothing stores a category, therefore re-running the pipeline after a rule change updates everything at once, which is what makes R004 ("current *and* future") work.
+The category of a transaction is a pure function of (transaction, rules, overrides) plus, as an optional fourth input, a configured sentence-embedding decision model. Nothing stores a category, therefore re-running the pipeline after a rule change updates everything at once, which is what makes R004 ("current *and* future") work.
+
+Precedence: **user override > rules > decision model (only when its best score reaches the configured threshold) > unknown**. The model is consulted only when neither an override nor any rule matched, and its result is derived on every read and **never stored**: the model never writes an override or a rule, and `set-category` still stores an override and learns a rule, so R003 and R004 survive unchanged.
+
+## Optional Decision Model
+
+The decision model is an optional classification layer: no `classifier.model` key in the configuration means no model, exactly the rules-plus-overrides behaviour of today. It is a multilingual sentence-embedding encoder running locally on the user's CPU; its weights are downloaded once, sha256-verified against a built-in hash-pinned registry, and cached in the data directory (`models/`). A failed or unverified download, and an unknown model id, are warnings: the session then runs rules-and-overrides-only. Nothing about the model changes what is stored on disk: classification stays derived (above).
 
 ## Rules as Text Files
 

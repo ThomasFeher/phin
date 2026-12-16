@@ -51,7 +51,12 @@ the `# columns:` header comment.
 - `annotations.csv` and `overrides.csv` are append-only as well: a
   superseded entry stays in the file, the **last** entry for an id wins.
 - `categories.csv` and `rules/*` are directly editable (rewritten by
-  hand; only `rules/90-learned.txt` is appended by the core).
+  hand). The core may write `categories.csv` in exactly two cases: it
+  seeds the starter category set when the file is absent, and it appends
+  one row on the `add-category` command; it never rewrites or deletes
+  older rows. The file is therefore **not** append-only in the sense
+  above — hand rewrites stay possible. Among the rule files, only
+  `rules/90-learned.txt` is appended by the core.
 - Every write is atomic: write a temporary file, rename it into place. A
   crash therefore never leaves a half-written file, and a cancelled command
   discards its partial result.
@@ -75,7 +80,9 @@ Columns: `id;date;amount;currency;description;counterparty;source`
 | `source` | text | Provenance: the file the transaction was extracted from. |
 
 The category of a transaction is **not** a column: classification is derived
-on every read from `rules/` plus `overrides.csv`.
+on every read from `rules/` plus `overrides.csv` plus, when a model is
+configured, the optional decision model (see `models/` and
+`architecture.md`, "Classification is Derived, never Stored").
 
 ### `annotations.csv` — information from other sources (mail)
 
@@ -114,7 +121,14 @@ Columns: `id;category;reason`
 | `reason` | text | Why the user chose it (shown in listings). |
 
 Precedence: **user override > learned rule > built-in rule**. An override
-for an unknown id is stored and reported as an orphan on read. Draft, not yet
+for an unknown id is stored and reported as an orphan on read. When a
+decision model is configured, it is consulted only when neither an override
+nor any rule matched, and its result is used only if its best score reaches
+the configured threshold (`classifier.threshold`, default `0.4`); below it
+the transaction stays `unknown`. Full precedence: **user override > rules >
+decision model (score ≥ threshold) > unknown**; the model result is never
+stored (see `architecture.md`, "Classification is Derived, never Stored").
+Draft, not yet
 accepted: the `overrides.csv` column set is fixed here; architecture.md only
 requires that the user can override the classification of one transaction.
 
@@ -157,6 +171,12 @@ Order in the file is the display order and is preserved.
 | `state/core.lock` | Lock file of the running core daemon: the address it listens on plus its nonce (see `core-protocol.md`). Written at daemon start-up, removed on exit. |
 | `state/markers.csv` | Import markers, one record per source file so the mail importer can resume incrementally. Uses the CSV codec above; columns `path;mtime;size;offset`, documented in a `# columns:` comment. A corrupt marker file is treated as empty, i.e. everything is reprocessed. Fixed here (decision 8, plan item 2.7); the deferral to plan item 4.5 is superseded. |
 
+### `models/` — cached model weights, machine state
+
+| Path | Meaning |
+|------|---------|
+| `models/<registry-id>/` | Cache of the weights of the optional decision model named by `classifier.model` (see "Configuration"), one directory per registry id. The directory holds exactly the registry's files: `config.json`, `tokenizer.json`, `model.safetensors`. Writes are atomic (a temporary file plus rename into place) and every downloaded file is sha256-verified against the built-in, hash-pinned model registry before use; a file that fails the check is discarded and the model stays off for the session. Like `report/`, this is regenerated, not facts: deleting the directory loses nothing that cannot be re-downloaded. The pinned default model id is `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`. |
+
 ### Generated documents
 
 `report/` holds the rendered analysis documents the `report` command writes
@@ -172,10 +192,20 @@ Keys: which interface, which mail folders to scan, which plugins, which
 analysis plugins (`analysis_plugins`), which converters, `core.address`,
 `core.port`, `core.idle_timeout` (idle timeout
 of the core daemon, in whole seconds; absent means 900, the 15 minutes
-without commands of `core-protocol.md`), data directory (default: current
-directory). Fixed here (plan item 3.6): the configuration file is `phin.toml`
+without commands of `core-protocol.md`), `classifier.model`,
+`classifier.threshold`, data directory (default: current directory).
+Fixed here (plan item 3.6): the configuration file is `phin.toml`
 inside the data directory — the data directory is the ONLY place it is read,
 there is no XDG-style or environment-variable fallback.
+
+Fixed here (issue #16): the two classifier keys are `classifier.model`, a
+string naming an entry of the built-in model registry, and
+`classifier.threshold`, a float in `(0,1]` with default `0.4` (the score
+gate of the decision model). Absent `classifier.model` ⇒ no decision model:
+classification is rules plus overrides only, exactly as before. An unknown
+model id is a configuration problem the core reports as a warning and runs
+rules-and-overrides-only for the session; a failed download is handled the
+same way (the core warns at start-up and continues without the model).
 
 Fixed here (plan item 4.4b): "which plugins" is the literal key `plugins`,
 an array of executable path strings (e.g.
