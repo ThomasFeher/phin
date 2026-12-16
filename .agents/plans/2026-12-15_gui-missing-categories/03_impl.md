@@ -10,8 +10,8 @@ VCS: git | branch: main | base: f4e69020ceb35e04c62ef561c3d0f3717c6c5656 | plan 
 ## Item state
 | id | status (TODO | DOING | REVIEW | USER_REVIEW | DONE | BLOCKED(user-decision)) | cycles | commit (sha) | dsa (optional) |
 |----|-------------------------------|--------|--------------|----------------|
-| T1 | REVIEW                        | 1      |              | dev:01MA07GKRP4J745988MXSYDJSD/tasks:0; rev:01MA08MXB0WJS5ED69B8RGGMTE/tasks:0 |
-| T2 | TODO                          | 0      |              |                |
+| T1 | DONE                          | 1      | cdb947d      | dev:01MA07GKRP4J745988MXSYDJSD/tasks:0; rev:01MA08MXB0WJS5ED69B8RGGMTE/tasks:0 |
+| T2 | REVIEW                        | 1      |              | dev:01MA0957F50NBRZZMHZNGMN2V5/tasks:0; rev:pending |
 | T3 | TODO                          | 0      |              |                |
 | T4 | TODO                          | 0      |              |                |
 | T5 | TODO                          | 0      |              |                |
@@ -22,11 +22,14 @@ VCS: git | branch: main | base: f4e69020ceb35e04c62ef561c3d0f3717c6c5656 | plan 
 | T10 | TODO                         | 0      |              |                |
 
 ## Findings log (implementation)
+- [reviewer] T1 APPROVE; minor (non-blocking): R003 row architecture.md:14 still says "derived from rule files" — one-line follow-up may ride with a later task; reviewer suggests not blocking. Developer's two beyond-literal additions (plantuml CLS rectangle; models/ in deployment data-dir list) accepted.
+- [developer] 03_impl.md pre-existing modification noted, correctly identified as orchestrator state, not a developer change.
 
 ## Decision log (implementation)
 | # | decision | rationale | decider (agent|user) | status (JUSTIFIED | NEEDS_USER resolved) |
 
 ## Plan amendments
+### C1 - T2 (fact fix): end_to_end needed no expectation change (its scratch stores write their own categories.csv); the real breakage was core/tests/transport_lifecycle.rs pinned report-block shape (log line = child store's missing-categories warning), updated to progress×5|result + comment, no seed-suppression — reason: plan brief named the wrong test file; source: dev run 01MA0957F50NBRZZMHZNGMN2V5 (full suite green after fix); decider: developer finding, orchestrator amendment.
 
 ## User review log (implementation)
 <!-- No checkpoints by D25: user tests the finished product. -->

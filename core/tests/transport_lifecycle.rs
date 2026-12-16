@@ -1215,10 +1215,18 @@ fn two_live_interfaces_on_one_spawned_daemon_interleave_whole_command_by_whole_c
                     // was CONSUMED BY ITS OWN `open_session`, so what the
                     // thread recorded is ITS ONE command block and NOTHING of
                     // A's stream inside it: the `report` command of plan item
-                    // 5.8b is WIRED and answers a MULTI-LINE block (one `log`
-                    // warning, five `progress` lines, one `result`), which makes
-                    // this the PROCESS-level twin of the in-process multi-line
-                    // block test it mirrors:
+                    // 5.8b is WIRED and answers a MULTI-LINE block (five
+                    // `progress` lines, one `result`), which makes this the
+                    // PROCESS-level twin of the in-process multi-line block
+                    // test it mirrors. (ONE `log` warning USED to sit inside
+                    // that block — the missing-`categories.csv` complaint of
+                    // the child's EMPTY scratch store — but the daemon now
+                    // seeds the starter tree before serving a single command
+                    // (D15/D28, D31), so the child holds a VALID
+                    // `categories.csv` and the block is warning-free; the
+                    // MULTI-LINE shape this test pins — several events, ONE
+                    // contiguous block — is unchanged by that, FIVE
+                    // `progress` lines carry exactly the same weight.)
                     match std::fs::read_to_string(&lines_path) {
                         Err(_) => {
                             cleanup(&dir);
@@ -1226,8 +1234,7 @@ fn two_live_interfaces_on_one_spawned_daemon_interleave_whole_command_by_whole_c
                         }
                         Ok(seen) => {
                             if shape_of_lines(seen)
-                                != "log|progress|progress|progress|progress|progress|result"
-                                    .to_string()
+                                != "progress|progress|progress|progress|progress|result".to_string()
                             {
                                 cleanup(&dir);
                                 assert!(false);

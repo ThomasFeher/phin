@@ -44,6 +44,7 @@
 //! marker row refuses [`crate::domain::result::money_sum`]
 //! (`NotMoney`), which is how the caller notices.
 
+use super::fs_atomic;
 use super::view;
 use crate::domain::category;
 use crate::domain::classify::Classification;
@@ -65,6 +66,33 @@ pub const UNKNOWN_LABEL: &str = "unknown";
 
 /// `categories.csv` of the data directory, the only file this module reads.
 const CATEGORIES_FILE: &str = "categories.csv";
+
+/// The starter category tree (D15, D31) written when a fresh store has no
+/// `categories.csv` at all — see [`ensure_categories_csv`]. The nine roots
+/// (`income`, `housing`, `food`, `transport`, `utilities`, `health`,
+/// `leisure`, `insurance`, `gifts`) and the two-level children are the
+/// pinned list of plan D31; the tree gives the analysis and the decision
+/// model of a fresh store something to score against. The text is a valid
+/// `categories.csv` by `category::from_csv` (`#` comments are kept and
+/// ignored), and the user edits it freely: nothing here is special past the
+/// seeding of [`ensure_categories_csv`].
+pub const STARTER_CATEGORIES: &str = r#"# columns: parent;name
+# starter category tree — edit freely, order is display order
+;income
+income;salary
+;housing
+housing;rent
+;food
+food;supermarket
+;transport
+transport;fuel
+;utilities
+utilities;phone
+;health
+;leisure
+;insurance
+;gifts
+"#;
 
 /// The text `category::from_csv` reads for "no categories at all": it holds no
 /// line, and `from_csv` rejects only CONTENT lines, so it yields a tree with no
@@ -118,6 +146,34 @@ pub fn category_tree_at(data_dir: &std::path::Path) -> (category::Tree, Vec<Stri
                 complaints.push(format!("categories.csv is not a valid category tree: even the empty tree was rejected: {EMPTY_CATEGORIES_TEXT:?}"));
             }
             return (empty.unwrap(), complaints);
+        }
+    }
+}
+
+/// Seed `categories.csv` below `data_dir` when — and only when — the file is
+/// ABSENT (D15, D28): `Ok(true)` means the file was just created from
+/// [`STARTER_CATEGORIES`], `Ok(false)` means it already existed and was
+/// touched by NOTHING — a PRESENT-BUT-EMPTY file is respected (D28) and the
+/// corrupt/empty path stays the warning-and-collapse path of
+/// [`category_tree_at`]. A write failure travels back as an `std::io::Error`
+/// carrying the `fs_atomic` reason; the caller warns and CONTINUES, because
+/// seeding is worth nothing to a store that cannot be written and the read
+/// path of [`category_tree_at`] warns about the missing file as today.
+///
+/// The write goes through [`fs_atomic::write_atomic`], so a missing data
+/// directory is CREATED (mirroring the lock-file creation of the daemon) and
+/// the whole file is written in one rename — there is no partial seed.
+pub fn ensure_categories_csv(data_dir: &std::path::Path) -> std::io::Result<bool> {
+    let path = data_dir.join(CATEGORIES_FILE);
+    if path.exists() {
+        return Ok(false);
+    }
+    match fs_atomic::write_atomic(&path, STARTER_CATEGORIES) {
+        Err(reason) => {
+            return Err(std::io::Error::other(format!("{reason:?}")));
+        }
+        Ok(_) => {
+            return Ok(true);
         }
     }
 }
@@ -1051,4 +1107,84 @@ fn tree_is_the_fixture_tree(tree: &category::Tree) -> bool {
         ]
         && category::children(tree, "food")
             == vec!["supermarket".to_string(), "restaurant".to_string()];
+}
+
+#[test]
+fn seeds_categories_csv_when_absent() {
+    let store = make_store("analyse-categories-seed-absent");
+    match ensure_categories_csv(&store) {
+        Err(reason) => {
+            panic!("seeding a fresh store failed: {reason}");
+        }
+        Ok(created) => {
+            assert!(created);
+        }
+    }
+    // The seeded bytes are the pinned starter text, verbatim.
+    match std::fs::read_to_string(&store.join("categories.csv")) {
+        Err(reason) => {
+            panic!("cannot read the seeded categories.csv: {reason}");
+        }
+        Ok(text) => {
+            assert_eq!(text, STARTER_CATEGORIES);
+        }
+    }
+    // The seeded file parses into a tree the analysis and `set-category` can
+    // use: a pinned child of D31 is a real node, and reading it back produces
+    // no complaint.
+    let (tree, complaints) = category_tree_at(&store);
+    assert!(complaints.len() == 0);
+    assert!(category::is_valid(&tree, "income:salary"));
+    remove_scratch(store);
+}
+
+#[test]
+fn existing_file_is_never_touched() {
+    let store = make_store("analyse-categories-seed-existing");
+    // Present is present, even an unparseable one: the seed must not touch
+    // the bytes, and the corrupt file stays the read-path complaint path.
+    let held = "this is not a;category tree\n";
+    write_file(&store, "categories.csv", held);
+    match ensure_categories_csv(&store) {
+        Err(reason) => {
+            panic!("seeding an existing store failed: {reason}");
+        }
+        Ok(created) => {
+            assert!(!created);
+        }
+    }
+    match std::fs::read_to_string(&store.join("categories.csv")) {
+        Err(reason) => {
+            panic!("cannot read the existing categories.csv: {reason}");
+        }
+        Ok(text) => {
+            assert_eq!(text, held);
+        }
+    }
+    remove_scratch(store);
+}
+
+#[test]
+fn empty_file_is_respected() {
+    let store = make_store("analyse-categories-seed-empty");
+    // D28: present-but-empty is respected, NOT seeded over; the empty tree
+    // stays the analyze warning+collapse path of `category_tree_at`.
+    write_file(&store, "categories.csv", "");
+    match ensure_categories_csv(&store) {
+        Err(reason) => {
+            panic!("seeding an empty-file store failed: {reason}");
+        }
+        Ok(created) => {
+            assert!(!created);
+        }
+    }
+    match std::fs::read_to_string(&store.join("categories.csv")) {
+        Err(reason) => {
+            panic!("cannot read the empty categories.csv: {reason}");
+        }
+        Ok(text) => {
+            assert_eq!(text, "");
+        }
+    }
+    remove_scratch(store);
 }

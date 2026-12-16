@@ -45,6 +45,7 @@ use core::protocol::annotation_work::AnnotationWork;
 use core::protocol::interpret;
 use core::protocol::refine_work;
 use core::protocol::writer::EventSink;
+use core::technical::analyse_categories;
 use core::technical::transport;
 use core::technical::transport_cfg;
 use std::io::Write;
@@ -354,6 +355,19 @@ fn daemon_status(args: Vec<String>) -> i32 {
                     // plan item 6.2; under it sits the annotation work of plan
                     // item 6.3, wrapping the analysis work exactly as the
                     // analysis work wraps the import work.
+                    // D15/D28 (plan 2026-12-15, T2): a store that has NO
+                    // `categories.csv` at all gets the pinned starter tree
+                    // BEFORE any command is served; a present file (empty or
+                    // not) is left exactly as it is. A seed that cannot be
+                    // written is warned to stderr and CONTINUED on: the read
+                    // path of `category_tree_at` then warns about the missing
+                    // file as today, and the command flow never aborts.
+                    match analyse_categories::ensure_categories_csv(&settings.data_dir) {
+                        Err(reason) => {
+                            report_stderr(format!("categories.csv could not be seeded: {reason}"));
+                        }
+                        Ok(_) => {}
+                    }
                     let mut refine_work = refine_work::RefineWork::new(
                         settings.data_dir.clone(),
                         AnnotationWork::new(
@@ -459,7 +473,17 @@ fn main() {
     // untouched `interpret::wired_nowhere()` fallback. Decision D5 applies here
     // identically: one new outermost layer, the rest of the chain untouched —
     // the annotation work of plan item 6.3 under the refine work here too.
+    // D15/D28 (plan 2026-12-15, T2): the pipe session seeds the starter
+    // `categories.csv` of a store that has none BEFORE serving a command,
+    // exactly like the daemon branch; failure warns on stderr and the
+    // session goes on, `category_tree_at` warning about the file as today.
     let pipe_dir = pipe_data_dir(&args);
+    match analyse_categories::ensure_categories_csv(&pipe_dir) {
+        Err(reason) => {
+            report_stderr(format!("categories.csv could not be seeded: {reason}"));
+        }
+        Ok(_) => {}
+    }
     let mut refine_work = refine_work::RefineWork::new(
         pipe_dir.clone(),
         AnnotationWork::new(pipe_dir.clone(), AnalysisWork::new(pipe_dir.clone())),
