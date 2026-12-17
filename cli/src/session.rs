@@ -326,6 +326,11 @@ fn config_issue_text(issue: &transport_cfg::ConfigIssue) -> String {
         transport_cfg::ConfigIssue::PluginNotExecutable(text) => {
             return format!("the configured plugin [{text}] is not executable");
         }
+        transport_cfg::ConfigIssue::ThresholdOutOfRange(value) => {
+            return format!(
+                "the classifier threshold {value} is refused: expected a value greater than 0 and lower than 1"
+            );
+        }
     }
 }
 

@@ -539,7 +539,10 @@ pub enum Attempt {
 /// Why a session was not handed out. Clause (d) depends on the FIRST text naming
 /// the configured address, so the complaint is assembled here rather than
 /// left for a caller to invent.
-#[derive(Debug, Eq, PartialEq, Clone)]
+// `Eq` is NOT derived: [`SessionFailure::ConfigRejected`] carries a list of
+// [`ConfigIssue`] complaints, and that enum lost `Eq` to its `f64`-payload
+// variant — see its own derive.
+#[derive(Debug, PartialEq, Clone)]
 pub enum SessionFailure {
     /// Something listens at the configured address but is NOT our daemon
     /// (`architecture.md`, "Interface start-up (connect or spawn)"): the
@@ -2090,7 +2093,10 @@ pub struct DaemonSettings {
 }
 
 /// Why the daemon flags could not be read.
-#[derive(Debug, Eq, PartialEq, Clone)]
+// `Eq` is NOT derived: [`DaemonFlagIssue::ConfigRejected`] carries a list of
+// [`ConfigIssue`] complaints, and that enum lost `Eq` to its `f64`-payload
+// variant — see its own derive.
+#[derive(Debug, PartialEq, Clone)]
 pub enum DaemonFlagIssue {
     /// A `--port=`/`--idle-timeout=` value that is not an integer; the texts
     /// are the flag and the value seen.

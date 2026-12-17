@@ -233,6 +233,12 @@ fn config_refusal_text(issue: &transport_cfg::ConfigIssue) -> String {
                 text = text
             );
         }
+        transport_cfg::ConfigIssue::ThresholdOutOfRange(value) => {
+            return format!(
+                "the classifier threshold {value} is refused: expected a value greater than 0 and lower than 1",
+                value = value
+            );
+        }
     }
 }
 
@@ -367,6 +373,22 @@ fn daemon_status(args: Vec<String>) -> i32 {
                             report_stderr(format!("categories.csv could not be seeded: {reason}"));
                         }
                         Ok(_) => {}
+                    }
+                    // Issue #16 (D17/D18), plan item T3: the CLASSIFIER keys
+                    // get the SAME start-up warning site the other
+                    // configuration readers have — a malformed `[classifier]`
+                    // section (or an unreadable, or non-TOML, file) comes back
+                    // as the typed complaint list `classifier_or_default`
+                    // pairs with its DEFAULTS, rendered to stderr HERE, and
+                    // the daemon starts anyway: the resolver's default IS the
+                    // rules-and-overrides-only mode every store had before the
+                    // keys existed. The `ClassifierConfig` itself is NOT
+                    // consumed here — T4 and T5 read it — which is why the
+                    // value goes unused under a wildcard name.
+                    let (_classifier, classifier_issues) =
+                        transport_cfg::classifier_or_default(&settings.data_dir);
+                    for held in classifier_issues {
+                        report_stderr(config_refusal_text(&held));
                     }
                     let mut refine_work = refine_work::RefineWork::new(
                         settings.data_dir.clone(),

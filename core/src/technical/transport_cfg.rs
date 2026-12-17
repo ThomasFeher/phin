@@ -156,6 +156,36 @@ pub const PLUGINS_KEY: &str = "plugins";
 /// consumed by `crate::technical::analysis_host::analysis_plugins_from_config`.
 pub const ANALYSIS_PLUGINS_KEY: &str = "analysis_plugins";
 
+/// The `classifier.model` key of the configuration (`data-files.md`,
+/// "Configuration (TOML)", fixed there by issue #16): a STRING naming one
+/// entry of the built-in model registry — the decision model consulted when
+/// neither an override nor any rule matched. D17: ABSENT ⇒ NO decision model,
+/// classification stays rules plus overrides, exactly as before.
+pub const CLASSIFIER_KEY: &str = "classifier.model";
+
+/// The `model` key inside the `classifier` table the parser builds for the
+/// dotted key above.
+pub const CLASSIFIER_TABLE_KEY: &str = "model";
+
+/// The `classifier` SECTION both classifier keys live in — the name a
+/// NON-table `classifier` value is refused under, the same rule as the
+/// `core` section of [`endpoint_from_config`].
+pub const CLASSIFIER_SECTION: &str = "classifier";
+
+/// The `classifier.threshold` key of the configuration (`data-files.md`,
+/// "Configuration (TOML)", fixed there by issue #16): the score gate of the
+/// decision model, a FLOAT in `(0,1]`. D18 fixes the default:
+/// [`DEFAULT_THRESHOLD`].
+pub const THRESHOLD_KEY: &str = "classifier.threshold";
+
+/// The `threshold` key inside the `classifier` table the parser builds for
+/// the dotted key above.
+pub const THRESHOLD_TABLE_KEY: &str = "threshold";
+
+/// The DEFAULT `classifier.threshold` (D18): `0.4`, the gate used when the
+/// configuration names none.
+pub const DEFAULT_THRESHOLD: f64 = 0.4;
+
 /// The length of the nonce of a daemon instance, in lowercase hex characters.
 /// The SHAPE rule itself lives in `proto::handshake::is_wellformed_nonce` (it
 /// is pinned there to the doc's example); this constant is the SAME LENGTH
@@ -270,7 +300,12 @@ pub fn read_address(text: &str) -> (String, Option<i64>, Vec<EndpointIssue>) {
 /// [`analysis_plugins_from_config`] as well as [`endpoint_from_config`]'s, and
 /// the two plugin ENTRY variants come from [`plugin_program_issue`], which
 /// checks a configured entry ON THE FILE SYSTEM instead of reading the file.
-#[derive(Debug, Eq, PartialEq, Clone)]
+//
+// `Eq` is NOT derived for the reason [`ConfigIssue::ThresholdOutOfRange`] gives:
+// its payload is an `f64`, and an `f64` is NOT `Eq`; the SAME narrowing reaches
+// [`crate::technical::transport::DaemonFlagIssue`], which carries a list of
+// these complaints.
+#[derive(Debug, PartialEq, Clone)]
 pub enum ConfigIssue {
     /// The configuration file exists but could not be read; the text is the
     /// OS's own message.
@@ -298,6 +333,11 @@ pub enum ConfigIssue {
     ///   IS an INTEGER but ZERO or NEGATIVE — there the TYPE is fine and the
     ///   RANGE is not, and the text says so ("must be a POSITIVE number of
     ///   seconds"). Pushed by [`idle_timeout_or_default`].
+    /// * `classifier.model` (not TEXT) and `classifier.threshold` (not a
+    ///   NUMBER) of the wrong type, EACH NAMING ITS OWN DOTTED KEY, and a
+    ///   `classifier` SECTION that is not a table, naming the SECTION —
+    ///   pushed by [`classifier_or_default`] and by the private key readers
+    ///   it calls.
     ///
     /// NONE of the shapes above ever reads as absent: [`endpoint_from_config`] hands
     /// back NO endpoint at all, and [`idle_timeout_or_default`] pairs its default
@@ -345,6 +385,17 @@ pub enum ConfigIssue {
     /// on a NON-UNIX target the discovery check stays existence-only and this
     /// variant is NEVER produced — documented, not silently skipped.
     PluginNotExecutable(String),
+    /// A `classifier.threshold` PRESENT OUTSIDE the documented range — the
+    /// TYPE is fine and the RANGE is not (`data-files.md`, "Configuration
+    /// (TOML)", fixed by issue #16: a float in `(0,1]`, so `0.0` and NEGATIVE
+    /// and anything ABOVE `1.0` are refused; `1.0` ITSELF is VALID).
+    /// [`ConfigIssue::PortOutOfRange`]'s rule carries the payload: the carried
+    /// FLOAT is THE REFUSED VALUE ITSELF. Unlike the endpoint and idle-window
+    /// refusals this complaint NEVER refuses the run: [`classifier_or_default`]
+    /// pairs the DEFAULT ([`DEFAULT_THRESHOLD`], D18) with it and the daemon
+    /// WARNS and GOES ON — the rules-only mode every store had before the key
+    /// existed (D17).
+    ThresholdOutOfRange(f64),
 }
 
 /// The idle timeout the CONFIGURATION fixes, in SECONDS (user decision 40:
@@ -503,6 +554,183 @@ fn int_of(
                 return Some(value);
             }
         },
+    }
+}
+
+/// The FLOAT a configuration key holds, [`None`] when the key is absent; a
+/// key present with the wrong JSON type pushes [`ConfigIssue::WrongType`]
+/// naming `complaint` onto the caller's list. The shape of [`int_of`], minus
+/// the port-range rule: BOTH spellings of a TOML number that
+/// `basic_toml` reads — a FLOAT literal AND an INTEGER literal at a
+/// float place — pass through [`serde_json::Value::as_f64`], which is how
+/// `threshold = 1` reads as the valid `1.0`.
+fn real_of(
+    fields: &Map<String, Value>,
+    key: &str,
+    complaint: &str,
+    issues: &mut Vec<ConfigIssue>,
+) -> Option<f64> {
+    match fields.get(key) {
+        None => {
+            return None;
+        }
+        Some(held) => match held.as_f64() {
+            None => {
+                issues.push(ConfigIssue::WrongType(complaint.to_string()));
+                return None;
+            }
+            Some(value) => {
+                return Some(value);
+            }
+        },
+    }
+}
+
+/// The CLASSIFIER keys the configuration fixes (issue #16, D16/D17/D18):
+/// the OPTIONAL decision model and the score gate its best score must
+/// reach to classify a transaction. `model` of [`None`] means NO decision
+/// model: classification is rules plus overrides only (D17).
+#[derive(Debug, PartialEq, Clone)]
+pub struct ClassifierConfig {
+    /// The registry id of the configured decision model, or [`None`] for
+    /// OFF (D17: absent ⇒ off; an unknown id is NOT checked here, D24 — the
+    /// registry resolution lives downstream).
+    pub model: Option<String>,
+    /// The score gate: the FLOAT in `(0.0, 1.0]` the configuration names, or
+    /// the default [`DEFAULT_THRESHOLD`] (D18).
+    pub threshold: f64,
+}
+
+/// Read the `classifier` keys out of `<data dir>/phin.toml` (issue #16, the
+/// keys NAMED by `data-files.md` ("Configuration (TOML)", D17/D18).
+///
+/// * The SAME typed route as [`idle_timeout_or_default`], mirrored EXACTLY:
+///   `NotFound`-ONLY defaulting (an ABSENT file is not a complaint, an
+///   UNREADABLE file is [`ConfigIssue::NotReadable`] and NEVER a guess), the
+///   parser's OWN message for [`ConfigIssue::NotTOML`], and ONE lookup path
+///   serving BOTH the `[classifier]` TABLE spelling AND the DOTTED
+///   `classifier.model`/`classifier.threshold` spellings of `data-files.md`
+///   (`basic_toml` folds BOTH into the SAME nested table — the very
+///   property the `core`-table pin of this module pins for the endpoint).
+/// * Unlike the endpoint and the idle window, a MALFORMED classifier key
+///   NEVER refuses anything: the DEFAULT comes back WITH the typed complaint,
+///   and the caller WARNS and CONTINUES — the safe reading of a broken
+///   classifier key is the rules-and-overrides-only mode every store had
+///   before the keys existed (D17: absent ⇒ off). An unknown registry id is
+///   NOT a complaint of THIS resolver (D24): it reports only what the
+///   configuration's SHAPE says.
+/// * A `classifier` value PRESENT but NOT a table is [`ConfigIssue::WrongType`]
+///   naming the SECTION, the `core` section's rule from [`endpoint_from_config`].
+/// * A `model` PRESENT, TEXT, but EMPTY reads as ABSENT: an EMPTY model id
+///   names NO model, and OFF is the only safe reading.
+/// * A `threshold` PRESENT but OUTSIDE `(0.0, 1.0]` (`data-files.md`: "a float
+///   in `(0,1]`") is [`ConfigIssue::ThresholdOutOfRange`] carrying the REFUSED
+///   value, and the default stays: `1.0` IS VALID — perfect scores only — and
+///   an INTEGER spelling of it (`threshold = 1`) reads as `1.0` through
+///   [`real_of`].
+pub fn classifier_or_default(data_dir: &std::path::Path) -> (ClassifierConfig, Vec<ConfigIssue>) {
+    let path = data_dir.join(CONFIG_FILE_NAME.to_string());
+    match std::fs::read_to_string(path) {
+        Err(reason) => {
+            // ONLY "there is NO such file" defaults — the mirror of
+            // [`idle_timeout_or_default`]: an UNREADABLE file is a typed
+            // complaint, NEVER a silent default.
+            if reason.kind() == std::io::ErrorKind::NotFound {
+                return (
+                    ClassifierConfig {
+                        model: None,
+                        threshold: DEFAULT_THRESHOLD,
+                    },
+                    Vec::<ConfigIssue>::new(),
+                );
+            }
+            let message = format!("{reason}");
+            return (
+                ClassifierConfig {
+                    model: None,
+                    threshold: DEFAULT_THRESHOLD,
+                },
+                [ConfigIssue::NotReadable(message)].to_vec(),
+            );
+        }
+        Ok(text) => {
+            // The parse TARGET is the MAP of the root: a TOML document that parses
+            // at all IS a table at its root, so the root is a map BY CONSTRUCTION
+            // and is never asked whether it is one.
+            match basic_toml::from_str::<Map<String, Value>>(&text) {
+                Err(reason) => {
+                    // The parser's OWN message, with NOTHING appended to it: it
+                    // locates the refusal by itself — see [`ConfigIssue::NotTOML`].
+                    let message = format!("{reason}");
+                    return (
+                        ClassifierConfig {
+                            model: None,
+                            threshold: DEFAULT_THRESHOLD,
+                        },
+                        [ConfigIssue::NotTOML(message)].to_vec(),
+                    );
+                }
+                Ok(root) => {
+                    let mut model: Option<String> = None;
+                    let mut threshold = DEFAULT_THRESHOLD;
+                    let mut issues = Vec::<ConfigIssue>::new();
+                    match root.get(CLASSIFIER_SECTION) {
+                        None => {}
+                        Some(held_section) => match held_section.as_object() {
+                            None => {
+                                // A PRESENT `classifier` that is NO TABLE must not
+                                // read as absent — the `core` section's rule.
+                                issues.push(ConfigIssue::WrongType(CLASSIFIER_SECTION.to_string()));
+                            }
+                            Some(section) => {
+                                match text_of(
+                                    section,
+                                    CLASSIFIER_TABLE_KEY,
+                                    CLASSIFIER_KEY,
+                                    &mut issues,
+                                ) {
+                                    None => {}
+                                    Some(held_model) => {
+                                        // An EMPTY model id names NO model: reads as
+                                        // ABSENT (off), with no complaint of its own.
+                                        if held_model.len() > 0 {
+                                            model = Some(held_model);
+                                        }
+                                    }
+                                }
+                                match real_of(
+                                    section,
+                                    THRESHOLD_TABLE_KEY,
+                                    THRESHOLD_KEY,
+                                    &mut issues,
+                                ) {
+                                    None => {}
+                                    Some(held_threshold) => {
+                                        if held_threshold > 0.0 && held_threshold <= 1.0 {
+                                            threshold = held_threshold;
+                                        } else {
+                                            // The TYPE is fine, the RANGE is not: the
+                                            // REFUSED value is carried, the DEFAULT
+                                            // stays.
+                                            issues.push(ConfigIssue::ThresholdOutOfRange(
+                                                held_threshold,
+                                            ));
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                    }
+                    return (
+                        ClassifierConfig {
+                            model: model,
+                            threshold: threshold,
+                        },
+                        issues,
+                    );
+                }
+            }
+        }
     }
 }
 
@@ -1813,6 +2041,236 @@ fn a_core_table_configuration_names_the_same_endpoint_as_the_dotted_key_and_a_no
         }
         (None, _) => {
             assert!(false);
+        }
+    }
+    cleanup_scratch(&dir);
+}
+
+#[test]
+fn no_classifier_section_yields_model_none_and_default_threshold() {
+    // D17 AND D18'S ABSENT EDGE TOGETHER: NO `classifier` key at all means the
+    // decision model is OFF and the gate is the DEFAULT `0.4`. BOTH spellings
+    // of "absent" sit here: the configuration file ENTIRELY absent (the ONLY io
+    // error that defaults — `NotFound`, the mirror of [`idle_timeout_or_default`]
+    // that an UNREADABLE file is a complaint, NEVER a silent default) and a file
+    // that carries NO classifier section.
+    let dir =
+        scratch_dir("no_classifier_section_yields_model_none_and_default_threshold".to_string());
+    match classifier_or_default(&dir) {
+        (config, issues) => {
+            assert!(issues.len() == 0);
+            assert!(config.model == None);
+            assert!(config.threshold == DEFAULT_THRESHOLD);
+            assert!(config.threshold == 0.4);
+        }
+    }
+    match std::fs::write(
+        &dir.join(CONFIG_FILE_NAME.to_string()),
+        "[core]\nport = 47623\n".to_string(),
+    ) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
+    }
+    match classifier_or_default(&dir) {
+        (config, issues) => {
+            assert!(issues.len() == 0);
+            assert!(config.model == None);
+            assert!(config.threshold == DEFAULT_THRESHOLD);
+        }
+    }
+    cleanup_scratch(&dir);
+}
+
+#[test]
+fn the_classifier_table_spelling_resolves_exactly_like_the_dotted_spelling() {
+    // THE `core`-table PIN of this module, APPLIED to the CLASSIFIER keys: a
+    // file spelling the keys as a `[classifier]` TABLE and a file spelling the
+    // DOTTED `classifier.model`/`classifier.threshold` of `data-files.md`
+    // ("Configuration (TOML)") fold into the SAME nested table through
+    // `basic_toml`, so ONE lookup path serves BOTH spellings — pinned by
+    // resolving the two files and comparing the results WHOLE.
+    let dir = scratch_dir(
+        "the_classifier_table_spelling_resolves_exactly_like_the_dotted_spelling".to_string(),
+    );
+    match std::fs::write(
+        &dir.join(CONFIG_FILE_NAME.to_string()),
+        "[classifier]\nmodel = \"m-abc\"\nthreshold = 0.75\n".to_string(),
+    ) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
+    }
+    let from_table = match classifier_or_default(&dir) {
+        (config, issues) => {
+            assert!(issues.len() == 0);
+            config
+        }
+    };
+    match std::fs::write(
+        &dir.join(CONFIG_FILE_NAME.to_string()),
+        "classifier.model = \"m-abc\"\nclassifier.threshold = 0.75\n".to_string(),
+    ) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
+    }
+    let from_dotted = match classifier_or_default(&dir) {
+        (config, issues) => {
+            assert!(issues.len() == 0);
+            config
+        }
+    };
+    assert!(from_table == from_dotted);
+    assert!(from_table.model == Some("m-abc".to_string()));
+    assert!(from_table.threshold == 0.75);
+    cleanup_scratch(&dir);
+}
+
+#[test]
+fn a_non_string_model_is_refused() {
+    // A `model` key PRESENT with the wrong JSON type must NEVER read as absent:
+    // the complaint is the `WrongType` naming the KEY, the DOTTED name
+    // (`classifier.model`) like every other key complaint, and the model reads
+    // OFF (D17). The EMPTY-STRING edge sits with it: an empty model id names NO
+    // model, reads as ABSENT — off — with NO complaint of its own. And the
+    // `classifier` SECTION that is not a table keeps the `core` section's rule:
+    // `WrongType` naming the SECTION.
+    let dir = scratch_dir("a_non_string_model_is_refused".to_string());
+    match std::fs::write(
+        &dir.join(CONFIG_FILE_NAME.to_string()),
+        "[classifier]\nmodel = 42\n".to_string(),
+    ) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
+    }
+    match classifier_or_default(&dir) {
+        (config, issues) => {
+            assert!(
+                issues == [ConfigIssue::WrongType(CLASSIFIER_KEY.to_string())],
+                "the wrong-typed model key is refused as the key-naming WrongType: {issues:?}"
+            );
+            assert!(config.model == None);
+        }
+    }
+    // THE EMPTY-STRING edge: off, with NO complaint.
+    match std::fs::write(
+        &dir.join(CONFIG_FILE_NAME.to_string()),
+        "[classifier]\nmodel = \"\"\n".to_string(),
+    ) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
+    }
+    match classifier_or_default(&dir) {
+        (config, issues) => {
+            assert!(issues.len() == 0);
+            assert!(config.model == None);
+        }
+    }
+    // THE NON-TABLE SECTION edge:
+    match std::fs::write(
+        &dir.join(CONFIG_FILE_NAME.to_string()),
+        "classifier = 42\n".to_string(),
+    ) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
+    }
+    match classifier_or_default(&dir) {
+        (config, issues) => {
+            assert!(
+                issues == [ConfigIssue::WrongType(CLASSIFIER_SECTION.to_string())],
+                "a non-table classifier section is refused naming the SECTION: {issues:?}"
+            );
+            assert!(config.model == None);
+            assert!(config.threshold == DEFAULT_THRESHOLD);
+        }
+    }
+    cleanup_scratch(&dir);
+}
+
+#[test]
+fn threshold_out_of_range_is_refused_and_default_applies() {
+    // D18'S RANGE RULE `(0.0, 1.0]` PINNED AT ITS EDGES: `0.0`, `1.5` and a
+    // NEGATIVE threshold are refused as [`ConfigIssue::ThresholdOutOfRange`]
+    // carrying THE REFUSED VALUE ITSELF, and the threshold stays at the
+    // DEFAULT `0.4` (the complaint WARNS, it never refuses the run — the
+    // rules-only mode stays). `1.0` IS VALID — perfect scores only — in BOTH
+    // the FLOAT spelling and the INTEGER spelling that [`real_of`] reads as
+    // `1.0`. A TEXT threshold is a TYPE refusal, `WrongType` naming the KEY,
+    // NEVER this range variant.
+    let dir = scratch_dir("threshold_out_of_range_is_refused_and_default_applies".to_string());
+    for refused in [0.0, 1.5, -0.25] {
+        match std::fs::write(
+            &dir.join(CONFIG_FILE_NAME.to_string()),
+            format!(
+                "[classifier]\nthreshold = {refused}\n",
+                refused = refused.to_string()
+            ),
+        ) {
+            Err(_) => {
+                assert!(false);
+            }
+            Ok(_) => {}
+        }
+        match classifier_or_default(&dir) {
+            (config, issues) => {
+                assert!(
+                    issues == [ConfigIssue::ThresholdOutOfRange(refused)],
+                    "the refused threshold [{refused}] is carried WHOLE by the typed range complaint: {issues:?}"
+                );
+                assert!(config.threshold == DEFAULT_THRESHOLD);
+                assert!(config.threshold == 0.4);
+                assert!(config.model == None);
+            }
+        }
+    }
+    // `1.0` INCLUDED — float spelling AND integer spelling.
+    for spelling in ["1.0", "1"] {
+        match std::fs::write(
+            &dir.join(CONFIG_FILE_NAME.to_string()),
+            format!(
+                "[classifier]\nthreshold = {spelling}\n",
+                spelling = spelling
+            ),
+        ) {
+            Err(_) => {
+                assert!(false);
+            }
+            Ok(_) => {}
+        }
+        match classifier_or_default(&dir) {
+            (config, issues) => {
+                assert!(issues.len() == 0);
+                assert!(config.threshold == 1.0);
+            }
+        }
+    }
+    // A TEXT threshold: the TYPE refusal, not the range one.
+    match std::fs::write(
+        &dir.join(CONFIG_FILE_NAME.to_string()),
+        "[classifier]\nthreshold = \"0.4\"\n".to_string(),
+    ) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
+    }
+    match classifier_or_default(&dir) {
+        (config, issues) => {
+            assert!(
+                issues == [ConfigIssue::WrongType(THRESHOLD_KEY.to_string())],
+                "a TEXT threshold is refused as the key-naming WrongType: {issues:?}"
+            );
+            assert!(config.threshold == DEFAULT_THRESHOLD);
         }
     }
     cleanup_scratch(&dir);
