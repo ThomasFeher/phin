@@ -77,6 +77,8 @@
 
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::OnceLock;
 
 use proto::command::Command;
 use proto::command::command_name;
@@ -94,6 +96,7 @@ use crate::technical::analyse_cashflow;
 use crate::technical::analyse_categories;
 use crate::technical::analyse_stats;
 use crate::technical::analysis_host;
+use crate::technical::category_classifier;
 use crate::technical::export;
 use crate::technical::fs_atomic;
 use crate::technical::render;
@@ -207,6 +210,33 @@ pub struct AnalysisWork {
     /// the `pdf_text::extract_text_with` precedent), and this build has no
     /// `PATH` search of its own.
     program_overrides: Option<(String, String)>,
+    /// The CLASSIFIER keys of `phin.toml`, read ONCE at construction
+    /// ([`transport_cfg::classifier_or_default`], D17/D18): `model` of `None`
+    /// means the view stays rules-and-overrides-only, `threshold` gates the
+    /// model score with `>=` (T5, D30).
+    classifier_config: transport_cfg::ClassifierConfig,
+    /// The TYPED complaints of reading those keys (a malformed key is a
+    /// default-plus-complaint, never a refusal): warned — once per session —
+    /// through the analysis stream beside the load refusal below.
+    classifier_issues: Vec<transport_cfg::ConfigIssue>,
+    /// The ONCE-LOADED model of the session ([T5]'s `OnceLock` slot): the
+    /// first analysis asks, every later one takes the slot — a model that
+    /// cannot be loaded is a WARN of one text, then rules-and-overrides-only
+    /// for the WHOLE session, and the session never reloads (no per-analyze
+    /// 470 MB re-read of a cache that is not there).
+    classifier_cell: OnceLock<ClassifierSlot>,
+    /// The warn-ONCE token of the slot complaint: the FIRST call that takes it
+    /// gets the warning text, every later one gets `None`.
+    classifier_warn_cell: OnceLock<()>,
+}
+
+/// The slot the session's ONE classifier load lands in: the loaded model, or
+/// the plain-text reason it refused (and the session then runs rules-only,
+/// D17/D24's warning-and-continue).
+#[derive(Clone)]
+struct ClassifierSlot {
+    scorer: Option<Arc<dyn category_classifier::CategoryScorer>>,
+    warning: Option<String>,
 }
 
 impl AnalysisWork {
@@ -215,11 +245,86 @@ impl AnalysisWork {
     /// `ImportWork` built from the same directory.
     pub fn new(data_dir: PathBuf) -> AnalysisWork {
         let fallback = ImportWork::new(data_dir.to_path_buf());
+        // The classifier keys, read ONCE (T5): D17's absent ⇒ off, D18's
+        // default threshold, and the typed complaints a malformed key carries
+        // — warned once per session through [`AnalysisWork::classifier_for`],
+        // NEVER a refusal.
+        let (classifier_config, classifier_issues) =
+            transport_cfg::classifier_or_default(&data_dir);
         return AnalysisWork {
             data_dir: data_dir,
             fallback: fallback,
             program_overrides: None,
+            classifier_config: classifier_config,
+            classifier_issues: classifier_issues,
+            classifier_cell: OnceLock::new(),
+            classifier_warn_cell: OnceLock::new(),
         };
+    }
+
+    /// The session's classifier, loaded ONCE through the [`OnceLock`] slot:
+    /// the tree embeddings travel with the scorer, and the SAME scorer scores
+    /// every later `analyze`/`report` of the session. The returned `Option<String>`
+    /// is the warning the session earns AT MOST ONCE: the slot's load refusal
+    /// plus the typed complaints of a malformed key, handed to the FIRST
+    /// analysis that asks, `None` ever after.
+    fn classifier_for(
+        &self,
+        tree: &category::Tree,
+    ) -> (
+        Option<&dyn category_classifier::CategoryScorer>,
+        Option<String>,
+    ) {
+        let slot = self.classifier_cell.get_or_init(|| {
+            let id = match category_classifier::enabled(&self.classifier_config) {
+                None => {
+                    // D17: no model configured ⇒ no model load, no warning.
+                    return ClassifierSlot {
+                        scorer: None,
+                        warning: None,
+                    };
+                }
+                Some(held) => held,
+            };
+            match category_classifier::Classifier::load(&self.data_dir, &id, tree) {
+                Ok(classifier) => ClassifierSlot {
+                    scorer: Some(Arc::new(classifier)),
+                    warning: None,
+                },
+                Err(reason) => ClassifierSlot {
+                    scorer: None,
+                    warning: Some(format!(
+                        "classifier model could not be loaded: {reason} — classification stays rules-only"
+                    )),
+                },
+            }
+        });
+        let warning = {
+            // The warn-ONCE of T5's brief: the typed config complaints of a
+            // malformed classifier key AND the slot's load refusal together,
+            // handed to the FIRST analysis that asks and never again.
+            let mut parts = Vec::<String>::new();
+            for issue in self.classifier_issues.iter() {
+                parts.push(config_issue_text(issue));
+            }
+            match &slot.warning {
+                None => {}
+                Some(text) => parts.push(text.to_string()),
+            }
+            if parts.len() == 0 {
+                None
+            } else {
+                match self.classifier_warn_cell.set(()) {
+                    Ok(()) => Some(parts.join("; ")),
+                    Err(()) => None,
+                }
+            }
+        };
+        let scorer = match &slot.scorer {
+            None => None,
+            Some(loaded) => Some(&**loaded as &dyn category_classifier::CategoryScorer),
+        };
+        return (scorer, warning);
     }
 }
 
@@ -356,14 +461,22 @@ impl AnalysisWork {
     /// name goes to every plugin and a plugin answering `end` with no table
     /// simply declines).
     fn analyse_by_name(&self, name: &str, year: Option<i64>) -> AnalysisRun {
-        let view = view::read_view(&self.data_dir);
+        // The TREE first (T5): the classifier is loaded against it, and the
+        // view then reads WITH the model — the tree read itself is unchanged.
         let (tree, tree_complaints) = analyse_categories::category_tree_at(&self.data_dir);
+        let (classifier, classifier_warning) = self.classifier_for(&tree);
+        let view =
+            view::read_view_with(&self.data_dir, classifier, self.classifier_config.threshold);
         let (plugins, issues) = analysis_host::analysis_plugins_from_config(&self.data_dir);
         let mut warnings = store_warnings(
             &issues,
             &tree_complaints,
             &analyse_categories::unknown_category_paths(&view.entries, &tree),
         );
+        match classifier_warning {
+            None => {}
+            Some(text) => warnings.push(text),
+        }
         let built_in = built_in_table(name, &view.entries, &tree, year);
         // Whether the name asked for is one of the built-ins: recorded BEFORE
         // the table itself moves into the table list.
@@ -599,8 +712,11 @@ impl AnalysisWork {
     /// once. The tables of an empty year are four header-only tables: a report
     /// of a year that holds nothing is a valid document, not an error.
     fn build_report(&self, year: Option<i64>) -> ReportDocument {
-        let view = view::read_view(&self.data_dir);
+        // The TREE first, the model view SECOND (T5, as in `analyse_by_name`).
         let (tree, tree_complaints) = analyse_categories::category_tree_at(&self.data_dir);
+        let (classifier, classifier_warning) = self.classifier_for(&tree);
+        let view =
+            view::read_view_with(&self.data_dir, classifier, self.classifier_config.threshold);
         let (plugins, issues) = analysis_host::analysis_plugins_from_config(&self.data_dir);
         let mut tables = Vec::<result::Table>::new();
         for name in BUILTIN_ANALYSES.iter() {
@@ -623,6 +739,10 @@ impl AnalysisWork {
             &tree_complaints,
             &analyse_categories::unknown_category_paths(&view.entries, &tree),
         );
+        match classifier_warning {
+            None => {}
+            Some(text) => warnings.push(text),
+        }
         for warning in plugin_warnings.iter() {
             warnings.push(warning.to_string());
         }
@@ -2609,4 +2729,67 @@ fn the_plugin_not_executable_refusal_text_is_pinned_in_full() {
         shown == "the configured plugin [./analysers/unrunnable] is not executable",
         "the unrunnable sentence names the CONFIGURED path and refuses only EXECUTION: {shown}"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Tests: the classifier keys of `phin.toml` (T5, D17/D18/D30). A configured
+// model whose CACHE is NOT there is the warn-and-continue case: the session
+// classifies rules-only, and the complaint — plus the typed complaints of a
+// malformed key — is logged AT MOST ONCE per session, not once per analyze.
+// ---------------------------------------------------------------------------
+
+/// The `log` texts of the collected events that are classifier complaints.
+#[cfg(test)]
+fn classifier_warning_count(events: &Vec<proto::event::Event>) -> usize {
+    let mut found = 0;
+    for text in texts_of(events).iter() {
+        if text.contains("classifier model could not be loaded") {
+            found += 1;
+        }
+    }
+    return found;
+}
+
+#[test]
+fn classifier_model_load_failure_warns_once_per_session() {
+    // The DEFAULT model id is configured — the one whose cache T4 guarantees
+    // only AFTER a download this store never had — so the load MUST refuse,
+    // and the refusal is the ONE warning of the whole session.
+    let store = fixture_store("classifier_model_load_failure_warns_once".to_string());
+    write_file(
+        &store,
+        "phin.toml",
+        "[classifier]\nmodel = \"sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2\"\n",
+    );
+    let mut work = AnalysisWork::new(store.to_path_buf());
+    let mut first = collecting();
+    assert!(
+        work.do_command(Command::Analyze("categories".to_string(), None), &mut first)
+            == interpret::Answered::EndedWith
+    );
+    let mut second = collecting();
+    assert!(
+        work.do_command(
+            Command::Analyze("categories".to_string(), None),
+            &mut second
+        ) == interpret::Answered::EndedWith
+    );
+    let first_events = events_of(&first.frames);
+    let second_events = events_of(&second.frames);
+    // ONCE over the two runs — and the FIRST run is the one that earned it.
+    assert!(classifier_warning_count(&first_events) == 1);
+    assert!(classifier_warning_count(&second_events) == 0);
+    // Both runs answered their table: classification stayed rules-only (the
+    // warning text says so, and the `categories` table came back either way).
+    assert!(
+        kinds_of(&first_events)
+            == [
+                "log".to_string(),
+                "progress".to_string(),
+                "result".to_string()
+            ]
+            .to_vec()
+    );
+    assert!(kinds_of(&second_events) == ["progress".to_string(), "result".to_string()].to_vec());
+    scratch_release(&store);
 }
