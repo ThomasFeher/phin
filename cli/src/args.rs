@@ -61,12 +61,34 @@ const REJECT_FLAG: &str = "--reject";
 /// happen, hence the qualified name (T21).
 pub const FALLBACK_CORE_EXECUTABLE: &str = "phin-core";
 
+/// The CLI verb of the D20 interactive prompt: `assign-categories`. It is NOT
+/// a protocol command — the prompt is a client-side loop over the listing and
+/// correction commands (issue #16, D20) — so [`parse_verb`] never answers a
+/// frame for it and [`parse_invocation`] hands the marker of [`Verb::
+/// AssignCategories`] to `main`, which special-cases it.
+const ASSIGN_CATEGORIES_VERB: &str = "assign-categories";
+
 /// The `reason` of every `set-category` the interfaces send (D12): the user
 /// corrected the classification, which is what the worked example of
 /// `doc/architecture/architecture.md` shows and what the override row records.
 /// The CLI does not let the user supply one, because the reason is what the core
 /// learns from, not text the user chooses.
 const SET_CATEGORY_REASON: &str = "user";
+
+/// What the verb word selects: either one protocol command to send, or one of
+/// the client-side verbs the CLI carries ON TOP of the command table.
+///
+/// D20 adds the prompt verb: there is no wire row for `assign-categories`, so
+/// the marker keeps it out of every frame — the TUI's REPL, which goes through
+/// [`parse_verb`] alone, can never send it.
+#[derive(Debug, Eq, PartialEq)]
+pub enum Verb {
+    /// A protocol command, ready to encode as one frame.
+    Command(Command),
+    /// The D20 prompt: the CLI asks the user for a category for every
+    /// unclassified transaction (`cli::assign`), over plain commands.
+    AssignCategories,
+}
 
 /// One parsed command line: the two global flags and the command itself.
 ///
@@ -81,8 +103,9 @@ pub struct Invocation {
     /// The daemon executable: the `--core-executable` value, or the sibling
     /// `phin-core` of this program, or [`FALLBACK_CORE_EXECUTABLE`] (D2).
     pub core_executable: String,
-    /// The command the words name, ready to encode as one frame.
-    pub command: Command,
+    /// What the verb word selects: a protocol command, or the CLI's own
+    /// `assign-categories` prompt verb (D20).
+    pub verb: Verb,
 }
 
 /// Why a command line is not a command. Every case maps to exit code 2 (D3);
@@ -282,7 +305,20 @@ pub fn parse_invocation(argv: &[String]) -> Result<Invocation, UsageError> {
         }
         break;
     }
-    let command = parse_verb(&argv[index..])?;
+    // D20's split: `assign-categories` is no wire command, so it does not sit
+    // as an arm of [`parse_verb`] — it is split out HERE, with the argument
+    // rules of a no-argument verb (scan refuses its unknown flags exactly as
+    // the wire verbs do), and `main` dispatches the marker to `cli::assign`
+    // before the generic command send.
+    let verb_words = &argv[index..];
+    let verb = match verb_words.first() {
+        Some(first) if first == ASSIGN_CATEGORIES_VERB => {
+            let taken = scan(&verb_words[1..], &[])?;
+            no_positionals(&taken)?;
+            Verb::AssignCategories
+        }
+        _other => Verb::Command(parse_verb(verb_words)?),
+    };
     let data_dir = match data_dir {
         Some(value) => PathBuf::from(value),
         None => {
@@ -306,7 +342,7 @@ pub fn parse_invocation(argv: &[String]) -> Result<Invocation, UsageError> {
     return Ok(Invocation {
         data_dir,
         core_executable,
-        command,
+        verb,
     });
 }
 
@@ -353,6 +389,7 @@ pub fn usage_text() -> String {
     text.push_str(
         "  add-category NAME [PARENT]           append one node to the category tree (PARENT is a parent:child path)\n",
     );
+    text.push_str("  assign-categories                    ask for a category for each unclassified transaction (interactive)\n");
     text.push_str("  shutdown                           exit the daemon\n");
     return text;
 }
@@ -1142,7 +1179,10 @@ mod tests {
             Ok(invocation) => {
                 assert_eq!(invocation.data_dir, PathBuf::from("/x"));
                 assert_eq!(invocation.core_executable, "/y".to_string());
-                assert_eq!(invocation.command, Command::Import("p".to_string()));
+                assert_eq!(
+                    invocation.verb,
+                    Verb::Command(Command::Import("p".to_string()))
+                );
             }
         }
     }
@@ -1362,6 +1402,7 @@ mod tests {
             "list-categories",
             "list-unclassified",
             "add-category",
+            "assign-categories",
         ] {
             assert!(text.contains(verb), "the usage text names {verb}: {text}");
         }
@@ -1376,6 +1417,37 @@ mod tests {
         assert!(
             text.contains("--year="),
             "the usage text names the optional year: {text}"
+        );
+    }
+
+    #[test]
+    fn t8_assign_categories_is_an_invocation_verb_and_never_a_wire_command() {
+        // D20: `assign-categories` is the CLI's own verb. `parse_invocation`
+        // names the marker; `parse_verb` — the table the TUI's REPL reuses —
+        // NEVER answers a frame for it, so no interface can put the prompt on
+        // the wire.
+        match parse_invocation(&words("assign-categories")) {
+            Err(reason) => {
+                panic!("the bare verb must parse: {reason:?}");
+            }
+            Ok(invocation) => {
+                assert_eq!(invocation.verb, Verb::AssignCategories);
+            }
+        }
+        // The argument rules of a no-argument verb: an extra word is usage, an
+        // unknown flag is named — exactly as `shutdown` behaves.
+        assert_eq!(
+            parse_invocation(&words("assign-categories now")),
+            Err(UsageError::Usage)
+        );
+        assert_eq!(
+            parse_invocation(&words("assign-categories --year=2024")),
+            Err(UsageError::UnknownFlag("--year".to_string()))
+        );
+        // And the pin that it is NO protocol command.
+        assert_eq!(
+            parse_verb(&words("assign-categories")),
+            Err(UsageError::UnknownVerb("assign-categories".to_string()))
         );
     }
 

@@ -186,7 +186,12 @@ fn render_result(cmd: &str, payload: &Map<String, Value>) -> String {
 /// inverse codec, [`None`] when the payload does not hold an array of tables
 /// that all decode — in which case the payload is rendered generically instead
 /// of guessing at a half-decoded table.
-fn tables_of(payload: &Map<String, Value>) -> Option<Vec<Table>> {
+///
+/// D20 (issue #16): the SAME decode is what `cli::assign` reuses for the
+/// `unclassified` and `categories` tables of the listing verbs — hence `pub`;
+/// the rendering rule that the nested `tables` array is decoded for `analyze`
+/// only is untouched above.
+pub fn tables_of(payload: &Map<String, Value>) -> Option<Vec<Table>> {
     let held = match payload.get("tables") {
         None => {
             return None;

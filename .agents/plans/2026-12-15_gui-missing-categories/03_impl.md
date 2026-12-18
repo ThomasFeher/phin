@@ -16,8 +16,8 @@ VCS: git | branch: missing_categories (created externally from HEAD=5873b7b at 2
 | T4 | DONE                          | 1      | 9d3ed9e      | dev:01MA2WNKCH4MB68R237JPB9ZN0/tasks:0; rev:01MA2ZG1HVTXQHCWGGDEQ0957S/tasks:0 |
 | T5 | DONE                          | 1      | 2bc82fe      | dev:01MA41Y1KD00N4R4ZC8NZW80PK/tasks:0@2; rev:01MA46T89TGZY5JZCTFZJKBWDQ/tasks:0 |
 | T6 | DONE                          | 1      | a26628d      | dev:01MA47X94A3FKBA9HJVVBVMG97/tasks:0@2; rev:01MA4EXZQJCDH8KYJ426GWJFR2/tasks:0 |
-| T7 | DONE                          | 1      | 33b4d9a      | dev:01MA4GH34QVHTHZWB18S1NKZYG/tasks:0; rev:01MA4K5A1D47RVCYCH5V5MT9RV/tasks:0 |
-| T8 | DOING                         | 1      |              | dev:pending |
+| T7 | DONE                          | 1      | cb34b04      | dev:01MA4GH34QVHTHZWB18S1NKZYG/tasks:0; rev:01MA4K5A1D47RVCYCH5V5MT9RV/tasks:0 |
+| T8 | REVIEW                        | 1      |              | dev:01MA4NMF7DE958WQBY5HSR4AJP/tasks:0; rev:01MA4RMPSNCKKD3C3RT9BGEB8Z/tasks:0 |
 | T9 | TODO                          | 0      |              |                |
 | T10 | TODO                         | 0      |              |                |
 
@@ -45,6 +45,8 @@ VCS: git | branch: missing_categories (created externally from HEAD=5873b7b at 2
 ### C1 - T2 (fact fix): end_to_end needed no expectation change (its scratch stores write their own categories.csv); the real breakage was core/tests/transport_lifecycle.rs pinned report-block shape (log line = child store's missing-categories warning), updated to progress×5|result + comment, no seed-suppression — reason: plan brief named the wrong test file; source: dev run 01MA0957F50NBRZZMHZNGMN2V5 (full suite green after fix); decider: developer finding, orchestrator amendment.
 ### C2 - T5 (fact fix): candle-nlp does not exist on crates.io (sparse-index 404); implemented with candle-core/candle-transformers/candle-nn 0.11.1 + tokenizers 1.0.0 per candle's own BERT example — reason: planning assumed a nonexistent crate name; source: dev run 01MA41Y1KD00N4R4ZC8NZW80PK; decider: developer finding, orchestrator amendment.
 ### C3 - T5 (fact fix): default model is BERT-architecture (config.json: model_type bert, type_vocab_size 2, absolute positions) with an XLM-R tokenizer — all-zero token_type_ids passed, verified by the ignored real-model test (D26 risk settled: candle CAN run it); brief's "xlm-roberta, no token type ids" superseded — reason: live config.json of the sha-pinned model contradicts the plan wording; source: same dev run; decider: developer finding, orchestrator amendment.
+### C5 - T8 (fact fix): assign-categories marker must live on Invocation::verb (parse_invocation), not in parse_verb — reason: tui/src/model.rs consumes parse_verb's Ok(Command); a return-type change would break the TUI, and assign-categories is intentionally not a wire command; source: dev run 01MA4NMF7DE958WQBY5HSR4AJP test pin; decider: developer finding, orchestrator amendment.
+### C6 - T6/T8 lifecycle scenario numbers: T8 brief's "2 imported transactions" contradicted its 3 named transactions + assigned 2 — implemented 3 rows (skip/pick/new); test store SEEDED with unique descriptions (no rule-learning interference); tables_of made pub — reason: internal brief contradiction + private-access impossibility; source: same dev run; decider: developer finding, orchestrator amendment.
 ### C4 - T6 (fact fix + rulings): brief step 2 vs step 6 contradiction — reserved name `unknown` refused as invalid-parameter (step 2 wins), unknown-category reserved for invalid parent path; duplicate clash skips only the identical row (idempotence); CLI year is a --year=YEAR flag per repo convention; year echoed when given — reason: internal brief contradiction + repo conventions dominate the shorthand; source: reviewer rulings (a)(b)(c) run 01MA4EXZQJCDH8KYJ426GWJFR2; decider: reviewer/orchestrator.
 
 ## User review log (implementation)

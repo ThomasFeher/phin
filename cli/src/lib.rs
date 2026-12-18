@@ -26,5 +26,6 @@
 //! kebab-case, and no name is invented or aliased on top of them.
 
 pub mod args;
+pub mod assign;
 pub mod render;
 pub mod session;

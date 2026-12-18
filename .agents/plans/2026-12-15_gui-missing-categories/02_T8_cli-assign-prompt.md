@@ -16,6 +16,7 @@ Plan: [02_plan.md](./02_plan.md)
 - CLI has zero stdin-reading code today (verified: `cli/src/main.rs` imports `std::io::Write` only); no TTY gate anywhere.
 - T6 result payloads: `tables` inside `Event::Result` with `unclassified` and `categories` tables; `add-category` payload `{"category": path}`; `set-category` payload `{"affected": n}`.
 **Already done / do not redo:** daemon session plumbing, render helpers, T6 commands. Do not add a wire command for the prompt (prompting is a client-side loop over plain commands).
+**Planning facts corrected during implementation (C5, see 03_impl.md):** (a) the verb marker cannot live inside `parse_verb` — `tui/src/model.rs` consumes `Ok(Command)` from it; the marker lives on `Invocation::verb` split in `parse_invocation` (parse_verb still answers UnknownVerb, pinned by a test); (b) the lifecycle brief's "2 imported transactions" contradicts its own three named transactions + `assigned 2`: implemented 3 rows (skip, pick, new); (c) `cli::render::tables_of` was private and was made `pub` (minimal, behavior unchanged); (d) the test store is SEEDED transactions (unique descriptions prevent rule-learning interference), not imported.
 **Files:**
 - Create: `cli/src/assign.rs` (module `pub mod assign;` in cli/src/main.rs or lib wiring — follow current cli module structure)
 - Modify: `cli/src/args.rs` (verb `assign-categories` + usage line), `cli/src/main.rs` (dispatch before generic send), `cli/tests/*` (new lifecycle test + update usage test to 11 verbs)
