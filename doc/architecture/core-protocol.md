@@ -156,6 +156,9 @@ Commands are verb first. All known commands:
 | `cancel` | – | Cancel the command currently running. |
 | `shutdown` | – | Exit the daemon and remove the lock file. |
 | `list-analyses` | – | Answer one `result` whose payload names every analysis name the daemon accepts: the built-ins and the names declared by configured analysis plugins. |
+| `list-categories` | – | Answer one `result` whose payload `tables` holds the one table `categories`: every node of the `categories.csv` tree, in the file order of that file. |
+| `list-unclassified` | optional `year` | Answer one `result` whose payload `tables` holds the one table `unclassified`: the stored transactions whose classification resolved to `unknown` **after** the decision model, in the date order of the store and then by `id`. |
+| `add-category` | `name`, optional `parent` | Append one node to the `categories.csv` tree: the node `name` under `parent` (a `parent:child` path; the last segment is the immediate parent). Never rewrites the file. |
 
 The parameter names of `confirm-annotation` and `list-pending` are fixed here;
 architecture.md only requires that pending links are "listed by the UI so the
@@ -279,6 +282,64 @@ above.
 {"v":1,"event":"result","cmd":"list-analyses","analyses":[{"name":"categories","source":"builtin"},{"name":"cashflow","source":"builtin"},{"name":"monthly-stats","source":"builtin"},{"name":"biggest-spendings","source":"builtin"},{"name":"expense-count","source":"plugin"}]}
 ```
 
+`list-categories` takes no parameter and answers one `result` whose `tables`
+holds exactly ONE table in the `analyze` shape (`name`, `columns`,
+`column_types`, `rows`): the table `categories`, its columns `parent` and
+`name`, both `text`. A row whose `parent` cell is empty names a root node. The
+rows come in the FILE ORDER of `categories.csv` (`data-files.md`: "Order in the
+file is the display order and is preserved") — never sorted, never folded,
+never rebuilt from a tree.
+
+<!-- test-example id=core-command-list-categories -->
+```json
+{"v":1,"cmd":"list-categories"}
+```
+<!-- test-example id=core-event-result-list-categories -->
+```json
+{"v":1,"event":"result","cmd":"list-categories","tables":[{"name":"categories","columns":["parent","name"],"column_types":["text","text"],"rows":[["","food"],["food","supermarket"]]}]}
+```
+
+`list-unclassified` takes the optional `year` and answers one `result` whose
+`tables` holds exactly ONE table, `unclassified`: its columns are `id` (`text`),
+`date` (`date`), `amount` (`money`), `currency` (`text`), `description` (`text`)
+and `counterparty` (`text`). Its rows are the stored transactions whose
+classification is `unknown` AFTER every rung of the precedence of `data-files.md`
+— user override, rules, then the decision model — has had its say: exactly the
+transactions the prompt flow of the interfaces asks the user about. The rows are
+sorted by date and then by `id`; a `year` selects the transactions of that year
+(the same four-digit-prefix rule the other year filters use), and a year that
+holds no unclassified transaction answers a HEADER-ONLY table — a `result`,
+never an error.
+
+<!-- test-example id=core-command-list-unclassified -->
+```json
+{"v":1,"cmd":"list-unclassified","year":2024}
+```
+<!-- test-example id=core-event-result-list-unclassified -->
+```json
+{"v":1,"event":"result","cmd":"list-unclassified","year":2024,"tables":[{"name":"unclassified","columns":["id","date","amount","currency","description","counterparty"],"column_types":["text","date","money","text","text","text"],"rows":[["3f9a1c7e","2024-01-24",-123456,"EUR","MEGA MART 04","MEGA MART"]]}]}
+```
+
+`add-category` appends ONE row to `categories.csv` — append-only, the bytes
+already in the file are never rewritten (`data-files.md`) — and answers one
+`result` naming the node it appended under `category`, written as the
+`parent:name` path (`name` alone when the node is a root). It refuses a `name`
+that is empty, that contains a `;` or a `:` (neither a store column nor a tree
+path can hold one), that equals the reserved `unknown`, or that names a node the
+tree already holds ANYWHERE (node names are unique across the tree); it refuses a
+`parent` that is not a path of the tree. Both refusals leave every data file
+untouched. Appending the EXACT row already in the file writes nothing and still
+answers the `result`, with one `log` warning saying so.
+
+<!-- test-example id=core-command-add-category -->
+```json
+{"v":1,"cmd":"add-category","name":"chores","parent":"leisure"}
+```
+<!-- test-example id=core-event-result-add-category -->
+```json
+{"v":1,"event":"result","cmd":"add-category","category":"leisure:chores"}
+```
+
 `confirm-annotation` answers one `result` naming the confirmed `annotation`
 and the `ref` the annotation now carries (empty for a `reject`); the plan's
 re-listing of `list-pending` then no longer holds it.
@@ -324,6 +385,14 @@ the `code` of its `error` event; both refusals leave every data file
 untouched. A confirmation that changes nothing — the stored annotation row
 already carries exactly that `ref` and confidence — answers the same
 `result`, writing nothing.
+
+`add-category` may additionally report `unknown-category` (the `parent` names no
+path of the `categories.csv` tree — the `text` names the offending segment and
+the names that were available at that point), `invalid-parameter` (the `name` is
+empty, carries a `;` or a `:`, equals the reserved `unknown`, or names a node the
+tree already holds) or `io` (the store could not be read or written) as the `code`
+of its `error` event; every one of those refusals leaves every data file
+untouched, because the append is decided in memory BEFORE the file is written.
 
 ## Cancellation
 

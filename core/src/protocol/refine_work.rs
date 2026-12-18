@@ -1,6 +1,6 @@
-//! The `set-category` command wired into the interpreter — plan item 6.2,
-//! requirement R004 (`doc/architecture/architecture.md`, "Requirements
-//! Overview": "A correction made
+//! The `set-category` and `add-category` commands wired into the interpreter —
+//! plan item 6.2, requirement R004 (`doc/architecture/architecture.md`,
+//! "Requirements Overview": "A correction made
 //! by the user is stored as an override *and* teaches a rule that is applied to
 //! existing and future transactions.").
 //!
@@ -76,6 +76,7 @@ use crate::domain::category;
 use crate::domain::classify::Override;
 use crate::domain::learn;
 use crate::technical::analyse_categories;
+use crate::technical::analyse_categories::UNKNOWN_LABEL;
 use crate::technical::fs_atomic;
 use crate::technical::store_sidefiles;
 use crate::technical::store_transactions;
@@ -96,6 +97,17 @@ const RULES_DIR: &str = "rules";
 
 /// The store file holding the transactions the correction names.
 const TRANSACTIONS_FILE: &str = "transactions.csv";
+
+/// The store file holding the category tree (`doc/architecture/data-files.md`,
+/// section "`categories.csv`"): `add-category` appends to it and NEVER rewrites
+/// the bytes already in it (D28).
+const CATEGORIES_FILE: &str = "categories.csv";
+
+/// The `total` this command promises its stream: one appended category, one
+/// item. NO `progress` event is written — the whole command is one atomic
+/// decision — and `writer` allows a `total` larger than the items actually
+/// reported.
+const ITEMS_OF_A_CATEGORY: i64 = 1;
 
 /// The `level` of the `log` events of this command: a corrupt store line, a
 /// `categories.csv` complaint and a write failure are all too important for
@@ -160,6 +172,9 @@ impl interpret::Work for RefineWork {
         match command {
             Command::SetCategory(id, category, reason) => {
                 return self.run_set_category(&verb, &id, &category, &reason, sink);
+            }
+            Command::AddCategory(name, parent) => {
+                return self.run_add_category(&verb, &name, parent, sink);
             }
             other => {
                 return self.fallback.as_mut().do_command(other, sink);
@@ -350,6 +365,219 @@ impl RefineWork {
         }
         return interpret::Answered::EndedWith;
     }
+
+    /// Drive the WHOLE `add-category` command through its own command stream:
+    /// the node `name` goes under `parent` (a `parent:child:grandchild` path,
+    /// its LAST segment the immediate parent) by appending one row to
+    /// `categories.csv` — never by rewriting it (D28, and `data-files.md`:
+    /// "append-only").
+    ///
+    /// The order of the work is the order of the checks: the text of the file,
+    /// the tree built from it, the NAME, the PARENT path, then the append. The
+    /// append is decided IN MEMORY first ([store_sidefiles::append_category])
+    /// and only a decided append reaches [`fs_atomic::write_atomic`], so every
+    /// refusal leaves `categories.csv` byte for byte as it was — the review
+    /// focus of this task.
+    ///
+    /// The refusals are the documented codes of `core-protocol.md` ("Commands",
+    /// the `add-category` paragraph): `unknown-category` for a `parent` that is
+    /// not a path of the tree, `invalid-parameter` for a name no store column or
+    /// tree path can hold (empty, `;`, `:`, the reserved `unknown`, or a name the
+    /// tree already holds anywhere — the `DuplicateName` rule of the domain), and
+    /// `io` for a store this build could not read or write. Appending the EXACT
+    /// row already in the file is NOT a refusal: nothing is written, one `log`
+    /// warning says so, and the command answers its `result`.
+    fn run_add_category(
+        &self,
+        verb: &str,
+        name: &str,
+        parent: Option<String>,
+        sink: &mut dyn EventSink,
+    ) -> interpret::Answered {
+        let mut stream = writer::start(verb.to_string(), ITEMS_OF_A_CATEGORY);
+        // (1) The text of `categories.csv`, as TEXT (the store helpers are text
+        // in / text out). A file that is NOT there is the empty store; a file
+        // that cannot be read at all is a store failure no log can undo.
+        let categories_path = self.data_dir.join(CATEGORIES_FILE);
+        let text = match read_store_text(&categories_path) {
+            Err(complaint) => {
+                end_with_io(&mut stream, sink, complaint);
+                return interpret::Answered::EndedWith;
+            }
+            Ok(held) => held,
+        };
+        // (2) The TREE the `parent` path is checked against, and the complaint
+        // of reading it. A missing or unparseable file leaves the EMPTY tree,
+        // which names no parent, so a `parent` of a store without categories is
+        // refused exactly as `set-category` refuses a category there.
+        let (tree, complaints) = analyse_categories::category_tree_at(&self.data_dir);
+        for complaint in complaints.iter() {
+            log_line(
+                &mut stream,
+                sink,
+                LEVEL_WARN.to_string(),
+                complaint.to_string(),
+            );
+        }
+        // (3) The NAME: a name no column of `categories.csv` and no category
+        // path can hold. Every text names the OFFENDING part: the empty name,
+        // the character that cannot appear in one, and the reserved `unknown`
+        // (the label of the analysis bucket of unclassifiable entries, never a
+        // node of the tree).
+        if name.len() == 0 {
+            end_with_reason(
+                &mut stream,
+                sink,
+                ErrorReason::Other("invalid-parameter".to_string()),
+                "the name of the new category is empty: the new node needs a name".to_string(),
+            );
+            return interpret::Answered::EndedWith;
+        }
+        let mut refused = None;
+        for character in name.chars() {
+            if character == ';' || character == ':' {
+                refused = Some(format!(
+                    "the name [{name}] of the new category carries [{character}], which neither a column of {CATEGORIES_FILE} nor a category path can hold"
+                ));
+                break;
+            }
+        }
+        match &refused {
+            None => {}
+            Some(complaint) => {
+                end_with_reason(
+                    &mut stream,
+                    sink,
+                    ErrorReason::Other("invalid-parameter".to_string()),
+                    complaint.to_string(),
+                );
+                return interpret::Answered::EndedWith;
+            }
+        }
+        if name == UNKNOWN_LABEL {
+            end_with_reason(
+                &mut stream,
+                sink,
+                ErrorReason::Other("invalid-parameter".to_string()),
+                format!(
+                    "the name [{name}] is reserved for the entries the tree cannot place; it is never a node of {CATEGORIES_FILE}"
+                ),
+            );
+            return interpret::Answered::EndedWith;
+        }
+        // (4) The PARENT path: `category::validate` decides, and its candidate
+        // list is what the text names (the same reading `set-category`'s refusal
+        // of a category gives). The IMMEDIATE parent is the LAST segment of the
+        // path, which is what the `parent` column of one row holds.
+        let mut parent_node = String::new();
+        match &parent {
+            None => {}
+            Some(given) => match category::validate(&tree, given) {
+                Err(reason) => {
+                    end_with_reason(
+                        &mut stream,
+                        sink,
+                        ErrorReason::Other("unknown-category".to_string()),
+                        parent_refusal_text(given, &reason),
+                    );
+                    return interpret::Answered::EndedWith;
+                }
+                Ok(_) => {
+                    let mut segment = String::new();
+                    for part in given.split(':') {
+                        segment = part.to_string();
+                    }
+                    parent_node = segment;
+                }
+            },
+        }
+        // (5) A NAME the tree already holds ANYWHERE but that is not the exact
+        // row about to be appended (the `DuplicateName` rule of
+        // `crate::domain::category`: node names are unique across the tree,
+        // because the `parent` column addresses a node by name alone). The rows
+        // come from the file, so the check is tree-wide; the ONE row it may not
+        // refuse is the EXACT row already in the file, because re-asking for
+        // that row is the idempotence of the append helper, not a clash — the
+        // append answers it with `Skipped` and one `log` warning.
+        let (_lines, rows, read_errors) = store_sidefiles::read_categories(&text);
+        for failure in read_errors.iter() {
+            log_line(
+                &mut stream,
+                sink,
+                LEVEL_WARN.to_string(),
+                format!("{CATEGORIES_FILE}: {failure:?}"),
+            );
+        }
+        let entry = store_sidefiles::category(&parent_node, name);
+        for row in rows.iter() {
+            if row.name() != name {
+                continue;
+            }
+            if *row == entry {
+                continue;
+            }
+            end_with_reason(
+                &mut stream,
+                sink,
+                ErrorReason::Other("invalid-parameter".to_string()),
+                format!("category [{name}] already exists"),
+            );
+            return interpret::Answered::EndedWith;
+        }
+        // (6) THE APPEND, decided IN MEMORY before a byte is written: the exact
+        // row already in the file is `Skipped` (idempotence, the same rule
+        // `append_override` holds), and the append's own typed refusal of a
+        // field no line can hold is a MALFORMED PARAMETER, never the `io` of a
+        // broken disk (cycle-2 review decision I2 of `set-category`, which
+        // documents why the CODE of that case is not `io`).
+        let (new_text, outcome) = match store_sidefiles::append_category(&text, &entry) {
+            Err(codec) => {
+                end_with_reason(
+                    &mut stream,
+                    sink,
+                    ErrorReason::Other("invalid-parameter".to_string()),
+                    category_parameter_refusal_text(name, &codec),
+                );
+                return interpret::Answered::EndedWith;
+            }
+            Ok(pair) => pair,
+        };
+        if outcome == store_sidefiles::AppendOutcome::Appended {
+            match write_store_text(&categories_path, &new_text) {
+                Err(complaint) => {
+                    end_with_io(&mut stream, sink, complaint);
+                    return interpret::Answered::EndedWith;
+                }
+                Ok(_) => {}
+            }
+        } else {
+            log_line(
+                &mut stream,
+                sink,
+                LEVEL_WARN.to_string(),
+                format!(
+                    "{CATEGORIES_FILE}: the row [{parent_node};{name}] is already in the file, nothing was appended"
+                ),
+            );
+        }
+        // (7) The terminal event: the doc's `core-event-result-add-category`
+        // line, naming the node as the `parent:name` path (`name` alone for a
+        // root).
+        let path_of_the_node = match &parent {
+            None => name.to_string(),
+            Some(given) => format!("{given}:{name}"),
+        };
+        let mut payload = Map::<String, Value>::new();
+        payload.insert(
+            "category".to_string(),
+            Value::String(path_of_the_node.to_string()),
+        );
+        match writer::succeed(&mut stream, sink, &payload) {
+            Err(_) => {}
+            Ok(_) => {}
+        }
+        return interpret::Answered::EndedWith;
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -515,6 +743,79 @@ fn parameter_refusal_text(reason: &crate::technical::csv::CodecError, id: &str) 
         crate::technical::csv::CodecError::NotARecord => {
             return format!(
                 "a parameter of the correction of id [{id}] is not a record line of {OVERRIDES_FILE}"
+            );
+        }
+    }
+}
+
+/// The text of the ONE `error` event of an `add-category` whose `parent` names
+/// no path of the tree of `categories.csv`: the same reading
+/// [`crate::domain::category::validate`] gives `set-category`'s refusal of a
+/// category, so the offending segment and the names that were AVAILABLE at that
+/// point are what the user is shown (the candidate list of
+/// [`category::PathError::UnknownCategory`], never a guess of this module's).
+fn parent_refusal_text(given: &str, reason: &category::PathError) -> String {
+    match reason {
+        category::PathError::EmptyPath => {
+            return format!(
+                "the parent [{given}] of the new category is empty, which names no node of the tree of {CATEGORIES_FILE}"
+            );
+        }
+        category::PathError::EmptySegment => {
+            return format!(
+                "the parent [{given}] of the new category holds an empty segment, which names no node of the tree of {CATEGORIES_FILE}"
+            );
+        }
+        category::PathError::UnknownCategory(segment, candidates) => {
+            return format!(
+                "the parent [{given}] of the new category is not a node of the tree of {CATEGORIES_FILE}: [{segment}] is unknown (known here: {candidates:?})"
+            );
+        }
+    }
+}
+
+/// The text of the ONE `error` event of an `add-category` whose name
+/// [`store_sidefiles::append_category`] cannot keep in `categories.csv` — typed
+/// data with no `Display`, so rendering it is this module's job (the rule
+/// `import_work.rs` documents for the same kind of error). Cycle-2 review
+/// decision I2 of `set-category` is the reason the CODE of that case is
+/// `invalid-parameter` and never `io`: the refusal happens IN MEMORY, before one
+/// byte of the store is touched.
+///
+/// Only [`crate::technical::csv::CodecError::NewlineInField`] is REACHABLE from
+/// this call site — the two columns of one row are rendered by
+/// [`crate::technical::csv::render_record`], and the `name` was already refused
+/// for carrying a `;` or a `:` above. The other arms stay total, not an
+/// `unreachable!()`: they answer the same code with the text this module can
+/// honestly tell.
+fn category_parameter_refusal_text(
+    name: &str,
+    reason: &crate::technical::csv::CodecError,
+) -> String {
+    match reason {
+        crate::technical::csv::CodecError::NewlineInField => {
+            return format!(
+                "the name [{name}] of the new category must not contain a line break, which no line of {CATEGORIES_FILE} can hold"
+            );
+        }
+        crate::technical::csv::CodecError::EmptyRecord => {
+            return format!(
+                "the new category [{name}] holds no field that {CATEGORIES_FILE} could hold"
+            );
+        }
+        crate::technical::csv::CodecError::UnterminatedQuote => {
+            return format!(
+                "the name [{name}] of the new category names an unbalanced quote no line of {CATEGORIES_FILE} can hold"
+            );
+        }
+        crate::technical::csv::CodecError::StrayQuote => {
+            return format!(
+                "the name [{name}] of the new category names a stray quote no line of {CATEGORIES_FILE} can hold"
+            );
+        }
+        crate::technical::csv::CodecError::NotARecord => {
+            return format!(
+                "the name [{name}] of the new category is not a record line of {CATEGORIES_FILE}"
             );
         }
     }
@@ -1471,5 +1772,219 @@ fn every_other_verb_falls_through_to_the_untouched_chain() {
             panic!("confirm-annotation is wired by a later task, and this test names 6.3");
         }
     }
+    scratch_release(&store);
+}
+// ---------------------------------------------------------------------------
+// The `add-category` verb (the append half of the prompt flow, issue #16)
+// ---------------------------------------------------------------------------
+
+/// Run ONE `add-category` through the production chain and return the decoded
+/// events (the `drive` shape of `set-category`'s tests).
+#[cfg(test)]
+fn drive_add_category(
+    store: &std::path::PathBuf,
+    name: String,
+    parent: Option<String>,
+) -> Vec<proto::event::Event> {
+    let mut work = RefineWork::new(store.to_path_buf(), AnalysisWork::new(store.to_path_buf()));
+    let mut out = collecting();
+    let answered = work.do_command(Command::AddCategory(name, parent), &mut out);
+    assert!(answered == interpret::Answered::EndedWith);
+    return events_of(&out.frames);
+}
+
+/// The `category` key of the ONE `result` event, empty when there is none (the
+/// `affected_of` pattern of this module).
+#[cfg(test)]
+fn appended_category_of(events: &Vec<proto::event::Event>) -> String {
+    for event in events.iter() {
+        match event {
+            proto::event::Event::Result(_, payload) => match payload.get("category") {
+                None => {
+                    return String::new();
+                }
+                Some(held) => match held.as_str() {
+                    None => {
+                        return String::new();
+                    }
+                    Some(one) => {
+                        return one.to_string();
+                    }
+                },
+            },
+            _ => {}
+        }
+    }
+    return String::new();
+}
+
+#[test]
+fn add_category_appends_under_the_parent_and_keeps_the_old_bytes() {
+    // The row lands in the file as `parent-name;name` (the IMMEDIATE parent's
+    // name, never the path), the bytes already in the file are an untouched
+    // prefix (D28, append-only), the payload names the node as a path, and the
+    // tree the NEXT read builds already names it — which is what lets
+    // `set-category` use the new node at once.
+    let (store, _) = fixture_store("add_category_appends_a_row".to_string());
+    let before = read_text(&store.join("categories.csv"));
+    let events = drive_add_category(
+        &store,
+        "cinema".to_string(),
+        Some("general:dining".to_string()),
+    );
+    assert!(kinds_of(&events) == ["result".to_string()].to_vec());
+    assert!(appended_category_of(&events) == "general:dining:cinema".to_string());
+    let after = read_text(&store.join("categories.csv"));
+    assert!(after.starts_with(&before));
+    assert!(after.ends_with("dining;cinema\n"));
+    // The tree reload path: the new node is a node of the tree now.
+    let (tree, complaints) = analyse_categories::category_tree_at(&store);
+    assert!(complaints.len() == 0);
+    assert!(category::is_valid(&tree, "general:dining:cinema"));
+    scratch_release(&store);
+}
+
+#[test]
+fn add_category_without_a_parent_appends_a_root_row() {
+    // The no-parent form: the row is `;name`, and the payload names the node by
+    // its name alone, because a root is a path of one segment.
+    let (store, _) = fixture_store("add_category_appends_a_root".to_string());
+    let before = read_text(&store.join("categories.csv"));
+    let events = drive_add_category(&store, "errands".to_string(), None);
+    assert!(kinds_of(&events) == ["result".to_string()].to_vec());
+    assert!(appended_category_of(&events) == "errands".to_string());
+    let after = read_text(&store.join("categories.csv"));
+    assert!(after.starts_with(&before));
+    assert!(after.ends_with(";errands\n"));
+    let (tree, _) = analyse_categories::category_tree_at(&store);
+    assert!(category::is_valid(&tree, "errands"));
+    scratch_release(&store);
+}
+
+#[test]
+fn add_category_of_an_exact_row_twice_warns_and_still_succeeds() {
+    // The idempotence of the append helper: the EXACT row already in the file
+    // writes nothing, ONE warn log says so, and the command answers its result
+    // exactly as the first call did.
+    let (store, _) = fixture_store("add_category_exact_row_twice".to_string());
+    let first = drive_add_category(
+        &store,
+        "cinema".to_string(),
+        Some("general:dining".to_string()),
+    );
+    assert!(kinds_of(&first) == ["result".to_string()].to_vec());
+    let written = read_text(&store.join("categories.csv"));
+    let second = drive_add_category(
+        &store,
+        "cinema".to_string(),
+        Some("general:dining".to_string()),
+    );
+    // `log` is the EVENT kind; the LEVEL of that one log is `warn` (the level
+    // every store complaint of this core carries).
+    assert!(kinds_of(&second) == ["log".to_string(), "result".to_string()].to_vec());
+    assert!(levels_of(&second) == ["warn".to_string()].to_vec());
+    assert!(appended_category_of(&second) == "general:dining:cinema".to_string());
+    assert!(read_text(&store.join("categories.csv")) == written);
+    scratch_release(&store);
+}
+
+#[test]
+fn add_category_refusals_name_what_is_wrong_and_write_nothing() {
+    // Every refusal of the `add-category` row and its documented code: an
+    // `unknown-category` for a parent the tree does not name (with the
+    // candidates of the domain's own validation), an `invalid-parameter` for a
+    // name no column or path can hold (empty, `;`, `:`, the reserved `unknown`)
+    // or for a name the tree already holds ANYWHERE. Every one leaves the whole
+    // data directory byte for byte as it was — the review focus of the task.
+    let cases: Vec<(String, Option<String>, String, Vec<String>)> = vec![
+        (
+            "cinema".to_string(),
+            Some("general; dining".to_string()),
+            "unknown-category".to_string(),
+            vec!["general; dining".to_string()],
+        ),
+        (
+            "cinema".to_string(),
+            Some("nosuchparent".to_string()),
+            "unknown-category".to_string(),
+            vec!["nosuchparent".to_string(), "general".to_string()],
+        ),
+        (
+            "x:y".to_string(),
+            None,
+            "invalid-parameter".to_string(),
+            vec!["x:y".to_string(), ":".to_string()],
+        ),
+        (
+            "bad;name".to_string(),
+            None,
+            "invalid-parameter".to_string(),
+            vec!["bad;name".to_string(), ";".to_string()],
+        ),
+        (
+            "".to_string(),
+            None,
+            "invalid-parameter".to_string(),
+            vec!["empty".to_string()],
+        ),
+        (
+            "unknown".to_string(),
+            None,
+            "invalid-parameter".to_string(),
+            vec!["unknown".to_string(), "reserved".to_string()],
+        ),
+        (
+            "dining".to_string(),
+            None,
+            "invalid-parameter".to_string(),
+            vec!["category [dining] already exists".to_string()],
+        ),
+    ];
+    for case in cases.into_iter() {
+        let (name, parent, code, needles) = case;
+        let label = format!("{name} / {parent:?}");
+        let (store, _) = fixture_store(format!("add_category_refusal_{code}").to_string());
+        let before = snapshot(&store);
+        let events = drive_add_category(&store, name.to_string(), parent);
+        assert!(
+            kinds_of(&events) == ["error".to_string()].to_vec(),
+            "{label}"
+        );
+        assert!(code_of(&events) == code.to_string(), "{label}");
+        assert!(appended_category_of(&events) == String::new(), "{label}");
+        for needle in needles.iter() {
+            assert!(
+                error_text_of(&events).contains(needle),
+                "the refusal text of {label} [{}] does not name [{needle}]",
+                error_text_of(&events)
+            );
+        }
+        assert!(snapshot(&store) == before, "{label} wrote to the store");
+        scratch_release(&store);
+    }
+}
+
+#[test]
+fn add_category_of_a_store_without_categories_appends_the_first_row() {
+    // The store a fresh daemon never leaves (T2 seeds the starter tree, so this
+    // is the seeding-failure path): with no `categories.csv` at all and no
+    // parent asked for, the new root is the one row of the file — and no
+    // complaint is a failure. A PARENT, on the other hand, is refused: the
+    // empty tree names no node.
+    let store = scratch("add_category_without_categories_store".to_string());
+    let events = drive_add_category(&store, "errands".to_string(), None);
+    // The empty tree the missing file leaves is ONE `log` warning (the treatment
+    // `category_tree_at` gives every store with no `categories.csv`), and the
+    // command still answers its result.
+    assert!(kinds_of(&events) == ["log".to_string(), "result".to_string()].to_vec());
+    assert!(read_text(&store.join("categories.csv")).starts_with(";errands\n"));
+    scratch_release(&store);
+
+    let store = scratch("add_category_without_categories_parent".to_string());
+    let events = drive_add_category(&store, "cinema".to_string(), Some("general".to_string()));
+    // The missing file is ONE `log` warning of the empty tree it leaves, and the
+    // empty tree names no parent — so the refusal is `unknown-category`.
+    assert!(kinds_of(&events) == ["log".to_string(), "error".to_string()].to_vec());
+    assert!(code_of(&events) == "unknown-category".to_string());
     scratch_release(&store);
 }

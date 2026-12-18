@@ -151,8 +151,11 @@ struct Parsed {
 /// hand-rolled reading of the two global flags (D11). The rules of each verb
 /// are those of its row of the command table: `import` needs its `path`,
 /// `analyze` and `report` take the optional `--year`, `set-category` takes `id`
-/// and `category` and fixes the `reason` to [`SET_CATEGORY_REASON`], and
-/// `confirm-annotation` needs EXACTLY ONE of `--id=TXID` and `--reject`.
+/// and `category` and fixes the `reason` to [`SET_CATEGORY_REASON`],
+/// `confirm-annotation` needs EXACTLY ONE of `--id=TXID` and `--reject`,
+/// `list-unclassified` takes the optional `--year` and no positional, and
+/// `add-category` takes the required `name` plus the optional parent PATH as its
+/// second positional.
 pub fn parse_verb(words: &[String]) -> Result<Command, UsageError> {
     if words.is_empty() {
         return Err(UsageError::Usage);
@@ -198,6 +201,26 @@ pub fn parse_verb(words: &[String]) -> Result<Command, UsageError> {
             let taken = scan(rest, &[])?;
             no_positionals(&taken)?;
             return Ok(Command::ListPending);
+        }
+        // The three category verbs of the prompt flow (issue #16): the two
+        // listing verbs read like the analyses they resemble, and `add-category`
+        // takes the name and — optionally — the parent PATH as positionals,
+        // because the wire row gives both as plain text.
+        "list-categories" => {
+            let taken = scan(rest, &[])?;
+            no_positionals(&taken)?;
+            return Ok(Command::ListCategories);
+        }
+        "list-unclassified" => {
+            let taken = scan(rest, &[YEAR_FLAG])?;
+            let year = optional_year(&taken)?;
+            no_positionals(&taken)?;
+            return Ok(Command::ListUnclassified(year));
+        }
+        "add-category" => {
+            let taken = scan(rest, &[])?;
+            let (name, parent) = one_or_two_positionals(&taken, "name")?;
+            return Ok(Command::AddCategory(name, parent));
         }
         "shutdown" => {
             let taken = scan(rest, &[])?;
@@ -321,6 +344,15 @@ pub fn usage_text() -> String {
         "                                     accept or reject one pending annotation link\n",
     );
     text.push_str("  list-pending                       list the pending annotation links\n");
+    text.push_str(
+        "  list-categories                      list the categories of the tree, in file order\n",
+    );
+    text.push_str(
+        "  list-unclassified [--year=YEAR]      list the transactions no rule or model classified\n",
+    );
+    text.push_str(
+        "  add-category NAME [PARENT]           append one node to the category tree (PARENT is a parent:child path)\n",
+    );
     text.push_str("  shutdown                           exit the daemon\n");
     return text;
 }
@@ -469,6 +501,33 @@ fn two_positionals(
             return Ok((
                 parsed.positionals[0].to_string(),
                 parsed.positionals[1].to_string(),
+            ));
+        }
+        _other => {
+            return Err(UsageError::Usage);
+        }
+    }
+}
+
+/// The one REQUIRED positional plus the OPTIONAL positional that may follow it:
+/// `add-category` names the node (`name`) and may name the parent path. The
+/// optional positional is not named by this helper because no case of this shape
+/// can diagnose a missing optional parameter — its absence is the ordinary case.
+fn one_or_two_positionals(
+    parsed: &Parsed,
+    required: &str,
+) -> Result<(String, Option<String>), UsageError> {
+    match parsed.positionals.len() {
+        0 => {
+            return Err(UsageError::MissingArgument(required.to_string()));
+        }
+        1 => {
+            return Ok((parsed.positionals[0].to_string(), None));
+        }
+        2 => {
+            return Ok((
+                parsed.positionals[0].to_string(),
+                Some(parsed.positionals[1].to_string()),
             ));
         }
         _other => {
@@ -842,8 +901,8 @@ mod tests {
     }
 
     #[test]
-    fn t1_argtable_verb_vocabulary_is_exactly_seven_verbs() {
-        // D1: the verbs of the CLI are exactly the seven protocol commands an
+    fn t1_argtable_verb_vocabulary_is_exactly_ten_verbs() {
+        // D1: the verbs of the CLI are exactly the ten protocol commands an
         // interface sends on its own. `version` is the handshake, not a user
         // command, and `cancel` has no CLI verb in this phase (6.1 sends ONE
         // command per run, so there is nothing to cancel).
@@ -855,6 +914,9 @@ mod tests {
             "confirm-annotation ann --reject",
             "list-pending",
             "shutdown",
+            "list-categories",
+            "list-unclassified",
+            "add-category name",
         ] {
             assert!(
                 parse_verb(&words(verb)).is_ok(),
@@ -863,13 +925,95 @@ mod tests {
             );
         }
         // And NOTHING else: no invented alias, no `ping`, no `quit`.
-        for invented in ["ping", "quit", "exit", "cancel", "version", "status"] {
+        for invented in [
+            "ping",
+            "quit",
+            "exit",
+            "cancel",
+            "version",
+            "status",
+            "list-category",
+            "list-analysis",
+            "add_categories",
+        ] {
             assert_eq!(
                 parse_verb(&words(invented)),
                 Err(UsageError::UnknownVerb(invented.to_string())),
                 "{invented} is not a CLI verb"
             );
         }
+    }
+
+    #[test]
+    fn t1_argtable_category_verbs_are_the_wire_rows() {
+        // The three verbs of the prompt flow (issue #16) name their rows
+        // verbatim: `list-categories` takes nothing, `list-unclassified` the
+        // optional `--year`, `add-category` the `name` and the optional parent
+        // PATH as positionals (the wire row gives both as plain text).
+        assert_eq!(
+            parse_verb(&words("list-categories")),
+            Ok(Command::ListCategories)
+        );
+        assert_eq!(
+            parse_verb(&words("list-unclassified")),
+            Ok(Command::ListUnclassified(None))
+        );
+        assert_eq!(
+            parse_verb(&words("list-unclassified --year=2024")),
+            Ok(Command::ListUnclassified(Some(2024)))
+        );
+        // A repeated optional flag is last-value-wins, as everywhere.
+        assert_eq!(
+            parse_verb(&words("list-unclassified --year=2024 --year=2025")),
+            Ok(Command::ListUnclassified(Some(2025)))
+        );
+        assert_eq!(
+            parse_verb(&words("add-category chores")),
+            Ok(Command::AddCategory("chores".to_string(), None,))
+        );
+        assert_eq!(
+            parse_verb(&words("add-category chores leisure:books")),
+            Ok(Command::AddCategory(
+                "chores".to_string(),
+                Some("leisure:books".to_string()),
+            ))
+        );
+    }
+
+    #[test]
+    fn t1_verb_category_verbs_refuse_what_their_rows_do_not_take() {
+        // The `name` of `add-category` is required, so the row's first
+        // parameter is named; the listing verbs take no positional at all.
+        assert_eq!(
+            parse_verb(&words("add-category")),
+            Err(UsageError::MissingArgument("name".to_string()))
+        );
+        assert_eq!(
+            parse_verb(&words("add-category a b c")),
+            Err(UsageError::Usage)
+        );
+        assert_eq!(
+            parse_verb(&words("list-categories extra")),
+            Err(UsageError::Usage)
+        );
+        assert_eq!(
+            parse_verb(&words("list-unclassified 2024")),
+            Err(UsageError::Usage)
+        );
+        // The optional year keeps the wire type: not an integer is usage, and a
+        // flag the row does not name is named as such.
+        assert_eq!(
+            parse_verb(&words("list-unclassified --year=last-year")),
+            Err(UsageError::Usage)
+        );
+        assert_eq!(
+            parse_verb(&words("add-category name --year=2024")),
+            Err(UsageError::UnknownFlag("--year".to_string()))
+        );
+        assert_eq!(
+            parse_verb(&words("list-categories --year=2024")),
+            Err(UsageError::UnknownFlag("--year".to_string()))
+        );
     }
 
     #[test]
@@ -1215,6 +1359,9 @@ mod tests {
             "confirm-annotation",
             "list-pending",
             "shutdown",
+            "list-categories",
+            "list-unclassified",
+            "add-category",
         ] {
             assert!(text.contains(verb), "the usage text names {verb}: {text}");
         }

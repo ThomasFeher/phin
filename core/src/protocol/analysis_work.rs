@@ -91,15 +91,21 @@ use super::interpret;
 use super::writer;
 use super::writer::EventSink;
 use crate::domain::category;
+use crate::domain::classify::Classification;
 use crate::domain::result;
+use crate::domain::result::Cell;
+use crate::domain::result::Kind;
+use crate::domain::result::add_row;
 use crate::technical::analyse_cashflow;
 use crate::technical::analyse_categories;
+use crate::technical::analyse_categories::belongs_to_year;
 use crate::technical::analyse_stats;
 use crate::technical::analysis_host;
 use crate::technical::category_classifier;
 use crate::technical::export;
 use crate::technical::fs_atomic;
 use crate::technical::render;
+use crate::technical::store_sidefiles;
 use crate::technical::transport_cfg;
 use crate::technical::view;
 
@@ -121,6 +127,13 @@ const SOURCE_BUILTIN: &str = "builtin";
 /// The `source` of a name a configured analysis plugin declared
 /// ([`analysis_host::list_plugin_analyses`], issue #14).
 const SOURCE_PLUGIN: &str = "plugin";
+
+/// The store file holding the category tree, read as TEXT by `list-categories`
+/// (`doc/architecture/data-files.md`, section "`categories.csv`"): the file
+/// order is the display order, so this verb reads the file and never the
+/// derived tree. No shared constant names it (the pattern of `import_work.rs`,
+/// which holds its own four), so this module owns this one.
+const CATEGORIES_FILE: &str = "categories.csv";
 
 /// The report format the core renders natively as Markdown.
 pub const FORMAT_MARKDOWN: &str = "markdown";
@@ -347,6 +360,12 @@ impl interpret::Work for AnalysisWork {
             }
             Command::ListAnalyses => {
                 return self.run_list_analyses(&verb, sink);
+            }
+            Command::ListCategories => {
+                return self.run_list_categories(&verb, sink);
+            }
+            Command::ListUnclassified(year) => {
+                return self.run_list_unclassified(&verb, year, sink);
             }
             Command::Report(format, year) => {
                 return self.report_verb(&verb, &format, year, sink);
@@ -660,6 +679,188 @@ impl AnalysisWork {
         }
         let mut payload = Map::<String, Value>::new();
         payload.insert("analyses".to_string(), Value::Array(entries));
+        match writer::succeed(&mut stream, sink, &payload) {
+            Err(_) => {}
+            Ok(_) => {}
+        }
+        return interpret::Answered::EndedWith;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The `list-categories` and `list-unclassified` verbs
+// ---------------------------------------------------------------------------
+
+impl AnalysisWork {
+    /// Drive `list-categories` through its own command stream: the ONE `result`
+    /// whose payload is the doc's `core-event-result-list-categories` shape —
+    /// the `tables` array holding exactly one table, `categories`, whose columns
+    /// are `parent` and `name` (both `text`).
+    ///
+    /// The rows are read from the RAW FILE through
+    /// [`store_sidefiles::read_categories`], never from the derived
+    /// [`category::Tree`], because `doc/architecture/data-files.md` fixes the
+    /// file order as the display order ([`category::from_csv`] would fold a
+    /// hand-edited file into its own node order).
+    ///
+    /// A `categories.csv` that is not there, unreadable or corrupt is a
+    /// header-only table and ONE `log` warning per complaint — the same
+    /// warning-and-carry treatment [`crate::technical::analyse_categories`]'
+    /// empty tree gets — and an unknown name of the store is unaffected: this
+    /// verb reads nothing but one file.
+    fn run_list_categories(&self, verb: &str, sink: &mut dyn EventSink) -> interpret::Answered {
+        let path = self.data_dir.join(CATEGORIES_FILE);
+        let (text, complaint) = read_optional_text(&path);
+        let mut warnings = Vec::<String>::new();
+        match &complaint {
+            None => {}
+            Some(shown) => warnings.push(shown.to_string()),
+        }
+        let (_lines, rows, errors) = store_sidefiles::read_categories(&text);
+        for failure in errors.iter() {
+            warnings.push(format!("categories.csv: {failure:?}"));
+        }
+        let mut table = result::table(
+            "categories",
+            &[("parent", Kind::Text), ("name", Kind::Text)],
+        );
+        for row in rows.iter() {
+            let cells = vec![
+                Cell::Text(row.parent().to_string()),
+                Cell::Text(row.name().to_string()),
+            ];
+            match add_row(&mut table, cells) {
+                Err(why) => {
+                    warnings.push(format!("categories.csv: a row was refused: {why:?}"));
+                }
+                Ok(()) => {}
+            }
+        }
+        // The `total` the stream promises: one item per listed row. NO
+        // `progress` line is written — the listing is one atomic read of one
+        // file (the shape `run_list_analyses` pins).
+        let mut stream = writer::start(verb.to_string(), table.rows.len() as i64);
+        for warning in warnings.iter() {
+            log_line(
+                &mut stream,
+                sink,
+                LEVEL_WARN.to_string(),
+                warning.to_string(),
+            );
+        }
+        let mut payload = Map::<String, Value>::new();
+        payload.insert("tables".to_string(), tables_of(&vec![table]));
+        match writer::succeed(&mut stream, sink, &payload) {
+            Err(_) => {}
+            Ok(_) => {}
+        }
+        return interpret::Answered::EndedWith;
+    }
+
+    /// Drive `list-unclassified` through its own command stream: the ONE
+    /// `result` whose payload is the doc's `core-event-result-list-unclassified`
+    /// shape — the `tables` array holding exactly one table, `unclassified` —
+    /// whose rows are the entries whose classification resolved to
+    /// [`Classification::Unknown`] AFTER the model layer, i.e. the view read
+    /// WITH the session's classifier ([`AnalysisWork::classifier_for`], T5, D30)
+    /// and the threshold of D18.
+    ///
+    /// The `year` filter is the one year filter of the analyses
+    /// ([`analyse_categories::belongs_to_year`]), and a year that holds no
+    /// unclassified entry answers a header-only table — a `result`, never an
+    /// error (the edge case of the plan: the interface asks for the year's
+    /// prompt cases and gets none, which is not a failure).
+    ///
+    /// The rows are sorted by date and then by `id`, the doc's order; the store
+    /// order is not the display order here, because the point of the table is a
+    /// stable prompt list the user can walk through top to bottom.
+    fn run_list_unclassified(
+        &self,
+        verb: &str,
+        year: Option<i64>,
+        sink: &mut dyn EventSink,
+    ) -> interpret::Answered {
+        // The TREE first, the model view SECOND (T5, exactly as in
+        // `analyse_by_name`): the classifier is loaded against the tree, and the
+        // UNCLASSIFIED set is only complete with the model's say included.
+        let (tree, tree_complaints) = analyse_categories::category_tree_at(&self.data_dir);
+        let (classifier, classifier_warning) = self.classifier_for(&tree);
+        let view =
+            view::read_view_with(&self.data_dir, classifier, self.classifier_config.threshold);
+        let mut warnings = Vec::<String>::new();
+        for complaint in tree_complaints.iter() {
+            warnings.push(complaint.to_string());
+        }
+        match classifier_warning {
+            None => {}
+            Some(text) => warnings.push(text),
+        }
+        let mut unclassified = Vec::<&view::Entry>::new();
+        for entry in view.entries.iter() {
+            if entry.category != Classification::Unknown {
+                continue;
+            }
+            if !belongs_to_year(&entry.transaction.date, year) {
+                continue;
+            }
+            unclassified.push(entry);
+        }
+        unclassified.sort_by(|left, right| -> std::cmp::Ordering {
+            return (left.transaction.date.as_str(), left.transaction.id.as_str()).cmp(&(
+                &right.transaction.date.as_str(),
+                &right.transaction.id.as_str(),
+            ));
+        });
+        let mut table = result::table(
+            "unclassified",
+            &[
+                ("id", Kind::Text),
+                ("date", Kind::Date),
+                ("amount", Kind::Money),
+                ("currency", Kind::Text),
+                ("description", Kind::Text),
+                ("counterparty", Kind::Text),
+            ],
+        );
+        for entry in unclassified.iter() {
+            let cells = vec![
+                Cell::Text(entry.transaction.id.to_string()),
+                Cell::Date(entry.transaction.date.to_string()),
+                Cell::Money(entry.transaction.amount),
+                Cell::Text(entry.transaction.currency.to_string()),
+                Cell::Text(entry.transaction.description.to_string()),
+                Cell::Text(entry.transaction.counterparty.to_string()),
+            ];
+            match add_row(&mut table, cells) {
+                Err(why) => {
+                    warnings.push(format!("the unclassified row was refused: {why:?}"));
+                }
+                Ok(()) => {}
+            }
+        }
+        // The `total` the stream promises: one item per listed entry, NO
+        // `progress` line (the listing is one atomic read of the view).
+        let mut stream = writer::start(verb.to_string(), table.rows.len() as i64);
+        for warning in warnings.iter() {
+            log_line(
+                &mut stream,
+                sink,
+                LEVEL_WARN.to_string(),
+                warning.to_string(),
+            );
+        }
+        let mut payload = Map::<String, Value>::new();
+        // The doc's `core-event-result-list-unclassified` line echoes the `year`
+        // the command asked for, exactly as `analyze` and `report` echo theirs
+        // (`run_analyze_by_name` above); a listing with no year asked for carries
+        // NO `year` key at all.
+        match year {
+            None => {}
+            Some(value) => {
+                payload.insert("year".to_string(), number_of(value));
+            }
+        }
+        payload.insert("tables".to_string(), tables_of(&vec![table]));
         match writer::succeed(&mut stream, sink, &payload) {
             Err(_) => {}
             Ok(_) => {}
@@ -1147,6 +1348,32 @@ fn log_line(
     match writer::log(stream, sink, level, text) {
         Err(_) => {}
         Ok(_) => {}
+    }
+}
+
+/// The whole text of `path`, and the complaint when it could NOT be read (the
+/// shape `refine_work.rs`'s `read_store_text` gives the same case, told here as
+/// a value because this module LOGS a complaint and keeps going rather than
+/// ending the command): a file that is not there at all is the empty store with
+/// NO complaint, the rule `technical::view::read_optional` applies to every
+/// store file.
+fn read_optional_text(path: &std::path::Path) -> (String, Option<String>) {
+    match std::fs::read_to_string(path) {
+        Err(reason) => {
+            if reason.kind() == std::io::ErrorKind::NotFound {
+                return (String::new(), None);
+            }
+            return (
+                String::new(),
+                Some(format!(
+                    "[{}] could not be read: {reason}",
+                    path.to_string_lossy()
+                )),
+            );
+        }
+        Ok(text) => {
+            return (text, None);
+        }
     }
 }
 
@@ -2133,6 +2360,283 @@ fn list_analyses_logs_a_malformed_plugin_key_and_still_succeeds() {
         "a malformed key costs NO built-in: {listed:?}"
     );
     scratch_release(&store);
+}
+
+// ---------------------------------------------------------------------------
+// The `list-categories` and `list-unclassified` verbs
+// ---------------------------------------------------------------------------
+
+/// The `(parent, name)` pairs of one wire table, in the order the wire holds
+/// them, read out of the JSON cells (the shape [`rows_of`] renders but never
+/// folds, so a test that compares pairs is not fooled by its own rendering).
+#[cfg(test)]
+fn parent_name_pairs(held: &Value) -> Vec<(String, String)> {
+    let rows = match held.get("rows") {
+        Some(Value::Array(rows)) => rows.to_vec(),
+        _ => {
+            panic!("the wire table carries no rows array");
+        }
+    };
+    let mut pairs = Vec::<(String, String)>::new();
+    for row in rows.iter() {
+        match row {
+            Value::Array(cells) => {
+                if cells.len() != 2 {
+                    panic!("a categories row holds {} cells, not 2", cells.len());
+                }
+                let parent = match cells[0].as_str() {
+                    None => {
+                        panic!("a categories row carries a parent cell that is not text");
+                    }
+                    Some(one) => one.to_string(),
+                };
+                let name = match cells[1].as_str() {
+                    None => {
+                        panic!("a categories row carries a name cell that is not text");
+                    }
+                    Some(one) => one.to_string(),
+                };
+                pairs.push((parent.to_string(), name.to_string()));
+            }
+            _ => {
+                panic!("a wire row is not an array");
+            }
+        }
+    }
+    return pairs;
+}
+
+/// The `(id, date, amount)` triple of every wire row of the `unclassified`
+/// table, in the order the wire holds them (`rows_of` renders a row as text,
+/// which cannot tell `"2024-01-24"` from any other date string positional).
+#[cfg(test)]
+fn unclassified_ids_dates_amounts(held: &Value) -> Vec<(String, String, i64)> {
+    let rows = match held.get("rows") {
+        Some(Value::Array(rows)) => rows.to_vec(),
+        _ => {
+            panic!("the wire table carries no rows array");
+        }
+    };
+    let mut held_triples = Vec::<(String, String, i64)>::new();
+    for row in rows.iter() {
+        match row {
+            Value::Array(cells) => {
+                if cells.len() != 6 {
+                    panic!("an unclassified row holds {} cells, not 6", cells.len());
+                }
+                let id = match cells[0].as_str() {
+                    None => {
+                        panic!("an unclassified row carries an id cell that is not text");
+                    }
+                    Some(one) => one.to_string(),
+                };
+                let date = match cells[1].as_str() {
+                    None => {
+                        panic!("an unclassified row carries a date cell that is not text");
+                    }
+                    Some(one) => one.to_string(),
+                };
+                let amount = match cells[2].as_i64() {
+                    None => {
+                        panic!("an unclassified row carries an amount cell that is not a number");
+                    }
+                    Some(number) => number,
+                };
+                held_triples.push((id.to_string(), date.to_string(), amount));
+            }
+            _ => {
+                panic!("a wire row is not an array");
+            }
+        }
+    }
+    return held_triples;
+}
+
+#[test]
+fn list_categories_lists_the_rows_of_the_file_in_file_order() {
+    // D32's payload shape and the file-order rule of `data-files.md`: the one
+    // table `categories`, columns `parent` and `name` both `text`, rows in the
+    // order of the FILE — not in the order a derived tree visits its nodes.
+    let store = fixture_store("list_categories_lists_the_file_rows".to_string());
+    let mut work = AnalysisWork::new(store.to_path_buf());
+    let mut out = collecting();
+    let answered = work.do_command(Command::ListCategories, &mut out);
+    assert!(answered == interpret::Answered::EndedWith);
+    let events = events_of(&out.frames);
+    // A payload-only command: ONE result and no progress line (the shape
+    // `run_list_analyses` pins).
+    assert!(kinds_of(&events) == ["result".to_string()].to_vec());
+    let payload = payload_of(&events);
+    let tables = tables_of_payload(&payload);
+    assert!(tables.len() == 1);
+    let table = &tables[0];
+    assert!(table_name(table) == "categories".to_string());
+    assert!(string_list(&table["columns"]) == ["parent".to_string(), "name".to_string()].to_vec());
+    assert!(
+        string_list(&table["column_types"]) == ["text".to_string(), "text".to_string()].to_vec()
+    );
+    // The rows of the fixture file, in the order the file writes them (the
+    // header-only store of the comment lines excepted).
+    let mut expected = Vec::<(String, String)>::new();
+    for line in FIXTURE_CATEGORIES_TEXT.split("\n") {
+        if line.len() == 0 || line.starts_with("#") {
+            continue;
+        }
+        let mut parts = Vec::<String>::new();
+        for part in line.split(';') {
+            parts.push(part.to_string());
+        }
+        assert!(
+            parts.len() == 2,
+            "the fixture category row is not a pair: {line}"
+        );
+        expected.push((parts[0].to_string(), parts[1].to_string()));
+    }
+    assert!(expected.len() == 11);
+    assert!(parent_name_pairs(table) == expected);
+    scratch_release(&store);
+}
+
+#[test]
+fn list_categories_of_a_store_without_categories_is_a_header_only_result() {
+    // The empty-table edge case of the plan: a store with no `categories.csv`
+    // answers its ONE result with the header and no rows — a `result`, never an
+    // error — and creates nothing for it.
+    let store = scratch("list_categories_without_categories".to_string());
+    let mut work = AnalysisWork::new(store.to_path_buf());
+    let mut out = collecting();
+    let answered = work.do_command(Command::ListCategories, &mut out);
+    assert!(answered == interpret::Answered::EndedWith);
+    let events = events_of(&out.frames);
+    assert!(kinds_of(&events) == ["result".to_string()].to_vec());
+    let tables = tables_of_payload(&payload_of(&events));
+    assert!(tables.len() == 1);
+    assert!(table_name(&tables[0]) == "categories".to_string());
+    assert!(rows_of(&tables[0]) == Vec::<String>::new());
+    assert!(
+        string_list(&tables[0]["columns"]) == ["parent".to_string(), "name".to_string()].to_vec()
+    );
+    scratch_release(&store);
+}
+
+#[test]
+fn list_unclassified_lists_the_rows_the_rules_leave_unknown_in_date_id_order() {
+    // NO classifier is configured in this fixture store (D17: absent ⇒ off), so
+    // "after the model layer" here is the rules-and-overrides view — and the
+    // table holds exactly those rows, sorted by date and then by `id`, under the
+    // pinned columns and column types. (The model-classified case is T5's own
+    // `read_view_with` test; this verb reads through that function, and the
+    // integration test `core/tests/category_commands_lifecycle.rs` pins the
+    // no-classifier end to end.)
+    let store = fixture_store("list_unclassified_rules_only".to_string());
+    let mut work = AnalysisWork::new(store.to_path_buf());
+    let mut out = collecting();
+    let answered = work.do_command(Command::ListUnclassified(None), &mut out);
+    assert!(answered == interpret::Answered::EndedWith);
+    let events = events_of(&out.frames);
+    assert!(kinds_of(&events) == ["result".to_string()].to_vec());
+    let tables = tables_of_payload(&payload_of(&events));
+    assert!(tables.len() == 1);
+    let table = &tables[0];
+    assert!(table_name(table) == "unclassified".to_string());
+    assert!(
+        string_list(&table["columns"])
+            == [
+                "id".to_string(),
+                "date".to_string(),
+                "amount".to_string(),
+                "currency".to_string(),
+                "description".to_string(),
+                "counterparty".to_string()
+            ]
+            .to_vec()
+    );
+    assert!(
+        string_list(&table["column_types"])
+            == [
+                "text".to_string(),
+                "date".to_string(),
+                "money".to_string(),
+                "text".to_string(),
+                "text".to_string(),
+                "text".to_string()
+            ]
+            .to_vec()
+    );
+    // The set the store's OWN rules-only view calls `unknown`, in the order the
+    // table promises: date first, then id.
+    let read = view::read_view(&store);
+    let mut expected = Vec::<(String, String, i64)>::new();
+    for entry in read.entries.iter() {
+        if entry.category != Classification::Unknown {
+            continue;
+        }
+        expected.push((
+            entry.transaction.id.to_string(),
+            entry.transaction.date.to_string(),
+            entry.transaction.amount,
+        ));
+    }
+    expected.sort_by(|left, right| -> std::cmp::Ordering {
+        return (&left.1, &left.0).cmp(&(&right.1, &right.0));
+    });
+    assert!(
+        expected.len() > 0,
+        "the fixture store classifies every row of its own view"
+    );
+    assert!(unclassified_ids_dates_amounts(table) == expected);
+    scratch_release(&store);
+}
+
+#[test]
+fn list_unclassified_of_a_year_that_holds_none_is_a_header_only_result() {
+    // The edge case of the plan: a `year` filter with no matching row is NOT an
+    // error — one result, the header, no rows. Every fixture row is 2024, so the
+    // year that holds them lists what no year lists.
+    let store = fixture_store("list_unclassified_year_that_holds_none".to_string());
+    let mut work = AnalysisWork::new(store.to_path_buf());
+    let mut out = collecting();
+    let answered = work.do_command(Command::ListUnclassified(Some(2001)), &mut out);
+    assert!(answered == interpret::Answered::EndedWith);
+    let events = events_of(&out.frames);
+    assert!(kinds_of(&events) == ["result".to_string()].to_vec());
+    let payload = payload_of(&events);
+    let tables = tables_of_payload(&payload);
+    assert!(table_name(&tables[0]) == "unclassified".to_string());
+    assert!(rows_of(&tables[0]) == Vec::<String>::new());
+    // The doc's result line echoes the `year` the command asked for, exactly as
+    // `analyze` and `report` echo theirs.
+    assert!(payload.get("year").and_then(Value::as_i64) == Some(2001));
+    scratch_release(&store);
+
+    let store = fixture_store("list_unclassified_year_2024".to_string());
+    let mut work = AnalysisWork::new(store.to_path_buf());
+    let mut out = collecting();
+    let answered = work.do_command(Command::ListUnclassified(Some(2024)), &mut out);
+    assert!(answered == interpret::Answered::EndedWith);
+    let filtered = tables_of_payload(&payload_of(&events_of(&out.frames)));
+    let store2 = fixture_store("list_unclassified_no_year".to_string());
+    let mut other = AnalysisWork::new(store2.to_path_buf());
+    let mut out2 = collecting();
+    other.do_command(Command::ListUnclassified(None), &mut out2);
+    let unfiltered_payload = payload_of(&events_of(&out2.frames));
+    let unfiltered = tables_of_payload(&unfiltered_payload);
+    // A listing with NO year asked for carries no `year` key, and the filtered
+    // one carries the year it was given.
+    assert!(unfiltered_payload.get("year").is_none());
+    assert!(
+        payload_of(&events_of(&out.frames))
+            .get("year")
+            .and_then(Value::as_i64)
+            == Some(2024)
+    );
+    assert!(
+        unclassified_ids_dates_amounts(&filtered[0])
+            == unclassified_ids_dates_amounts(&unfiltered[0])
+    );
+    assert!(unclassified_ids_dates_amounts(&filtered[0]).len() > 0);
+    scratch_release(&store);
+    scratch_release(&store2);
 }
 
 #[test]

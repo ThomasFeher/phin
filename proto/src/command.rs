@@ -3,8 +3,8 @@
 //! The vocabulary is exactly the command table of
 //! `doc/architecture/core-protocol.md` ("Commands", "All known commands"): verb
 //! first, the JSON field `cmd` names the command, and the parameter names the
-//! table fixes are the JSON fields of the line. All ten documented commands
-//! are modelled; nothing that the doc does not name exists here.
+//! table fixes are the JSON fields of the line. All thirteen documented
+//! commands are modelled; nothing that the doc does not name exists here.
 //!
 //! [`Command`] is the TYPED VIEW of one row of that table, which plan item 3.2
 //! keeps as data in [`crate::commands`]: [`crate::commands::take_fields`] checks
@@ -25,7 +25,9 @@
 //! the rows behind it: `analyze` stands at position 3 because the doc lists it
 //! directly after `report`, `set-category` through `shutdown` are at 4 through
 //! 8, and a row may only be appended at the end of the table (`list-analyses`
-//! stands last at 9) — in [`command_parameters`] and in
+//! stands at 9, and the three category verbs of the GUI-missing-categories
+//! plan — `list-categories`, `list-unclassified`, `add-category` — follow it
+//! at 10, 11 and 12) — in [`command_parameters`] and in
 //! [`read_typed_command`] alike, which the test
 //! `every_typed_command_writes_the_parameters_of_the_row_it_names` checks.
 //!
@@ -46,6 +48,7 @@ use crate::commands::ValueKind;
 use crate::commands::command_rows;
 use crate::commands::optional_int_value;
 use crate::commands::optional_number;
+use crate::commands::optional_text_value;
 use crate::commands::position_of;
 use crate::commands::put_fields;
 use crate::commands::row_name;
@@ -84,6 +87,23 @@ pub enum Command {
     /// `result` payload of the command names them under `analyses` (see
     /// `doc/architecture/core-protocol.md`, "Commands").
     ListAnalyses,
+    /// `list-categories` — ask which categories the tree of `categories.csv`
+    /// holds; the `result` payload of the command carries them under `tables`
+    /// as the one table `categories`, in the file order of that file (see
+    /// `doc/architecture/core-protocol.md`, "Commands").
+    ListCategories,
+    /// `list-unclassified` — list the entries whose classification resolved to
+    /// `unknown` after the model layer, with the optional `year` filter; the
+    /// `result` payload of the command carries them under `tables` as the one
+    /// table `unclassified` (see `doc/architecture/core-protocol.md`,
+    /// "Commands").
+    ListUnclassified(Option<i64>),
+    /// `add-category` — append one node to `categories.csv`: the required
+    /// `name` under the optional `parent` path (`parent:child:grandchild`, the
+    /// last segment being the immediate parent). The `result` payload of the
+    /// command names the new node under `category` (see
+    /// `doc/architecture/core-protocol.md`, "Commands").
+    AddCategory(String, Option<String>),
 }
 
 /// What a `confirm-annotation` command refers to.
@@ -222,6 +242,25 @@ fn command_parameters(command: &Command) -> (usize, Vec<Value>) {
         Command::ListAnalyses => {
             return (9, Vec::<Value>::new());
         }
+        Command::ListCategories => {
+            return (10, Vec::<Value>::new());
+        }
+        Command::ListUnclassified(year) => {
+            return (11, [optional_number(*year)].to_vec());
+        }
+        Command::AddCategory(name, parent) => {
+            return (
+                12,
+                [
+                    Value::String(name.to_string()),
+                    match parent {
+                        None => Value::Null,
+                        Some(held) => Value::String(held.to_string()),
+                    },
+                ]
+                .to_vec(),
+            );
+        }
     }
 }
 
@@ -308,6 +347,20 @@ fn read_typed_command(
             }
             9 => {
                 return Ok(Command::ListAnalyses);
+            }
+            10 => {
+                return Ok(Command::ListCategories);
+            }
+            11 => {
+                return Ok(Command::ListUnclassified(optional_int_value(
+                    &rows, name, taken, 0,
+                )?));
+            }
+            12 => {
+                return Ok(Command::AddCategory(
+                    text_value(&rows, name.clone(), taken, 0)?,
+                    optional_text_value(&rows, name, taken, 1)?,
+                ));
             }
             _ => {
                 return Err(CodecError::UnknownCommand(name.to_string()));
