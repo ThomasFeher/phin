@@ -5,16 +5,16 @@ title: Fix issue #16 — implementation state
 # Implementation state
 Plan: ./02_plan.md (overview; task briefs are 02_T<n>_<slug>.md)
 Plan format: detailed-v2
-VCS: git | branch: main | base: f4e69020ceb35e04c62ef561c3d0f3717c6c5656 | plan commit: aa84d76
+VCS: git | branch: missing_categories (created externally from HEAD=5873b7b at 2026-12-16 22:17 by user-side tooling — not an agent action; T1/T2 commits predate the switch on main; matches repo convention analyze_dropdown/import_file_selector; origin/missing_categories exists) | base: f4e69020ceb35e04c62ef561c3d0f3717c6c5656 | plan commit: aa84d76
 
 ## Item state
 | id | status (TODO | DOING | REVIEW | USER_REVIEW | DONE | BLOCKED(user-decision)) | cycles | commit (sha) | dsa (optional) |
 |----|-------------------------------|--------|--------------|----------------|
 | T1 | DONE                          | 1      | cdb947d      | dev:01MA07GKRP4J745988MXSYDJSD/tasks:0; rev:01MA08MXB0WJS5ED69B8RGGMTE/tasks:0 |
 | T2 | DONE                          | 1      | 5873b7b      | dev:01MA0957F50NBRZZMHZNGMN2V5/tasks:0; rev:01MA0AF37PG8NR49NZSWWGB05W/tasks:0 |
-| T3 | REVIEW                        | 1      |              | dev:01MA0AWXJSV2PVV4S2A4PBCS8K/tasks:0; rev:01MA2VRHWPX08FJAZ72SWCENSR/tasks:0 |
-| T4 | TODO                          | 0      |              |                |
-| T5 | TODO                          | 0      |              |                |
+| T3 | DONE                          | 1      | 1630b73      | dev:01MA0AWXJSV2PVV4S2A4PBCS8K/tasks:0; rev:01MA2VRHWPX08FJAZ72SWCENSR/tasks:0 |
+| T4 | DONE                          | 1      | 0dcbf55      | dev:01MA2WNKCH4MB68R237JPB9ZN0/tasks:0; rev:01MA2ZG1HVTXQHCWGGDEQ0957S/tasks:0 |
+| T5 | DOING                         | 1      |              | dev:pending |
 | T6 | TODO                          | 0      |              |                |
 | T7 | TODO                          | 0      |              |                |
 | T8 | TODO                          | 0      |              |                |
@@ -24,12 +24,15 @@ VCS: git | branch: main | base: f4e69020ceb35e04c62ef561c3d0f3717c6c5656 | plan 
 ## Findings log (implementation)
 - [reviewer] T1 APPROVE; minor (non-blocking): R003 row architecture.md:14 still says "derived from rule files" — one-line follow-up may ride with a later task; reviewer suggested not blocking. Developer's two beyond-literal additions (plantuml CLS rectangle; models/ in deployment data-dir list) accepted.
 - [reviewer] T2 APPROVE, no findings; TOCTOU note on exists()+write_atomic shape benign, brief-sanctioned.
+- [reviewer] T3 APPROVE; minors fixed pre-commit: U+2019 apostrophe transport_cfg.rs:392, duplicate T3 state row. Verified: NotFound-only defaulting, single dotted/table path, (0.0,1.0] range, 4 named tests, renderer parity.
+- [orchestrator] Branch switch noticed at T3 commit: missing_categories created externally (reflog 2026-12-16 22:17:59, "branch: Created from HEAD"), origin/missing_categories exists; no agent involved. Recorded in header; repo convention is per-run feature branches merged to main.
 - [developer] (T1) 03_impl.md pre-existing modification noted, correctly identified as orchestrator state, not a developer change.
 
 ## Decision log (implementation)
 | # | decision | rationale | decider (agent|user) | status (JUSTIFIED | NEEDS_USER resolved) |
 |---|----------|-----------|----------------------|---------------------|
 | I1 | T3 deviations accepted as-implemented: (a) four renderer arms for ThresholdOutOfRange, (b) Eq-dropped from DaemonFlagIssue/SessionFailure instead of bits-u64 payload, (c) threshold range (0.0,1.0] | brief's own edge cases + review focus + D18 + committed data-files.md wording override the brief's loose "(0.0,1.0)" phrase; Eq removal is the natural consequence of f64 payload; parity scanner requires all arms | orchestrator (agent) | JUSTIFIED |
+| I2 | T4 gate wording "no C toolchain requirement beyond existing" relaxed to "cc+cmake acceptable": ureq 3 default TLS → rustls → aws-lc-rs/ring bring the workspace's first C build deps; accepted because the brief itself mandates "TLS via ureq default features", no rustls provider is pure-Rust, the machine has a C toolchain, and the full suite compiles+passes with it | orchestrator (agent) | JUSTIFIED |
 
 ## Plan amendments
 ### C1 - T2 (fact fix): end_to_end needed no expectation change (its scratch stores write their own categories.csv); the real breakage was core/tests/transport_lifecycle.rs pinned report-block shape (log line = child store's missing-categories warning), updated to progress×5|result + comment, no seed-suppression — reason: plan brief named the wrong test file; source: dev run 01MA0957F50NBRZZMHZNGMN2V5 (full suite green after fix); decider: developer finding, orchestrator amendment.

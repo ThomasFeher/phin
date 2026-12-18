@@ -46,6 +46,8 @@ use core::protocol::interpret;
 use core::protocol::refine_work;
 use core::protocol::writer::EventSink;
 use core::technical::analyse_categories;
+use core::technical::model_registry;
+use core::technical::model_store;
 use core::technical::transport;
 use core::technical::transport_cfg;
 use std::io::Write;
@@ -382,14 +384,16 @@ fn daemon_status(args: Vec<String>) -> i32 {
                     // pairs with its DEFAULTS, rendered to stderr HERE, and
                     // the daemon starts anyway: the resolver's default IS the
                     // rules-and-overrides-only mode every store had before the
-                    // keys existed. The `ClassifierConfig` itself is NOT
-                    // consumed here — T4 and T5 read it — which is why the
-                    // value goes unused under a wildcard name.
-                    let (_classifier, classifier_issues) =
+                    // keys existed. The `ClassifierConfig` IS consumed here —
+                    // T4's start-up download of the configured model, which
+                    // warns and CONTINUES on any failure exactly like the
+                    // seeding above.
+                    let (classifier, classifier_issues) =
                         transport_cfg::classifier_or_default(&settings.data_dir);
                     for held in classifier_issues {
                         report_stderr(config_refusal_text(&held));
                     }
+                    classifier_model_ready(&settings.data_dir, &classifier);
                     let mut refine_work = refine_work::RefineWork::new(
                         settings.data_dir.clone(),
                         AnnotationWork::new(
@@ -469,6 +473,48 @@ fn pipe_data_dir(args: &Vec<String>) -> std::path::PathBuf {
     }
 }
 
+/// Fetch the configured decision model into the cache at start-up (issue
+/// #16, D24/D29 — the download is a START-UP act, never a per-command one,
+/// and this is the ONLY thread it runs on, namely the main thread).
+///
+/// * `classifier.model` of [`None`] does NOTHING at all (D17: absent ⇒ off).
+/// * An id the built-in registry does not list is a warning naming it, and
+///   the classifier stays off (D24) — never a fetch of something else.
+/// * A download that cannot happen (no network, a broken server, a refused
+///   checksum) is a warning and the SESSION runs on rules and overrides
+///   only: nothing here aborts a start-up.
+/// * Every progress line goes through [`report_stderr`], NEVER stdout: in
+///   pipe mode stdout is the protocol stream.
+fn classifier_model_ready(
+    data_dir: &std::path::Path,
+    classifier: &transport_cfg::ClassifierConfig,
+) {
+    match &classifier.model {
+        None => {
+            return;
+        }
+        Some(id) => match model_registry::lookup(id) {
+            None => {
+                report_stderr(format!(
+                    "unknown classifier model id: {id} — classification stays off"
+                ));
+            }
+            Some(spec) => {
+                match model_store::ensure_model(data_dir, spec, &mut |text| {
+                    report_stderr(text.to_string())
+                }) {
+                    Err(reason) => {
+                        report_stderr(format!(
+                            "classifier model download failed: {reason} — classification stays off for this session"
+                        ));
+                    }
+                    Ok(()) => {}
+                }
+            }
+        },
+    }
+}
+
 /// Run the daemon: read the commands of one session from stdin, answer them on
 /// stdout, and stop when the stream says to — UNLESS `--serve` is in the
 /// argv, WHICH is the daemon mode of plan item 3.6 ([`daemon_status`]).
@@ -506,6 +552,17 @@ fn main() {
         }
         Ok(_) => {}
     }
+    // Issue #16 (D17/D18/D24), plan item T4: the pipe session reads the
+    // CLASSIFIER keys and fetches the configured model at start-up exactly
+    // like the daemon branch — the keys warn on stderr (never stdout, the
+    // protocol stream) and CONTINUE, an unknown registry id warns and
+    // stays off, and a download that cannot happen warns and leaves the
+    // session to rules and overrides.
+    let (classifier, classifier_issues) = transport_cfg::classifier_or_default(&pipe_dir);
+    for held in classifier_issues {
+        report_stderr(config_refusal_text(&held));
+    }
+    classifier_model_ready(&pipe_dir, &classifier);
     let mut refine_work = refine_work::RefineWork::new(
         pipe_dir.clone(),
         AnnotationWork::new(pipe_dir.clone(), AnalysisWork::new(pipe_dir.clone())),

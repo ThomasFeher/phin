@@ -175,7 +175,7 @@ Order in the file is the display order and is preserved.
 
 | Path | Meaning |
 |------|---------|
-| `models/<registry-id>/` | Cache of the weights of the optional decision model named by `classifier.model` (see "Configuration"), one directory per registry id. The directory holds exactly the registry's files: `config.json`, `tokenizer.json`, `model.safetensors`. Writes are atomic (a temporary file plus rename into place) and every downloaded file is sha256-verified against the built-in, hash-pinned model registry before use; a file that fails the check is discarded and the model stays off for the session. Like `report/`, this is regenerated, not facts: deleting the directory loses nothing that cannot be re-downloaded. The pinned default model id is `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`. |
+| `models/<registry-id>/` | Cache of the weights of the optional decision model named by `classifier.model` (see "Configuration"), one directory per registry id. The directory holds exactly the registry's files: `config.json`, `tokenizer.json`, `model.safetensors`. Writes are atomic (a temporary file plus rename into place) and every downloaded file is sha256-verified against the built-in, hash-pinned model registry before use; a file that fails the check is discarded and the model stays off for the session, and a cached file that fails the check is re-fetched and replaced atomically, the bytes it replaced kept beside it as `.bak` — cache residue, not facts. Like `report/`, this is regenerated, not facts: deleting the directory loses nothing that cannot be re-downloaded. The pinned default model id is `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`. |
 
 ### Generated documents
 

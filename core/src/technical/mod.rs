@@ -17,6 +17,8 @@ pub mod importer_host;
 pub mod link;
 pub mod mail_annotate;
 pub mod mbox;
+pub mod model_registry;
+pub mod model_store;
 pub mod parse_bank_a;
 pub mod parse_bank_b;
 pub mod pdf_text;
