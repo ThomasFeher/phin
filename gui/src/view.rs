@@ -16,7 +16,7 @@ use crate::model::UiModel;
 /// one row per verb (its text fields and its button), and the scrollable
 /// events log. Each button assigns its requested flag of `inputs` for THIS
 /// frame (`false` when not clicked); the entry point dispatches them through
-/// [`crate::model::dispatch_requests`] and runs what comes back.
+/// [`crate::model::UiModel::dispatch_requests`] and runs what comes back.
 pub fn draw(ui: &mut Ui, model: &UiModel, inputs: &mut Inputs, data_dir: &str) {
     egui::CentralPanel::default().show(ui, |ui| {
         ui.label(format!("status: {}", model.status));
@@ -53,6 +53,18 @@ pub fn draw(ui: &mut Ui, model: &UiModel, inputs: &mut Inputs, data_dir: &str) {
             inputs.report_markdown_requested = ui.button("report (markdown)").clicked();
             inputs.list_requested = ui.button("list-pending").clicked();
         });
+        ui.horizontal(|ui| {
+            // The `assign categories` window (D20): the button marks the
+            // frame (the model's dispatch opens the window and asks for
+            // its two refreshes), exactly as the import row's `browse`
+            // button only marks the frame for the popup.
+            if ui.button("assign categories").clicked() {
+                inputs.assign_open = true;
+            }
+        });
+        if model.assign.open {
+            assign_window(ui, model, inputs);
+        }
         ui.horizontal(|ui| {
             ui.label("set-category");
             ui.add(egui::TextEdit::singleline(&mut inputs.set_category_id).hint_text("id"));
@@ -210,6 +222,106 @@ fn browse_popup(ui: &mut Ui, field: &mut String, browse: &mut BrowseState) {
         });
     if close {
         *open = false;
+    }
+}
+
+/// The `assign categories` window (D20): the unclassified entries as a
+/// clickable left column, the selected entry's fields on the right, the
+/// existing categories as clickable buttons (their `parent:name` display
+/// path), and one text field plus an `add category` button for a NEW name
+/// (empty name keeps the button disabled — the model refuses an empty field
+/// outright, and the view keeps the rule visible). Clicking an entry row
+/// marks `assign_pick`, clicking a category `assign_choose`, clicking the
+/// button marks `assign_new_submit`; the model's dispatch turns the markers
+/// into commands and consumes them (one state transition per click, never a
+/// per-frame decision — the immediate-mode rule of 6.5).
+///
+/// The open mechanism is the pinned [`browse_popup`] one: `.open(&mut bool)`
+/// across the whole `show`, with the X handled through the frame state —
+/// here the frame-side marker `assign_close` is the one bridge the strict
+/// split allows, since only the model writes `assign.open` (close keeps the
+/// listed data, exactly the edge case's rule).
+fn assign_window(ui: &mut Ui, model: &UiModel, inputs: &mut Inputs) {
+    let mut open = model.assign.open;
+    egui::Window::new("assign categories")
+        .id(egui::Id::unique("phin-assign-window"))
+        .open(&mut open)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label("unclassified entries");
+                    if model.assign.entries.len() == 0 {
+                        // The header-only listing (the year that holds
+                        // none, or the list after every entry got its
+                        // category): one line, no rows.
+                        ui.label("nothing unclassified");
+                    } else {
+                        egui::ScrollArea::vertical()
+                            .max_height(240.0)
+                            .show(ui, |ui| {
+                                for (at, entry) in model.assign.entries.iter().enumerate() {
+                                    let label = format!(
+                                        "{} | {} | {} {} | {}",
+                                        entry.id,
+                                        entry.date,
+                                        entry.amount,
+                                        entry.currency,
+                                        entry.counterparty
+                                    );
+                                    if ui.button(label).clicked() {
+                                        inputs.assign_pick = Some(at);
+                                    }
+                                }
+                            });
+                    }
+                });
+                ui.vertical(|ui| {
+                    // The selected entry, fields and all (the popup shows
+                    // THE ENTRY first of D20).
+                    match model.assign.picked {
+                        Some(at) => match model.assign.entries.get(at) {
+                            Some(entry) => {
+                                ui.label(format!("id: {}", entry.id));
+                                ui.label(format!("date: {}", entry.date));
+                                ui.label(format!("amount: {} {}", entry.amount, entry.currency));
+                                ui.label(format!("description: {}", entry.description));
+                                ui.label(format!("counterparty: {}", entry.counterparty));
+                            }
+                            None => {}
+                        },
+                        None => {
+                            ui.label("pick an entry");
+                        }
+                    }
+                    ui.label("existing categories");
+                    for row in model.assign.categories.iter() {
+                        let path = row.display_path();
+                        if ui.button(path.clone()).clicked() {
+                            inputs.assign_choose = Some(path);
+                        }
+                    }
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut inputs.assign_new_name)
+                                .hint_text("new category"),
+                        );
+                        // An empty name is no command (the model's rule),
+                        // so the button stays disabled for one.
+                        let add = ui
+                            .add_enabled(
+                                inputs.assign_new_name.len() > 0,
+                                egui::Button::new("add category"),
+                            )
+                            .clicked();
+                        if add {
+                            inputs.assign_new_submit = true;
+                        }
+                    });
+                });
+            });
+        });
+    if !open {
+        inputs.assign_close = true;
     }
 }
 

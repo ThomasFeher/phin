@@ -12,9 +12,10 @@
 // ============================================================================
 
 use gui::model::AnalysisChoice;
+use gui::model::CategoryRow;
 use gui::model::Inputs;
 use gui::model::UiModel;
-use gui::model::dispatch_requests;
+use gui::model::UnclassifiedRow;
 use proto::codec::Message;
 use proto::codec::decode_line;
 use proto::command::Command;
@@ -283,9 +284,9 @@ fn list_analyses_result_folds_into_choices() {
 #[test]
 fn dispatch_maps_inputs_to_commands() {
     // Every field and flag set: the whole D1 verb set this window speaks, as
-    // the exact typed commands — `analyze`/`report` with no `year`, and every
-    // `set-category` with the reason "user".
-    let all = Inputs {
+    // the exact typed commands — `analyze`/`report` with no `year`, and
+    // every `set-category` with the reason "user".
+    let mut all = Inputs {
         import_requested: true,
         import_path: "/data/statements/2024/bank_a.pdf".to_string(),
         analyze_requested: true,
@@ -301,8 +302,9 @@ fn dispatch_maps_inputs_to_commands() {
         reject_toggle: false,
         ..Inputs::default()
     };
+    let mut model = UiModel::new();
     assert_eq!(
-        dispatch_requests(&all),
+        model.dispatch_requests(&mut all),
         [
             Command::Import("/data/statements/2024/bank_a.pdf".to_string()),
             Command::Analyze("biggest-spendings".to_string(), None),
@@ -322,7 +324,7 @@ fn dispatch_maps_inputs_to_commands() {
 
     // The reject toggle makes the annotation itself the whole command, with
     // the `ref` field unread.
-    let reject = Inputs {
+    let mut reject = Inputs {
         confirm_requested: true,
         confirm_annotation: "ann00000002".to_string(),
         confirm_ref: "3f9a1c7e".to_string(),
@@ -330,7 +332,7 @@ fn dispatch_maps_inputs_to_commands() {
         ..Inputs::default()
     };
     assert_eq!(
-        dispatch_requests(&reject),
+        model.dispatch_requests(&mut reject),
         [Command::ConfirmAnnotation(
             "ann00000002".to_string(),
             ConfirmTarget::Reject
@@ -339,8 +341,11 @@ fn dispatch_maps_inputs_to_commands() {
 
     // A clicked button whose fields are EMPTY is no command at all: an empty
     // frame sends nothing, and neither does a partly named verb.
-    assert_eq!(dispatch_requests(&Inputs::default()), Vec::<Command>::new());
-    for partial in [
+    assert_eq!(
+        model.dispatch_requests(&mut Inputs::default()),
+        Vec::<Command>::new()
+    );
+    for mut partial in [
         Inputs {
             import_requested: true,
             ..Inputs::default()
@@ -361,19 +366,20 @@ fn dispatch_maps_inputs_to_commands() {
         },
     ] {
         assert_eq!(
-            dispatch_requests(&partial),
+            model.dispatch_requests(&mut partial),
             Vec::<Command>::new(),
             "a clicked button with empty fields runs nothing"
         );
     }
 
     // The two buttons that need no fields at all answer always.
+    let mut buttons = Inputs {
+        list_requested: true,
+        report_markdown_requested: true,
+        ..Inputs::default()
+    };
     assert_eq!(
-        dispatch_requests(&Inputs {
-            list_requested: true,
-            report_markdown_requested: true,
-            ..Inputs::default()
-        }),
+        model.dispatch_requests(&mut buttons),
         [
             Command::Report("markdown".to_string(), None),
             Command::ListPending
@@ -387,14 +393,15 @@ fn browse_state_still_runs_nothing_when_closed() {
     // directory asks for NO command — the popup never feeds
     // `dispatch_requests`. Only a filled path plus a clicked `import`
     // sends one (the pinned import rule, unchanged by the popup).
+    let mut model = UiModel::new();
     let mut inputs = Inputs::default();
     inputs.import_browse.open = true;
     inputs.import_browse.dir = "/tmp".to_string();
-    assert!(dispatch_requests(&inputs).is_empty());
+    assert!(model.dispatch_requests(&mut inputs).is_empty());
 
     inputs.import_path = "/tmp/statements/x.pdf".to_string();
     inputs.import_requested = true;
-    match dispatch_requests(&inputs).as_slice() {
+    match model.dispatch_requests(&mut inputs).as_slice() {
         [Command::Import(path)] => {
             assert_eq!(path, "/tmp/statements/x.pdf");
         }
@@ -406,6 +413,286 @@ fn browse_state_still_runs_nothing_when_closed() {
     // A closed popup is the default: `open` false, no listing held.
     assert!(!Inputs::default().import_browse.open);
     assert!(Inputs::default().import_browse.listing.is_empty());
+}
+
+// ----------------------------------------------------------------------------
+// T7 — the `assign categories` window (D20): the button's refresh pair, the
+// two `tables` listings folding into `assign`, the category click's command
+// order, and the new-name submit's add-then-set-then-refresh order.
+// ----------------------------------------------------------------------------
+
+/// The `list-unclassified` result line carrying the given rows JSON under
+/// the one `unclassified` table (the `analysis_host::json_of_table` shape,
+/// mirrored from the doc example `core-event-result-list-unclassified`).
+fn unclassified_result(rows_json: &str) -> String {
+    return format!(
+        "{{\"v\":1,\"event\":\"result\",\"cmd\":\"list-unclassified\",\"tables\":\
+         [{{\"name\":\"unclassified\",\"columns\":[\"id\",\"date\",\"amount\",\"currency\",\"description\",\"counterparty\"],\"column_types\":\
+         [\"text\",\"date\",\"money\",\"text\",\"text\",\"text\"],\"rows\":{rows_json}}}]}}"
+    );
+}
+
+#[test]
+fn assign_button_dispatches_refresh() {
+    // The top-level button: exactly the two refreshes, in order (the
+    // answers fold back through `apply_event`), and the window opens.
+    let mut model = UiModel::new();
+    assert!(!model.assign.open);
+    let mut inputs = Inputs {
+        assign_open: true,
+        ..Inputs::default()
+    };
+    assert_eq!(
+        model.dispatch_requests(&mut inputs),
+        [Command::ListUnclassified(None), Command::ListCategories]
+    );
+    // Toggle-cleared: the marker is consumed the frame it was clicked, so
+    // the window stands open and the very next frame asks for nothing.
+    assert!(model.assign.open);
+    assert!(!inputs.assign_open);
+    assert_eq!(model.dispatch_requests(&mut inputs), Vec::<Command>::new());
+}
+
+#[test]
+fn result_events_populate_assign_state() {
+    let mut model = UiModel::new();
+    // The doc's own `list-unclassified` result: one row, `money` parsed as
+    // the INTEGER the wire carries.
+    model.apply_event(&decode_event(
+        doc_example("core-event-result-list-unclassified").as_str(),
+    ));
+    assert_eq!(
+        model.assign.entries,
+        [UnclassifiedRow {
+            id: "3f9a1c7e".to_string(),
+            date: "2024-01-24".to_string(),
+            amount: -123456,
+            currency: "EUR".to_string(),
+            description: "MEGA MART 04".to_string(),
+            counterparty: "MEGA MART".to_string(),
+        }]
+    );
+    // The doc's own `list-categories` result: FILE ORDER kept, the root's
+    // parent empty, the display path `parent:name` only with a parent.
+    model.apply_event(&decode_event(
+        doc_example("core-event-result-list-categories").as_str(),
+    ));
+    assert_eq!(
+        model.assign.categories,
+        [
+            CategoryRow {
+                parent: String::new(),
+                name: "food".to_string(),
+            },
+            CategoryRow {
+                parent: "food".to_string(),
+                name: "supermarket".to_string(),
+            },
+        ]
+    );
+    assert_eq!(model.assign.categories[0].display_path(), "food");
+    assert_eq!(
+        model.assign.categories[1].display_path(),
+        "food:supermarket"
+    );
+
+    // A second listing replaces the last: two good rows, and the rows of a
+    // wrong shape (a non-integer `money`, a short row) skipped, not
+    // guessed at — negative money keeps its sign.
+    let rows = "[[\"a1\",\"2024-02-01\",-500,\"EUR\",\"x\",\"y\"],\
+                [\"a2\",\"2024-02-02\",250,\"USD\",\"p\",\"q\"],\
+                [\"a3\",\"2024-02-03\",\"5.5\",\"USD\",\"r\",\"s\"],\
+                [\"a4\",\"2024-02-04\"]]";
+    model.apply_event(&decode_event(unclassified_result(rows).as_str()));
+    assert_eq!(
+        model.assign.entries,
+        [
+            UnclassifiedRow {
+                id: "a1".to_string(),
+                date: "2024-02-01".to_string(),
+                amount: -500,
+                currency: "EUR".to_string(),
+                description: "x".to_string(),
+                counterparty: "y".to_string(),
+            },
+            UnclassifiedRow {
+                id: "a2".to_string(),
+                date: "2024-02-02".to_string(),
+                amount: 250,
+                currency: "USD".to_string(),
+                description: "p".to_string(),
+                counterparty: "q".to_string(),
+            },
+        ]
+    );
+
+    // The header-only listing (the year that holds none, and the list once
+    // every entry has its category): an EMPTY list, the window's "nothing
+    // unclassified" line.
+    model.apply_event(&decode_event(unclassified_result("[]").as_str()));
+    assert_eq!(model.assign.entries, Vec::<UnclassifiedRow>::new());
+
+    // The `analyze` result's tables (neither listing's name) leave the
+    // assign state standing — and the `last_tables` capture stays the
+    // every-result rule it was (the analyze example above re-captures).
+    model.apply_event(&decode_event(
+        doc_example("core-event-result-analyze").as_str(),
+    ));
+    assert_eq!(model.assign.entries, Vec::<UnclassifiedRow>::new());
+    assert_eq!(model.assign.categories.len(), 2);
+    assert!(model.last_tables.is_some());
+}
+
+#[test]
+fn clicking_category_sends_set_then_refresh() {
+    let mut model = UiModel::new();
+    let rows = "[[\"3f9a1c7e\",\"2024-01-24\",-123456,\"EUR\",\"MEGA MART 04\",\"MEGA MART\"],\
+                [\"9b00000f\",\"2024-02-02\",-1000,\"EUR\",\"cafe card\",\"CAFE\"]]";
+    model.apply_event(&decode_event(unclassified_result(rows).as_str()));
+
+    // The entry row clicked: `picked` moves, NO command is asked for, and
+    // the marker is consumed the frame it was read.
+    let mut inputs = Inputs {
+        assign_pick: Some(1),
+        ..Inputs::default()
+    };
+    assert_eq!(model.dispatch_requests(&mut inputs), Vec::<Command>::new());
+    assert_eq!(model.assign.picked, Some(1));
+    assert_eq!(inputs.assign_pick, None);
+
+    // The clicked EXISTING category: `set-category` for the picked entry's
+    // id with reason "user", then the refresh — the list never shows the
+    // entry the assignment classifies away.
+    let mut inputs = Inputs {
+        assign_choose: Some("leisure:chores".to_string()),
+        ..Inputs::default()
+    };
+    assert_eq!(
+        model.dispatch_requests(&mut inputs),
+        [
+            Command::SetCategory(
+                "9b00000f".to_string(),
+                "leisure:chores".to_string(),
+                "user".to_string()
+            ),
+            Command::ListUnclassified(None),
+        ]
+    );
+    assert_eq!(inputs.assign_choose, None);
+
+    // The STALE `picked`: the refreshed list no longer holds the picked
+    // entry (it got its category and left the list) ⇒ `picked` drops, never
+    // a dangling or shifted index.
+    let refreshed =
+        "[[\"3f9a1c7e\",\"2024-01-24\",-123456,\"EUR\",\"MEGA MART 04\",\"MEGA MART\"]]";
+    model.apply_event(&decode_event(unclassified_result(refreshed).as_str()));
+    assert_eq!(model.assign.picked, None);
+}
+
+#[test]
+fn new_category_sends_add_then_set_then_refresh() {
+    let mut model = UiModel::new();
+    // Open the window first (the D33 mechanism) — the edge cases assert
+    // below that it stays open.
+    let mut inputs = Inputs {
+        assign_open: true,
+        ..Inputs::default()
+    };
+    model.dispatch_requests(&mut inputs);
+    assert!(model.assign.open);
+
+    let rows = "[[\"3f9a1c7e\",\"2024-01-24\",-123456,\"EUR\",\"MEGA MART 04\",\"MEGA MART\"]]";
+    model.apply_event(&decode_event(unclassified_result(rows).as_str()));
+    let mut inputs = Inputs {
+        assign_pick: Some(0),
+        ..Inputs::default()
+    };
+    model.dispatch_requests(&mut inputs);
+    assert_eq!(model.assign.picked, Some(0));
+
+    // A REFUSED `add-category` (the duplicate) changes nothing about the
+    // frame's ask: the error lands in the log, the window stays open, and
+    // the `set-category` still fires with the duplicate name — it names a
+    // valid node (the edge case, accepted here).
+    let refused = "{\"v\":1,\"event\":\"error\",\"cmd\":\"add-category\",\"code\":\"invalid-parameter\",\"text\":\"category already exists\"}";
+    model.apply_event(&decode_event(refused));
+    assert!(model.assign.open);
+
+    let mut inputs = Inputs {
+        assign_new_name: "chores".to_string(),
+        assign_new_submit: true,
+        ..Inputs::default()
+    };
+    assert_eq!(
+        model.dispatch_requests(&mut inputs),
+        [
+            Command::AddCategory("chores".to_string(), None),
+            Command::SetCategory(
+                "3f9a1c7e".to_string(),
+                "chores".to_string(),
+                "user".to_string()
+            ),
+            Command::ListUnclassified(None),
+        ]
+    );
+    // The text field reset, the marker consumed: the same name is never
+    // submitted twice, and the window stays open through it all.
+    assert_eq!(inputs.assign_new_name, String::new());
+    assert!(!inputs.assign_new_submit);
+    assert!(model.assign.open);
+
+    // An EMPTY name ⇒ NO commands at all (the model's empty-field rule; the
+    // view keeps the button disabled for one, the model enforces it too).
+    let mut empty = Inputs {
+        assign_new_submit: true,
+        ..Inputs::default()
+    };
+    assert_eq!(model.dispatch_requests(&mut empty), Vec::<Command>::new());
+    assert!(!empty.assign_new_submit);
+}
+
+#[test]
+fn assign_window_closes_without_clearing_the_data() {
+    // The window's X (the edge case): the close marker closes the window
+    // WITHOUT clearing the listed data, and the next open re-asks the
+    // refresh pair.
+    let mut model = UiModel::new();
+    let mut inputs = Inputs {
+        assign_open: true,
+        ..Inputs::default()
+    };
+    model.dispatch_requests(&mut inputs);
+    let rows = "[[\"3f9a1c7e\",\"2024-01-24\",-123456,\"EUR\",\"MEGA MART 04\",\"MEGA MART\"]]";
+    model.apply_event(&decode_event(unclassified_result(rows).as_str()));
+
+    let mut inputs = Inputs {
+        assign_close: true,
+        ..Inputs::default()
+    };
+    assert_eq!(model.dispatch_requests(&mut inputs), Vec::<Command>::new());
+    assert!(!model.assign.open);
+    assert!(!inputs.assign_close);
+    assert_eq!(
+        model.assign.entries,
+        [UnclassifiedRow {
+            id: "3f9a1c7e".to_string(),
+            date: "2024-01-24".to_string(),
+            amount: -123456,
+            currency: "EUR".to_string(),
+            description: "MEGA MART 04".to_string(),
+            counterparty: "MEGA MART".to_string(),
+        }]
+    );
+
+    // Reopening asks for the two refreshes again.
+    let mut inputs = Inputs {
+        assign_open: true,
+        ..Inputs::default()
+    };
+    assert_eq!(
+        model.dispatch_requests(&mut inputs),
+        [Command::ListUnclassified(None), Command::ListCategories]
+    );
 }
 
 #[test]

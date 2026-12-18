@@ -24,7 +24,6 @@ use std::path::PathBuf;
 
 use cli::args;
 use cli::session;
-use gui::model;
 use gui::model::Inputs;
 use gui::model::UiModel;
 use gui::view;
@@ -133,7 +132,7 @@ impl eframe::App for Gui {
             &mut self.inputs,
             self.data_dir.to_str().unwrap_or("."),
         );
-        let commands = model::dispatch_requests(&self.inputs);
+        let commands = self.model.dispatch_requests(&mut self.inputs);
         if commands.len() > 0 {
             for command in commands.into_iter() {
                 self.run_command(command);
