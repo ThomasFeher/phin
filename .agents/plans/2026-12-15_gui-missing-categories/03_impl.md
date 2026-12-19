@@ -20,6 +20,8 @@ VCS: git | branch: missing_categories (created externally from HEAD=5873b7b at 2
 | T8 | DONE                          | 1      | 03d8495      | dev:01MA4NMF7DE958WQBY5HSR4AJP/tasks:0; rev:01MA4RMPSNCKKD3C3RT9BGEB8Z/tasks:0 |
 | T9 | DONE                          | 1      | 07a9048      | dev:01MA4YRWMKX929VWH6WBP9ENXN/tasks:0; rev:01MA6WB0ZRCR1JDW0EMPB3K38T/tasks:0 |
 | T10 | DONE                         | 1      | 7126835      | dev:01MA6XGNYT4191YT6PBH0XRYBV/tasks:0; rev:01MA731RBMBSZF4VP3EKEDAZB1/tasks:0 |
+| T11 | Lazy model download (product-test follow-up) | TODO | 1 | — | — |
+| T12 | Handshake store identity (product-test follow-up) | TODO | 1 | — | — |
 
 ## Findings log (implementation)
 - [reviewer] T1 APPROVE; minor (non-blocking): R003 row architecture.md:14 still says "derived from rule files" — one-line follow-up may ride with a later task; reviewer suggested not blocking. Developer's two beyond-literal additions (plantuml CLS rectangle; models/ in deployment data-dir list) accepted.
@@ -43,6 +45,8 @@ VCS: git | branch: missing_categories (created externally from HEAD=5873b7b at 2
 | I1 | T3 deviations accepted as-implemented: (a) four renderer arms for ThresholdOutOfRange, (b) Eq-dropped from DaemonFlagIssue/SessionFailure instead of bits-u64 payload, (c) threshold range (0.0,1.0] | brief's own edge cases + review focus + D18 + committed data-files.md wording override the brief's loose "(0.0,1.0)" phrase; Eq removal is the natural consequence of f64 payload; parity scanner requires all arms | orchestrator (agent) | JUSTIFIED |
 | I2 | T4 gate wording "no C toolchain requirement beyond existing" relaxed to "cc+cmake acceptable": ureq 3 default TLS → rustls → aws-lc-rs/ring bring the workspace's first C build deps; accepted because the brief itself mandates "TLS via ureq default features", no rustls provider is pure-Rust, the machine has a C toolchain, and the full suite compiles+passes with it | orchestrator (agent) | JUSTIFIED |
 | I3 | T7 accepted spec-consistent deviations: dispatch_requests became UiModel method (&mut self, &mut Inputs) and 6th Inputs field assign_close bridges X-close under the strict split | reviewer rulings: brief step 2 requires marker consumption/state writes impossible for free fn over &Inputs; view holds &UiModel immutably so model must stay sole writer of assign.open; both minimal and test-pinned | reviewer/orchestrator (agent) | JUSTIFIED |
+| I4 | (C7) Model-download timing AMENDED: the ~458 MB fetch moves off core-start to FIRST classifier use (T11) — start-time fetching blocked the daemon handshake (5 s timeout, orphaned daemon, failed session) with a cold cache; observed live in the user's product test. Start keeps config lookup + unknown-id warning only. D24/D29 timing superseded | user approved scheduling the fix task; design detail agent's | user (approved) | JUSTIFIED |
+| I5 | Handshake answer line carries store=<sha256-hex of canonical data-dir path>; interface refuses on store mismatch with a typed error, NEVER spawns (address held by a live phin daemon); PROTOCOL_VERSION stays 1; LockRecord untouched — closes the stale-lock cross-store hijack observed live (GUI/TUI analyzed the wrong store silently because the handshake echo proves only "a phin daemon", not "this store's daemon") | user approved scheduling the fix task (T12) after orchestrator explanation of the live hijack | user (approved) | JUSTIFIED |
 
 ## Plan amendments
 ### C1 - T2 (fact fix): end_to_end needed no expectation change (its scratch stores write their own categories.csv); the real breakage was core/tests/transport_lifecycle.rs pinned report-block shape (log line = child store's missing-categories warning), updated to progress×5|result + comment, no seed-suppression — reason: plan brief named the wrong test file; source: dev run 01MA0957F50NBRZZMHZNGMN2V5 (full suite green after fix); decider: developer finding, orchestrator amendment.
@@ -51,9 +55,16 @@ VCS: git | branch: missing_categories (created externally from HEAD=5873b7b at 2
 ### C5 - T8 (fact fix): assign-categories marker must live on Invocation::verb (parse_invocation), not in parse_verb — reason: tui/src/model.rs consumes parse_verb's Ok(Command); a return-type change would break the TUI, and assign-categories is intentionally not a wire command; source: dev run 01MA4NMF7DE958WQBY5HSR4AJP test pin; decider: developer finding, orchestrator amendment.
 ### C6 - T6/T8 lifecycle scenario numbers: T8 brief's "2 imported transactions" contradicted its 3 named transactions + assigned 2 — implemented 3 rows (skip/pick/new); test store SEEDED with unique descriptions (no rule-learning interference); tables_of made pub — reason: internal brief contradiction + private-access impossibility; source: same dev run; decider: developer finding, orchestrator amendment.
 ### C4 - T6 (fact fix + rulings): brief step 2 vs step 6 contradiction — reserved name `unknown` refused as invalid-parameter (step 2 wins), unknown-category reserved for invalid parent path; duplicate clash skips only the identical row (idempotence); CLI year is a --year=YEAR flag per repo convention; year echoed when given — reason: internal brief contradiction + repo conventions dominate the shorthand; source: reviewer rulings (a)(b)(c) run 01MA4EXZQJCDH8KYJ426GWJFR2; decider: reviewer/orchestrator.
+### C7 - D24/D29 timing amended (product test, I4): "download at core start" → "fetch at first classifier use"; start keeps unknown-id warning only; docs re-worded in T11's commit — reason: live handshake failure (5 s timeout + orphaned daemon) with cold cache; source: orchestrator reproduction; decider: user approved the fix task (T11).
 
 ## User review log (implementation)
 <!-- No checkpoints by D25: user tests the finished product. No barrier entered this run. -->
 
 ## Handoff (final)
 All 10 tasks DONE; one dev/review cycle each except dev gen-2 continuations on T5/T6 (model-garbled gen-1, same session resumed). 0 prototype/review barriers (D25). Decisions I1-I3 + reviewer-accepted ruling sets on T6/T7/T9/T10. Amendments C1-C6. 12 commits incl. plan commit on branch missing_categories. Final gates cargo test --workspace + cargo fmt --all -- --check green at every commit.
+
+### Post-plan product test (cycle 2)
+User product test surfaced two defects + one user-side cause (empty store):
+1. Start-time model download blocks daemon handshake (fixed by T11, I4/C7).
+2. Stale `state/core.lock` + OS port reuse let an interface connect to a foreign store's daemon — handshake echo has no store identity (fixed by T12, I5).
+3. User's launch store (`target/debug/`) had no `transactions.csv` — empty table is correct behavior, not a defect. Reproduction store: `/home/tom/phin-teststore/` (6 tx, classifier configured, 458 MB cache warm).

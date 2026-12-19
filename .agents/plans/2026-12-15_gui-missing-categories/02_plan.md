@@ -72,6 +72,8 @@ Plan format: detailed-v2
 | T8 | [CLI assign-categories interactive prompt](./02_T8_cli-assign-prompt.md) | T6 | cli/src (assign.rs, main.rs), cli/tests | scripted-stdin lifecycle test; suite green | ~300 + tests / 3 files |
 | T9 | [Real ratatui TUI shell replacing REPL](./02_T9_real-tui-shell.md) | T6 | tui/Cargo.toml, tui/src (main.rs, app.rs), tui/tests | existing scripted `tui_lifecycle` tests green unchanged; TestBackend render tests | ~600 + tests / 4-5 files |
 | T10 | [TUI category-assignment screen](./02_T10_tui-category-screen.md) | T6, T9 | tui/src (assign screen), tui/tests | screen state-transition tests; suite green | ~350 + tests / 3 files |
+| T11 | [Lazy model download at first classifier use](./02_T11_lazy-model-download.md) | T4, T5 | core/src (main.rs startup hook, analysis_work.rs, model_store pub), doc/architecture 2 files | no-network-at-start test; first-use fetch via injected fake; warn-once+rules-only | ~100-150 + tests / 5 files |
+| T12 | [Handshake store identity](./02_T12_handshake-store-identity.md) | T11 (transport area settles after; file overlap: none) | proto/src/handshake.rs, core transport, doc/architecture/core-protocol.md | handshake unit tests; cross-store hijack lifecycle test (stale lock + foreign daemon → typed refusal, no spawn) | ~150-200 + tests / 4 files |
 
 ## Findings log (planning)
 - [scout S1/S2] categories.csv is never written by production code; codecs `read_categories:488`/`write_categories:528`/`append_category:542` have no production callers; `Tree` has no CSV renderer — core/src/technical/store_sidefiles.rs, core/src/domain/category.rs:169-277.
