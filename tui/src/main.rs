@@ -281,8 +281,12 @@ fn key_info_of(key: &KeyEvent) -> KeyInfo {
         KeyCode::Right => KeyInfo::Right,
         KeyCode::Home => KeyInfo::Home,
         KeyCode::End => KeyInfo::End,
+        KeyCode::Up => KeyInfo::Up,
+        KeyCode::Down => KeyInfo::Down,
         KeyCode::PageUp => KeyInfo::PageUp,
         KeyCode::PageDown => KeyInfo::PageDown,
+        KeyCode::Tab => KeyInfo::Tab,
+        KeyCode::Esc => KeyInfo::Escape,
         _other => KeyInfo::Other,
     };
 }

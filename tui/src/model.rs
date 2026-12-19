@@ -136,3 +136,68 @@ impl SessionModel {
 pub fn split_words(line: &str) -> Vec<String> {
     return line.split_whitespace().map(|one| one.to_string()).collect();
 }
+
+/// A local screen command of the TUI (T10, D20): a token the shell answers by
+/// CHANGING SCREEN instead of by sending a command — the twin of the
+/// `quit`/`exit` local end, with the same interception point BEFORE
+/// [`cli::args::parse_verb`]. `assign-categories` is the CLI's own verb (T8):
+/// the wire command table has no row for it and `parse_verb` refuses it
+/// (`UsageError::UnknownVerb`), so a TUI that let the line through the verb
+/// table would only ever show "unknown command: assign-categories".
+#[derive(Debug, PartialEq, Eq)]
+pub enum ScreenCommand {
+    /// Open the category-assignment screen (`app::Mode::Assign`): the caller
+    /// ALWAYS fetches the two listing tables on OPEN (T10's stale rule) and
+    /// enters the mode with them.
+    Assign,
+}
+
+/// The word(s) of one flushed input line that name a [`ScreenCommand`]: the
+/// WHOLE line must be exactly the token (one word, no arguments — the CLI's
+/// own verb takes none either, T8), never a prefix or a longer line, or the
+/// answer is `None` and the line belongs to the verb table.
+pub fn local_screen_command(words: &[String]) -> Option<ScreenCommand> {
+    if words.len() == 1 && words[0] == ASSIGN_CATEGORIES_TOKEN {
+        return Some(ScreenCommand::Assign);
+    }
+    return None;
+}
+
+/// The token [`local_screen_command`] answers locally: the exact spelling of
+/// the CLI's prompt verb (the private `cli::args::ASSIGN_CATEGORIES_VERB`;
+/// same word, no alias, D1).
+const ASSIGN_CATEGORIES_TOKEN: &str = "assign-categories";
+
+// ----------------------------------------------------------------------------
+// The model's OWN tests (the scripted-session pins live in `tui_lifecycle`);
+// T10 adds the local screen token next to the local ends.
+// ----------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn t10_local_screen_command_answers_the_exact_token_only() {
+        let words = |words: &[&str]| -> Vec<String> {
+            return words.iter().map(|one| (*one).to_string()).collect();
+        };
+        assert_eq!(
+            local_screen_command(&words(&["assign-categories"])),
+            Some(ScreenCommand::Assign)
+        );
+        // No arguments, no longer lines: the verb table's reach starts where
+        // the local token stops.
+        assert_eq!(local_screen_command(&Vec::new()), None);
+        assert_eq!(
+            local_screen_command(&words(&["assign-categories", "--year=2024"])),
+            None
+        );
+        assert_eq!(local_screen_command(&words(&["assign-category"])), None);
+        assert_eq!(
+            local_screen_command(&words(&["assign-categories-extra"])),
+            None
+        );
+        assert_eq!(local_screen_command(&words(&["quit"])), None);
+    }
+}
