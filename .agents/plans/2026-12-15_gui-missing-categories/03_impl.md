@@ -17,8 +17,8 @@ VCS: git | branch: missing_categories (created externally from HEAD=5873b7b at 2
 | T5 | DONE                          | 1      | 2bc82fe      | dev:01MA41Y1KD00N4R4ZC8NZW80PK/tasks:0@2; rev:01MA46T89TGZY5JZCTFZJKBWDQ/tasks:0 |
 | T6 | DONE                          | 1      | a26628d      | dev:01MA47X94A3FKBA9HJVVBVMG97/tasks:0@2; rev:01MA4EXZQJCDH8KYJ426GWJFR2/tasks:0 |
 | T7 | DONE                          | 1      | cb34b04      | dev:01MA4GH34QVHTHZWB18S1NKZYG/tasks:0; rev:01MA4K5A1D47RVCYCH5V5MT9RV/tasks:0 |
-| T8 | REVIEW                        | 1      |              | dev:01MA4NMF7DE958WQBY5HSR4AJP/tasks:0; rev:01MA4RMPSNCKKD3C3RT9BGEB8Z/tasks:0 |
-| T9 | TODO                          | 0      |              |                |
+| T8 | DONE                          | 1      | 03d8495      | dev:01MA4NMF7DE958WQBY5HSR4AJP/tasks:0; rev:01MA4RMPSNCKKD3C3RT9BGEB8Z/tasks:0 |
+| T9 | DOING                         | 1      |              | dev:01MA4YRWMKX929VWH6WBP9ENXN/tasks:0 |
 | T10 | TODO                         | 0      |              |                |
 
 ## Findings log (implementation)
@@ -29,6 +29,7 @@ VCS: git | branch: missing_categories (created externally from HEAD=5873b7b at 2
 - [orchestrator] T5 dev run 01MA41Y1KD00N4R4ZC8NZW80PK gen-1 sealed with corrupted/garbled output (model decoding glitch), no usable handoff; tree was mid-work (Cargo.toml/lock + sentence_encoder.rs only). Same session re-opened via follow-up (gen 2, rid 01MA443G6CVB1ZX74RA4BBHVSN) to finish and hand off cleanly.
 - [reviewer] T5 APPROVE; warn-once join (config complaints + load refusal, session-once) ACCEPTED by reviewer — documented here; info: OnceLock tree embeddings are session-stale if categories added mid-session (per brief spec, watch in T7-T10 UX); nit: 128-truncation can drop SEP — harmless, no action.
 - [reviewer] T6 APPROVE; rulings (a)(b)(c) all ACCEPT recorded as C4; nit eprintln residue removed pre-commit; --year=YEAR flag convention accepted (brief shorthand superseded).
+- [reviewer] T8 APPROVE; low finding: n-prefix leniency (no -> New("o")) — fixed by orchestrator pre-commit (space required; two new Invalid assertions). C5/C6 verified as amended.
 - [orchestrator] T7 dev admitted process slip: ran git stash + git stash pop (forbidden for subagents); orchestrator verified net-zero (no stash entries, tree intact, HEAD unchanged). Instructed no repeats.
 - [orchestrator] T6 dev run 01MA47X94A3FKBA9HJVVBVMG97 gen-1 sealed garbled ("calcul … Name too long"), tree clean (no changes). Same session re-opened gen-2 (rid 01MA491X19N9XB5Q8GRST2D4SZ) to redo T6 from scratch.
 - [orchestrator] Branch switch noticed at T3 commit: missing_categories created externally (reflog 2026-12-16 22:17:59, "branch: Created from HEAD"), origin/missing_categories exists; no agent involved. Recorded in header; repo convention is per-run feature branches merged to main.

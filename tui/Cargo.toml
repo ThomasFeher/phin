@@ -11,7 +11,9 @@ path = "src/main.rs"
 
 [dependencies]
 cli = { path = "../cli" }
+crossterm = "0.29.0"
 proto = { path = "../proto" }
+ratatui = "0.30.2"
 
 # The `core` library is a DEV-dependency for the process test only, for the
 # transport's port constant the scratch configuration probes around (the
