@@ -175,7 +175,7 @@ Order in the file is the display order and is preserved.
 
 | Path | Meaning |
 |------|---------|
-| `models/<registry-id>/` | Cache of the weights of the optional decision model named by `classifier.model` (see "Configuration"), one directory per registry id. The directory holds exactly the registry's files: `config.json`, `tokenizer.json`, `model.safetensors`. Writes are atomic (a temporary file plus rename into place) and every downloaded file is sha256-verified against the built-in, hash-pinned model registry before use; a file that fails the check is discarded and the model stays off for the session, and a cached file that fails the check is re-fetched and replaced atomically, the bytes it replaced kept beside it as `.bak` — cache residue, not facts. Like `report/`, this is regenerated, not facts: deleting the directory loses nothing that cannot be re-downloaded. The pinned default model id is `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`. |
+| `models/<registry-id>/` | Cache of the weights of the optional decision model named by `classifier.model` (see "Configuration"), one directory per registry id. The directory holds exactly the registry's files: `config.json`, `tokenizer.json`, `model.safetensors`. The cache is checked — and, when incomplete, filled by a download (one download per store into this one cache) — at the FIRST classifier use, never at core start-up. Writes are atomic (a temporary file plus rename into place) and every downloaded file is sha256-verified against the built-in, hash-pinned model registry before use; a file that fails the check is discarded and the model stays off for the session, and a cached file that fails the check is re-fetched and replaced atomically, the bytes it replaced kept beside it as `.bak` — cache residue, not facts. Like `report/`, this is regenerated, not facts: deleting the directory loses nothing that cannot be re-downloaded. The pinned default model id is `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`. |
 
 ### Generated documents
 
@@ -205,7 +205,9 @@ gate of the decision model). Absent `classifier.model` ⇒ no decision model:
 classification is rules plus overrides only, exactly as before. An unknown
 model id is a configuration problem the core reports as a warning and runs
 rules-and-overrides-only for the session; a failed download is handled the
-same way (the core warns at start-up and continues without the model).
+same way (the core warns at the FIRST classifier use, where the download of
+the cache happens, and continues without the model). Start-up never
+downloads: it keeps only the unknown-model-id warning.
 
 Fixed here (plan item 4.4b): "which plugins" is the literal key `plugins`,
 an array of executable path strings (e.g.

@@ -104,6 +104,8 @@ use crate::technical::analysis_host;
 use crate::technical::category_classifier;
 use crate::technical::export;
 use crate::technical::fs_atomic;
+use crate::technical::model_registry;
+use crate::technical::model_store;
 use crate::technical::render;
 use crate::technical::store_sidefiles;
 use crate::technical::transport_cfg;
@@ -232,24 +234,45 @@ pub struct AnalysisWork {
     /// default-plus-complaint, never a refusal): warned — once per session —
     /// through the analysis stream beside the load refusal below.
     classifier_issues: Vec<transport_cfg::ConfigIssue>,
-    /// The ONCE-LOADED model of the session ([T5]'s `OnceLock` slot): the
-    /// first analysis asks, every later one takes the slot — a model that
-    /// cannot be loaded is a WARN of one text, then rules-and-overrides-only
-    /// for the WHOLE session, and the session never reloads (no per-analyze
-    /// 470 MB re-read of a cache that is not there).
+    /// The ONCE-LOADED model of the session ([T5]'s `OnceLock` slot, T11-
+    /// amended): the FIRST classifier-using analysis ensures the cache (the
+    /// one-time fetch, now HERE and never at start-up — amendment C7) and
+    /// loads from it, every later one takes the slot — a cache that cannot be
+    /// fetched or a model that cannot be loaded is a WARN of one text, then
+    /// rules-and-overrides-only for the WHOLE session, and the session never
+    /// refetches or reloads (no per-analyze 470 MB re-read of a cache that is
+    /// not there).
     classifier_cell: OnceLock<ClassifierSlot>,
     /// The warn-ONCE token of the slot complaint: the FIRST call that takes it
     /// gets the warning text, every later one gets `None`.
     classifier_warn_cell: OnceLock<()>,
+    /// The FETCH seam of T11's first-use download
+    /// ([`AnalysisWork::classifier_for`]): [`Some`] replaces the PRODUCTION
+    /// fetcher (the ureq route of [`model_store::ensure_model`]) so that the
+    /// first-use fetch — and its ABSENCE at construction, i.e. at the start of
+    /// an interface session — is unit-testable WITHOUT a network
+    /// (the `program_overrides` seam's shape, T11's documented choice). The
+    /// seam is the FETCHER only: the cache-verification and one-time
+    /// semantics stay in [`model_store::ensure_model_with`], which is still
+    /// what runs on the seam.
+    classifier_fetch_test:
+        Option<Arc<dyn Fn(&str) -> Result<Box<dyn std::io::Read + Send>, String> + Send + Sync>>,
 }
 
-/// The slot the session's ONE classifier load lands in: the loaded model, or
-/// the plain-text reason it refused (and the session then runs rules-only,
-/// D17/D24's warning-and-continue).
+/// The slot the session's ONE classifier ensure-and-load lands in (T11): the
+/// fetched cache plus the loaded model, or the plain-text reason either of
+/// them refused (and the session then runs rules-only, D17/D24's warning-and-
+/// continue), plus the download-progress lines the one fetch announced.
 #[derive(Clone)]
 struct ClassifierSlot {
     scorer: Option<Arc<dyn category_classifier::CategoryScorer>>,
     warning: Option<String>,
+    /// The progress lines of the ONE fetch ([`model_store`]'s "a line per
+    /// fetched file, BEFORE the fetch and AFTER the verification"), handed to
+    /// the session's warn-once text so the GUI event rows and the CLI stderr
+    /// SHOW the download (T11) instead of the core silently grinding for
+    /// minutes inside the first `analyze`.
+    progress: Vec<String>,
 }
 
 impl AnalysisWork {
@@ -272,15 +295,22 @@ impl AnalysisWork {
             classifier_issues: classifier_issues,
             classifier_cell: OnceLock::new(),
             classifier_warn_cell: OnceLock::new(),
+            classifier_fetch_test: None,
         };
     }
 
-    /// The session's classifier, loaded ONCE through the [`OnceLock`] slot:
-    /// the tree embeddings travel with the scorer, and the SAME scorer scores
-    /// every later `analyze`/`report` of the session. The returned `Option<String>`
-    /// is the warning the session earns AT MOST ONCE: the slot's load refusal
-    /// plus the typed complaints of a malformed key, handed to the FIRST
-    /// analysis that asks, `None` ever after.
+    /// The session's classifier, ensured, loaded ONCE through the
+    /// [`OnceLock`] slot (T11, amendment C7): the FIRST classifier-using
+    /// command ensures the model cache — the fetch of a cold cache is THIS
+    /// act, not the core start-up's, so the download progress of a ~458 MB
+    /// model lands in the session's warn-once text (GUI event rows, CLI
+    /// stderr) instead of in front of a handshake — then loads the model from
+    /// the cache, and the tree embeddings travel with the scorer. The SAME
+    /// scorer scores every later `analyze`/`report` of the session, and the
+    /// session never refetches. The returned `Option<String>` is the warning
+    /// the session earns AT MOST ONCE: the slot's ensure or load refusal plus
+    /// the fetch's progress lines plus the typed complaints of a malformed
+    /// key, handed to the FIRST analysis that asks, `None` ever after.
     fn classifier_for(
         &self,
         tree: &category::Tree,
@@ -295,30 +325,79 @@ impl AnalysisWork {
                     return ClassifierSlot {
                         scorer: None,
                         warning: None,
+                        progress: Vec::<String>::new(),
                     };
                 }
                 Some(held) => held,
             };
-            match category_classifier::Classifier::load(&self.data_dir, &id, tree) {
-                Ok(classifier) => ClassifierSlot {
-                    scorer: Some(Arc::new(classifier)),
-                    warning: None,
-                },
-                Err(reason) => ClassifierSlot {
+            // T11 (C7): the FETCH lives here, at the session's first
+            // classifier use — the cache-verification and one-time semantics
+            // of `model_store`'s ensure, unchanged, with the PRODUCTION ureq
+            // fetcher (or the test seam), and the progress routed into the
+            // slot's warn-once text. An id the registry does NOT list gets no
+            // fetch at all (D24: the start-up already named it): the load
+            // below reads `models/<id>` and refuses exactly as before.
+            let mut progress = Vec::<String>::new();
+            let mut refused: Option<String> = None;
+            match model_registry::lookup(&id) {
+                None => {}
+                Some(spec) => {
+                    let mut on_progress = |text: &str| progress.push(text.to_string());
+                    let outcome = match &self.classifier_fetch_test {
+                        None => model_store::ensure_model(&self.data_dir, spec, &mut on_progress),
+                        Some(fetch) => model_store::ensure_model_with(
+                            &self.data_dir,
+                            spec,
+                            &mut on_progress,
+                            &**fetch,
+                        ),
+                    };
+                    match outcome {
+                        Err(reason) => {
+                            // The store's OWN complaint, warn-and-continue —
+                            // the SAME semantics as today's load refusal, one
+                            // WARN per session, rules-and-overrides-only.
+                            refused = Some(format!(
+                                "classifier model download failed: {reason} — classification stays rules-only"
+                            ));
+                        }
+                        Ok(()) => {}
+                    }
+                }
+            }
+            match refused {
+                Some(text) => ClassifierSlot {
                     scorer: None,
-                    warning: Some(format!(
-                        "classifier model could not be loaded: {reason} — classification stays rules-only"
-                    )),
+                    warning: Some(text),
+                    progress: progress,
+                },
+                None => match category_classifier::Classifier::load(&self.data_dir, &id, tree) {
+                    Ok(classifier) => ClassifierSlot {
+                        scorer: Some(Arc::new(classifier)),
+                        warning: None,
+                        progress: progress,
+                    },
+                    Err(reason) => ClassifierSlot {
+                        scorer: None,
+                        warning: Some(format!(
+                            "classifier model could not be loaded: {reason} — classification stays rules-only"
+                        )),
+                        progress: progress,
+                    },
                 },
             }
         });
         let warning = {
-            // The warn-ONCE of T5's brief: the typed config complaints of a
-            // malformed classifier key AND the slot's load refusal together,
+            // The warn-ONCE of T5's brief, T11-amended: the typed config
+            // complaints of a malformed classifier key, the ONE fetch's
+            // progress lines, AND the slot's ensure or load refusal together,
             // handed to the FIRST analysis that asks and never again.
             let mut parts = Vec::<String>::new();
             for issue in self.classifier_issues.iter() {
                 parts.push(config_issue_text(issue));
+            }
+            for text in slot.progress.iter() {
+                parts.push(text.to_string());
             }
             match &slot.warning {
                 None => {}
@@ -3236,36 +3315,67 @@ fn the_plugin_not_executable_refusal_text_is_pinned_in_full() {
 }
 
 // ---------------------------------------------------------------------------
-// Tests: the classifier keys of `phin.toml` (T5, D17/D18/D30). A configured
-// model whose CACHE is NOT there is the warn-and-continue case: the session
-// classifies rules-only, and the complaint — plus the typed complaints of a
-// malformed key — is logged AT MOST ONCE per session, not once per analyze.
+// Tests: the classifier keys of `phin.toml` and T11's lazy fetch (D17/D18/
+// D30, amendment C7). A configured model whose CACHE is NOT there is the
+// warn-and-continue case: the FIRST classifier-using command fetches (never
+// start-up, never construction), the fetcher is the injected seam so no test
+// touches a network, and the complaint — plus the typed complaints of a
+// malformed key and the ONE fetch's progress lines — is logged AT MOST ONCE
+// per session, not once per analyze.
 // ---------------------------------------------------------------------------
 
-/// The `log` texts of the collected events that are classifier complaints.
+/// The `log` texts of the collected events that are classifier complaints
+/// (T11: the load refusal AND the download refusal both start their sentence
+/// with `classifier model`).
 #[cfg(test)]
 fn classifier_warning_count(events: &Vec<proto::event::Event>) -> usize {
     let mut found = 0;
     for text in texts_of(events).iter() {
-        if text.contains("classifier model could not be loaded") {
+        if text.contains("classifier model") {
             found += 1;
         }
     }
     return found;
 }
 
+/// The seam type of the T11 first-use fetch test: the fetcher only,
+/// `Send + Sync` so the `Arc` seam fits the field's type.
+#[cfg(test)]
+type FetchSeam = dyn Fn(&str) -> Result<Box<dyn std::io::Read + Send>, String> + Send + Sync;
+
 #[test]
-fn classifier_model_load_failure_warns_once_per_session() {
-    // The DEFAULT model id is configured — the one whose cache T4 guarantees
-    // only AFTER a download this store never had — so the load MUST refuse,
-    // and the refusal is the ONE warning of the whole session.
-    let store = fixture_store("classifier_model_load_failure_warns_once".to_string());
+fn classifier_model_download_failure_warns_once_per_session() {
+    // The DEFAULT model id is configured — and T11 moved the fetch to the
+    // FIRST classifier use: the fetcher is the injected seam (no network in
+    // the workspace gate), a FAILING fake fetch is the ONE warning of the
+    // whole session, and the session classifies rules-only afterwards.
+    let store = fixture_store("classifier_model_download_failure_warns_once".to_string());
     write_file(
         &store,
         "phin.toml",
         "[classifier]\nmodel = \"sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2\"\n",
     );
     let mut work = AnalysisWork::new(store.to_path_buf());
+    let asked: std::sync::Arc<std::sync::Mutex<Vec<String>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let asked_for_seam = asked.to_owned();
+    let seam: std::sync::Arc<FetchSeam> = std::sync::Arc::new(move |url: &str| {
+        match asked_for_seam.lock() {
+            Err(poisoned) => poisoned.into_inner().push(url.to_string()),
+            Ok(mut guard) => guard.push(url.to_string()),
+        }
+        return Err("the test fetcher refuses every url".to_string());
+    });
+    work.classifier_fetch_test = Some(seam);
+    // The CONSTRUCTION of the work — the start of an interface session, the
+    // place T4 once fetched — fetches NOTHING (T11's core pin).
+    {
+        let guard = match asked.lock() {
+            Err(poisoned) => poisoned.into_inner(),
+            Ok(guard) => guard,
+        };
+        assert!(guard.is_empty(), "construction never fetches: {guard:?}");
+    }
     let mut first = collecting();
     assert!(
         work.do_command(Command::Analyze("categories".to_string(), None), &mut first)
@@ -3283,6 +3393,18 @@ fn classifier_model_load_failure_warns_once_per_session() {
     // ONCE over the two runs — and the FIRST run is the one that earned it.
     assert!(classifier_warning_count(&first_events) == 1);
     assert!(classifier_warning_count(&second_events) == 0);
+    // The ONE warn line names the store's OWN complaint (the seam's text)
+    // and carries the fetch's progress line — the download IS visible.
+    let warning = texts_of(&first_events)[0].to_string();
+    assert!(
+        warning.contains("classifier model download failed")
+            && warning.contains("the test fetcher refuses every url"),
+        "the warn line carries the fetcher's complaint: {warning}"
+    );
+    assert!(
+        warning.contains("downloading classifier model file"),
+        "the warn line carries the download progress: {warning}"
+    );
     // Both runs answered their table: classification stayed rules-only (the
     // warning text says so, and the `categories` table came back either way).
     assert!(
@@ -3294,6 +3416,104 @@ fn classifier_model_load_failure_warns_once_per_session() {
             ]
             .to_vec()
     );
+    assert!(kinds_of(&second_events) == ["progress".to_string(), "result".to_string()].to_vec());
+    // The ONE slot init fetched exactly once — the session never refetches.
+    let guard = match asked.lock() {
+        Err(poisoned) => poisoned.into_inner(),
+        Ok(guard) => guard,
+    };
+    assert!(guard.len() == 1, "exactly one fetch attempt: {guard:?}");
+    scratch_release(&store);
+}
+
+#[test]
+fn the_model_fetch_is_the_first_classifier_uses_act_not_the_sessions_start() {
+    // T11's pin, both halves: construction (the start of an interface
+    // session) fetches NOTHING, and the first classifier-using analysis
+    // DOES call the fetcher — then still answers its table (rules-only, the
+    // seam's bytes are not the pinned ones, so the ensure refuses and the
+    // session never loads a model), with the one warn line naming the
+    // checksum complaint. The second analysis fetches nothing a second time.
+    let store = fixture_store("model_fetch_at_first_classifier_use".to_string());
+    write_file(
+        &store,
+        "phin.toml",
+        "[classifier]\nmodel = \"sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2\"\n",
+    );
+    let mut work = AnalysisWork::new(store.to_path_buf());
+    let asked: std::sync::Arc<std::sync::Mutex<Vec<String>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let asked_for_seam = asked.to_owned();
+    // A fetcher that HANDS BYTES (not the pinned ones — the digest check then
+    // refuses, no network either way) and RECORDS every url it was asked.
+    let seam: std::sync::Arc<FetchSeam> = std::sync::Arc::new(move |url: &str| {
+        match asked_for_seam.lock() {
+            Err(poisoned) => poisoned.into_inner().push(url.to_string()),
+            Ok(mut guard) => guard.push(url.to_string()),
+        }
+        return Ok(Box::new(std::io::Cursor::new(
+            b"not-the-pinned-bytes".to_vec(),
+        )));
+    });
+    work.classifier_fetch_test = Some(seam);
+    {
+        let guard = match asked.lock() {
+            Err(poisoned) => poisoned.into_inner(),
+            Ok(guard) => guard,
+        };
+        assert!(guard.is_empty(), "construction never fetches: {guard:?}");
+    }
+    let mut out = collecting();
+    assert!(
+        work.do_command(Command::Analyze("categories".to_string(), None), &mut out)
+            == interpret::Answered::EndedWith
+    );
+    let events = events_of(&out.frames);
+    // The FIRST classifier-using command fetched: the urls are recorded.
+    let guard = match asked.lock() {
+        Err(poisoned) => poisoned.into_inner(),
+        Ok(guard) => guard,
+    };
+    assert!(guard.len() >= 1, "the first analysis fetched: {guard:?}");
+    let first_fetch_count = guard.len();
+    // And the fetch ran through the model STORE: the refusal text is the
+    // store's own checksum complaint, once, inside the one warn line.
+    assert!(classifier_warning_count(&events) == 1);
+    let warning = texts_of(&events)[0].to_string();
+    assert!(
+        warning.contains("failed its sha256 check"),
+        "the ensure kept its verification: {warning}"
+    );
+    // The analysis answered anyway — rules-only, table and result intact.
+    assert!(
+        kinds_of(&events)
+            == [
+                "log".to_string(),
+                "progress".to_string(),
+                "result".to_string()
+            ]
+            .to_vec()
+    );
+    let payload = payload_of(&events);
+    assert!(tables_of_payload(&payload).len() == 1);
+    // The second analysis takes the slot: NEVER a second fetch, never a
+    // second warn line.
+    drop(guard);
+    let mut out2 = collecting();
+    assert!(
+        work.do_command(Command::Analyze("categories".to_string(), None), &mut out2)
+            == interpret::Answered::EndedWith
+    );
+    let guard = match asked.lock() {
+        Err(poisoned) => poisoned.into_inner(),
+        Ok(guard) => guard,
+    };
+    assert!(
+        guard.len() == first_fetch_count,
+        "the first analysis fetched once and never again"
+    );
+    let second_events = events_of(&out2.frames);
+    assert!(classifier_warning_count(&second_events) == 0);
     assert!(kinds_of(&second_events) == ["progress".to_string(), "result".to_string()].to_vec());
     scratch_release(&store);
 }

@@ -338,7 +338,7 @@ Precedence: **user override > rules > decision model (only when its best score r
 
 ## Optional Decision Model
 
-The decision model is an optional classification layer: no `classifier.model` key in the configuration means no model, exactly the rules-plus-overrides behaviour of today. It is a multilingual sentence-embedding encoder running locally on the user's CPU; its weights are downloaded once, sha256-verified against a built-in hash-pinned registry, and cached in the data directory (`models/`). A failed or unverified download, and an unknown model id, are warnings: the session then runs rules-and-overrides-only. Nothing about the model changes what is stored on disk: classification stays derived (above).
+The decision model is an optional classification layer: no `classifier.model` key in the configuration means no model, exactly the rules-plus-overrides behaviour of today. It is a multilingual sentence-embedding encoder running locally on the user's CPU; its weights are cached in the data directory (`models/`) and downloaded into that one-time cache — sha256-verified against a built-in hash-pinned registry — at the first classifier use, never at core start-up: a core that starts with a configured model and a cold cache answers its handshake without any network. A failed or unverified download, and an unknown model id, are warnings: the session then runs rules-and-overrides-only. Nothing about the model changes what is stored on disk: classification stays derived (above).
 
 ## Rules as Text Files
 

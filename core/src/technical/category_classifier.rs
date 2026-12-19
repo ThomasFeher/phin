@@ -27,8 +27,10 @@
 //! or [`None`], and a `None` classifier means the view is rules-and-overrides
 //! only, exactly as before this module existed. A model that CANNOT be loaded
 //! (missing cache, corrupt files) is the plain-text error the caller warns
-//! and continues with — the classifier never downloads (T4 owns the one
-//! fetch), never panics, and never blocks the rules.
+//! and continues with — the classifier never downloads (the session's FIRST
+//! classifier use does, T11's lazy fetch in
+//! [`crate::protocol::analysis_work::AnalysisWork::classifier_for`], never
+//! at core start-up), never panics, and never blocks the rules.
 
 use std::path::Path;
 use std::sync::Arc;
