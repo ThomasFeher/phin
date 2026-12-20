@@ -104,6 +104,82 @@ def fmt_amount_gls(minor):
     return f"{s},{cents:02d}"
 
 
+# ---------------------------------------------------------------------------
+# GLS Kontokorrent statement with a LETTER-SPACED text layer
+# (gls_spaced.pdf): the synthetic twin of the real-world observation behind
+# task T16 — some GLS statements print (some) words as spaced-out glyphs, so
+# pdftotext -layout emits "G LS G e m e in s c h a f ts b a n k e G"-style
+# lines where the anchor words carry meaningless-looking spaces. Only the
+# header/footer words are spaced; the ROW lines (the date pair, the amount
+# token and the S/H letter) stay clean, exactly as the real spaced-out
+# statements do. EVERY value below is INVENTED for this fixture; no real
+# bank data occurs anywhere.
+# Rows: (bu_tag, wert, vorgang, pn, amount_minor, direction, [continuations])
+# ---------------------------------------------------------------------------
+
+SPACED_GLS_ROWS = [
+    ("04.03.", "04.03.", "Basislastschrift", "PN:0815", -2990, "S",
+     ["Fixversicherung a.G. des Beispielvereins",
+      "Beitrag 03/2025 EREF: 08150000000001"]),
+    ("07.03.", "07.03.", "Dauerauftragsbelast", None, -1975, "S",
+     ["Beispiele Verlag GmbH",
+      "Zeitschrift /*DA-1*/"]),
+    ("12.03.", "12.03.", "Überweisungsgutschr.", None, 125000, "H",
+     ["Fixarbeit Geber GmbH", "Monatslohn"]),
+    ("20.03.", "20.03.", "Kartenzahlung girocard", "PN:0815", -1275, "S",
+     ["Beispielmarkt/Fil. 7/Beispielfurt/DE"]),
+]
+
+
+def gls_spaced_lines():
+    """The ONE page of the letter-spaced GLS fixture, as text lines.
+
+    The spacing pattern copies the real statements: the bank-name line, the
+    location line, the web address, the `Kontoauszug`/`Bu-Tag`/`Vorgang`
+    table header, BOTH period anchors (`erstellt am`, `alter Kontostand
+    vom`), the closing balance line and the `Bitte beachten` note are
+    spaced out; the row lines, their amount tokens and the S/H letters are
+    NOT (spacing carries meaning there, and the reader must not loosen that
+    grammar). All inventories below are the same fake account values as the
+    clean GLS fixture."""
+    lines = [
+        "            G LS G e m e in s c h a f ts b a n k e G",
+        "            44774 B o c hum - Te l: +49 1234 567890",
+        "            www.gls .de",
+        "",
+        "                                        Ko n to k o rr e n t",
+        "                                        EUR-Konto              Ko n to n u mmer 1234567890",
+        "            Fixture Family",
+        "            Vorname Nachname",
+        "            Musterstr. 1",
+        "            01234 Musterstadt",
+        "",
+        "                                        K o n to a u s z u g                   Nr.      1/2025",
+        "                                        e rst ellt a m 31.03.2025   22:55    Blatt      1 von 1",
+        "                                        IBAN: DE00 0000 0000 1234 5678 90    BIC: GENODE00XXX",
+        "",
+        "            B u - Ta g    W e rt      V o r g a n g",
+        "                           a lter Ko n tostand vom 28.02.2025                    3.500,00 H",
+    ]
+    for bu_tag, wert, vorgang, pn, minor, direction, cont in SPACED_GLS_ROWS:
+        head = f"            {bu_tag} {wert} {vorgang}"
+        if pn:
+            head += f" {pn}"
+        amount = fmt_amount_gls(minor)
+        lines.append(f"{head:<96}{amount} {direction}")
+        for ln in cont:
+            lines.append("                          " + ln)
+    lines += [
+        "                           n eue r Ko n tostand vom 31.03.2025                    4.687,60 H",
+        "",
+        "4967",
+        "000",
+        "K00087777",
+        "5M                                B itte bea c hten S ie die Hinweise auf der Rückseite oder am Ende des Dokuments",
+    ]
+    return [lines]
+
+
 def gls_lines():
     """The two pages of the GLS fixture statement, as text lines."""
     def header(Blatt, von):
@@ -500,6 +576,8 @@ def main():
     write("bank_b2.pdf", bank_b2_pdf)
     gls_pdf = pdf_build(gls_lines())
     write("gls.pdf", gls_pdf)
+    gls_spaced_pdf = pdf_build(gls_spaced_lines())
+    write("gls_spaced.pdf", gls_spaced_pdf)
 
     # --- mbox files -------------------------------------------------------
     msgs = []

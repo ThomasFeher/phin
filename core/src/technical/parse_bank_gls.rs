@@ -91,6 +91,22 @@
 //!   `Bitte beachten Sie die Hinweise ...` line) are never rows: every one of
 //!   them is a structural line that also ENDS the continuation block of the
 //!   row it follows, so no page debris folds into a description.
+//!
+//! # Letter-spaced text layers (task T16)
+//!
+//! Some real GLS statements print (nearly) every word with letter-spacing,
+//! so the extracted text carries tokens like `G LS G e m e in s c h a f ts
+//! b a n k e G` or `B u - Ta g`. The reader recognizes its OWN anchor
+//! structures under that spacing by matching every MARKER, ANCHOR and
+//! STRUCTURAL-LINE check against a copy of the line with ALL whitespace
+//! removed (compared against the anchor with all whitespace removed too).
+//! This normalization NEVER loosens the row grammar: the row-start pair, the
+//! amount token and the `S`/`H` letter keep being read from the ORIGINAL
+//! line's tokens, where spacing carries meaning (a spaced amount or letter
+//! would be a different token shape and stays a warning). Normalization only
+//! ever makes the marker/anchor/structural RECOGNITION more tolerant, and
+//! the marker strings are long enough that no bank A or bank B statement
+//! line normalizes to the GLS marker (pinned by tests).
 
 use std::path::Path;
 
@@ -114,8 +130,73 @@ const CURRENCY: &str = "EUR";
 /// is reported as "not a GLS statement" (the same policy as the two sibling
 /// parsers). It is also the content marker the importer host probes with
 /// (task T14): no other built-in marker occurs in a GLS statement, and this
-/// one occurs in neither bank A nor bank B statement.
-const STATEMENT_MARKER: &str = "GLS Gemeinschaftsbank eG";
+/// one occurs in neither bank A nor bank B statement. Recognition is
+/// letter-spacing tolerant ([`statement_marker_matches`], task T16).
+pub const STATEMENT_MARKER: &str = "GLS Gemeinschaftsbank eG";
+
+/// True when `line` carries the GLS statement marker — verbatim, or with
+/// LETTER-SPACED glyphs (task T16: the extracted text of some real GLS
+/// statements prints every word spaced out, e.g. `G LS G e m e in s c h a f
+/// ts b a n k e G`, so the comparison also runs against the marker and the
+/// line EACH with ALL whitespace removed). Exposed to
+/// [`crate::technical::importer_host`] as the GLS built-in's probe matcher.
+///
+/// This is the ONLY letter-spacing tolerance the layout gets: marker words
+/// are long enough that no foreign statement's first line (bank A, bank B)
+/// normalizes to it, which the importer-host exclusion tests pin.
+pub fn statement_marker_matches(line: &str) -> bool {
+    if line.contains(STATEMENT_MARKER) {
+        return true;
+    }
+    let wanted = strip_all_whitespace(STATEMENT_MARKER);
+    return strip_all_whitespace(line).contains(&wanted);
+}
+
+/// `text` with EVERY whitespace character removed (spaces, tabs, form feeds)
+/// — the normalization the marker/anchor/structural matching runs against
+/// under letter-spaced text layers (task T16). It NEVER touches the row
+/// grammar: tokens, amount and direction letter are always read from the
+/// ORIGINAL line.
+fn strip_all_whitespace(text: &str) -> String {
+    let mut compact = String::new();
+    for ch in text.chars() {
+        if !ch.is_whitespace() {
+            compact.push(ch);
+        }
+    }
+    return compact;
+}
+
+/// The FIRST original-line position that sits right AFTER `wanted_compact`
+/// in `line` normalized through [`strip_all_whitespace`]: the compact copy
+/// is searched, and the byte offset into the compact match's end is mapped
+/// back to the original line by consuming as MANY NON-whitespace CHARACTERS
+/// as the compact prefix up to that byte offset counts (T16 review MEDIUM:
+/// bytes and chars were conflated there — one non-ASCII character before
+/// the match shifted the tail RIGHT by its excess bytes, silently cutting
+/// the anchor date; pinned by `a_spaced_umlaut_before_the_anchor_keeps_the_
+/// whole_date`). [`None`] when the compact copy does not carry the needle.
+fn rest_after_compact_match<'a>(line: &'a str, wanted_compact: &str) -> Option<&'a str> {
+    let compact = strip_all_whitespace(line);
+    let at = match compact.find(wanted_compact) {
+        None => {
+            return None;
+        }
+        Some(at) => at,
+    };
+    let want_chars = compact[..at + wanted_compact.len()].chars().count();
+    let mut consumed: usize = 0;
+    for (index, ch) in line.char_indices() {
+        if ch.is_whitespace() {
+            continue;
+        }
+        consumed += 1;
+        if consumed == want_chars {
+            return Some(&line[index + ch.len_utf8()..]);
+        }
+    }
+    return None;
+}
 
 /// Opening-balance line: `alter Kontostand vom DD.MM.YYYY` — the period-START
 /// anchor of the year inference (the day AFTER the period start is what the
@@ -218,7 +299,7 @@ pub fn parse_bank_gls_text(text: &str, source: &str) -> ParseReport {
     // rows).
     let recognized = match text.lines().next() {
         None => false,
-        Some(head) => head.contains(STATEMENT_MARKER),
+        Some(head) => statement_marker_matches(head),
     };
     if !recognized {
         report.warnings.push(BankRowWarning {
@@ -310,23 +391,28 @@ pub fn parse_bank_gls_text(text: &str, source: &str) -> ParseReport {
 
 /// True when `line` (already trimmed) is page structure and never row content:
 /// a blank or form-feed-only line, one of the structural prefixes, one of the
-/// bare printer marks, or the `Bitte beachten` note.
+/// bare printer marks, or the `Bitte beachten` note. Each check also runs
+/// against the WHITESPACE-STRIPPED copy of the line (task T16: letter-spaced
+/// text layers print the header/footer words with spaces between glyphs, e.g.
+/// `B u - Ta g` or `B itte bea c hten`); the stripped forms of the structural
+/// names are what those copies match.
 fn is_structural(line: &str) -> bool {
     if line.is_empty() {
         return true;
     }
+    let compact = strip_all_whitespace(line);
     for prefix in STRUCTURAL_PREFIXES.iter() {
-        if line.starts_with(prefix) {
+        if line.starts_with(prefix) || compact.starts_with(&strip_all_whitespace(prefix)) {
             return true;
         }
     }
     for exact in STRUCTURAL_EXACT.iter() {
-        if line == *exact {
+        if line == *exact || compact == strip_all_whitespace(exact) {
             return true;
         }
     }
     for needle in STRUCTURAL_CONTAINS.iter() {
-        if line.contains(needle) {
+        if line.contains(needle) || compact.contains(&strip_all_whitespace(needle)) {
             return true;
         }
     }
@@ -334,20 +420,27 @@ fn is_structural(line: &str) -> bool {
 }
 
 /// Locate the year-inference anchor `anchor` in the text: the FIRST line that
-/// carries it, and within that line the first token that reads as a
+/// carries it (verbatim, or letter-spaced through [`strip_all_whitespace`],
+/// task T16), and within that line the first token that reads as a
 /// `DD.MM.YYYY` date after the anchor's first occurrence. `None` when no line
 /// carries the anchor or its date token cannot be read; the date stays
-/// normalized here so the comparison runs on the canonical form.
+/// normalized here so the comparison runs on the canonical form. The DATE
+/// itself is read from the ORIGINAL line's tokens — the row-grammar stance
+/// holds: a date split apart by spaces is not an anchor date.
 fn find_anchor(text: &str, anchor: &str) -> Option<String> {
+    let compact_anchor = strip_all_whitespace(anchor);
     for raw_line in text.lines() {
         let line = raw_line.trim();
-        let at = match line.find(anchor) {
-            None => {
-                continue;
-            }
-            Some(at) => at,
+        let tail = match line.find(anchor) {
+            Some(at) => &line[at + anchor.len()..],
+            None => match rest_after_compact_match(line, &compact_anchor) {
+                None => {
+                    continue;
+                }
+                Some(rest) => rest,
+            },
         };
-        for token in line[at + anchor.len()..].split_whitespace() {
+        for token in tail.split_whitespace() {
             match date_parse(token) {
                 Ok(normalized) => {
                     return Some(normalized);
@@ -1006,6 +1099,212 @@ fn missing_statement_marker_warns_but_still_parses() {
     assert!(report.transactions[0].amount == 1234);
     assert!(report.transactions[0].date == "2024-12-31");
     assert!(report.transactions[0].counterparty == *"");
+}
+
+/// The letter-spaced twin of `SAMPLE_STATEMENT`: the very anchor words of the
+/// clean sample printed the way the real task-T16 statements print them —
+/// every second glyph separated by a space (`G LS G e m e in s c h a f ts
+/// b a n k e G`, `B u - Ta g`, `e rst ellt a m`). The ROW lines are NOT
+/// spaced (the real statements do not space them, and the row grammar must
+/// not be loosened).
+#[cfg(test)]
+const SAMPLE_STATEMENT_SPACED: &str = "G LS G e m e in s c h a f ts b a n k e G\n\
+            44774 B o c hum - Te l: +49 1234 567890\n\
+            www.gls .de\n\
+            Ko n to k o rr e n t\n\
+            K o n to a u s z u g                    Nr.      1/2025\n\
+            e rst ellt a m 31.01.2025   22:55    Blatt      1 von 1\n\
+            B u - Ta g    W e rt      V o r g a n g\n\
+            a lter Ko n tostand vom 30.12.2024                    12.345,67 H\n\
+15.12. 15.12. Dauerauftragsbelast            500,00 S\n\
+              Vermieter Fix GmbH\n\
+02.01. 02.02. Kartenzahlung girocard PN:931     12,99 S\n\
+              KRIMKRAM KRAMLADEN\n\
+5M      B itte bea c hten S ie die Hinweise\n";
+
+#[test]
+fn letter_spaced_marker_is_recognized_and_the_rows_parse() {
+    // Task T16, the whole point of the normalization: the SAME statement the
+    // clean sample parses, printed with letter-spaced header words — the
+    // marker is RECOGNIZED (no line-0 warning) and every row lands exactly
+    // like it does in the clean twin.
+    let report = parse_bank_gls_text(SAMPLE_STATEMENT_SPACED, "sample_gls_spaced.pdf");
+    assert!(
+        report.warnings.is_empty(),
+        "the spaced marker, anchors and structural lines are all recognized, warnings: {:?}",
+        report.warnings
+    );
+    assert!(report.transactions.len() == 2, "{:?}", report.transactions);
+    assert!(report.transactions[0].date == "2024-12-15");
+    assert!(report.transactions[1].date == "2025-01-02");
+    assert!(report.transactions[0].amount == -50000);
+    assert!(report.transactions[1].amount == -1299);
+    assert!(report.transactions[0].description == "Dauerauftragsbelast Vermieter Fix GmbH");
+    assert!(
+        report.transactions[1].description == "Kartenzahlung girocard PN:931 KRIMKRAM KRAMLADEN"
+    );
+}
+
+#[test]
+fn a_spaced_umlaut_before_the_anchor_keeps_the_whole_date() {
+    // T16 review MEDIUM pinned: the compact remap conflated BYTES with
+    // CHARS — with one non-ASCII character (`ö`, two bytes) before the
+    // compact-matched anchor, the old code returned the tail TWO
+    // CHARACTERS too early and the strict `domain::date::parse` silently
+    // missed the anchor. The umlaut sits BEFORE the spaced anchor here.
+    let line = "Kö nö e rst ellt am 31.03.2025";
+    assert!(
+        find_anchor(line, CREATED_ANCHOR) == Some("2025-03-31".to_string()),
+        "anchor tail was cut: {:?}",
+        find_anchor(line, CREATED_ANCHOR)
+    );
+}
+
+#[test]
+fn letter_spaced_anchors_still_infer_the_year() {
+    // Both year-inference anchors, spaced out: the `e rst ellt a m` anchor
+    // rolls the `15.12.` row back, the `a lter Ko n tostand vom` fallback
+    // anchor (with NO created line at all) rolls the `02.01.` row forward.
+    let report = parse_bank_gls_text(SAMPLE_STATEMENT_SPACED, "spaced_anchor.pdf");
+    assert!(report.transactions[0].date == "2024-12-15");
+    let fallback = "G LS G e m e in s c h a f ts b a n k e G\n\
+                    a lter Ko n tostand vom 30.12.2024   100,00 H\n\
+                    02.01. 02.01. Lohn/Gehalt/Rente   2.400,00 H\n";
+    let report = parse_bank_gls_text(fallback, "fallback_gls_spaced.pdf");
+    assert!(
+        report.warnings.is_empty(),
+        "warnings: {:?}",
+        report.warnings
+    );
+    assert!(report.transactions.len() == 1);
+    assert!(report.transactions[0].date == "2025-01-02");
+}
+
+#[test]
+fn letter_spaced_structural_lines_close_rows_and_never_fold() {
+    // The spaced `B u - Ta g` table header, the spaced balance line and the
+    // spaced `5M   B itte bea c hten S ie ...` note: structural (they close
+    // the open row) and NEVER folded into a description.
+    let text = "G LS G e m e in s c h a f ts b a n k e G\n\
+                erstellt am 31.01.2025\n\
+                05.01. 05.01. Kartenzahlung girocard 7,50 S\n\
+                         Zeile eins\n\
+                n eue r Ko n tostand vom 31.01.2025   99,99 H\n\
+                Debris line outside the row block\n\
+                5M      B itte bea c hten S ie die Hinweise\n";
+    let report = parse_bank_gls_text(text, "spaced_debris_gls.pdf");
+    assert!(
+        report.warnings.is_empty(),
+        "warnings: {:?}",
+        report.warnings
+    );
+    assert!(report.transactions.len() == 1, "{:?}", report.transactions);
+    assert!(
+        report.transactions[0].description == "Kartenzahlung girocard Zeile eins",
+        "{:?}",
+        report.transactions[0]
+    );
+}
+
+#[test]
+fn letter_spaced_text_never_joins_a_split_row_tail() {
+    // The row grammar stays EXACTLY as strict as before: the amount token
+    // and the direction letter are the row line's LAST TWO tokens, and a
+    // split amount is NOT re-joined by any normalization. `500,0 0 S` lands
+    // on the value of the token pair that IS the tail (0,00 here — the
+    // `500,0` fragment simply belongs to the description), proving the
+    // amount was never read across the space.
+    let text = "GLS Gemeinschaftsbank eG\n\
+                erstellt am 31.01.2025\n\
+                05.01. 05.01. Kartenzahlung girocard 500,0 0 S\n";
+    let report = parse_bank_gls_text(text, "split_tail_gls.pdf");
+    assert!(report.transactions.len() == 1, "{:?}", report.transactions);
+    let amount = report.transactions[0].amount;
+    assert!(
+        amount != -50000,
+        "the split amount must not be joined: {amount}"
+    );
+    assert!(amount == 0, "the tail pair decides: {amount}");
+    // A row date split apart is no row at all (the shape check is per-token,
+    // never across a space).
+    let text = "GLS Gemeinschaftsbank eG\n\
+                erstellt am 31.01.2025\n\
+                1 5.12. 15.12. Dauerauftragsbelast 500,00 S\n";
+    let report = parse_bank_gls_text(text, "split_date_gls.pdf");
+    assert!(report.transactions.is_empty(), "{:?}", report.transactions);
+}
+
+#[test]
+fn spaced_marker_normalization_never_claims_a_foreign_statement() {
+    // False-positive safety UNDER normalization: a bank A-ish and a bank
+    // B-ish first line, spaced out however, still do NOT normalize to the
+    // GLS marker — the line-0 warning stands and the rows keep parsing
+    // (the sibling-parser policy: unrecognizable, parsed anyway).
+    let text = "B a nk A A G -- Account Statement\n\
+                alter Kontostand vom 30.12.2024 100,00 H\n\
+                31.12. 31.12. Retouren 12,34 H\n";
+    let report = parse_bank_gls_text(text, "foreign_gls.pdf");
+    assert!(
+        report.warnings.len() == 1 && report.warnings[0].line == 0,
+        "{:?}",
+        report.warnings
+    );
+    assert!(report.transactions.len() == 1);
+}
+
+#[test]
+fn fixture_gls_spaced_parses_end_to_end() {
+    // The synthetic spaced fixture, through the PRODUCTION reader: four
+    // rows, exact amounts, dates and descriptions, NO warning at all (the
+    // spaced marker, anchors and structural lines are all recognized).
+    let path = find_testdata_dir().join("gls_spaced.pdf");
+    let report = match parse_bank_gls(&path, "gls_spaced.pdf") {
+        Err(reason) => {
+            panic!("the fixture gls_spaced.pdf must parse, got {reason:?}");
+        }
+        Ok(report) => report,
+    };
+    assert!(
+        report.warnings.is_empty(),
+        "the spaced fixture is clean, warnings: {:?}",
+        report.warnings
+    );
+    assert!(report.transactions.len() == 4, "{:?}", report.transactions);
+    let amounts: Vec<i64> = report.transactions.iter().map(|row| row.amount).collect();
+    assert!(
+        amounts == [-2990, -1975, 125000, -1275],
+        "amounts: {amounts:?}"
+    );
+    let dates: Vec<&str> = report
+        .transactions
+        .iter()
+        .map(|row| row.date.as_str())
+        .collect();
+    assert!(
+        dates == ["2025-03-04", "2025-03-07", "2025-03-12", "2025-03-20"],
+        "dates: {dates:?}"
+    );
+    let descriptions: Vec<&str> = report
+        .transactions
+        .iter()
+        .map(|row| row.description.as_str())
+        .collect();
+    assert!(
+        descriptions
+            == [
+                "Basislastschrift PN:0815 Fixversicherung a.G. des Beispielvereins Beitrag 03/2025 EREF: 08150000000001",
+                "Dauerauftragsbelast Beispiele Verlag GmbH Zeitschrift /*DA-1*/",
+                "Überweisungsgutschr. Fixarbeit Geber GmbH Monatslohn",
+                "Kartenzahlung girocard PN:0815 Beispielmarkt/Fil. 7/Beispielfurt/DE",
+            ],
+        "descriptions: {descriptions:?}"
+    );
+    for row in &report.transactions {
+        assert!(row.counterparty == *"");
+        assert!(row.currency == "EUR");
+        assert!(row.source == "gls_spaced.pdf");
+        assert!(row.id == transaction_base_id(row));
+    }
 }
 
 #[test]

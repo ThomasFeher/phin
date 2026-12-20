@@ -842,9 +842,9 @@ fn t5_process_repl_imports_and_ends_the_daemon() {
             first.code, first.err
         ));
     }
-    if !first.out.contains("added=25") {
+    if !first.out.contains("added=29") {
         complaints.push(format!(
-            "the four fixture statements add 25 transactions through the REPL: {}",
+            "the five fixture statements add 29 transactions through the REPL: {}",
             first.out
         ));
     }

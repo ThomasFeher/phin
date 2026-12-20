@@ -820,12 +820,13 @@ fn ids_of(rows: &Vec<core::domain::transaction::Transaction>) -> Vec<String> {
     return ids;
 }
 
-/// The 25 ids amendment A3 and task T14 pin (decision I2's EMPTY counterparty,
+/// The 29 ids amendment A3, task T14 and task T16 pin (decision I2's EMPTY counterparty,
 /// never the hand-curated counterparties of `testdata/transactions.csv`): the
 /// six of bank A, the four of bank B1, the four of bank B2 including the
-/// occurrence-suffixed pair, and the eleven of the GLS Kontokorrent fixture
-/// (task T14). The `#2` suffix of the bank B2 pair is assigned by the store
-/// (decision 24), never by a parser.
+/// occurrence-suffixed pair, the eleven of the GLS Kontokorrent fixture
+/// (task T14), and the four of the letter-spaced GLS fixture (task T16). The
+/// `#2` suffix of the bank B2 pair is assigned by the store (decision 24),
+/// never by a parser.
 #[cfg(test)]
 fn expected_ids() -> Vec<String> {
     let mut ids = Vec::<String>::new();
@@ -862,6 +863,11 @@ fn expected_ids() -> Vec<String> {
     ]
     .iter()
     {
+        ids.push(held.to_string());
+    }
+    // Task T16: the four rows of the letter-spaced GLS fixture, ids computed
+    // by the GLS reader through the normalization (pinned values).
+    for held in ["5ebdbfc3bf", "7d57eae2d8", "10df17e732", "9767fe80b0"] {
         ids.push(held.to_string());
     }
     ids.sort();
@@ -912,9 +918,9 @@ fn scenario_import_directory(dir: &PathBuf, daemon: &mut DaemonChild) -> Option<
             kinds_of(&events)
         ));
     }
-    if counter_of(&events, "added") != 25 {
+    if counter_of(&events, "added") != 29 {
         return Some(format!(
-            "the added counter is {}, not the 25 of the four fixture statements",
+            "the added counter is {}, not the 29 of the five fixture statements",
             counter_of(&events, "added")
         ));
     }
@@ -946,7 +952,7 @@ fn scenario_import_directory(dir: &PathBuf, daemon: &mut DaemonChild) -> Option<
     for event in events.iter() {
         match event {
             Event::Progress(_, done, total, file) => {
-                if *total < 12 || *done > *total || file.is_none() {
+                if *total < 13 || *done > *total || file.is_none() {
                     return Some(format!(
                         "a progress event of the walk is wrong: {done} of {total} files, file {file:?}"
                     ));
@@ -956,9 +962,9 @@ fn scenario_import_directory(dir: &PathBuf, daemon: &mut DaemonChild) -> Option<
             _ => {}
         }
     }
-    if progress_lines < 12 {
+    if progress_lines < 13 {
         return Some(format!(
-            "the walk of the fixture directory reported {progress_lines} progress lines, below the 12 files it hands over"
+            "the walk of the fixture directory reported {progress_lines} progress lines, below the 13 files it hands over"
         ));
     }
 
@@ -970,15 +976,15 @@ fn scenario_import_directory(dir: &PathBuf, daemon: &mut DaemonChild) -> Option<
             store.transaction_errors, store.annotation_errors, store.marker_warnings
         ));
     }
-    if store.transactions.len() != 25 {
+    if store.transactions.len() != 29 {
         return Some(format!(
-            "transactions.csv holds {} rows, not 25",
+            "transactions.csv holds {} rows, not 29",
             store.transactions.len()
         ));
     }
     if ids_of(&store.transactions) != expected_ids() {
         return Some(format!(
-            "the produced ids are {:?}, not the 25 amendment A3 and task T14 pin",
+            "the produced ids are {:?}, not the 29 amendment A3, task T14 and task T16 pin",
             ids_of(&store.transactions)
         ));
     }
@@ -1000,7 +1006,7 @@ fn scenario_import_directory(dir: &PathBuf, daemon: &mut DaemonChild) -> Option<
     }
     // The store read-back of the ONE linked annotation (issue #9): among the
     // annotation rows, the replacement of the January receipt carries a
-    // NON-empty ref — one of the 25 ids the store pins — and the confidence
+    // NON-empty ref — one of the 29 ids the store pins — and the confidence
     // `link::auto_link` gives a unique candidate.
     let mut linked_rows = 0;
     let pinned_ids = expected_ids();
@@ -1080,15 +1086,15 @@ fn scenario_second_import(dir: &PathBuf, daemon: &mut DaemonChild) -> Option<Str
             annotations_second = counter_of(&events, "annotations");
         }
     }
-    if added_first != 25 {
-        return Some(format!("the first import added {added_first}, not 25"));
+    if added_first != 29 {
+        return Some(format!("the first import added {added_first}, not 29"));
     }
     if added_second != 0 || annotations_second != 0 {
         return Some(format!(
             "the second import added {added_second} transactions and {annotations_second} annotations, expected nothing"
         ));
     }
-    // The store itself: still exactly 25 rows, still zero read failures, and
+    // The store itself: still exactly 29 rows, still zero read failures, and
     // the byte-identical bank B2 pair still lands on exactly one `base#2`
     // (decision 24 skips a candidate whose EXACT occurrence id already exists,
     // and never records a skipped candidate as an occurrence).
@@ -1099,9 +1105,9 @@ fn scenario_second_import(dir: &PathBuf, daemon: &mut DaemonChild) -> Option<Str
             store.transaction_errors, store.annotation_errors, store.marker_warnings
         ));
     }
-    if store.transactions.len() != 25 {
+    if store.transactions.len() != 29 {
         return Some(format!(
-            "transactions.csv holds {} rows after the second import, not 25",
+            "transactions.csv holds {} rows after the second import, not 29",
             store.transactions.len()
         ));
     }
@@ -1180,10 +1186,10 @@ fn scenario_cancel_leaves_files_valid(dir: &PathBuf, daemon: &mut DaemonChild) -
     }
     let mut events: Vec<Event> = Vec::new();
     drain(&mut session, &mut events);
-    if kinds_of(&events).last() != Some(&"result".to_string()) || counter_of(&events, "added") != 25
+    if kinds_of(&events).last() != Some(&"result".to_string()) || counter_of(&events, "added") != 29
     {
         return Some(format!(
-            "the import did not run to its 25-row result: {:?}",
+            "the import did not run to its 29-row result: {:?}",
             kinds_of(&events)
         ));
     }
@@ -1228,9 +1234,9 @@ fn scenario_cancel_leaves_files_valid(dir: &PathBuf, daemon: &mut DaemonChild) -
             store.transaction_errors
         ));
     }
-    if store.transactions.len() != 25 {
+    if store.transactions.len() != 29 {
         return Some(format!(
-            "transactions.csv holds {} rows, not 25",
+            "transactions.csv holds {} rows, not 29",
             store.transactions.len()
         ));
     }
@@ -1271,7 +1277,7 @@ fn scenario_cancel_leaves_files_valid(dir: &PathBuf, daemon: &mut DaemonChild) -
 /// is not a well-formed `version` handshake with ONE `error` event whose code is
 /// `handshake-required`, then closes the socket. Before that gate the daemon
 /// served what an interface would never have sent — the same `import` line on a
-/// raw socket appended every fixture transaction (25 since task T14) — and this
+/// raw socket appended every fixture transaction (29 since tasks T14 and T16) — and this
 /// test is where that difference
 /// shows up: the name of the test finally matches what the daemon does.
 #[cfg(test)]
@@ -1444,11 +1450,12 @@ fn loopback_any_address() -> std::net::SocketAddr {
 
 #[test]
 fn import_directory_appends_exactly_expected() {
-    // The plan's pinned fixture-directory run with the id list amendment A3
-    // and task T14 pin: bank A's six rows, bank B1's four, bank B2's four
-    // INCLUDING the byte-identical pair on the bare base and on `base#2` (the
-    // `14b233a536 / 96c4015370 / 96c4015370#2 / 0701248af6` of bank B2) and
-    // the GLS fixture's eleven, `added` 25,
+    // The plan's pinned fixture-directory run with the id list amendment A3,
+    // task T14 and task T16 pin: bank A's six rows, bank B1's four, bank B2's
+    // four INCLUDING the byte-identical pair on the bare base and on `base#2`
+    // (the
+    // `14b233a536 / 96c4015370 / 96c4015370#2 / 0701248af6` of bank B2), the
+    // GLS fixture's eleven, the letter-spaced GLS fixture's four, `added` 29,
     // `annotations` at least the 9 of the two mailbox fixtures, `linked`
     // exactly 0, and NO row naming a `.mbox` source (R002).
     let dir = scratch("import_directory_appends_exactly_expected".to_string());

@@ -111,10 +111,6 @@ const MBOX_NO_TRANSACTIONS: &str = "mail importers never yield transactions (R00
 const MARKER_BANK_A: &str = "Bank A AG";
 /// Content marker identifying a bank B statement (plan item 4.3's equivalent).
 const MARKER_BANK_B: &str = "Bank B N";
-/// Content marker identifying a GLS Kontokorrent statement (same marker the
-/// parser of task T14 checks): the bank A and bank B markers never occur in a
-/// GLS statement, and this marker never occurs in a bank A or bank B one.
-const MARKER_BANK_GLS: &str = "GLS Gemeinschaftsbank eG";
 
 /// What an [`Importer`]'s probe decided about one file.
 ///
@@ -213,7 +209,7 @@ impl Importer for BuiltInBankA {
     }
 
     fn probe(&self, path: &Path) -> ProbeKind {
-        return probe_pdf_marker(path, MARKER_BANK_A, DIALECT_BANK_A);
+        return probe_pdf_marker(path, DIALECT_BANK_A, &|line| line.contains(MARKER_BANK_A));
     }
 
     fn extract_transactions(&self, path: &Path) -> Result<Extracted, ImportError> {
@@ -234,7 +230,7 @@ impl Importer for BuiltInBankB {
     }
 
     fn probe(&self, path: &Path) -> ProbeKind {
-        return probe_pdf_marker(path, MARKER_BANK_B, DIALECT_BANK_B);
+        return probe_pdf_marker(path, DIALECT_BANK_B, &|line| line.contains(MARKER_BANK_B));
     }
 
     fn extract_transactions(&self, path: &Path) -> Result<Extracted, ImportError> {
@@ -255,7 +251,14 @@ impl Importer for BuiltInBankGls {
     }
 
     fn probe(&self, path: &Path) -> ProbeKind {
-        return probe_pdf_marker(path, MARKER_BANK_GLS, DIALECT_BANK_GLS);
+        // Task T16: the GLS marker match is LETTER-SPACING TOLERANT (some real
+        // GLS statements print their header words spaced out); the reader
+        // module owns that single matcher, probe and parser alike.
+        return probe_pdf_marker(
+            path,
+            DIALECT_BANK_GLS,
+            &crate::technical::parse_bank_gls::statement_marker_matches,
+        );
     }
 
     fn extract_transactions(&self, path: &Path) -> Result<Extracted, ImportError> {
@@ -1177,14 +1180,17 @@ fn extracted_of(report: ParseReport) -> Extracted {
 }
 
 /// Cheap-first probe of a PDF-ish file: reject anything that is not a PDF
-/// without reading it, then compare the first extracted line against
-/// `marker`, answering `dialect` when it matches.
+/// without reading it, then decide the FIRST extracted line with `matches`
+/// (where the statement header of every layout sits), answering `dialect`
+/// when it accepts. The matcher is the importer's OWN marker decision — the
+/// GLS built-in passes the letter-spacing-tolerant matcher of its reader
+/// module (task T16), the two siblings their plain `contains`.
 ///
 /// Any read failure — no `pdftotext`, an unreadable file, a file that is not a
 /// PDF at all — is [`ProbeKind::Unsupported`], never a panic: a probe that
 /// cannot tell must simply decline, and the failure surfaces through the
 /// extract call of an importer that does claim the file.
-fn probe_pdf_marker(path: &Path, marker: &str, dialect: &str) -> ProbeKind {
+fn probe_pdf_marker(path: &Path, dialect: &str, matches: &dyn Fn(&str) -> bool) -> ProbeKind {
     if !extension_is(path, "pdf") {
         return ProbeKind::Unsupported;
     }
@@ -1200,7 +1206,7 @@ fn probe_pdf_marker(path: &Path, marker: &str, dialect: &str) -> ProbeKind {
         }
         Some(line) => line,
     };
-    if first_line.contains(marker) {
+    if matches(first_line) {
         return ProbeKind::Dialect(dialect.to_string());
     }
     return ProbeKind::Unsupported;
@@ -1970,6 +1976,41 @@ fn three_statement_markers_exclude_each_other_by_content() {
         "the marker decides, not the name"
     );
     remove_scratch("markers");
+}
+
+#[test]
+fn letter_spaced_gls_marker_is_claimed_only_by_the_gls_builtin() {
+    // Task T16's pinned three-way exclusion UNDER normalization: the
+    // letter-spaced GLS fixture (`testdata/gls_spaced.pdf`, its header words
+    // printed `G LS G e m e in s c h a f ts b a n k e G`-style) is claimed
+    // ONLY by the GLS built-in — the bank A and bank B probes (plain
+    // `contains`, never normalized) must NOT overreach into it, and the GLS
+    // letter-spacing-tolerant probe must still decline the bank A and bank B
+    // fixtures.
+    let bank_a = BuiltInBankA;
+    let bank_b = BuiltInBankB;
+    let gls = BuiltInBankGls;
+
+    let spaced = find_testdata_dir().join("gls_spaced.pdf");
+    assert!(
+        gls.probe(&spaced) == ProbeKind::Dialect(DIALECT_BANK_GLS.to_string()),
+        "the GLS built-in claims its letter-spaced fixture"
+    );
+    assert!(
+        bank_a.probe(&spaced) == ProbeKind::Unsupported,
+        "the bank A built-in must not claim the letter-spaced GLS fixture"
+    );
+    assert!(
+        bank_b.probe(&spaced) == ProbeKind::Unsupported,
+        "the bank B built-in must not claim the letter-spaced GLS fixture"
+    );
+    for name in ["bank_a.pdf", "bank_b1.pdf", "bank_b2.pdf"].iter() {
+        let path = find_testdata_dir().join(name);
+        assert!(
+            gls.probe(&path) == ProbeKind::Unsupported,
+            "the letter-spacing-tolerant GLS probe must not claim the fixture {name}"
+        );
+    }
 }
 
 #[test]
