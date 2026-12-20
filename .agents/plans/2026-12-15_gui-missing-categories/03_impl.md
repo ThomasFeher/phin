@@ -23,7 +23,7 @@ VCS: git | branch: missing_categories (created externally from HEAD=5873b7b at 2
 | T11 | DONE | 1 | 364eaef | dev:01MA85AYA3N6AKXV5NVJZA1HX5/tasks:0; rev:01MA87GTMWW8FNYYSVNZQW6YW6/tasks:0 |
 | T12 | DONE | 1 | f45da40 | dev:01MA88BDXXX15W1X5GPKDZP945/tasks:0; rev:01MA9CDRD8RCPQF9KRB2EDBTS1/tasks:0 |
 | T13 | DONE | 1 | f8b6ae5 | dev:01MA9FHZTSRAKGYHKWTAB6V4VD/tasks:0; rev:01MA9MECTV5GGP44YVGPF1SCE0/tasks:0 |
-| T14 | IN PROGRESS (review CRITICAL fixture-leak; gen-2 follow-up) | 2 | — | dev:01MA9P7TXY1NTMXG3G79AZ8PN5/tasks:0@2; rev:01MA9VCM7Z9KDD6CS39Z8KRRRE/tasks:0 |
+| T14 | DONE (cycle 2: fixture de-synthesized; orchestrator verified leak-grep on PDF text + full gates) | 2 | 7e29a14 | dev:01MA9P7TXY1NTMXG3G79AZ8PN5/tasks:0@2; rev:01MA9VCM7Z9KDD6CS39Z8KRRRE/tasks:0 |
 | T15 | transport line-decoding fix (surfaced by T14 probe) | TODO | 1 | — | — |
 
 ## Findings log (implementation)
