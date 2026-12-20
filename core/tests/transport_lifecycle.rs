@@ -875,7 +875,7 @@ fn live_session_work(spec: LiveSessionSpec) {
                 Err(_) => {}
                 Ok(_) => {}
             }
-            let mut lines = String::new();
+            let mut lines = Vec::<u8>::new();
             loop {
                 let mut buffer = vec![0u8];
                 match connection.text.reader.read(&mut buffer) {
@@ -886,12 +886,12 @@ fn live_session_work(spec: LiveSessionSpec) {
                         if held == 0 {
                             break;
                         }
-                        match String::from_utf8(buffer) {
-                            Err(_) => {}
-                            Ok(decoded) => {
-                                lines += &decoded;
-                            }
-                        }
+                        // RAW BYTES to the END of the socket: a decode per read
+                        // would drop every multi-byte character the kernel
+                        // split across two reads (the T15 transport defect, and
+                        // this is the reader that WATCHES the session's lines).
+                        let bytes = &buffer[..held];
+                        lines.extend_from_slice(bytes);
                     }
                 }
             }
@@ -913,7 +913,7 @@ fn drain_lines(mut socket: std::net::TcpStream) -> String {
     // CHILD CLOSED THIS SOCKET AT THE END OF ITS SESSION — `shutdown`
     // NEVER ANSWERS, the process is EXITED — and everything this
     // reader's session ever received sits in the socket's buffer.
-    let mut lines = String::new();
+    let mut lines = Vec::<u8>::new();
     match socket.set_read_timeout(timeout_value(5)) {
         Err(_) => {}
         Ok(_) => {}
@@ -928,16 +928,15 @@ fn drain_lines(mut socket: std::net::TcpStream) -> String {
                 if held == 0 {
                     break;
                 }
-                match String::from_utf8(buffer) {
-                    Err(_) => {}
-                    Ok(decoded) => {
-                        lines += &decoded;
-                    }
-                }
+                // RAW BYTES, decoded ONCE below: a decode per read DROPS every
+                // multi-byte character the kernel splits across two reads (the
+                // T15 transport defect).
+                let bytes = &buffer[..held];
+                lines.extend_from_slice(bytes);
             }
         }
     }
-    return lines;
+    return String::from_utf8_lossy(&lines).into_owned();
 }
 
 #[cfg(test)]

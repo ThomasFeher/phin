@@ -145,6 +145,19 @@
 //!   decision 20 keeps the event stream itself free of non-protocol output.
 //! * **A daemon error is reported on stderr by `main.rs`** and the exit status is
 //!   the pipe session's table, which already returns 1 for a broken stream.
+//! * **The decode unit is the LINE, never the read (T15).** `StreamText` keeps the
+//!   bytes received after the last line end as a `Vec<u8>` and calls
+//!   `String::from_utf8` ONCE per complete line, terminator removed. The framing
+//!   of `proto::codec` ends a frame at `\n` and refuses an embedded newline, so
+//!   the terminator is always a character boundary and a multi-byte character the
+//!   kernel's buffer split across two reads survives; a per-read decode broke
+//!   every non-ASCII text on the wire (the GLS warning row of the real-store
+//!   probe). Reads stay ONE BYTE AT A TIME on purpose: the two pinned
+//!   [`PENDING_MAX_BYTES`] tests measure the limit byte-exactly, and the
+//!   read-deadline semantics of decision 39 are the same for the accumulation as
+//!   for the single read it replaces. Malformed bytes inside a COMPLETE line keep
+//!   the SAME typed refusal (`NOT_UTF8`, the const both readers share), now
+//!   naming the line.
 //!
 //! # Deferred, and who owes it
 //!
@@ -237,6 +250,29 @@ pub const IDLE_FLAG: &str = "--idle-timeout=";
 /// not a protocol rule.
 pub const PENDING_MAX_BYTES: usize = 65_536;
 
+/// The ONE typed refusal for bytes that are not UTF-8, carried by BOTH readers
+/// of this module ([`StreamText`] and [`read_answer_line`]) and spelled once on
+/// purpose: the line a peer streamed, not a byte of it, is what this transport
+/// decodes (T15), so the sentence is about the LINE. A test of either reader
+/// compares the text verbatim.
+const NOT_UTF8: &str = "the peer sent bytes that are not UTF-8";
+
+/// The index of the terminator that ends the FIRST complete line of the raw
+/// bytes accumulated so far, `None` while no line is complete. The framing of
+/// `proto::codec` (`split_lines`/`feed`) splits on `'\n'`, so this is the same
+/// byte the framing splits on: the ONE place a transport decode may start.
+fn terminator_index(held: &Vec<u8>) -> Option<usize> {
+    let bytes: &[u8] = &held[..];
+    match bytes.iter().position(|byte| *byte == b'\n') {
+        None => {
+            return None;
+        }
+        Some(at) => {
+            return Some(at);
+        }
+    }
+}
+
 /// The `code` of the ONE refusal the handshake gate of [`serve_one_connection`]
 /// writes (GitHub issue #1, the user's option 1 of 2026-12-01: the DAEMON
 /// enforces the handshake). `core-protocol.md` names the code in the list of its
@@ -262,11 +298,19 @@ pub struct StreamText {
     /// The socket this side reads.
     pub reader: TcpStream,
 
-    /// The text received after the last line end, kept exactly as `proto`'s
+    /// The RAW BYTES received after the last line end, kept exactly as `proto`'s
     /// framing keeps a partial line — "the stream never resynchronizes on a
     /// partial line" (`core-protocol.md`, "Unknown input") — and bounded by
     /// [`PENDING_MAX_BYTES`] (see the module doc).
-    pub pending: String,
+    ///
+    /// BYTES, never text: the framing of `proto::codec` ends a line at `\n`, so
+    /// the line boundary is a BYTE boundary and nothing is decoded until the
+    /// line is COMPLETE. Decoding per read would break every multi-byte
+    /// character the kernel's buffer splits across two reads — the defect this
+    /// field's type encodes (T15: a GLS warning text such as
+    /// `Kontoführungsgebühr` reached the interface as bytes of ONE line and the
+    /// session died on the first split byte).
+    pub pending: Vec<u8>,
 
     /// Set once a read failed or the peer closed its side, so nothing more can
     /// arrive. "Ended" and "failed" stay DIFFERENT, exactly as `StdinText` of
@@ -318,6 +362,15 @@ pub struct StreamText {
 /// ONLY at the end of the stream, where nothing can complete it any more,
 /// which is what keeps the half line PENDING in the interpreter's framing
 /// rather than decoded.
+///
+/// The bytes BEFORE a line end are accumulated RAW ([`StreamText::pending`])
+/// and the COMPLETE line — every byte up to the terminator, terminator removed
+/// — is decoded in ONE [`String::from_utf8`] call. The framing of
+/// `proto::codec` ends a frame at `'\n'` and refuses an embedded newline, so
+/// the terminator is always a character boundary and a character the kernel's
+/// buffer split across two reads is whole again at the decode point. Bytes that
+/// are not UTF-8 inside a complete line are the SAME typed refusal this
+/// transport always gave them, now naming the line instead of a byte.
 impl interpret::TextInput for StreamText {
     fn read_text(&mut self) -> interpret::TextRead {
         if self.ended {
@@ -367,28 +420,35 @@ impl interpret::TextInput for StreamText {
                         // only then does the stream end.
                         self.ended = true;
                         if self.pending.len() > 0 {
-                            let half = self.pending.to_string();
-                            self.pending = String::new();
-                            self.flushed = true;
-                            return interpret::TextRead::Text(half);
+                            // The half line is NOT a line: NOTHING completed it,
+                            // so its BYTES are decoded as a whole, and bytes that
+                            // end inside a character are the SAME typed refusal
+                            // this transport gives undecodable bytes of a
+                            // COMPLETE line — the shape of the older, per-byte
+                            // reading this fix replaced.
+                            match std::string::String::from_utf8(self.pending.to_vec()) {
+                                Err(_) => {
+                                    self.unreadable = NOT_UTF8.to_string();
+                                    return interpret::TextRead::Unreadable(
+                                        self.unreadable.to_string(),
+                                    );
+                                }
+                                Ok(half) => {
+                                    self.pending = Vec::new();
+                                    self.flushed = true;
+                                    return interpret::TextRead::Text(half);
+                                }
+                            }
                         }
                         return interpret::TextRead::Done;
                     }
-                    // The bytes of one read are decoded as UTF-8. A read that
-                    // cut a multi-byte character in half is reported below as an
-                    // unreadable stream, and this transport NEVER decodes such
-                    // text into a message (`proto::codec::decode_line` of plan 3.1
-                    // would reject the line in any case).
-                    match std::string::String::from_utf8(buffer) {
-                        Err(_) => {
-                            self.ended = true;
-                            self.unreadable = "the peer sent bytes that are not UTF-8".to_string();
-                            return interpret::TextRead::Unreadable(self.unreadable.to_string());
-                        }
-                        Ok(decoded) => {
-                            self.pending += &decoded;
-                        }
-                    }
+                    // The bytes of one read are APPENDED, never decoded: the
+                    // decode point is the line end the framing of `proto::codec`
+                    // fixes for one frame, so a read that cuts a multi-byte
+                    // character in half is NOTHING to this transport and the
+                    // WHOLE line is decoded when its terminator arrives.
+                    let held = &buffer[..read];
+                    self.pending.extend_from_slice(held);
                     if self.pending.len() > PENDING_MAX_BYTES {
                         // This transport's own resource limit: a peer that
                         // streams without a line end is DROPPED rather than
@@ -400,18 +460,47 @@ impl interpret::TextInput for StreamText {
                         );
                         return interpret::TextRead::Unreadable(self.unreadable.to_string());
                     }
-                    if self.pending.contains("\n") {
-                        // A COMMAND LINE HAS been read HERE: the doc's idle window
-                        // STARTS over at THIS moment (`core-protocol.md` ("Transport"): the
-                        // timeout is counted "WITHOUT commands", not "WITHOUT
-                        // interfaces"), for the read deadline of this session AND
-                        // for the daemon's shared clock (see
-                        // [`serve_one_connection`] and [`serve_daemon`]).
-                        self.last_command = Instant::now();
-                        self.commands_read = self.commands_read + 1;
-                        let chunk = self.pending.to_string();
-                        self.pending = String::new();
-                        return interpret::TextRead::Text(chunk);
+                    match terminator_index(&self.pending) {
+                        None => {}
+                        Some(at) => {
+                            // The line THIS read completed, its terminator
+                            // removed: the ONE decode point of this transport.
+                            // `proto::codec` writes one frame per line and
+                            // refuses an embedded newline, so the terminator IS
+                            // the byte boundary of a character.
+                            let line = &self.pending[..at];
+                            match std::string::String::from_utf8(line.to_vec()) {
+                                Err(_) => {
+                                    // Malformed UTF-8 INSIDE a complete line: the
+                                    // SAME typed refusal, now about the line
+                                    // rather than about a byte (T15's pinned
+                                    // taxonomy — nothing here changes).
+                                    self.ended = true;
+                                    self.unreadable = NOT_UTF8.to_string();
+                                    return interpret::TextRead::Unreadable(
+                                        self.unreadable.to_string(),
+                                    );
+                                }
+                                Ok(decoded) => {
+                                    // A COMMAND LINE HAS been read HERE: the doc's idle window
+                                    // STARTS over at THIS moment (`core-protocol.md` ("Transport"): the
+                                    // timeout is counted "WITHOUT commands", not "WITHOUT
+                                    // interfaces"), for the read deadline of this session AND
+                                    // for the daemon's shared clock (see
+                                    // [`serve_one_connection`] and [`serve_daemon`]).
+                                    self.last_command = Instant::now();
+                                    self.commands_read = self.commands_read + 1;
+                                    // What the framing of `proto` is fed keeps its
+                                    // terminator, exactly as the per-byte reading
+                                    // handed it out, and anything AFTER this
+                                    // terminator stays pending — as BYTES.
+                                    let rest = self.pending[at + 1..].to_vec();
+                                    self.pending = rest;
+                                    let chunk = format!("{decoded}{terminator}", terminator = "\n");
+                                    return interpret::TextRead::Text(chunk);
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1223,7 +1312,7 @@ pub fn open_session(
                                             let session = session_id_of(&nonce);
                                             let text = StreamText {
                                                 reader: socket,
-                                                pending: String::new(),
+                                                pending: Vec::new(),
                                                 ended: false,
                                                 unreadable: String::new(),
                                                 timed_out: false,
@@ -1349,7 +1438,11 @@ enum AnswerLine {
 
 fn read_answer_line(mut reader: &TcpStream, timeout_seconds: i64) -> AnswerLine {
     set_read_deadline(&reader, timeout_seconds);
-    let mut pending = String::new();
+    // RAW BYTES, decoded when the line is complete (see [`StreamText`]'s
+    // `read_text` and the T15 finding): the handshake answer line carries the
+    // store identity token and the nonce, both ASCII today, but the reader MUST
+    // NOT decode a byte that the kernel's buffer may cut in half.
+    let mut pending = Vec::<u8>::new();
     loop {
         let mut buffer = vec![0u8];
         match reader.read(&mut buffer) {
@@ -1367,23 +1460,22 @@ fn read_answer_line(mut reader: &TcpStream, timeout_seconds: i64) -> AnswerLine 
                         "the peer closed its side before an answer line ended".to_string(),
                     );
                 }
-                match String::from_utf8(buffer) {
-                    Err(_) => {
-                        return AnswerLine::Broken(
-                            "the peer sent bytes that are not UTF-8".to_string(),
-                        );
-                    }
-                    Ok(decoded) => {
-                        pending += &decoded;
-                        if pending.len() > PENDING_MAX_BYTES {
-                            return AnswerLine::TooLong(pending.len());
-                        }
-                        match pending.find("\n") {
-                            Some(index) => {
-                                let line = &pending[..index];
-                                return AnswerLine::Got(line.to_string());
+                let held = &buffer[..read];
+                pending.extend_from_slice(held);
+                if pending.len() > PENDING_MAX_BYTES {
+                    return AnswerLine::TooLong(pending.len());
+                }
+                match terminator_index(&pending) {
+                    None => {}
+                    Some(index) => {
+                        let line = &pending[..index];
+                        match String::from_utf8(line.to_vec()) {
+                            Err(_) => {
+                                return AnswerLine::Broken(NOT_UTF8.to_string());
                             }
-                            None => {}
+                            Ok(decoded) => {
+                                return AnswerLine::Got(decoded);
+                            }
                         }
                     }
                 }
@@ -1911,7 +2003,7 @@ pub fn serve_one_connection(
         Ok(writer) => {
             let mut text = StreamText {
                 reader: stream,
-                pending: String::new(),
+                pending: Vec::new(),
                 ended: false,
                 unreadable: String::new(),
                 timed_out: false,
@@ -2646,24 +2738,24 @@ fn contains_string(held: &Vec<String>, needle: String) -> bool {
 /// below to SEE what the interface wrote BEFORE anything else).
 #[cfg(test)]
 fn read_all_text(mut socket: &TcpStream) -> String {
+    // EVERY byte this reader saw, decoded ONCE at the END: a decode per read
+    // DROPS every multi-byte character the kernel's buffer splits across two
+    // reads (the T15 defect), and this reader reads the EVENT LINES of a
+    // session, whose text is NOT all ASCII.
     set_read_deadline(socket, 5);
-    let mut collected = String::new();
+    let mut collected = Vec::<u8>::new();
     loop {
         let mut buffer = vec![0u8];
         match socket.read(&mut buffer) {
             Err(_) => {
-                return collected;
+                return String::from_utf8_lossy(&collected).into_owned();
             }
             Ok(read) => {
                 if read == 0 {
-                    return collected;
+                    return String::from_utf8_lossy(&collected).into_owned();
                 }
-                match String::from_utf8(buffer) {
-                    Err(_) => {}
-                    Ok(decoded) => {
-                        collected += &decoded;
-                    }
-                }
+                let held = &buffer[..read];
+                collected.extend_from_slice(held);
             }
         }
     }
@@ -2772,11 +2864,15 @@ fn fake_listener_work(work: BoundFakeListener) {
                     }
                     Ok(held) => {
                         let mut socket = held.0;
-                        let mut received = String::new();
+                        // EVERY byte received, RAW: the clause (d) PROOF writes
+                        // the log as BYTES, so a multi-byte character the kernel
+                        // split across two reads is NOT lost here (T15 — the same
+                        // per-read decode defect the transport had).
+                        let mut received = Vec::<u8>::new();
                         match read_answer_line(&socket, 5) {
                             AnswerLine::Got(line) => {
-                                received += &line.to_string();
-                                received += "\n";
+                                received.extend_from_slice(line.as_bytes());
+                                received.push(b'\n');
                                 if spec.answers_hello {
                                     let mut seen = String::new();
                                     match serde_json::from_str::<Value>(&line) {
@@ -2869,12 +2965,8 @@ fn fake_listener_work(work: BoundFakeListener) {
                                         if read == 0 {
                                             break;
                                         }
-                                        match String::from_utf8(buffer) {
-                                            Err(_) => {}
-                                            Ok(decoded) => {
-                                                received += &decoded;
-                                            }
-                                        }
+                                        let held_bytes = &buffer[..read];
+                                        received.extend_from_slice(held_bytes);
                                     }
                                 }
                             }
@@ -4401,7 +4493,7 @@ fn a_peer_just_under_the_pending_limit_with_no_line_end_ends_as_the_half_line_fl
                     set_read_deadline(&interface_end, 1);
                     let mut stream = StreamText {
                         reader: interface_end,
-                        pending: String::new(),
+                        pending: Vec::new(),
                         ended: false,
                         unreadable: String::new(),
                         timed_out: false,
@@ -4472,7 +4564,7 @@ fn the_pending_limit_refuses_a_peer_streaming_without_a_line_end_and_the_buffer_
                     set_read_deadline(&interface_end, 1);
                     let mut stream = StreamText {
                         reader: interface_end,
-                        pending: String::new(),
+                        pending: Vec::new(),
                         ended: false,
                         unreadable: String::new(),
                         timed_out: false,
@@ -4506,6 +4598,450 @@ fn the_pending_limit_refuses_a_peer_streaming_without_a_line_end_and_the_buffer_
                         _ => {
                             assert!(false);
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ----------------------------------------------------------------------------
+// T15 (plan `2026-12-15_gui-missing-categories`, the fourth follow-up): the
+// transport decodes WHOLE LINES, never single bytes. The reviewer reproduced
+// this 4/4 on a REAL GLS statement: `read_text` decoded EVERY read, so the
+// first multi-byte character the kernel's buffer split across two reads (the
+// `ü` of a `log` warning such as `Kontoführungsgebühr`) killed the session with
+// "the peer sent bytes that are not UTF-8" — AFTER the store operation had
+// succeeded. The Bank A/B fixtures are pure ASCII, which is why no earlier
+// feature ever reached this path.
+// ----------------------------------------------------------------------------
+
+/// The peer of the two byte-level tests: ONE line written IN TWO PARTS whose
+/// boundary falls INSIDE a multi-byte character, the shape the kernel's buffer
+/// gives a real socket. The connect happens IN THE CALLING THREAD (the backlog
+/// trick of [`start_streaming_peer`]), so the caller's `accept` hands out the
+/// very connection this peer writes at.
+#[cfg(test)]
+struct SplitLinePeerJob {
+    pub socket: Option<TcpStream>,
+    /// The WRITES the peer makes, in order.
+    pub parts: Vec<Vec<u8>>,
+    /// How long the peer sits between two writes, milliseconds: the kernel then
+    /// holds ONE part at a time, which is what makes the split OBSERVABLE.
+    pub pause_millis: i64,
+}
+
+#[cfg(test)]
+fn split_line_peer_work(job: SplitLinePeerJob) {
+    match job.socket {
+        None => {
+            return;
+        }
+        Some(mut socket) => {
+            let parts = job.parts.to_vec();
+            for index in 0..parts.len() {
+                match socket.write_all(&parts[index]) {
+                    Err(_) => {
+                        return;
+                    }
+                    Ok(_) => {}
+                }
+                match socket.flush() {
+                    Err(_) => {
+                        return;
+                    }
+                    Ok(_) => {}
+                }
+                if index + 1 < parts.len() {
+                    std::thread::sleep(millis_pause(job.pause_millis));
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+fn start_split_line_peer(port: i64, parts: Vec<Vec<u8>>) {
+    let short: u16 = port.try_into().unwrap_or(0);
+    match TcpStream::connect(("127.0.0.1".to_string(), short)) {
+        Err(_) => {
+            println!(
+                "the split-line peer could not connect at [{at}] in the calling thread",
+                at = port.to_string()
+            );
+            return;
+        }
+        Ok(socket) => {
+            let job = SplitLinePeerJob {
+                socket: Some(socket),
+                parts: parts,
+                pause_millis: 40,
+            };
+            std::thread::spawn(|| -> () {
+                split_line_peer_work(job);
+            });
+        }
+    }
+}
+
+/// A [`StreamText`] over the socket the peer wrote at: the SAME construction the
+/// two limit tests of this module make, so the reader under test is the reader
+/// the daemon and the interface use.
+#[cfg(test)]
+fn reader_over(peer_end: TcpStream) -> StreamText {
+    set_read_deadline(&peer_end, 5);
+    return StreamText {
+        reader: peer_end,
+        pending: Vec::new(),
+        ended: false,
+        unreadable: String::new(),
+        timed_out: false,
+        flushed: false,
+        window_seconds: 5,
+        last_command: Instant::now(),
+        commands_read: 0,
+    };
+}
+
+#[test]
+fn a_multibyte_character_split_across_the_reads_arrives_as_one_decoded_line() {
+    // THE DEFECT, in its smallest form: ONE line whose `ü` crosses the boundary
+    // between two WRITES (and therefore between the reader's reads). The byte
+    // BEFORE the decode point is the first byte of the character, so a per-read
+    // decode would hand the framing a broken half character — this transport
+    // appends BYTES and decodes the COMPLETE line, so the character arrives.
+    let line = "warn Kontoführungsgebühr 3,90 EUR\n".to_string();
+    let found = match line.find('ü') {
+        None => {
+            println!("the test line carries no umlaut");
+            assert!(false);
+            return;
+        }
+        Some(at) => at,
+    };
+    // INSIDE the two bytes of `ü`: part one ends with 0xC3, part two starts with
+    // the 0xBC that completes it.
+    let head = found + 1;
+    let parts = [
+        line.as_bytes()[..head].to_vec(),
+        line.as_bytes()[head..].to_vec(),
+    ]
+    .to_vec();
+    let port = free_port(41801);
+    match TcpListener::bind(("127.0.0.1".to_string(), port.try_into().unwrap_or(0))) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(listener) => {
+            start_split_line_peer(port, parts);
+            match listener.accept() {
+                Err(_) => {
+                    assert!(false);
+                }
+                Ok(held) => {
+                    let mut stream = reader_over(held.0);
+                    match stream.read_text() {
+                        interpret::TextRead::Text(chunk) => {
+                            // The terminator stays, exactly as an ASCII line
+                            // keeps it (the framing of `proto` splits on it).
+                            if chunk != line.to_string() {
+                                println!("the split line did not arrive whole: [{chunk}]");
+                                assert!(false);
+                            }
+                        }
+                        interpret::TextRead::Done => {
+                            println!("the split line ended the stream");
+                            assert!(false);
+                        }
+                        interpret::TextRead::Unreadable(why) => {
+                            println!("the split line refused as unreadable: {why}");
+                            assert!(false);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_complete_line_of_bytes_that_are_not_utf8_keeps_the_same_typed_refusal() {
+    // The error TAXONOMY is unchanged: bytes that are not UTF-8 inside a
+    // COMPLETE line are the SAME typed refusal, and it is repeated verbatim on
+    // the next read (the stream stays ended). `0xFF` starts no character, split
+    // or not, so the line can never decode.
+    let port = free_port(41901);
+    let parts = [vec![0x46u8, 0xC3, 0x0A], vec![0xFFu8, 0x45u8]].to_vec();
+    match TcpListener::bind(("127.0.0.1".to_string(), port.try_into().unwrap_or(0))) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(listener) => {
+            start_split_line_peer(port, parts);
+            match listener.accept() {
+                Err(_) => {
+                    assert!(false);
+                }
+                Ok(held) => {
+                    let mut stream = reader_over(held.0);
+                    let mut first = String::new();
+                    let mut tries: i64 = 0;
+                    while tries < 30 {
+                        match stream.read_text() {
+                            interpret::TextRead::Unreadable(why) => {
+                                first = why.to_string();
+                                break;
+                            }
+                            interpret::TextRead::Text(chunk) => {
+                                println!("undecodable line handed out as text: [{chunk}]");
+                                assert!(false);
+                            }
+                            interpret::TextRead::Done => {}
+                        }
+                        tries += 1;
+                    }
+                    if first != "the peer sent bytes that are not UTF-8".to_string() {
+                        println!("the typed refusal changed: [{first}]");
+                        assert!(false);
+                    }
+                    match stream.read_text() {
+                        interpret::TextRead::Unreadable(again) => {
+                            if again != first.to_string() {
+                                assert!(false);
+                            }
+                        }
+                        _ => {
+                            assert!(false);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The job of the fake daemon of the end-to-end test: its listener, and the
+/// EVENT line it writes after the `hello` — SPLIT at a byte index that falls
+/// inside a multi-byte character, which is exactly how a GLS warning line
+/// arrives at the interface.
+#[cfg(test)]
+struct UmlautDaemonJob {
+    pub listener: Option<TcpListener>,
+    /// The whole frame line (terminator included) the fake writes after hello.
+    pub frame: String,
+    /// The BYTE index at which the write of `frame` is cut in two.
+    pub split_at: usize,
+}
+
+#[cfg(test)]
+fn umlaut_daemon_work(job: UmlautDaemonJob) {
+    match job.listener {
+        None => {
+            return;
+        }
+        Some(listener) => {
+            match listener.accept() {
+                Err(_) => {
+                    return;
+                }
+                Ok(held) => {
+                    let mut socket = held.0;
+                    match read_answer_line(&socket, 5) {
+                        AnswerLine::Got(line) => {
+                            // ECHO the nonce the interface asked with, exactly as
+                            // the fake of [`fake_listener_work`] does.
+                            let mut asked = String::new();
+                            match serde_json::from_str::<Value>(&line) {
+                                Err(_) => {}
+                                Ok(held) => match held.as_object() {
+                                    None => {}
+                                    Some(fields) => match fields.get("nonce") {
+                                        None => {}
+                                        Some(nonce_value) => match nonce_value.as_str() {
+                                            None => {}
+                                            Some(held_nonce) => {
+                                                asked = held_nonce.to_string();
+                                            }
+                                        },
+                                    },
+                                },
+                            }
+                            match proto::codec::encode_frame(&proto::codec::Message::Outbound(
+                                proto::event::Event::Hello(
+                                    asked.to_string(),
+                                    "core-umlauts".to_string(),
+                                    PROTOCOL_VERSION,
+                                    Some(TEST_STORE.to_string()),
+                                ),
+                            )) {
+                                Err(_) => {
+                                    return;
+                                }
+                                Ok(hello) => match socket.write_all(hello.as_bytes()) {
+                                    Err(_) => {
+                                        return;
+                                    }
+                                    Ok(_) => {}
+                                },
+                            }
+                            let bytes = job.frame.as_bytes().to_vec();
+                            if job.split_at >= bytes.len() {
+                                return;
+                            }
+                            match socket.write_all(&bytes[..job.split_at]) {
+                                Err(_) => {
+                                    return;
+                                }
+                                Ok(_) => {}
+                            }
+                            match socket.flush() {
+                                Err(_) => {}
+                                Ok(_) => {}
+                            }
+                            std::thread::sleep(millis_pause(40));
+                            match socket.write_all(&bytes[job.split_at..]) {
+                                Err(_) => {
+                                    return;
+                                }
+                                Ok(_) => {}
+                            }
+                        }
+                        _ => {
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_interface_reads_a_log_event_whose_text_carries_german_umlauts_end_to_end() {
+    // THE REGRESSION the real-store GLS probe exposed: a `log` event whose TEXT
+    // carries German umlauts crosses the socket as ONE line whose characters the
+    // kernel's buffer splits. The interface's OWN reader ([`StreamText`] behind
+    // [`open_session`]'s `Connection`, which `cli`'s `Client::run` loops on) must
+    // hand it out DECODED — the store write had succeeded, the exit 1 came from
+    // reading the answer.
+    let nonce = "6f2c1a48e0b7d9c3".to_string();
+    let port = free_port(42001);
+    let endpoint = Endpoint {
+        host: DEFAULT_ADDRESS.to_string(),
+        port: port,
+    };
+    let warning = "Kontoführungsgebühr 3,90 EUR — GLS Bank".to_string();
+    let frame = match proto::codec::encode_frame(&proto::codec::Message::Outbound(
+        proto::event::Event::Log("warn".to_string(), warning.to_string()),
+    )) {
+        Err(reason) => {
+            println!(
+                "the log frame could not be written: {}",
+                proto::codec::error_text(&reason)
+            );
+            assert!(false);
+            return;
+        }
+        Ok(held) => held,
+    };
+    // Cut INSIDE a multi-byte character of the TEXT, between the two bytes of
+    // the `ü` — the split the reader has to survive.
+    let found = match frame.find('ü') {
+        None => {
+            println!("the frame carries no umlaut: [{frame}]");
+            assert!(false);
+            return;
+        }
+        Some(at) => at,
+    };
+    let short: u16 = port.try_into().unwrap_or(0);
+    match TcpListener::bind(("127.0.0.1".to_string(), short)) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(listener) => {
+            let job = UmlautDaemonJob {
+                listener: Some(listener),
+                frame: frame.to_string(),
+                split_at: found + 1,
+            };
+            std::thread::spawn(|| -> () {
+                umlaut_daemon_work(job);
+            });
+            let held = open_session(
+                &endpoint,
+                nonce.to_string(),
+                TEST_STORE.to_string(),
+                HANDSHAKE_TIMEOUT_SECONDS,
+                DEFAULT_IDLE_SECONDS,
+            );
+            match held.0 {
+                None => {
+                    println!("the interface never opened a session with the fake daemon");
+                    assert!(false);
+                }
+                Some(mut connection) => {
+                    let mut read: i64 = 0;
+                    let mut arrived = String::new();
+                    while read < 20 {
+                        match connection.text.read_text() {
+                            interpret::TextRead::Text(chunk) => {
+                                arrived = chunk.to_string();
+                                break;
+                            }
+                            interpret::TextRead::Done => {}
+                            interpret::TextRead::Unreadable(why) => {
+                                println!("the interface refused the umlaut line: {why}");
+                                assert!(false);
+                                return;
+                            }
+                        }
+                        read += 1;
+                    }
+                    // ONE line, the terminator included, decoded from the split
+                    // bytes: what the framing of `proto` and the interface read.
+                    let mut decoded = None;
+                    for part in arrived.split('\n') {
+                        if part.len() == 0 {
+                            continue;
+                        }
+                        match proto::codec::decode_line(part) {
+                            Err(reason) => {
+                                println!(
+                                    "the line the interface read does not decode: {}",
+                                    proto::codec::error_text(&reason)
+                                );
+                                assert!(false);
+                            }
+                            Ok(message) => match message {
+                                proto::codec::Message::Outbound(event) => {
+                                    decoded = Some(event);
+                                }
+                                _ => {}
+                            },
+                        }
+                    }
+                    match decoded {
+                        None => {
+                            println!("nothing arrived: [{arrived}]");
+                            assert!(false);
+                        }
+                        Some(event) => match event {
+                            proto::event::Event::Log(level, text) => {
+                                if level != "warn".to_string() {
+                                    println!("the level of the log event: [{level}]");
+                                    assert!(false);
+                                }
+                                if text != warning {
+                                    println!("the text of the log event: [{text}]");
+                                    assert!(false);
+                                }
+                            }
+                            _ => {
+                                println!("the fake daemon answered no log event");
+                                assert!(false);
+                            }
+                        },
                     }
                 }
             }
