@@ -75,6 +75,7 @@ Plan format: detailed-v2
 | T11 | [Lazy model download at first classifier use](./02_T11_lazy-model-download.md) | T4, T5 | core/src (main.rs startup hook, analysis_work.rs, model_store pub), doc/architecture 2 files | no-network-at-start test; first-use fetch via injected fake; warn-once+rules-only | ~100-150 + tests / 5 files |
 | T12 | [Handshake store identity](./02_T12_handshake-store-identity.md) | T11 (transport area settles after; file overlap: none) | proto/src/handshake.rs, core transport, doc/architecture/core-protocol.md | handshake unit tests; cross-store hijack lifecycle test (stale lock + foreign daemon → typed refusal, no spawn) | ~150-200 + tests / 4 files |
 | T13 | [Seed default phin.toml](./02_T13_seed-default-phin-toml.md) | T3, T4 (default id + keys exist) | cli/src/session.rs, cli tests, doc/architecture 2 files | seed-once/no-overwrite/parse-defaults tests; core untouched | ~80-120 + tests / 4 files |
+| T14 | [GLS importer](./02_T14_gls-importer.md) | T13 (seeded config makes classification visible after import works) | core/src/technical/parse_bank_gls.rs, importer_host.rs, testdata/generate.py, doc 1-2 files | parser unit + marker tests; lifecycle import of synthetic gls.pdf; year-roll pins | ~400-600 + tests / 4 files |
 
 ## Findings log (planning)
 - [scout S1/S2] categories.csv is never written by production code; codecs `read_categories:488`/`write_categories:528`/`append_category:542` have no production callers; `Tree` has no CSV renderer — core/src/technical/store_sidefiles.rs, core/src/domain/category.rs:169-277.
