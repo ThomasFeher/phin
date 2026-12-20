@@ -22,6 +22,7 @@ VCS: git | branch: missing_categories (created externally from HEAD=5873b7b at 2
 | T10 | DONE                         | 1      | 7126835      | dev:01MA6XGNYT4191YT6PBH0XRYBV/tasks:0; rev:01MA731RBMBSZF4VP3EKEDAZB1/tasks:0 |
 | T11 | DONE | 1 | 364eaef | dev:01MA85AYA3N6AKXV5NVJZA1HX5/tasks:0; rev:01MA87GTMWW8FNYYSVNZQW6YW6/tasks:0 |
 | T12 | DONE | 1 | f45da40 | dev:01MA88BDXXX15W1X5GPKDZP945/tasks:0; rev:01MA9CDRD8RCPQF9KRB2EDBTS1/tasks:0 |
+| T13 | seed default phin.toml (product-test round 2, user-requested) | TODO | 1 | — | — |
 
 ## Findings log (implementation)
 - [reviewer] T1 APPROVE; minor (non-blocking): R003 row architecture.md:14 still says "derived from rule files" — one-line follow-up may ride with a later task; reviewer suggested not blocking. Developer's two beyond-literal additions (plantuml CLS rectangle; models/ in deployment data-dir list) accepted.
@@ -62,6 +63,7 @@ VCS: git | branch: missing_categories (created externally from HEAD=5873b7b at 2
 ### C6 - T6/T8 lifecycle scenario numbers: T8 brief's "2 imported transactions" contradicted its 3 named transactions + assigned 2 — implemented 3 rows (skip/pick/new); test store SEEDED with unique descriptions (no rule-learning interference); tables_of made pub — reason: internal brief contradiction + private-access impossibility; source: same dev run; decider: developer finding, orchestrator amendment.
 ### C4 - T6 (fact fix + rulings): brief step 2 vs step 6 contradiction — reserved name `unknown` refused as invalid-parameter (step 2 wins), unknown-category reserved for invalid parent path; duplicate clash skips only the identical row (idempotence); CLI year is a --year=YEAR flag per repo convention; year echoed when given — reason: internal brief contradiction + repo conventions dominate the shorthand; source: reviewer rulings (a)(b)(c) run 01MA4EXZQJCDH8KYJ426GWJFR2; decider: reviewer/orchestrator.
 ### C7 - D24/D29 timing amended (product test, I4): "download at core start" → "fetch at first classifier use"; start keeps unknown-id warning only; docs re-worded in T11's commit — reason: live handshake failure (5 s timeout + orphaned daemon) with cold cache; source: orchestrator reproduction; decider: user approved the fix task (T11).
+### C8 - User round-2 request (T13): interfaces seed a DEFAULT phin.toml when the store has none (classifier ON with the default model + threshold 0.4, commented), mirroring T2's categories.csv seeding; core NOT seeding (keeps core tests hermetic — no 458 MB fetch in test stores); D17 absent⇒off semantics now mainly reached via "file exists but no model key"; docs updated. User's store had no transactions.csv either — its emptiness was never a config bug — reason: user request "copy the default config in a directory that has no config at all"; source: user message 2026-12-20; decider: user.
 
 ## User review log (implementation)
 <!-- No checkpoints by D25: user tests the finished product. No barrier entered this run. -->
