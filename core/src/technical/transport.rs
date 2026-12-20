@@ -57,7 +57,12 @@
 //!   a port held by an unrelated process fails the handshake and is an error
 //!   NAMING THE CONFIGURED ADDRESS and no command is ever sent to it;
 //!   process-id liveness is never the test, and this module never inspects
-//!   a pid: the handshake IS the test.
+//!   a pid: the handshake IS the test. THE HANDSHAKE PROVES THE STORE TOO
+//!   (decision I5): the daemon's answer carries its store identity token
+//!   (`transport_cfg::store_token`), and a live phin daemon of ANOTHER store
+//!   — or one reporting no identity at all — is the typed FINAL
+//!   [`SessionFailure::WrongStore`] naming the address and both tokens, with
+//!   NO SPAWN, because the address IS held by a live phin daemon.
 //! * **Sharing** (`architecture.md`, "Daemon transport and discovery"):
 //!   several interfaces share one daemon and
 //!   the core serializes commands. In this build the daemon serves ONE connection
@@ -195,7 +200,7 @@ use crate::technical::transport_cfg::{
 use crate::technical::transport_cfg::{
     ConfigIssue, DEFAULT_PORT, Endpoint, LockReading, Removal, endpoint_complaint,
     endpoint_from_config, endpoint_text, lock_path, mint_nonce, parse_endpoint, read_lock,
-    remove_lock, write_lock,
+    remove_lock, store_token, write_lock,
 };
 
 // [`StreamText`]'s unit tests call the TRAIT METHOD `read_text` DIRECTLY
@@ -516,6 +521,22 @@ pub enum Attempt {
     /// plan 3.13's ("the upgrade story"), which is why this transport neither
     /// kills the older daemon nor starts a second one at the same endpoint.
     VersionProblem(i64, i64, String),
+    /// The listener handshaked OUR nonce and version, but its `store` identity
+    /// token (decision I5, `core-protocol.md` "Handshake") is NOT this data
+    /// directory's token: the address holds a live phin daemon of ANOTHER
+    /// store — the stale-lock cross-store case the NONCE ECHO alone could never
+    /// tell apart. The texts are the CONFIGURED ADDRESS, the EXPECTED token and
+    /// the token the listener REPORTED, so the refusal can name both; a
+    /// MALFORMED reported token (not 64 lowercase hex chars) is this same
+    /// reading, carried verbatim as the reported text.
+    WrongStore(String, String, String),
+    /// The listener handshooked our nonce and version but reports NO store
+    /// identity at all (no `store` field on the answer line — an older build):
+    /// WHICH store it serves cannot be told, and guessing is forbidden. The
+    /// texts are the CONFIGURED ADDRESS and the EXPECTED token, for the refusal
+    /// of the SAME family ([`SessionFailure::WrongStore`]) with the doc's
+    /// wording "reports no store identity".
+    NoStoreIdentity(String, String),
     /// The frame naming the version request could not be written: the texts are
     /// the endpoint and the OS's own message. NOTHING was ASKED of this
     /// endpoint, which is why this is not a handshake outcome at all.
@@ -588,6 +609,18 @@ pub enum SessionFailure {
     /// [`DEFAULT_SPAWN_WAIT_SECONDS`] (or the caller-given wait); the texts
     /// are the configured address and why the last attempt failed.
     SpawnedUnreachable(String, String),
+    /// The live phin daemon answering the CONFIGURED ADDRESS serves a
+    /// DIFFERENT store — its handshake answer's store identity token is not
+    /// this data directory's token, or it reports no identity at all (decision
+    /// I5, `core-protocol.md` "Handshake"). This is a FINAL refusal, like
+    /// [`SessionFailure::NotAtEndpoint`]: the address IS held by a live phin
+    /// daemon, so NOTHING here spawns a second one. The texts are the
+    /// CONFIGURED ADDRESS and a message ASSEMBLED by [`refuse`] that names
+    /// BOTH TOKENS (the token this data directory expects and the token the
+    /// daemon reported) or states that the daemon "reports no store identity"
+    /// — the second text is that assembled message, never bare tokens left for
+    /// a caller to arrange.
+    WrongStore(String, String),
 }
 
 /// The seam that starts the daemon child, taking the executable path and the
@@ -761,6 +794,32 @@ fn refuse(attempt: Attempt, address: String) -> Vec<SessionFailure> {
         Attempt::VersionProblem(seen, spoken, at) => {
             return [SessionFailure::VersionSpoken(seen, spoken, at.to_string())].to_vec();
         }
+        // The WRONG-STORE family (decision I5): the listener PROVED it is a
+        // phin daemon echoing this lock's nonce at this build's version — the
+        // question is now WHICH store it serves, and the answer makes the
+        // refusal FINAL. [`connect_or_spawn`] never reaches the SPAWN path for
+        // these readings (its fall-through is `Attempt::NothingListening`
+        // ONLY), and the texts below name the address and BOTH tokens, one
+        // wording for a token that names another store, one for a listener
+        // that reports no identity at all.
+        Attempt::WrongStore(at, expected, reported) => {
+            return [SessionFailure::WrongStore(
+                at.to_string(),
+                format!(
+                    "the live daemon reports store identity [{reported}], while this data directory's store identity is [{expected}]; it serves a different store, and no second daemon is started for a taken address"
+                ),
+            )]
+            .to_vec();
+        }
+        Attempt::NoStoreIdentity(at, expected) => {
+            return [SessionFailure::WrongStore(
+                at.to_string(),
+                format!(
+                    "the live daemon reports no store identity, while this data directory's store identity is [{expected}]; no second daemon is started for a taken address"
+                ),
+            )]
+            .to_vec();
+        }
         Attempt::NothingListening(at, complaint) => {
             return [SessionFailure::SpawnedUnreachable(
                 at.to_string(),
@@ -831,6 +890,15 @@ pub fn connect_or_spawn(
                 );
             }
             let address = endpoint_text(endpoint.host.to_string(), endpoint.port);
+            // The store identity token of THIS data directory (decision I5):
+            // the SAME rule the daemon applies to its own data directory and
+            // reports on every handshake answer, so the store check of
+            // [`open_session`] tells THIS store's daemon from another store's
+            // one — the stale-lock cross-store hijack, closed: a WRONG token
+            // makes the refusal FINAL (the address holds a live phin daemon,
+            // never a second one), and this flow still only ever SPAWNS when
+            // NOTHING listens there.
+            let expected_store = store_token(data_dir);
             let lock_read = read_lock(data_dir);
             let mut stale_nonce = String::new();
             match lock_read {
@@ -896,6 +964,7 @@ pub fn connect_or_spawn(
                 let attempt = open_session(
                     &endpoint,
                     stale_nonce.to_string(),
+                    expected_store.to_string(),
                     handshake_seconds,
                     idle_seconds,
                 );
@@ -979,6 +1048,7 @@ pub fn connect_or_spawn(
                             let attempt = open_session(
                                 &endpoint,
                                 fresh_nonce,
+                                expected_store.to_string(),
                                 handshake_seconds,
                                 idle_seconds,
                             );
@@ -1036,6 +1106,7 @@ pub fn connect_or_spawn(
 pub fn open_session(
     endpoint: &Endpoint,
     nonce: String,
+    expected_store: String,
     handshake_seconds: i64,
     idle_seconds: i64,
 ) -> (Option<Connection>, Attempt) {
@@ -1140,7 +1211,7 @@ pub fn open_session(
                                     return (None, Attempt::PendingFull(address, seen));
                                 }
                                 AnswerLine::Got(line) => {
-                                    match check_handshake_answer(&nonce, &line) {
+                                    match check_handshake_answer(&nonce, &line, &expected_store) {
                                         HandshakeCheck::Echoed => {
                                             // The pair goes out ONLY here. The read
                                             // timeout is widened to the idle timeout
@@ -1211,6 +1282,27 @@ pub fn open_session(
                                                 Attempt::VersionProblem(
                                                     spoken, this_build, address,
                                                 ),
+                                            );
+                                        }
+                                        // The WRONG-STORE family of decision I5:
+                                        // the echo and the versions passed, so the
+                                        // listener IS a phin daemon — the tokens
+                                        // say it is NOT THIS STORE's one (a wrong
+                                        // token, whatever its shape, and a missing
+                                        // token alike). The pair stays un handed
+                                        // and [`connect_or_spawn`] makes the
+                                        // refusal FINAL: the address is held, a
+                                        // second daemon is never spawned.
+                                        HandshakeCheck::WrongStore(expected, reported) => {
+                                            return (
+                                                None,
+                                                Attempt::WrongStore(address, expected, reported),
+                                            );
+                                        }
+                                        HandshakeCheck::NoStoreIdentity => {
+                                            return (
+                                                None,
+                                                Attempt::NoStoreIdentity(address, expected_store),
                                             );
                                         }
                                     }
@@ -1770,8 +1862,10 @@ impl interpret::TextInput for Replayed<'_> {
 
 /// Serve ONE accepted connection: gate its FIRST line on the handshake, then
 /// hand the socket pair to plan 3.4's interpreter loop —
-/// [`interpret::run_session`] with the daemon's lock-DERIVED session id —
-/// exactly as [`open_session`] hands a pair to the same loop on the interface
+/// [`interpret::run_session`] with the daemon's lock-DERIVED session id and its
+/// OWN store identity token (decision I5: every handshake answer this daemon
+/// gives carries it, so an interface can refuse a daemon of another store)
+/// — exactly as [`open_session`] hands a pair to the same loop on the interface
 /// side. THE HANDSHAKE IS ENFORCED HERE (GitHub issue #1, the user's option 1 of
 /// 2026-12-01): `core-protocol.md`'s Handshake section says the `version`
 /// handshake is performed "before any other command", and until this gate that
@@ -1788,6 +1882,7 @@ pub fn serve_one_connection(
     stream: TcpStream,
     window_seconds: i64,
     session: &str,
+    store: &str,
     work: &mut dyn interpret::Work,
 ) -> (SessionEnd, SessionSilence) {
     // The listener of [`serve_daemon`] is NON-BLOCKING, and on this platform
@@ -1872,7 +1967,13 @@ pub fn serve_one_connection(
                     replay: gate.raw,
                     inner_end: gate.end,
                 };
-                interpret::run_session(&mut input, &mut sink, work, session.to_string())
+                interpret::run_session(
+                    &mut input,
+                    &mut sink,
+                    work,
+                    session.to_string(),
+                    Some(store.to_string()),
+                )
             };
             // What the session LEFT of the SHARED window, measured FROM the
             // last COMMAND LINE it READ — or, when it read NONE, its WHOLE
@@ -1963,6 +2064,7 @@ pub fn serve_daemon(
     idle_seconds: i64,
     work: &mut dyn interpret::Work,
     session: String,
+    store: String,
 ) -> DaemonExit {
     match listener.set_nonblocking(true) {
         Err(_) => {}
@@ -2004,7 +2106,7 @@ pub fn serve_daemon(
                 // accept loop PLUS a FRESH 15 MINUTES on the socket, ~30
                 // MINUTES holding `state/core.lock`) is IMPOSSIBLE.
                 let window_seconds = whole_seconds_left(idle_millis - since_command_ms);
-                let served = serve_one_connection(stream, window_seconds, &session, work);
+                let served = serve_one_connection(stream, window_seconds, &session, &store, work);
                 match served.0 {
                     SessionEnd::IdleTimeout => {
                         return DaemonExit::IdleExit(remove_lock(data_dir));
@@ -2600,6 +2702,13 @@ struct ListenerSpec {
     /// NOT (route 2 of the review findings). ZERO or NEGATIVE keeps this
     /// build's version.
     pub hello_version: i64,
+
+    /// The `store` IDENTITY token the fake's hello carries (decision I5). When
+    /// NON-EMPTY the fake answers with THIS token; EMPTY is the shape of an
+    /// OLDER daemon whose answer line carries no `store` field at all — the
+    /// interface then refuses with the typed wrong-store/"reports no store
+    /// identity" reading rather than reusing the listener.
+    pub store: String,
 }
 
 /// What a FAKE listener THREAD (the clause (b)/(c) fake daemon answering
@@ -2693,12 +2802,21 @@ fn fake_listener_work(work: BoundFakeListener) {
                                     if spec.hello_version > 0 {
                                         claimed_version = spec.hello_version;
                                     }
+                                    // The `store` identity token of the answer:
+                                    // EMPTY is the older daemon's line with NO
+                                    // `store` key at all (decision I5).
+                                    let answer_store = if spec.store.len() > 0 {
+                                        Some(spec.store.to_string())
+                                    } else {
+                                        None
+                                    };
                                     match proto::codec::encode_frame(
                                         &proto::codec::Message::Outbound(
                                             proto::event::Event::Hello(
                                                 asked_back.to_string(),
                                                 spec.session.to_string(),
                                                 claimed_version,
+                                                answer_store,
                                             ),
                                         ),
                                     ) {
@@ -2789,7 +2907,7 @@ fn start_listening_fake(spec: ListenerSpec) {
 }
 
 #[cfg(test)]
-fn start_fake_daemon(host: String, port: i64, session: String) {
+fn start_fake_daemon(host: String, port: i64, session: String, store: String) {
     let spec = ListenerSpec {
         host: host.to_string(),
         port: port,
@@ -2798,6 +2916,7 @@ fn start_fake_daemon(host: String, port: i64, session: String) {
         answers_hello: true,
         reply_nonce: String::new(),
         hello_version: 0,
+        store: store.to_string(),
     };
     start_listening_fake(spec);
 }
@@ -2812,6 +2931,7 @@ fn start_foreign_listener(host: String, port: i64, log_path: String) {
         answers_hello: false,
         reply_nonce: String::new(),
         hello_version: 0,
+        store: String::new(),
     };
     start_listening_fake(spec);
 }
@@ -3041,6 +3161,12 @@ impl Spawner for FakeSpawner {
                 self.host.to_string(),
                 self.port,
                 self.new_session.to_string(),
+                // The fake daemon plays a REAL one: its hello carries the
+                // store identity token of the data directory the spawn flow
+                // hands it (`--data-dir=`), which is exactly the token the
+                // interface expects from its OWN `store_token(data_dir)`
+                // (decision I5) — so the reuse past the spawn stays green.
+                store_token(&std::path::PathBuf::from(self.data_dir_text.to_string())),
             );
         }
         return self.succeed_start;
@@ -3053,6 +3179,16 @@ impl Spawner for FakeSpawner {
 // process-level halves live in `core/tests/transport_lifecycle.rs`.
 // ----------------------------------------------------------------------------
 
+/// A WELLFORMED store identity token the tests of this module use wherever a
+/// token VALUE does not matter — the same 64-lowercase-hex shape
+/// `proto::handshake::is_wellformed_store_token` fixes. Where the VALUE
+/// matters (the reuse/stale clauses through `connect_or_spawn`), the token is
+/// the one `store_token` computes over the test's own scratch directory, which
+/// the fake daemon of [`FakeSpawner`] and the direct `start_fake_daemon` of the
+/// reuse clauses both answer with.
+#[cfg(test)]
+const TEST_STORE: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
 /// Wait until an open session at the endpoint can be handshaked. Every fake
 /// listener of this module is BOUND BY THE CALLING THREAD (see
 /// [`BoundFakeListener`]), so the listener is THERE before the first attempt;
@@ -3060,7 +3196,7 @@ impl Spawner for FakeSpawner {
 /// is started by ANOTHER thread. Only `NothingListening` RETRIES; every other
 /// outcome — INCLUDING a REFUSAL — means the listener is there.
 #[cfg(test)]
-fn wait_for_handshake(endpoint: &Endpoint, nonce: String) -> Attempt {
+fn wait_for_handshake(endpoint: &Endpoint, nonce: String, expected_store: String) -> Attempt {
     let mut last =
         Attempt::NothingListening(endpoint.host.to_string(), "wait exhausted".to_string());
     let mut tries: i64 = 0;
@@ -3068,6 +3204,7 @@ fn wait_for_handshake(endpoint: &Endpoint, nonce: String) -> Attempt {
         let attempt = open_session(
             endpoint,
             nonce.to_string(),
+            expected_store.to_string(),
             HANDSHAKE_TIMEOUT_SECONDS,
             DEFAULT_IDLE_SECONDS,
         );
@@ -3244,12 +3381,17 @@ fn an_existing_daemon_is_reused_starts_no_second_core_and_keeps_the_lock_file() 
         Err(_) => {}
         Ok(_) => {}
     }
-    start_fake_daemon(DEFAULT_ADDRESS.to_string(), port, session_id_of(&nonce));
+    start_fake_daemon(
+        DEFAULT_ADDRESS.to_string(),
+        port,
+        session_id_of(&nonce),
+        store_token(&dir),
+    );
     let endpoint = Endpoint {
         host: DEFAULT_ADDRESS.to_string(),
         port: port,
     };
-    match wait_for_handshake(&endpoint, nonce.to_string()) {
+    match wait_for_handshake(&endpoint, nonce.to_string(), store_token(&dir)) {
         Attempt::Handshook(_, _) => {}
         _ => {
             assert!(false);
@@ -3395,7 +3537,7 @@ fn an_unrelated_listener_is_refused_naming_the_configured_address_and_only_the_h
     // Make sure the FOREIGN listener is up BEFORE the DISCOVERY runs
     // (else the test would read the port EMPTY and take the spawn path
     // of clause (c) instead):
-    match wait_for_handshake(&endpoint, nonce.to_string()) {
+    match wait_for_handshake(&endpoint, nonce.to_string(), TEST_STORE.to_string()) {
         Attempt::NotOurDaemon(_, _) => {}
         _ => {
             assert!(false);
@@ -3634,14 +3776,19 @@ fn a_malformed_lock_naming_a_wellformed_nonce_handshakes_through_and_starts_no_d
             assert!(false);
         }
     }
-    start_fake_daemon(DEFAULT_ADDRESS.to_string(), port, session_id_of(&nonce));
+    start_fake_daemon(
+        DEFAULT_ADDRESS.to_string(),
+        port,
+        session_id_of(&nonce),
+        store_token(&dir),
+    );
     let endpoint = Endpoint {
         host: DEFAULT_ADDRESS.to_string(),
         port: port,
     };
     // The listener is UP before the discovery runs (else the test would read an
     // EMPTY port and take the spawn path of the stale lock instead).
-    match wait_for_handshake(&endpoint, nonce.to_string()) {
+    match wait_for_handshake(&endpoint, nonce.to_string(), store_token(&dir)) {
         Attempt::Handshook(_, _) => {}
         _ => {
             assert!(false);
@@ -4002,7 +4149,7 @@ fn a_malformed_lock_naming_a_wellformed_nonce_opposite_a_foreign_listener_refuse
     };
     // The FOREIGN peer is up BEFORE the discovery runs, else this test would read
     // an EMPTY port and fall through to the spawn path of the test above.
-    match wait_for_handshake(&endpoint, nonce.to_string()) {
+    match wait_for_handshake(&endpoint, nonce.to_string(), TEST_STORE.to_string()) {
         Attempt::NotOurDaemon(_, _) => {}
         _ => {
             assert!(false);
@@ -4079,6 +4226,7 @@ fn the_connection_gate_refuses_a_hand_built_endpoint_the_configuration_would_ref
     match open_session(
         &wide,
         "aaaaaaaaaaaaaaaa".to_string(),
+        TEST_STORE.to_string(),
         HANDSHAKE_TIMEOUT_SECONDS,
         DEFAULT_IDLE_SECONDS,
     ) {
@@ -4102,6 +4250,7 @@ fn the_connection_gate_refuses_a_hand_built_endpoint_the_configuration_would_ref
     match open_session(
         &blank,
         "aaaaaaaaaaaaaaaa".to_string(),
+        TEST_STORE.to_string(),
         HANDSHAKE_TIMEOUT_SECONDS,
         DEFAULT_IDLE_SECONDS,
     ) {
@@ -4383,6 +4532,7 @@ fn an_illformed_nonce_is_refused_before_the_peer_is_asked_for_a_version_request(
     match open_session(
         &endpoint,
         "NOT-A-NONCE".to_string(),
+        TEST_STORE.to_string(),
         HANDSHAKE_TIMEOUT_SECONDS,
         DEFAULT_IDLE_SECONDS,
     ) {
@@ -4456,6 +4606,7 @@ fn hello_of(lines: &Vec<String>) -> (String, String) {
                 proto::codec::Message::Outbound(proto::event::Event::Hello(
                     nonce_field,
                     session_field,
+                    _,
                     _,
                 )) => {
                     return (nonce_field.to_string(), session_field.to_string());
@@ -4687,6 +4838,7 @@ fn one_daemon_hands_hellos_to_two_interfaces_which_interleave_whole_command_by_w
                                 1,
                                 &mut work,
                                 "core-shared".to_string(),
+                                TEST_STORE.to_string(),
                             );
                             match dbg_exit {
                                 DaemonExit::IdleExit(Removal::WasAbsent) => {}
@@ -4794,7 +4946,14 @@ fn a_connection_sending_shutdown_ends_the_daemon_and_lock_removal_is_reported() 
                         Ok(_) => {}
                     }
                     let mut nowhere = interpret::wired_nowhere();
-                    match serve_daemon(&listener, &dir, 1, &mut nowhere, "core-6f2c".to_string()) {
+                    match serve_daemon(
+                        &listener,
+                        &dir,
+                        1,
+                        &mut nowhere,
+                        "core-6f2c".to_string(),
+                        TEST_STORE.to_string(),
+                    ) {
                         DaemonExit::ShutdownExit(removal) => match removal {
                             Removal::Removed => {}
                             _ => {
@@ -4838,6 +4997,7 @@ fn start_hello_answering_fake(
     session: String,
     reply_nonce: String,
     hello_version: i64,
+    store: String,
 ) {
     // The fake daemon of routes 1 and 2: it answers the version request with
     // a `hello` of THIS build's framing, but with the nonce and/or the
@@ -4854,6 +5014,7 @@ fn start_hello_answering_fake(
         answers_hello: true,
         reply_nonce: reply_nonce.to_string(),
         hello_version: hello_version,
+        store: store.to_string(),
     };
     start_listening_fake(spec);
 }
@@ -4878,12 +5039,13 @@ fn a_hello_answer_echoing_another_nonce_is_refused_as_not_our_daemon() {
         "core-6f2c".to_string(),
         foreign.to_string(),
         PROTOCOL_VERSION,
+        TEST_STORE.to_string(),
     );
     let endpoint = Endpoint {
         host: "127.0.0.1".to_string(),
         port: port,
     };
-    match wait_for_handshake(&endpoint, asked) {
+    match wait_for_handshake(&endpoint, asked, TEST_STORE.to_string()) {
         Attempt::NotOurDaemon(at, complaint) => {
             assert!(at == endpoint_text("127.0.0.1".to_string(), port));
             assert!(complaint.len() > 0);
@@ -4920,12 +5082,13 @@ fn a_hello_answer_at_another_protocol_version_is_reported_as_the_spoken_version_
         "core-6f2c".to_string(),
         String::new(),
         PROTOCOL_VERSION + 1,
+        TEST_STORE.to_string(),
     );
     let endpoint = Endpoint {
         host: "127.0.0.1".to_string(),
         port: port,
     };
-    match wait_for_handshake(&endpoint, asked) {
+    match wait_for_handshake(&endpoint, asked, TEST_STORE.to_string()) {
         Attempt::VersionProblem(seen, spoken, at) => {
             assert!(seen == PROTOCOL_VERSION + 1);
             assert!(spoken == PROTOCOL_VERSION);
@@ -5147,7 +5310,8 @@ fn a_connection_that_never_sends_a_line_ends_the_session_as_the_connections_idle
                 Ok(pair) => {
                     let mut nowhere = interpret::wired_nowhere();
                     let session_text = "core-6f2c".to_string();
-                    let served = serve_one_connection(pair.0, 1, &session_text, &mut nowhere);
+                    let served =
+                        serve_one_connection(pair.0, 1, &session_text, TEST_STORE, &mut nowhere);
                     match served.0 {
                         SessionEnd::IdleTimeout => {}
                         _ => {
@@ -5192,7 +5356,14 @@ fn a_daemon_that_never_sees_a_connection_exits_idle_on_the_accept_loop_clock() {
         }
         Ok(listener) => {
             let mut nowhere = interpret::wired_nowhere();
-            match serve_daemon(&listener, &dir, 1, &mut nowhere, "core-6f2c".to_string()) {
+            match serve_daemon(
+                &listener,
+                &dir,
+                1,
+                &mut nowhere,
+                "core-6f2c".to_string(),
+                TEST_STORE.to_string(),
+            ) {
                 DaemonExit::IdleExit(removal) => match removal {
                     Removal::Removed => {}
                     _ => {
@@ -5279,7 +5450,14 @@ fn a_quiet_connection_ends_the_daemon_through_the_idle_timeout_arm_of_the_accept
             };
             start_quiet_peer(bye);
             let mut nowhere = interpret::wired_nowhere();
-            match serve_daemon(&listener, &dir, 2, &mut nowhere, "core-6f2c".to_string()) {
+            match serve_daemon(
+                &listener,
+                &dir,
+                2,
+                &mut nowhere,
+                "core-6f2c".to_string(),
+                TEST_STORE.to_string(),
+            ) {
                 DaemonExit::IdleExit(removal) => match removal {
                     Removal::Removed => {}
                     _ => {
@@ -5416,6 +5594,7 @@ fn shared_window_run(
                 window_seconds,
                 &mut nowhere,
                 "core-6f2c".to_string(),
+                TEST_STORE.to_string(),
             );
             let spent = millis_between(started, Instant::now());
             match read_lock(&dir) {
@@ -6161,6 +6340,7 @@ fn served_over_gate(
     listener: &TcpListener,
     window_seconds: i64,
     session: String,
+    store: String,
     frames: Vec<String>,
     closes_write: bool,
 ) -> (SessionEnd, SessionSilence, String) {
@@ -6205,7 +6385,8 @@ fn served_over_gate(
         }
         Ok(pair) => {
             let mut nowhere = interpret::wired_nowhere();
-            let served = serve_one_connection(pair.0, window_seconds, &session, &mut nowhere);
+            let served =
+                serve_one_connection(pair.0, window_seconds, &session, &store, &mut nowhere);
             // The daemon ANSWERED and then closed the connection: whatever it
             // wrote is read to the end, deadline bounded in case a refusal ever
             // failed to close the socket.
@@ -6296,7 +6477,14 @@ fn a_first_frame_that_is_not_a_version_handshake_is_refused_and_closed() {
         }
         Ok(listener) => {
             let frames = [inbound_frame(proto::command::Command::Cancel)].to_vec();
-            let served = served_over_gate(&listener, 5, "core-6f2c".to_string(), frames, true);
+            let served = served_over_gate(
+                &listener,
+                5,
+                "core-6f2c".to_string(),
+                TEST_STORE.to_string(),
+                frames,
+                true,
+            );
             match served.0 {
                 SessionEnd::HandshakeRefused => {}
                 _ => {
@@ -6344,7 +6532,14 @@ fn an_unparseable_first_frame_is_refused() {
         }
         Ok(listener) => {
             let frames = ["this is not a frame of the table\n".to_string()].to_vec();
-            let served = served_over_gate(&listener, 5, "core-6f2c".to_string(), frames, true);
+            let served = served_over_gate(
+                &listener,
+                5,
+                "core-6f2c".to_string(),
+                TEST_STORE.to_string(),
+                frames,
+                true,
+            );
             match served.0 {
                 SessionEnd::HandshakeRefused => {}
                 _ => {
@@ -6378,7 +6573,14 @@ fn a_version_first_frame_with_a_malformed_nonce_is_refused() {
         }
         Ok(listener) => {
             let frames = [version_request_frame("6F2C1A48E0B7D9C3")].to_vec();
-            let served = served_over_gate(&listener, 5, "core-6f2c".to_string(), frames, true);
+            let served = served_over_gate(
+                &listener,
+                5,
+                "core-6f2c".to_string(),
+                TEST_STORE.to_string(),
+                frames,
+                true,
+            );
             match served.0 {
                 SessionEnd::HandshakeRefused => {}
                 _ => {
@@ -6418,7 +6620,14 @@ fn a_version_first_frame_is_answered_with_hello_normally() {
                 inbound_frame(proto::command::Command::Shutdown),
             ]
             .to_vec();
-            let served = served_over_gate(&listener, 5, "core-6f2c".to_string(), frames, true);
+            let served = served_over_gate(
+                &listener,
+                5,
+                "core-6f2c".to_string(),
+                TEST_STORE.to_string(),
+                frames,
+                true,
+            );
             match served.0 {
                 SessionEnd::ShutDown => {}
                 _ => {
@@ -6452,7 +6661,15 @@ fn a_version_first_frame_is_answered_with_hello_normally() {
                         echoed,
                         session_text,
                         version,
+                        store_text,
                     )) => {
+                        if store_text != Some(TEST_STORE.to_string()) {
+                            println!(
+                                "the `hello` line reports store identity [{:?}], not this daemon's token [{}] — decision I5 orders the daemon to carry its own token into every handshake answer",
+                                store_text, TEST_STORE
+                            );
+                            assert!(false);
+                        }
                         if echoed != nonce {
                             println!(
                                 "the `hello` line echoes [{echoed}], not the nonce this connection announced [{asked}]",

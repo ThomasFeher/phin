@@ -297,6 +297,16 @@ fn failure_text(failure: &transport::SessionFailure) -> String {
                 "the core daemon was started but never answered at [{address}]: {reason}"
             );
         }
+        transport::SessionFailure::WrongStore(address, complaint) => {
+            // Decision I5: the address holds a LIVE phin daemon — of another
+            // store, or one reporting no store identity — so the refusal names
+            // the address and the complaint (which carries BOTH tokens, or
+            // says "reports no store identity") and promises what the user
+            // must not get: no second daemon, no silent wrong-store session.
+            return format!(
+                "the listener at [{address}] is not a phin daemon of this store: {complaint}"
+            );
+        }
     }
 }
 
@@ -401,6 +411,14 @@ mod tests {
                 "127.0.0.1:1".to_string(),
                 "nothing listened there".to_string(),
             ),
+            transport::SessionFailure::WrongStore(
+                "127.0.0.1:1".to_string(),
+                "the live daemon reports store identity [aaaa], while this data directory's store identity is [bbbb]; it serves a different store, and no second daemon is started for a taken address".to_string(),
+            ),
+            transport::SessionFailure::WrongStore(
+                "127.0.0.1:1".to_string(),
+                "the live daemon reports no store identity, while this data directory's store identity is [bbbb]; no second daemon is started for a taken address".to_string(),
+            ),
         ] {
             let text = failure_text(&failure);
             let names_address = match &failure {
@@ -423,6 +441,31 @@ mod tests {
             }
             assert!(exit_code(&Outcome::Lost(text.to_string())) == 1);
         }
+        // The WRONG-STORE family of decision I5: the text names the address
+        // AND carries both tokens (or the "reports no store identity"
+        // wording) out of the complaint, and states the one thing the flow
+        // will NOT do — start a second daemon at the taken address.
+        let wrong = failure_text(&transport::SessionFailure::WrongStore(
+            "127.0.0.1:1".to_string(),
+            "the live daemon reports store identity [aaaa], while this data directory's store identity is [bbbb]; it serves a different store, and no second daemon is started for a taken address".to_string(),
+        ));
+        assert!(wrong.contains("127.0.0.1:1"), "address named: {wrong}");
+        assert!(
+            wrong.contains("[aaaa]") && wrong.contains("[bbbb]"),
+            "both tokens carried: {wrong}"
+        );
+        assert!(
+            wrong.contains("no second daemon is started"),
+            "the no-spawn promise stated: {wrong}"
+        );
+        let no_identity = failure_text(&transport::SessionFailure::WrongStore(
+            "127.0.0.1:1".to_string(),
+            "the live daemon reports no store identity, while this data directory's store identity is [bbbb]; no second daemon is started for a taken address".to_string(),
+        ));
+        assert!(
+            no_identity.contains("reports no store identity"),
+            "the missing-token wording carried: {no_identity}"
+        );
         // A list of them is joined, and an empty list is reported honestly.
         let joined = failures_text(
             [

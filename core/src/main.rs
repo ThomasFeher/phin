@@ -404,12 +404,19 @@ fn daemon_status(args: Vec<String>) -> i32 {
                             AnalysisWork::new(settings.data_dir.clone()),
                         ),
                     );
+                    // The store identity token of THIS daemon's data directory
+                    // (decision I5): computed ONCE here — the same
+                    // `transport_cfg::store_token` rule the interface applies
+                    // to its own data directory — and carried into every
+                    // handshake answer `serve_daemon` gives on this handle.
+                    let store_identity = transport_cfg::store_token(&settings.data_dir);
                     let exit = transport::serve_daemon(
                         &handle.listener,
                         &settings.data_dir,
                         settings.idle_seconds,
                         &mut refine_work,
                         handle.session,
+                        store_identity,
                     );
                     match exit {
                         // The two DOCUMENTED clean exits; a lock left BEHIND

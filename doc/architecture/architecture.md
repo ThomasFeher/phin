@@ -261,6 +261,7 @@ CFG -> ANA
 - On a failed or missing handshake the interface starts a core daemon process, which connects to the configured address, performs the handshake and writes the lock file. The daemon child is started with its standard streams detached, so it never holds an interface's pipes or terminal open.
 - A lock file that exists but cannot be read is neither an absent one nor a failed handshake: the interface reports an error naming the configured address and starts no daemon, because the daemon that wrote the lock is not known to be gone.
 - A port occupied by an unrelated process fails the handshake and is reported as an error naming the configured address; the interface never sends commands to an unknown process.
+- The handshake answer also carries the daemon's store identity token (see `core-protocol.md`, "Handshake"), so a stale lock pointing at a *different* store's running daemon is refused by name: the error names the configured address and both store identities, and no second daemon is started at the taken address, because the listener IS a phin daemon and commands must never go to the wrong store.
 
 ## Refinement of a classification (R004)
 
@@ -380,7 +381,7 @@ Strategy: **connect to an existing daemon, otherwise start one.**
 
 - Transport: JSON-Lines over a stream on `127.0.0.1`, one connection per session. TCP is chosen over a Unix domain socket because Windows and macOS must stay possible without platform specific code.
 - Address: `core.address` and `core.port` in the TOML configuration, default `127.0.0.1:47623`. Both keys are configuration, the framing (newline) is not.
-- Discovery: the core writes a lock file `state/core.lock` in the data directory containing the address and a nonce. An interface process reads the lock file, connects and performs a handshake (`version` + nonce). A successful handshake means *our* daemon is running; a failed one means the lock file is stale and a new daemon is started. Liveness of a process id is never used as the test, because a port can be reused by an unrelated process.
+- Discovery: the core writes a lock file `state/core.lock` in the data directory containing the address and a nonce. An interface process reads the lock file, connects and performs a handshake (`version` + nonce). A successful handshake means *our* daemon of *this store* is running (the answer's store identity token names the store it serves, see `core-protocol.md`, "Handshake"); a failed one means the lock file is stale and a new daemon is started — EXCEPT when the listener proves itself a phin daemon of another store, which is refused by name with no new daemon at the taken address. Liveness of a process id is never used as the test, because a port can be reused by an unrelated process.
 - Sharing: several interface processes may use the same daemon at the same time; the core serializes commands, so commands from different interfaces are simply interleaved.
 - Shutdown: the core exits after an idle timeout (configurable, default 15 minutes without commands) or on an explicit `shutdown` command. The lock file is removed on exit.
 - Cost: the protocol now has a transport layer beneath it, and the daemon has a lifecycle that the interfaces must cope with.
@@ -453,7 +454,7 @@ See Quality Goals Q1–Q3 above.
 | Plugin protocol is untyped | A plugin can emit anything; errors appear only at runtime. | Validate strictly on the core side and report plugin errors as `error` events with the plugin name. |
 | External converters are a dependency | Missing `pandoc` or LibreOffice means no PDF/ODS export. | Detect at start-up and warn; Markdown/HTML always work. |
 | `pdftotext` is a dependency | Bank statement import needs poppler-utils on the user's system. | Detect at start-up and report a clear error; the alternative native parser (`pdfium`) is a contained change in Import & Extraction. |
-| The configured port can be occupied | Another process may listen on the configured address. | The handshake (version + nonce) rejects foreign listeners before any command is sent. |
+| The configured port can be occupied | Another process may listen on the configured address. | The handshake (version + nonce, and the answer's store identity token) rejects foreign listeners, and a stale lock pointing at another store's daemon is refused by name, before any command is sent. |
 | Daemon lifecycle is visible to the user | A daemon that exits after the idle timeout can end a long session unexpectedly. | Generous default timeout; `shutdown` command for explicit exit; the interface restarts a daemon transparently. |
 | First mail import is slow | ≈ 4.4 GB of mbox files. | Incremental import with per-file markers; progress events; optional use of the Thunderbird index. |
 | Thunderbird databases may be locked | Observed: `global-messages-db.sqlite` could not be opened while Thunderbird was running. | Treat it as optional; the mbox files are the source of truth. |
@@ -478,5 +479,5 @@ See Quality Goals Q1–Q3 above.
 | minor unit | Smallest subunit of a currency; amounts are stored as a number of minor units. |
 | provenance | The file or mail a transaction or annotation was extracted from. |
 | idempotence | Re-running the pipeline produces the same result and does not duplicate data. |
-| handshake | The `version` + nonce exchange an interface performs with the core before it sends any command; it proves that the listener is our daemon. |
+| handshake | The `version` + nonce exchange an interface performs with the core before it sends any command; it proves that the listener is our daemon, and through the answer's store identity token which store's daemon it is. |
 | lock file | `state/core.lock` in the data directory: the address of the running core daemon plus its nonce. |

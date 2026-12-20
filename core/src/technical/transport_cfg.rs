@@ -1277,6 +1277,69 @@ pub fn mint_nonce(seed: &str) -> String {
     return id::first_chars(&id::sha256_hex(&seed), NONCE_HEX_CHARS);
 }
 
+/// The STORE IDENTITY token of a data directory (decision I5, plan 2026-12-15
+/// item T12): the FULL lowercase-hex SHA-256 of the BYTES of the store
+/// directory path the core works on — `std::fs::canonicalize(data_dir)` when it
+/// SUCCEEDS (an existing store: the canonical path, symlinks resolved, is the
+/// identity), and the ABSOLUTE path as handed to the core when it does NOT (a
+/// FRESH store: there is no canonical spelling of a path that does not exist
+/// yet, and a relative hand-off is made absolute against the current directory
+/// of the process, which is what `--data-dir=` or the current directory of
+/// `data-files.md` means for both the daemon and the interface).
+///
+/// This is the ONE home of the token rule: the DAEMON includes it in every
+/// handshake `hello` (via `main.rs` -> `transport::serve_daemon`), and the
+/// INTERFACE compares its OWN reading of the SAME rule over its own data
+/// directory against the token on the answer line
+/// (`transport::connect_or_spawn`/`open_session`). A SHAPE mismatch is never
+/// this function's question: the token's 64-lowercase-hex shape rule lives in
+/// `proto::handshake::is_wellformed_store_token`, which the tests below apply
+/// to every token this function mints — and `proto` mints NO digests, so the
+/// digest lives HERE (`sha2`, the same dependency `technical/id.rs` uses for
+/// transaction ids), never in `proto`.
+///
+/// WHY it exists (the stale-lock cross-store hijack of decision I5): a
+/// `state/core.lock` left by a DEAD daemon can point at an address a daemon of
+/// ANOTHER STORE later takes; the nonce echo then PROVES the listener is *a*
+/// phin daemon, not THIS store's, and commands would silently analyze the wrong
+/// store. The token is what tells the two apart on the wire, so an interface
+/// can REFUSE — never spawn — when the address holds the wrong store's daemon.
+pub fn store_token(data_dir: &std::path::Path) -> String {
+    use sha2::Digest;
+    use sha2::Sha256;
+    // The path whose BYTES are hashed. `canonicalize` folds a relative path and
+    // any `.`/`..`/symlink spelling into the ONE identity of an existing
+    // directory; for a path that does not exist the absolute spelling is the
+    // identity, made absolute against the current directory when the hand-off
+    // was relative (the same directory `data-files.md`'s default means).
+    let resolved: std::path::PathBuf = match std::fs::canonicalize(data_dir) {
+        Ok(canonical) => canonical,
+        Err(_reason) => {
+            if data_dir.is_absolute() {
+                data_dir.to_path_buf()
+            } else {
+                match std::env::current_dir() {
+                    Ok(held) => held.join(data_dir),
+                    Err(_) => data_dir.to_path_buf(),
+                }
+            }
+        }
+    };
+    // The path BYTES, not a string reading: a path is a byte string on this
+    // platform (`std::os::unix`), and hashing the bytes is what "the path
+    // BYTES" of the pinned rule means for a non-UTF-8 directory name too.
+    let bytes = {
+        use std::os::unix::ffi::OsStrExt;
+        resolved.as_os_str().as_bytes()
+    };
+    let digest = Sha256::digest(bytes);
+    let mut hex = String::new();
+    for byte in digest.iter() {
+        hex.push_str(&format!("{:02x}", byte));
+    }
+    return hex;
+}
+
 // ============================================================================
 // Tests
 // ============================================================================
@@ -1543,6 +1606,93 @@ fn the_minted_nonce_is_stable_for_a_seed_and_different_across_seeds() {
     assert!(a != c);
     assert!(proto::handshake::is_wellformed_nonce(&a));
     assert!(proto::handshake::is_wellformed_nonce(&c));
+}
+
+#[test]
+fn the_store_token_is_the_full_lowercase_hex_sha256_of_the_store_path_bytes() {
+    // Decision I5 (plan 2026-12-15 item T12), THREE halves of the rule pinned
+    // TOGETHER: (1) the VALUE is the FULL lowercase-hex SHA-256 of the path
+    // BYTES — the recomputation below reads the SAME bytes the function hashes
+    // (`canonicalize` of a SCRATCH directory that EXISTS) and keeps the full
+    // 64 characters, NOT the 10-char cut `id::base_id` takes or the 16-char
+    // cut `mint_nonce` takes; (2) the SHAPE is what `proto` validates
+    // (`proto::handshake::is_wellformed_store_token`, the 64-lowercase-hex
+    // rule of `core-protocol.md` "Handshake" — `proto` mints no digest, so the
+    // digest lives HERE and the shape test lives THERE, pinned together HERE);
+    // (3) `canonicalize` makes the identity ONE: the scratch directory and a
+    // DIFFERENT spelling of the SAME directory (`.` spliced in, which
+    // `canonicalize` folds away) share ONE token, while two DISTINCT
+    // directories never do — the cross-store refusal the token drives
+    // (`transport::connect_or_spawn`) turns on exactly that difference.
+    let left = scratch_dir("the_store_token_two_halves_left".to_string());
+    let right = scratch_dir("the_store_token_two_halves_right".to_string());
+    let token = store_token(&left);
+    assert!(token.len() == proto::handshake::STORE_TOKEN_HEX_CHARS);
+    assert!(proto::handshake::is_wellformed_store_token(&token));
+    // (1) the RECOMPUTED digest of the CANONICAL path's bytes.
+    let canonical = match std::fs::canonicalize(&left) {
+        Err(_) => {
+            assert!(false);
+            return;
+        }
+        Ok(held) => held,
+    };
+    let expected = {
+        use std::os::unix::ffi::OsStrExt;
+        let digest = <sha2::Sha256 as sha2::Digest>::digest(canonical.as_os_str().as_bytes());
+        let mut hex = String::new();
+        for byte in digest.iter() {
+            hex.push_str(&format!("{:02x}", byte));
+        }
+        hex
+    };
+    assert!(token == expected);
+    // (3) ONE identity for ONE directory, however it is spelled.
+    assert!(store_token(&left.join(".").join(".")) == token);
+    assert!(store_token(&canonical) == token);
+    // ... and DISTINCT identities for DISTINCT directories: the cross-store
+    // case of the I5 refusal.
+    assert!(store_token(&right) != token);
+    assert!(proto::handshake::is_wellformed_store_token(&store_token(
+        &right
+    )));
+    cleanup_scratch(&left);
+    cleanup_scratch(&right);
+}
+
+#[test]
+fn the_store_token_of_a_fresh_store_is_the_absolute_path_as_handed() {
+    // The `canonicalize` FALLBACK half of the rule: a store that does NOT
+    // exist yet (the fresh-spawn case of `connect_or_spawn`) has no canonical
+    // spelling, so the identity is the ABSOLUTE path as handed to the core —
+    // a CWD-relative hand-off made absolute against the current directory.
+    // Both spellings of the SAME not-yet-existing path hash to ONE token, and
+    // the token still passes `proto`'s shape rule.
+    let relative = std::path::PathBuf::from("test-scratch-transport-cfg")
+        .join(format!("p{}", std::process::id()))
+        .join("store_token_fresh_never_exists")
+        .to_path_buf();
+    // NOT created — `canonicalize` MUST fail over it (the fallback under test).
+    match std::fs::metadata(&relative) {
+        Ok(_) => {
+            assert!(false);
+            return;
+        }
+        Err(_) => {}
+    }
+    let base = match std::env::current_dir() {
+        Err(_) => {
+            assert!(false);
+            return;
+        }
+        Ok(held) => held,
+    };
+    let absolute = base.join(&relative);
+    let token = store_token(&relative);
+    assert!(proto::handshake::is_wellformed_store_token(&token));
+    assert!(token == store_token(&absolute));
+    // A DIFFERENT fresh path never shares it.
+    assert!(token != store_token(&absolute.join("deeper")));
 }
 
 #[test]

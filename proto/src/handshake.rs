@@ -93,6 +93,14 @@ use serde_json::Value;
 /// The length is a RECORDED INVENTION, kept equal to the doc example's length.
 const NONCE_HEX_CHARS: usize = 16;
 
+/// The length of a wellformed STORE IDENTITY token (decision I5, plan 2026-12-15
+/// item T12): exactly 64 lowercase hex characters — the FULL lowercase-hex
+/// SHA-256 of the store directory path, a rule `doc/architecture/core-protocol.md`
+/// ("Handshake") now fixes. The token VALUE is computed by the CORE
+/// (`core`'s `transport_cfg::store_token`), never here: like [`is_wellformed_nonce`]
+/// for the nonce, this module holds the VALIDATION only.
+pub const STORE_TOKEN_HEX_CHARS: usize = 64;
+
 /// The `address=` key of `state/core.lock`.
 pub const LOCK_ADDRESS_KEY: &str = "address";
 
@@ -312,6 +320,32 @@ pub fn is_wellformed_nonce(nonce: &str) -> bool {
     return true;
 }
 
+/// Whether `token` is a wellformed store identity token: exactly
+/// [`STORE_TOKEN_HEX_CHARS`] characters of lowercase hex, the shape the
+/// "Handshake" section of `doc/architecture/core-protocol.md` fixes for the
+/// `store=` token of the handshake ANSWER line (decision I5). The token itself
+/// is the SHA-256 digest of the store path BYTES, which only the CORE computes
+/// (`transport_cfg::store_token`); this function is the SHAPE gate a token must
+/// pass to be a token at all.
+pub fn is_wellformed_store_token(token: &str) -> bool {
+    if token.len() != STORE_TOKEN_HEX_CHARS {
+        return false;
+    }
+    for character in token.chars() {
+        if character < '0' {
+            return false;
+        }
+        if character > 'f' {
+            return false;
+        }
+        // The gap between `9` and `a` holds no hex digit.
+        if character > '9' && character < 'a' {
+            return false;
+        }
+    }
+    return true;
+}
+
 /// The session id the handshake of one daemon instance answers with, derived from
 /// the nonce of its lock file: the value plan item 3.5 handed as
 /// `interpret::DEFAULT_SESSION` because it had no lock file, which plan item 3.6
@@ -369,6 +403,22 @@ pub enum HandshakeCheck {
     /// The answer carried a different nonce: "the listener is not our daemon";
     /// both nonces are kept so the transport can name them in its error.
     NotEchoed(String, String),
+    /// The answer echoed the nonce and passed the version gates but its `store`
+    /// IDENTITY token is not the token the interface EXPECTED (the third
+    /// argument of [`check_handshake_answer`], the interface's own store token,
+    /// decision I5): the listener IS a phin daemon, but of ANOTHER store — the
+    /// stale-lock cross-store hijack `doc/architecture/core-protocol.md`
+    /// ("Handshake") now refuses. BOTH tokens are kept (the expected one and
+    /// the one reported) so the transport can NAME both in its typed refusal.
+    /// A MALFORMED reported token (not [`STORE_TOKEN_HEX_CHARS`] lowercase hex)
+    /// is this same reading: whatever it is, it is not OUR store.
+    WrongStore(String, String),
+    /// The answer line carries NO `store` identity token at all: an OLDER
+    /// daemon whose build predates decision I5. The interface refuses exactly
+    /// like [`HandshakeCheck::WrongStore`] — the wording is "reports no store
+    /// identity" — because an unidentified daemon must not be told apart from
+    /// a foreign store's one by guessing.
+    NoStoreIdentity,
     /// The answer line decoded, but is not a `hello` event at all; the name is
     /// what was seen. An unrelated process on the configured address answers
     /// something else — the transport reports it and does NOT start a daemon,
@@ -437,8 +487,12 @@ fn read_answer_line(line: &str) -> AnswerLine {
 }
 
 /// Check the daemon's answer to [`version_request_frame`]: decode one line,
-/// compare the echoed nonce with the nonce sent ("Handshake") and the version
-/// with the version this build speaks ("Versioning").
+/// compare the echoed nonce with the nonce sent ("Handshake"), the version
+/// with the version this build speaks ("Versioning"), and — ONLY AFTER the
+/// nonce echo passed — the `store` IDENTITY token with the token the interface
+/// EXPECTS, `expected_store` (the interface's own store token of its own data
+/// directory, decision I5; the interface computes it with the CORE's
+/// `transport_cfg::store_token`, since `proto` mints no digests).
 ///
 /// The version is compared FIRST and EXACTLY: `core-protocol.md` ("Versioning")
 /// says the handshake compares versions before any command is sent, and the
@@ -449,8 +503,19 @@ fn read_answer_line(line: &str) -> AnswerLine {
 /// either a `v` [`read_version`] refuses or a `hello` claiming another `version`
 /// — both are a [`HandshakeCheck::VersionMismatch`], which is NEITHER "our
 /// daemon" NOR "the address is taken by an unrelated process", and an interface
-/// may send no commands in either case.
-pub fn check_handshake_answer(nonce_sent: &str, line: &str) -> HandshakeCheck {
+/// may send no commands in either case. The STORE check runs LAST, after the
+/// echo passed, so an echo mismatch keeps its existing reading (a listener that
+/// is not OUR daemon at all) before the question of WHICH of our daemons it is.
+/// A MISSING `store` token (an older daemon) is [`HandshakeCheck::NoStoreIdentity`],
+/// and a token that is not the expected one is [`HandshakeCheck::WrongStore`]
+/// naming BOTH tokens: an interface refusing to send commands to either is
+/// `core`'s decision, stated by `connect_or_spawn` and fixed by
+/// `architecture.md` ("Interface start-up (connect or spawn)").
+pub fn check_handshake_answer(
+    nonce_sent: &str,
+    line: &str,
+    expected_store: &str,
+) -> HandshakeCheck {
     match read_answer_line(line) {
         AnswerLine::RefusedVersion(read) => {
             return HandshakeCheck::VersionMismatch(read, PROTOCOL_VERSION);
@@ -464,7 +529,7 @@ pub fn check_handshake_answer(nonce_sent: &str, line: &str) -> HandshakeCheck {
             }
             match message {
                 Message::Outbound(event) => match event {
-                    Event::Hello(nonce, _session, claimed) => {
+                    Event::Hello(nonce, _session, claimed, store) => {
                         if nonce != nonce_sent.to_string() {
                             return HandshakeCheck::NotEchoed(
                                 nonce_sent.to_string(),
@@ -473,6 +538,26 @@ pub fn check_handshake_answer(nonce_sent: &str, line: &str) -> HandshakeCheck {
                         }
                         if claimed != PROTOCOL_VERSION {
                             return HandshakeCheck::VersionMismatch(claimed, PROTOCOL_VERSION);
+                        }
+                        // The STORE identity check (decision I5), run ONLY
+                        // after the echo and the versions passed: the listener
+                        // is a phin daemon; the token says whether it is THIS
+                        // store's daemon. A line with no `store` key reported
+                        // NO identity; a token that is not the expected one —
+                        // whatever its shape — names a DIFFERENT store, and the
+                        // refusal keeps both tokens.
+                        match store {
+                            None => {
+                                return HandshakeCheck::NoStoreIdentity;
+                            }
+                            Some(reported) => {
+                                if reported != expected_store.to_string() {
+                                    return HandshakeCheck::WrongStore(
+                                        expected_store.to_string(),
+                                        reported.to_string(),
+                                    );
+                                }
+                            }
                         }
                         return HandshakeCheck::Echoed;
                     }
@@ -964,6 +1049,33 @@ fn the_handshake_pair_of_this_module_is_the_docs_test_example_as_a_value() {
         },
     }
     assert!(is_wellformed_nonce(&sent));
+    // The store identity token the doc's ANSWER carries, read out of the doc's
+    // line with proto's decoder (decision I5: the doc's example answer carries
+    // a `store` token, and this check needs the SAME token as its expected one,
+    // so the doc's own pair is pinned to echo through the store gate too).
+    let mut doc_store = String::new();
+    match crate::codec::decode_line(&answer) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(message) => match message {
+            crate::codec::Message::Outbound(crate::event::Event::Hello(_, _, _, store)) => {
+                match store {
+                    Some(held) => {
+                        doc_store = held.to_string();
+                    }
+                    None => {}
+                }
+            }
+            crate::codec::Message::Outbound(_event) => {
+                assert!(false);
+            }
+            crate::codec::Message::Inbound(_command) => {
+                assert!(false);
+            }
+        },
+    }
+    assert!(is_wellformed_store_token(&doc_store));
     // This module's frame decodes to the same message as the doc's line.
     match crate::codec::decode_line(&version_request_frame(&sent)) {
         Err(_) => {
@@ -978,8 +1090,9 @@ fn the_handshake_pair_of_this_module_is_the_docs_test_example_as_a_value() {
             }
         },
     }
-    // The doc's answer, checked against the nonce the doc's request carries.
-    assert!(check_handshake_answer(&sent, &answer) == HandshakeCheck::Echoed);
+    // The doc's answer, checked against the nonce the doc's request carries
+    // and the store token the doc's answer carries.
+    assert!(check_handshake_answer(&sent, &answer, &doc_store) == HandshakeCheck::Echoed);
 }
 
 #[test]
@@ -991,6 +1104,10 @@ fn a_hello_answer_at_another_protocol_version_is_a_version_mismatch() {
     // version-shaped answer may be reported as a version at all.
     let sent = "6f2c1a48e0b7d9c3".to_string();
     let session = session_id_of(&sent);
+    // A store token matching this build's expectation; the version outcomes
+    // below fire BEFORE the store gate, so its value is only the echo-proof
+    // companion that keeps `Echoed` reachable for the own-version answer.
+    let store = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_string();
     // A hello answering at the version this build speaks, through the sanctioned
     // 3.5 route (`crate::codec::encode_frame` of the hello event — this module
     // writes no hello line of its own).
@@ -999,6 +1116,7 @@ fn a_hello_answer_at_another_protocol_version_is_a_version_mismatch() {
             sent.to_string(),
             session.to_string(),
             crate::commands::PROTOCOL_VERSION,
+            Some(store.to_string()),
         ),
     ));
     match own_answer {
@@ -1006,13 +1124,14 @@ fn a_hello_answer_at_another_protocol_version_is_a_version_mismatch() {
             assert!(false);
         }
         Ok(own_frame) => {
-            assert!(check_handshake_answer(&sent, &own_frame) == HandshakeCheck::Echoed);
+            assert!(check_handshake_answer(&sent, &own_frame, &store) == HandshakeCheck::Echoed);
             // The same event with the payload version of another build.
             let others = crate::codec::encode_frame(&crate::codec::Message::Outbound(
                 crate::event::Event::Hello(
                     sent.to_string(),
                     session.to_string(),
                     crate::commands::PROTOCOL_VERSION + 1,
+                    Some(store.to_string()),
                 ),
             ));
             match others {
@@ -1024,7 +1143,7 @@ fn a_hello_answer_at_another_protocol_version_is_a_version_mismatch() {
                         crate::commands::PROTOCOL_VERSION + 1,
                         crate::commands::PROTOCOL_VERSION,
                     );
-                    assert!(check_handshake_answer(&sent, &other_frame) == wanted);
+                    assert!(check_handshake_answer(&sent, &other_frame, &store) == wanted);
                 }
             }
         }
@@ -1048,6 +1167,7 @@ fn a_hello_answer_at_another_protocol_version_is_a_version_mismatch() {
             sent.to_string(),
             session.to_string(),
             crate::commands::PROTOCOL_VERSION,
+            Some(store.to_string()),
         )),
     );
     crate::codec::put_text(&mut fields, crate::commands::HELLO_NONCE_FIELD, &sent);
@@ -1063,7 +1183,7 @@ fn a_hello_answer_at_another_protocol_version_is_a_version_mismatch() {
         crate::commands::PROTOCOL_VERSION + 1,
         crate::commands::PROTOCOL_VERSION,
     );
-    assert!(check_handshake_answer(&sent, &line) == wanted_refused);
+    assert!(check_handshake_answer(&sent, &line, &store) == wanted_refused);
     // THE ANSWER-LINE GATE ITSELF, NOT THE CODEC IN FRONT OF IT:
     // `codec::read_version` accepts ANY `v <= PROTOCOL_VERSION`, so an answer
     // line carrying a LOWER `v` than this build speaks is decoded successfully
@@ -1088,6 +1208,7 @@ fn a_hello_answer_at_another_protocol_version_is_a_version_mismatch() {
             sent.to_string(),
             session.to_string(),
             crate::commands::PROTOCOL_VERSION,
+            Some(store.to_string()),
         )),
     );
     crate::codec::put_text(&mut low_fields, crate::commands::HELLO_NONCE_FIELD, &sent);
@@ -1112,14 +1233,14 @@ fn a_hello_answer_at_another_protocol_version_is_a_version_mismatch() {
         Ok(_) => {}
     }
     let wanted_low = HandshakeCheck::VersionMismatch(0, crate::commands::PROTOCOL_VERSION);
-    assert!(check_handshake_answer(&sent, &low_line) == wanted_low);
+    assert!(check_handshake_answer(&sent, &low_line, &store) == wanted_low);
     // A line that is not one JSON object at all stays the OTHER outcome.
-    let foreign = check_handshake_answer(&sent, "I really am not a daemon\n");
+    let foreign = check_handshake_answer(&sent, "I really am not a daemon\n", &store);
     let wanted_unreadable = HandshakeCheck::UnreadableAnswer(CodecError::UnparseableLine);
     assert!(foreign == wanted_unreadable);
     // A peer that answers a command line, or a different event, is "not our
     // daemon" and is named by what it answered.
-    let answered_command = check_handshake_answer(&sent, &version_request_frame(&sent));
+    let answered_command = check_handshake_answer(&sent, &version_request_frame(&sent), &store);
     assert!(
         answered_command
             == HandshakeCheck::NotHello(
@@ -1130,6 +1251,7 @@ fn a_hello_answer_at_another_protocol_version_is_a_version_mismatch() {
     let answered_event = check_handshake_answer(
         &sent,
         "{\"v\":1,\"event\":\"log\",\"level\":\"info\",\"text\":\"hi\"}\n",
+        &store,
     );
     assert!(
         answered_event
@@ -1141,12 +1263,16 @@ fn a_hello_answer_at_another_protocol_version_is_a_version_mismatch() {
                 .to_string()
             )
     );
-    // A hello echoing another nonce says so with both nonces.
+    // A hello echoing another nonce says so with both nonces. The NONCE echo
+    // still speaks FIRST, whatever the store token says (the token sits in the
+    // SAME answer line, and `wrong-store` is only asked of a listener that
+    // already proved it echoes this daemon's nonce).
     let other_nonce = crate::codec::encode_frame(&crate::codec::Message::Outbound(
         crate::event::Event::Hello(
             "0000000000000000".to_string(),
             session.to_string(),
             crate::commands::PROTOCOL_VERSION,
+            Some(store.to_string()),
         ),
     ));
     match other_nonce {
@@ -1156,7 +1282,214 @@ fn a_hello_answer_at_another_protocol_version_is_a_version_mismatch() {
         Ok(echoed_other) => {
             let wanted_echo =
                 HandshakeCheck::NotEchoed(sent.to_string(), "0000000000000000".to_string());
-            assert!(check_handshake_answer(&sent, &echoed_other) == wanted_echo);
+            assert!(check_handshake_answer(&sent, &echoed_other, &store) == wanted_echo);
+        }
+    }
+}
+
+#[test]
+fn the_store_identity_of_the_answer_line_is_its_own_outcome() {
+    // Decision I5 (plan 2026-12-15 item T12): the handshake ANSWER line carries
+    // the daemon's store identity token, and the checker reports a wrong token
+    // and a missing token as outcomes of their OWN — distinct from `Echoed`,
+    // from the nonce echo and from the version gates — so the interface can
+    // refuse a STALE lock whose port now holds ANOTHER store's daemon instead
+    // of commanding that foreign store silently.
+    let sent = "6f2c1a48e0b7d9c3".to_string();
+    let session = session_id_of(&sent);
+    let expected = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_string();
+    let other = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff".to_string();
+    // THE TOKEN MATCHES: Echoed, through the frame the codec writes.
+    let own = crate::codec::encode_frame(&crate::codec::Message::Outbound(
+        crate::event::Event::Hello(
+            sent.to_string(),
+            session.to_string(),
+            crate::commands::PROTOCOL_VERSION,
+            Some(expected.to_string()),
+        ),
+    ));
+    match own {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(frame) => {
+            assert!(check_handshake_answer(&sent, &frame, &expected) == HandshakeCheck::Echoed);
+        }
+    }
+    // THE TOKEN IS ANOTHER STORE'S: the outcome names BOTH tokens — the
+    // expected one and the reported one — for the refusal that names them.
+    let foreign_store = crate::codec::encode_frame(&crate::codec::Message::Outbound(
+        crate::event::Event::Hello(
+            sent.to_string(),
+            session.to_string(),
+            crate::commands::PROTOCOL_VERSION,
+            Some(other.to_string()),
+        ),
+    ));
+    match foreign_store {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(frame) => {
+            let wanted = HandshakeCheck::WrongStore(expected.to_string(), other.to_string());
+            assert!(check_handshake_answer(&sent, &frame, &expected) == wanted);
+        }
+    }
+    // NO TOKEN AT ALL (an older daemon's answer line): the SAME refusal family
+    // with the "reports no store identity" wording — an outcome of its own, and
+    // NOT `Echoed`, NOT `WrongStore` with an empty token, and NOT the codec's
+    // unreadable line (the line reads fine; it just identifies nobody).
+    let older = crate::codec::encode_frame(&crate::codec::Message::Outbound(
+        crate::event::Event::Hello(
+            sent.to_string(),
+            session.to_string(),
+            crate::commands::PROTOCOL_VERSION,
+            None,
+        ),
+    ));
+    match older {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(frame) => {
+            assert!(
+                check_handshake_answer(&sent, &frame, &expected) == HandshakeCheck::NoStoreIdentity
+            );
+        }
+    }
+    // A MALFORMED reported token (not 64 lowercase hex chars) is a token that
+    // is not OUR store's: the SAME `WrongStore` outcome, naming the malformed
+    // text as the reported token. The store gate compares VALUES; a malformed
+    // token cannot be the expected one, since the expected one is always a
+    // full SHA-256 reading validated by [`is_wellformed_store_token`].
+    for malformed in [
+        "zz".to_string(),
+        expected[..40].to_string(),
+        expected.to_uppercase(),
+        format!("{expected}0"),
+        String::new(),
+    ] {
+        let bad = crate::codec::encode_frame(&crate::codec::Message::Outbound(
+            crate::event::Event::Hello(
+                sent.to_string(),
+                session.to_string(),
+                crate::commands::PROTOCOL_VERSION,
+                Some(malformed.to_string()),
+            ),
+        ));
+        match bad {
+            Err(_) => {
+                assert!(false);
+            }
+            Ok(frame) => {
+                let wanted =
+                    HandshakeCheck::WrongStore(expected.to_string(), malformed.to_string());
+                assert!(check_handshake_answer(&sent, &frame, &expected) == wanted);
+            }
+        }
+    }
+    // AN UNKNOWN KEY on the answer line is TOLERATED, NOT fatal: the same rule
+    // `parse_lock` fixes for an unknown lock-key (a NEWER build's extra field
+    // must not hide its own handshake), and the codec of plan 3.1 already
+    // ignores unknown event fields. The store check still runs on the `store`
+    // the line carries.
+    let mut fields = serde_json::Map::<String, Value>::new();
+    crate::codec::put_number(
+        &mut fields,
+        crate::commands::PROTOCOL_FIELD,
+        crate::commands::PROTOCOL_VERSION,
+    );
+    crate::codec::put_text(
+        &mut fields,
+        crate::commands::EVENT_FIELD,
+        &crate::event::event_kind(&crate::event::Event::Hello(
+            sent.to_string(),
+            session.to_string(),
+            crate::commands::PROTOCOL_VERSION,
+            Some(expected.to_string()),
+        )),
+    );
+    crate::codec::put_text(&mut fields, crate::commands::HELLO_NONCE_FIELD, &sent);
+    crate::codec::put_text(&mut fields, crate::commands::HELLO_SESSION_FIELD, &session);
+    crate::codec::put_number(
+        &mut fields,
+        crate::commands::HELLO_VERSION_FIELD,
+        crate::commands::PROTOCOL_VERSION,
+    );
+    crate::codec::put_text(&mut fields, crate::commands::HELLO_STORE_FIELD, &expected);
+    crate::codec::put_number(&mut fields, "build", 4242);
+    let newer_line = serde_json::Value::Object(fields).to_string();
+    // The line DECODES (the codec's strictness is the event's own: required
+    // fields, unknown fields ignored) and the store gate says ECHOED.
+    match crate::codec::decode_line(&newer_line) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(_) => {}
+    }
+    assert!(check_handshake_answer(&sent, &newer_line, &expected) == HandshakeCheck::Echoed);
+    // And the malformedness of a token stays a SHAPE question, pinned on the
+    // validator the whole workspace shares: exactly 64 lowercase hex chars.
+    assert!(is_wellformed_store_token(&expected));
+    assert!(!is_wellformed_store_token(&expected[..63].to_string()));
+    assert!(!is_wellformed_store_token(&format!("{expected}0")));
+    assert!(!is_wellformed_store_token(&expected.to_uppercase()));
+    assert!(!is_wellformed_store_token(""));
+    assert!(!is_wellformed_store_token(&format!(
+        "{}{}",
+        "z",
+        &expected[1..]
+    )));
+}
+
+#[test]
+fn the_store_gate_runs_only_after_the_echo_and_the_versions_passed() {
+    // The ORDER of the gates: a peer that does not echo the nonce, or that
+    // speaks another protocol version, keeps its existing reading EVEN when its
+    // answer line carries a wrong store token too — the store gate is the LAST
+    // question asked of a listener that already proved it is a phin daemon of
+    // THIS build answering THIS nonce (`core-protocol.md`, "Handshake": the
+    // nonce mismatch means the listener is not our daemon at all; the store
+    // token says WHICH of our daemons it is).
+    let sent = "6f2c1a48e0b7d9c3".to_string();
+    let session = session_id_of(&sent);
+    let expected = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_string();
+    let wrong_nonce = crate::codec::encode_frame(&crate::codec::Message::Outbound(
+        crate::event::Event::Hello(
+            "0000000000000000".to_string(),
+            session.to_string(),
+            crate::commands::PROTOCOL_VERSION,
+            Some("f".to_string() + &expected[1..]),
+        ),
+    ));
+    match wrong_nonce {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(frame) => {
+            let wanted =
+                HandshakeCheck::NotEchoed(sent.to_string(), "0000000000000000".to_string());
+            assert!(check_handshake_answer(&sent, &frame, &expected) == wanted);
+        }
+    }
+    let wrong_version = crate::codec::encode_frame(&crate::codec::Message::Outbound(
+        crate::event::Event::Hello(
+            sent.to_string(),
+            session.to_string(),
+            crate::commands::PROTOCOL_VERSION + 1,
+            Some("f".to_string() + &expected[1..]),
+        ),
+    ));
+    match wrong_version {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(frame) => {
+            let wanted = HandshakeCheck::VersionMismatch(
+                crate::commands::PROTOCOL_VERSION + 1,
+                crate::commands::PROTOCOL_VERSION,
+            );
+            assert!(check_handshake_answer(&sent, &frame, &expected) == wanted);
         }
     }
 }
@@ -1177,11 +1510,13 @@ fn the_session_id_of_a_daemon_carries_its_lock_nonce() {
     assert!(first != "core-1".to_string());
     // And the check does not care, which is what makes the deviation harmless
     // to the doc's example pair.
+    let store = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_string();
     let answer = crate::codec::encode_frame(&crate::codec::Message::Outbound(
         crate::event::Event::Hello(
             "6f2c1a48e0b7d9c3".to_string(),
             "core-1".to_string(),
             crate::commands::PROTOCOL_VERSION,
+            Some(store.to_string()),
         ),
     ));
     match answer {
@@ -1189,7 +1524,10 @@ fn the_session_id_of_a_daemon_carries_its_lock_nonce() {
             assert!(false);
         }
         Ok(frame) => {
-            assert!(check_handshake_answer("6f2c1a48e0b7d9c3", &frame) == HandshakeCheck::Echoed);
+            assert!(
+                check_handshake_answer("6f2c1a48e0b7d9c3", &frame, &store)
+                    == HandshakeCheck::Echoed
+            );
         }
     }
 }

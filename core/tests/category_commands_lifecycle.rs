@@ -637,7 +637,7 @@ fn handshaked_session(host: &String, port: i64, nonce: &String) -> Option<Sessio
         Some(held) => held,
     };
     match decode_line(&answer) {
-        Ok(Message::Outbound(Event::Hello(echoed, _, _))) => {
+        Ok(Message::Outbound(Event::Hello(echoed, _, _, _))) => {
             if echoed != *nonce {
                 return None;
             }

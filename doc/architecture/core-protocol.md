@@ -104,16 +104,36 @@ Daemon → interface:
 
 <!-- test-example id=core-handshake-response -->
 ```json
-{"v":1,"event":"hello","version":1,"nonce":"6f2c1a48e0b7d9c3","session":"core-1"}
+{"v":1,"event":"hello","version":1,"nonce":"6f2c1a48e0b7d9c3","session":"core-1","store":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
 ```
 
-Fixed here (plan item 3.6, accepted in 7.5): the nonce is simply echoed and the
-`session` field is informational. The daemon answers with the session id
-`core-<nonce>`, derived from the nonce of its own lock file, so the value
-identifies this daemon instance; the `session` value of the example above is
-literal text kept short on purpose, the value on the wire carries the nonce.
-The shape of the `hello` payload — `version`, `nonce`, `session` — is fixed
-here; architecture.md does not fix it.
+Fixed here (plan item 3.6, accepted in 7.5; the `store` token added by decision
+I5 of the 2026-12-15 plan): the nonce is simply echoed and the `session` field
+is informational. The daemon answers with the session id `core-<nonce>`,
+derived from the nonce of its own lock file, so the value identifies this
+daemon instance; the `session` value of the example above is literal text kept
+short on purpose, the value on the wire carries the nonce. The shape of the
+`hello` payload — `version`, `nonce`, `session`, `store` — is fixed here;
+architecture.md does not fix it.
+
+The `store` field carries the daemon's **store identity token**: the lowercase
+hex SHA-256 of the bytes of the store directory path the daemon serves —
+`std::fs::canonicalize` of the data directory when it succeeds, the absolute
+path as handed to the core when it does not (a fresh store). The token is
+computed by the core, not by `proto`, and its wire form is exactly 64
+lowercase hex characters; the value of the example above is literal text,
+like the session. The answer of an OLDER build may carry no `store` field at
+all — such a daemon reports no store identity.
+
+The interface compares this token with the token it computes the same way over
+its OWN data directory, after the nonce echo passed: a mismatch, or a missing
+`store` field, is a typed refusal NAMING THE CONFIGURED ADDRESS and both
+tokens (the wording for the missing field being "reports no store identity"),
+and NEVER starts a second daemon — the address IS held by a live phin daemon,
+just not THIS store's, and the nonce echo alone only proves it is *a* phin
+daemon, not this store's. A stale lock whose port was reused by another
+store's daemon must therefore never become a silent command stream into the
+wrong store.
 
 The daemon **accepts a connection only if its first frame is a `version`
 handshake** (nonce: 16 lowercase hex chars). Any other first frame is refused
@@ -146,7 +166,7 @@ Commands are verb first. All known commands:
 
 | Command | Parameters | Meaning |
 |---------|------------|---------|
-| `version` | `nonce` | Handshake only; proves the listener is our daemon. |
+| `version` | `nonce` | Handshake only; the echo and the answer's store identity prove the listener is our daemon for THIS store. |
 | `import` | `path` | Import one file **or a directory of files** (bank statement PDF, mbox) via the importers. |
 | `report` | `format`, optional `year` | Render an analysis document (`markdown`, `html`, `pdf`, `ods`). |
 | `analyze` | `name`, optional `year` | Run one analysis by name and return its table(s). |

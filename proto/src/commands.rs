@@ -99,11 +99,12 @@ pub const COMMAND_FIELD: &str = "cmd";
 /// The field of the `hello` handshake answer that carries the nonce the interface
 /// sent, which the daemon echoes back ("Handshake").
 ///
-/// The three names of the payload of a `hello` line are held here with the other
-/// names of the protocol, so the answer plan item 3.5 writes to the `version`
-/// command spells them from the vocabulary instead of from a literal in the core,
-/// and the test of this module cross-checks all three against the fields of the
-/// `core-handshake-response` example of the doc.
+/// The three names of the payload of a `hello` line — plus the optional
+/// identity token [`HELLO_STORE_FIELD`] (decision I5) — are held here with the
+/// other names of the protocol, so the answer plan item 3.5 writes to the
+/// `version` command spells them from the vocabulary instead of from a literal
+/// in the core, and the test of this module cross-checks all of them against
+/// the fields of the `core-handshake-response` example of the doc.
 pub const HELLO_NONCE_FIELD: &str = "nonce";
 
 /// The field of the `hello` handshake answer that names this daemon instance; the
@@ -121,6 +122,16 @@ pub const HELLO_SESSION_FIELD: &str = "session";
 /// interface it speaks and the version of the line it tells it on are one value
 /// written from one constant, which the test of this module checks.
 pub const HELLO_VERSION_FIELD: &str = "version";
+
+/// The field of the `hello` handshake answer that carries the daemon's STORE
+/// IDENTITY token (decision I5, plan 2026-12-15 item T12): the lowercase-hex
+/// SHA-256 of the store directory path the daemon serves — the rule
+/// `doc/architecture/core-protocol.md` ("Handshake") states and
+/// `core`'s `transport_cfg::store_token` COMPUTES (no digest lives in `proto`).
+/// The field is OPTIONAL on the wire: a daemon that reports no identity leaves
+/// the key out, and the interface refuses on a mismatch and on the missing key
+/// alike (`proto::handshake::HandshakeCheck`).
+pub const HELLO_STORE_FIELD: &str = "store";
 
 /// The JSON type one parameter value has on the wire.
 #[derive(Debug, Eq, PartialEq, Clone)]
@@ -1684,13 +1695,17 @@ fn the_handshake_answer_carries_the_version_this_build_speaks_under_the_names_of
     }
     // The fields the doc writes into its answer, besides the framing of the line
     // ([`PROTOCOL_FIELD`] and [`EVENT_FIELD`], which [`object_fields`] skips), are
-    // exactly the three payload names this module owns.
+    // exactly the payload names this module owns — the three of the payload
+    // shape plus the optional identity token of decision I5, which the doc's
+    // example CARRIES (an answer line without `store` is an OLDER daemon, and
+    // the doc documents the current wire).
     let mut documented = object_fields(&response);
     documented.sort();
     let mut owned = [
         HELLO_NONCE_FIELD.to_string(),
         HELLO_SESSION_FIELD.to_string(),
         HELLO_VERSION_FIELD.to_string(),
+        HELLO_STORE_FIELD.to_string(),
     ]
     .to_vec();
     owned.sort();
@@ -1730,6 +1745,27 @@ fn the_handshake_answer_carries_the_version_this_build_speaks_under_the_names_of
         }
         None => {}
     }
+    // The store IDENTITY token of the doc's example, read as text and pinned to
+    // the SHAPE `proto::handshake` validates (decision I5): an example carrying
+    // no token, or a token that is not 64 lowercase hex characters, is a doc
+    // that documents an answer no interface can check.
+    let mut store = String::new();
+    match example.get(HELLO_STORE_FIELD) {
+        Some(held) => {
+            store = held
+                .as_str()
+                .map(|given| -> String {
+                    return given.to_string();
+                })
+                .unwrap_or(String::new());
+        }
+        None => {}
+    }
+    if !crate::handshake::is_wellformed_store_token(&store) {
+        panic!(
+            "the handshake answer of the doc carries no wellformed store identity token under [{HELLO_STORE_FIELD}] (seen [{store}]), while the doc documents the store token of decision I5, so the example answer is not the line the interface is documented to read"
+        );
+    }
     if claimed != PROTOCOL_VERSION {
         let doc_version = claimed;
         let spoken = PROTOCOL_VERSION;
@@ -1753,11 +1789,13 @@ fn the_handshake_answer_carries_the_version_this_build_speaks_under_the_names_of
         nonce.to_string(),
         session.to_string(),
         PROTOCOL_VERSION,
+        Some(store.to_string()),
     ));
     let message = crate::codec::Message::Outbound(crate::event::Event::Hello(
         nonce.to_string(),
         session.to_string(),
         PROTOCOL_VERSION,
+        Some(store.to_string()),
     ));
     let framed = crate::codec::encode_frame(&message);
     if !framed.is_ok() {

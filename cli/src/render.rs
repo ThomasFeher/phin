@@ -55,7 +55,12 @@ pub fn render_event(event: &Event) -> String {
     match event {
         // The nonce of a `hello` is not shown: it is the proof the listener is
         // our daemon, checked by the interface that read it from the lock file.
-        Event::Hello(_nonce, session, version) => {
+        Event::Hello(_nonce, session, version, _store) => {
+            // The store identity token is NOT shown either: like the nonce, it
+            // is the proof the listener is OUR daemon of THIS store, checked
+            // by the interface that read it from the lock file (decision I5);
+            // the failure that refuses a wrong token is a `SessionFailure`
+            // text (`session.rs`), never a rendered `hello` line.
             return format!("hello {session} protocol {version}");
         }
         Event::Progress(cmd, done, total, file) => {

@@ -59,8 +59,10 @@ use crate::commands::text_value;
 /// One command line, decoded: the command of the table with its parameters.
 #[derive(Debug, Eq, PartialEq)]
 pub enum Command {
-    /// `version` — the handshake command; `nonce` proves the listener is our
-    /// daemon (it is the nonce read from `state/core.lock`).
+    /// `version` — the handshake command; `nonce` is echoed (it is the nonce
+    /// read from `state/core.lock`) and the ANSWER carries the daemon's store
+    /// identity, which together prove the listener is our daemon for this store
+    /// (see `core-protocol.md`, Transport).
     Version(String),
     /// `import` — `path` of the one file to run through the importers.
     Import(String),

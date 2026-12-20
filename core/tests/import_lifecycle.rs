@@ -633,7 +633,7 @@ fn handshaked_session(host: &String, port: i64, nonce: &String) -> Option<Sessio
         Some(held) => held,
     };
     match decode_line(&answer) {
-        Ok(Message::Outbound(Event::Hello(echoed, _, _))) => {
+        Ok(Message::Outbound(Event::Hello(echoed, _, _, _))) => {
             if echoed != *nonce {
                 return None;
             }
@@ -1286,7 +1286,17 @@ fn scenario_un_handshaked_peer(dir: &PathBuf, daemon: &mut DaemonChild) -> Optio
         host: foreign_at.ip().to_string(),
         port: i64::from(foreign_at.port()),
     };
-    let opened = transport::open_session(&endpoint, nonce.to_string(), 2, 20);
+    let opened = transport::open_session(
+        &endpoint,
+        nonce.to_string(),
+        // The EXPECTED store token of decision I5: THIS scenario's data
+        // directory, the one whose daemon the real interface shares — the
+        // foreign listener below can only refuse with `NothingListening`,
+        // never with the store gate, so the value stays truthful.
+        transport_cfg::store_token(dir),
+        2,
+        20,
+    );
     match opened.1 {
         transport::Attempt::Handshook(_, _) => {
             return Some(

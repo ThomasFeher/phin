@@ -908,6 +908,19 @@ fn every_event_of_the_event_vocabulary_round_trips() {
             "6f2c1a48e0b7d9c3".to_string(),
             "core-1".to_string(),
             1,
+            Some("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_string()),
+        )),
+        "hello",
+    );
+    // The SAME answer with NO store token (an older daemon's line, decision
+    // I5) round-trips too: the codec writes no `store` key and reads `None`
+    // back, so the no-identity shape survives the codec untouched.
+    assert_frame_round_trips(
+        Message::Outbound(Event::Hello(
+            "6f2c1a48e0b7d9c3".to_string(),
+            "core-1".to_string(),
+            1,
+            None,
         )),
         "hello",
     );

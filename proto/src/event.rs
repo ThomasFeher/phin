@@ -32,10 +32,17 @@ use crate::codec::take_text;
 #[derive(Debug, Eq, PartialEq)]
 pub enum Event {
     /// `hello` — the daemon's handshake answer: `nonce` echoes the nonce the
-    /// interface sent, `session` names this daemon instance (informational) and
-    /// `version` is the protocol version the daemon speaks. The version
+    /// interface sent, `session` names this daemon instance (informational),
+    /// `version` is the protocol version the daemon speaks and `store` is the
+    /// daemon's STORE IDENTITY token (`store` of `doc/architecture/
+    /// core-protocol.md` "Handshake": lowercase hex SHA-256 of the store
+    /// directory path, the rule of decision I5, computed in the CORE, not in
+    /// `proto`). `None` is the token of a daemon that REPORTS NO IDENTITY — an
+    /// older build whose answer line carries no `store` field — not a token of
+    /// any shape; the interface then refuses with the typed "reports no store
+    /// identity" outcome of `crate::handshake::HandshakeCheck`. The version
     /// comparison itself belongs to the interpreter of plan item 3.5.
-    Hello(String, String, i64),
+    Hello(String, String, i64, Option<String>),
     /// `progress` — `cmd` of the command running, `done` of `total` items, and
     /// the `file` currently worked on when the command processes files.
     Progress(String, i64, i64, Option<String>),
@@ -84,7 +91,7 @@ pub enum ErrorReason {
 /// The `event` name an event is written under.
 pub fn event_kind(event: &Event) -> String {
     match event {
-        Event::Hello(_, _, _) => {
+        Event::Hello(_, _, _, _) => {
             return "hello".to_string();
         }
         Event::Progress(_, _, _, _) => {
@@ -139,10 +146,17 @@ pub fn reason_name(reason: &ErrorReason) -> String {
 pub fn event_fields(event: &Event) -> Map<String, Value> {
     let mut fields = Map::<String, Value>::new();
     match event {
-        Event::Hello(nonce, session, version) => {
+        Event::Hello(nonce, session, version, store) => {
             put_text(&mut fields, "nonce", nonce);
             put_text(&mut fields, "session", session);
             put_number(&mut fields, "version", *version);
+            // The OPTIONAL `store` identity token (decision I5): written only
+            // when the daemon HAS one to report, exactly as the optional
+            // `file` of a `progress` line is written only when it carries a
+            // value. An older build's answer carries NO `store` key at all.
+            if let Some(token) = store {
+                put_text(&mut fields, "store", token);
+            }
         }
         Event::Progress(cmd, done, total, file) => {
             put_text(&mut fields, "cmd", cmd);
@@ -192,6 +206,13 @@ pub fn event_from_fields(name: &str, fields: &mut Map<String, Value>) -> Result<
                 take_text(fields, "nonce")?,
                 take_text(fields, "session")?,
                 take_int(fields, "version")?,
+                // The `store` identity token is OPTIONAL on the wire (decision
+                // I5): a MISSING key is `None` — the listener reports no store
+                // identity — and is NOT a decode failure, because refusing it
+                // here would make an older daemon's line unreadable instead of
+                // the typed no-identity refusal the handshake checker reports.
+                // Its SHAPE and its COMPARISON live in `crate::handshake`.
+                take_optional_text(fields, "store")?,
             ));
         }
         "progress" => {
