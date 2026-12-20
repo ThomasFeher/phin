@@ -77,6 +77,7 @@ Plan format: detailed-v2
 | T13 | [Seed default phin.toml](./02_T13_seed-default-phin-toml.md) | T3, T4 (default id + keys exist) | cli/src/session.rs, cli tests, doc/architecture 2 files | seed-once/no-overwrite/parse-defaults tests; core untouched | ~80-120 + tests / 4 files |
 | T14 | [GLS importer](./02_T14_gls-importer.md) | T13 (seeded config makes classification visible after import works) | core/src/technical/parse_bank_gls.rs, importer_host.rs, testdata/generate.py, doc 1-2 files | parser unit + marker tests; lifecycle import of synthetic gls.pdf; year-roll pins | ~400-600 + tests / 4 files |
 | T15 | [Transport whole-line UTF-8 decoding](./02_T15_transport-line-decoding.md) | T14 (surfaced by it) | core/src/technical/transport.rs | multibyte unit test; real-socket umlaut regression | ~40-80 + tests / 1-2 files |
+| T16 | [GLS spaced-text + import signal](./02_T16_gls-spaced-text-import-signal.md) | T14, T15 | parse_bank_gls normalization, importer_host warn-on-unsupported, fixtures | spaced-variant fixture test; marker exclusion under normalization; unsupported-file warning pin | ~150-250 + tests / 4-5 files |
 
 ## Findings log (planning)
 - [scout S1/S2] categories.csv is never written by production code; codecs `read_categories:488`/`write_categories:528`/`append_category:542` have no production callers; `Tree` has no CSV renderer — core/src/technical/store_sidefiles.rs, core/src/domain/category.rs:169-277.
