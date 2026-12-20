@@ -41,6 +41,139 @@ BANK_B2 = [
     ("2024-03-19", -6789, "AMAZON MARKETPLACE", "AMZN", "4711-0000-4711", "bank_b2.pdf"),
 ]
 
+# ---------------------------------------------------------------------------
+# GLS Kontokorrent statement (gls.pdf): the layout of GLS Gemeinschaftsbank
+# eG monthly statements -- dates DD.MM. ONLY (the year is inferred by the
+# reader from the statement period), amounts "1.234,56" with a trailing "S"
+# (debit/Soll) or "H" (credit/Haben), and recipient/usage text wrapped over
+# several continuation lines under every row. EVERY value below is INVENTED
+# for this fixture (fake account number and IBAN, made-up balances, made-up
+# EREF/PN tokens, invented merchant and payer names); no line is transcribed
+# from any real statement, and no real bank data occurs anywhere.
+#
+# The statement is the January 2025 one: opening balance "alter Kontostand
+# vom 30.12.2024", created "erstellt am 31.01.2025". The December rows sit
+# INSIDE that January statement and exercise the year-roll rule (they land
+# in 2024); the amount_text "FOO,BAR" row exercises the row-level warning.
+# The three balances are computed so the statement adds up (opening minus
+# the page-1 debits is the running total, plus the page-2 rows the closing
+# balance) -- the reader parses none of them, it only never loses them.
+# Rows: (bu_tag, wert, vorgang, pn, amount_minor, direction, amount_text,
+#        [continuation lines]); direction is "S" (debit) or "H" (credit).
+# ---------------------------------------------------------------------------
+
+GLS_ROWS = [
+    # --- December rows inside the January statement: the year-roll rule ----
+    ("03.12.", "03.12.", "Basislastschrift", "PN:0815", -2457, "S", "",
+     ["Flixnet Payments S.a r.l. et Cie S.C.A",
+      "Ihr Einkauf bei Acme Games Ltd EREF: 08154711000000"]),
+    ("05.12.", "05.12.", "Kartenzahlung girocard", "PN:0815", -1575, "S", "",
+     ["GRUENMARKT SAGT DANKE",
+      "Gruenmarkt/Filiale 12/Beispielfurt/DE"]),
+    ("15.12.", "15.12.", "Dauerauftragsbelast", None, -42500, "S", "",
+     ["Vermieter Fix GmbH",
+      "Miete /*DA-2* IBAN: DE00000000001234567890 BIC: FAKEDEMMXXX"]),
+    # --- January rows -------------------------------------------------------
+    ("02.01.", "02.01.", "Kartenzahlung girocard", "PN:0815", -3120, "S", "",
+     ["KAUFHAUS DANKT SCHOEN",
+      "Kaufhauscenter/Fil. 4/Beispielfurt/DE"]),
+    ("06.01.", "06.01.", "Überweisungsgutschr.", None, 18000, "H", "",
+     ["FixArbeit Fixgeber",
+      "Monatsbeitrag Rückzahlung Fixlosung"]),
+    # multi-line description wrapped MID-WORD: "Eink" + "auf bei" join with a
+    # single space (the reader never re-hyphenates a wrapped fragment)
+    ("10.01.", "10.01.", "Überweisungsauftrag", "PN:0815", -2750, "S", "",
+     ["Eink", "auf bei Fixshop Hobbly GmbH", "ZWECK SPENDE E.V."]),
+    ("15.01.", "15.01.", "Lohn/Gehalt/Rente", None, 215000, "H", "",
+     ["FIX ARBEIT FixAGEBER", "Abrechnung 01/2025"]),
+    # warning-inducing row: the amount token is not German money
+    ("20.01.", "20.01.", "Basislastschrift", "PN:0815", 0, "S", "FOO,BAR", []),
+    ("24.01.", "24.01.", "Auszahlung girocard", None, -5000, "S", "", []),
+    ("26.01.", "26.01.", "Retouren", None, 965, "H", "", []),
+    ("28.01.", "28.01.", "Dividende Mitglied", None, 350, "H", "", []),
+    ("29.01.", "29.01.", "Kartenzahlung Debit MC", "PN:0815", -1490, "S", "",
+     ["FIXSHOP STORE FIXMARKT"]),
+]
+
+
+def fmt_amount_gls(minor):
+    """GLS amount spelling, unsigned: 1.234,56 (dot thousands, comma decimal)."""
+    v = abs(minor)
+    whole, cents = divmod(v, 100)
+    s = f"{whole:,}".replace(",", ".")
+    return f"{s},{cents:02d}"
+
+
+def gls_lines():
+    """The two pages of the GLS fixture statement, as text lines."""
+    def header(Blatt, von):
+        return [
+            "            GLS Gemeinschaftsbank eG",
+            "            44774 Bochum - Tel: +49 1234 567890",
+            "            www.gls.de",
+            "",
+            "                                        Kontokorrent",
+            "                                        EUR-Konto          Kontonummer 1234567890",
+            "            Fixture Family",
+            "            Vorname Nachname",
+            "            Musterstr. 1",
+            "            01234 Musterstadt",
+            "",
+            "                                        Kontoauszug                    Nr.      1/2025",
+            f"                                        erstellt am 31.01.2025   22:55    Blatt      {Blatt} von {von}",
+            "                                        IBAN: DE00 0000 0000 1234 5678 90    BIC: GENODE00XXX",
+        ]
+
+    def row_line(row):
+        bu_tag, wert, vorgang, pn, minor, direction, amount_text, _cont = row
+        head = f"            {bu_tag} {wert} {vorgang}"
+        if pn:
+            head += f" {pn}"
+        amount = amount_text if amount_text else fmt_amount_gls(minor)
+        return f"{head:<96}{amount} {direction}"
+
+    def continuation_lines(row):
+        return ["                          " + ln for ln in row[7]]
+
+    def footer_lines():
+        return [
+            "4967",
+            "000",
+            "K00082341",
+            "5M                                Bitte beachten Sie die Hinweise auf der Rückseite oder am Ende des Dokuments",
+        ]
+
+    page1 = header(1, 2)[:]
+    page1 += [
+        "",
+        "            Bu-Tag    Wert      Vorgang",
+        "                           alter Kontostand vom 30.12.2024                    12.345,67 H",
+    ]
+    for row in GLS_ROWS[:3]:
+        page1.append(row_line(row))
+        page1 += continuation_lines(row)
+    page1 += [
+        "",
+        "                                                       Übertrag auf Blatt 2                 11.880,35 H",
+    ]
+    page1 += footer_lines()
+
+    page2 = header(2, 2)[:]
+    page2 += [
+        "",
+        "            Bu-Tag    Wert      Vorgang",
+        "                           Übertrag von Blatt 1                             11.880,35 H",
+    ]
+    for row in GLS_ROWS[3:]:
+        page2.append(row_line(row))
+        page2 += continuation_lines(row)
+    page2 += [
+        "",
+        "                           neuer Kontostand vom 31.01.2025                  14.099,90 H",
+    ]
+    page2 += footer_lines()
+    return [page1, page2]
+
 # PayPal notifications (mail_paypal.mbox): date, cents, what, who
 PAYPAL = [
     ("2024-04-02", 2599, "LEGO STORE DE", "LEGO STORE"),
@@ -150,7 +283,11 @@ def pdf_build(pages):
             y = TOP - i * LEAD
             parts.append(f"BT\n1 0 0 1 {MARGIN} {y} Tm\n/F1 10 Tf\n"
                          f"({esc(line)}) Tj\nET")
-        stream = "\n".join(parts).encode("ascii")
+        # latin-1, not ascii: the font is /WinAnsiEncoding, so the German
+        # umlauts of the GLS fixture land as the one byte WinAnsi (and hence
+        # latin-1) code for them. Pure-ASCII pages encode byte-identically,
+        # so the bank A / bank B fixtures stay byte-identical too.
+        stream = "\n".join(parts).encode("latin-1")
         return (f"<< /Length {len(stream)} >>\nstream\n".encode("ascii")
                 + stream + b"\nendstream")
 
@@ -361,6 +498,8 @@ def main():
     write("bank_a.pdf", bank_a_pdf)
     write("bank_b1.pdf", bank_b1_pdf)
     write("bank_b2.pdf", bank_b2_pdf)
+    gls_pdf = pdf_build(gls_lines())
+    write("gls.pdf", gls_pdf)
 
     # --- mbox files -------------------------------------------------------
     msgs = []

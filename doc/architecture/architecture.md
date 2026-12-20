@@ -213,7 +213,7 @@ CFG -> ANA
 
 #### Import & Extraction
 
-:   Host framework that hands a file to the importers: `probe` every configured importer, then `extract` from the ones that accepted it. Contains the two built-in importers (bank statement PDF, Thunderbird mbox reader) and the contract for plugin importers. The mbox importer is incremental: it remembers a marker per mbox file in the data directory. Fulfils 001 and 002.
+:   Host framework that hands a file to the importers: `probe` every configured importer, then `extract` from the ones that accepted it. Contains the built-in importers — three statement readers (the layout-A fixture bank, the layout-B fixture bank, and the GLS Gemeinschaftsbank eG Kontokorrent reader, each recognizing its statement by a content marker: `Bank A AG`, `Bank B N`, `GLS Gemeinschaftsbank eG`) plus the Thunderbird mbox reader — and the contract for plugin importers. The mbox importer is incremental: it remembers a marker per mbox file in the data directory. Fulfils 001 and 002.
 
 #### Domain Model
 

@@ -22,6 +22,7 @@ pub mod model_registry;
 pub mod model_store;
 pub mod parse_bank_a;
 pub mod parse_bank_b;
+pub mod parse_bank_gls;
 pub mod pdf_text;
 pub mod plugin_proc;
 pub mod render;

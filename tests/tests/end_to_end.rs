@@ -56,7 +56,8 @@
 // the fixture store in first changes the auto-link outcome, so the brief's step
 // (6a) rule applies — the numbers are RE-DERIVED from the store this setup
 // produces, and every re-derivation is spelled out at the assertion it belongs
-// to. `added=14` and `annotations >= 10` transfer unchanged; `linked` is 8 here
+// to. `added=25` (task T14's GLS fixture included) and `annotations >= 10`
+// transfer unchanged; `linked` is 8 here
 // rather than 1 (seven mail facts now hold their seeded twin in
 // `transactions.csv` as their single candidate), and GitHub issue #9's January
 // receipt has TWO candidates (its seeded row AND the imported bank row of the
@@ -837,7 +838,7 @@ fn journey(dir: &PathBuf, port: &i64) -> Vec<String> {
             out.err
         ));
     }
-    if !out.out.contains("progress import 1/11") {
+    if !out.out.contains("progress import 1/12") {
         complaints.push(format!(
             "step (a): the walk of the fixture directory rendered as progress lines: stdout file [{}]",
             out.out
@@ -853,13 +854,14 @@ fn journey(dir: &PathBuf, port: &i64) -> Vec<String> {
         }
         Some(line) => line.to_string(),
     };
-    // `added=14` and `annotations >= 10` are the pinned fixture expectations
+    // `added=25` (task T14's GLS fixture included) and `annotations >= 10` are
+    // the pinned fixture expectations
     // (`core/tests/import_lifecycle.rs`, `cli/tests/cli_lifecycle.rs`) and they
     // transfer unchanged to this setup, because the ids the import computes are
     // NOT the ids of the seeded fixture rows — the seeded rows are the fixture
     // store's own content hashes, the imported ones the core's content hash of
     // the statement, so nothing of the statement collides with the seed and all
-    // 14 statements are ADDED. `linked` is the one number this setup does NOT
+    // 25 statement rows are ADDED. `linked` is the one number this setup does NOT
     // keep at the pinned 1: see the header comment and the store cross-check
     // below (every mail fact but issue #9's receipt has its seeded twin as the
     // single candidate, which is what links it).
@@ -870,9 +872,9 @@ fn journey(dir: &PathBuf, port: &i64) -> Vec<String> {
             ));
         }
         Some(added) => {
-            if added != 14 {
+            if added != 25 {
                 complaints.push(format!(
-                    "step (a): the three fixture statements add 14 transactions, this line says added={added}: [{import_line}]"
+                    "step (a): the four fixture statements add 25 transactions, this line says added={added}: [{import_line}]"
                 ));
             }
         }
@@ -918,9 +920,9 @@ fn journey(dir: &PathBuf, port: &i64) -> Vec<String> {
             store_view.corrupt_lines
         ));
     }
-    if store_view.entries.len() != 36 {
+    if store_view.entries.len() != 47 {
         complaints.push(format!(
-            "step (a): the store holds {} transactions, expected the 22 seeded fixture rows plus the 14 statements",
+            "step (a): the store holds {} transactions, expected the 22 seeded fixture rows plus the 25 statement rows",
             store_view.entries.len()
         ));
     }
