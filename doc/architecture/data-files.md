@@ -209,6 +209,42 @@ same way (the core warns at the FIRST classifier use, where the download of
 the cache happens, and continues without the model). Start-up never
 downloads: it keeps only the unknown-model-id warning.
 
+Fixed here (plan 2026-12-15, T13): `phin.toml` is **seeded**. At session open —
+before it reads any configuration and before it connects to or spawns the core
+daemon — the INTERFACE writes the file into a data directory that holds no
+`phin.toml` at all (the D28 rule of `categories.csv`, applied to the
+configuration, so that a store without any configuration is not dead). The
+seeded file is exactly this text, and its keys are all KNOWN keys of this
+section:
+
+    # phin configuration of this data directory — your file, edit it freely.
+    #
+    # The interface wrote these defaults because the store had no `phin.toml`.
+    # Every key of `doc/architecture/data-files.md` ("Configuration (TOML)") may
+    # be added here; a key this file does not name keeps its documented default.
+
+    [classifier]
+    # The decision model that classifies a transaction when neither an override
+    # nor any rule matched. The value must name an entry of the built-in,
+    # hash-pinned model registry; any other value turns the classifier off and
+    # classification stays rules and overrides only.
+    # The weights are NOT downloaded at start-up: the FIRST analysis that uses
+    # the classifier performs the one download and reports its progress then.
+    model = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+    # How close the best score of the model must be to accept its category, a
+    # float in (0, 1].
+    threshold = 0.4
+
+The seed is atomic (temporary file plus rename, the data directory created when
+it is missing) and it NEVER rewrites an existing `phin.toml` — present is
+present, even an empty or unparseable one, which keeps today's read-and-warn
+path. A seed that cannot be written (an unwritable store) warns on stderr and
+the interface opens anyway. `absent ⇒ no decision model` (D17) is therefore
+reached only through a `phin.toml` that exists and names no model, or through a
+failed seed; a store that simply had no configuration gets the classifier ON.
+Seeding is the interface's work and never the core's: the core reads and
+reports the file exactly as documented above.
+
 Fixed here (plan item 4.4b): "which plugins" is the literal key `plugins`,
 an array of executable path strings (e.g.
 `plugins = ["./importers/bank-x"]`), one entry per plugin importer of

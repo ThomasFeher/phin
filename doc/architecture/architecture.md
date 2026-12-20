@@ -257,6 +257,7 @@ CFG -> ANA
 ## Interface start-up (connect or spawn)
 
 - The interface process reads `core.address`/`core.port` from the configuration and `state/core.lock` from the data directory.
+- Before it reads any configuration, the interface seeds a default `phin.toml` into a data directory that has none: the seeded file names the built-in default decision model and its default gate (`data-files.md`, "Configuration (TOML)", the seeded text). A `phin.toml` that already exists is never rewritten, and a store whose directory cannot be written keeps the seed's stderr warning and opens anyway — the write is atomic (temporary file plus rename, the data directory created when missing), in the same spirit as the `categories.csv` seed of the core.
 - If a lock file exists, the interface connects and sends the handshake (`version` + nonce). On success it reuses the running daemon and does not remove the lock file on exit.
 - On a failed or missing handshake the interface starts a core daemon process, which connects to the configured address, performs the handshake and writes the lock file. The daemon child is started with its standard streams detached, so it never holds an interface's pipes or terminal open.
 - A lock file that exists but cannot be read is neither an absent one nor a failed handshake: the interface reports an error naming the configured address and starts no daemon, because the daemon that wrote the lock is not known to be gone.
