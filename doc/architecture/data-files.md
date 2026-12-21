@@ -175,7 +175,7 @@ Order in the file is the display order and is preserved.
 
 | Path | Meaning |
 |------|---------|
-| `models/<registry-id>/` | Cache of the weights of the optional decision model named by `classifier.model` (see "Configuration"), one directory per registry id. The directory holds exactly the registry's files: `config.json`, `tokenizer.json`, `model.safetensors`. Writes are atomic (a temporary file plus rename into place) and every downloaded file is sha256-verified against the built-in, hash-pinned model registry before use; a file that fails the check is discarded and the model stays off for the session. Like `report/`, this is regenerated, not facts: deleting the directory loses nothing that cannot be re-downloaded. The pinned default model id is `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`. |
+| `models/<registry-id>/` | Cache of the weights of the optional decision model named by `classifier.model` (see "Configuration"), one directory per registry id. The directory holds exactly the registry's files: `config.json`, `tokenizer.json`, `model.safetensors`. The cache is checked — and, when incomplete, filled by a download (one download per store into this one cache) — at the FIRST classifier use, never at core start-up. Writes are atomic (a temporary file plus rename into place) and every downloaded file is sha256-verified against the built-in, hash-pinned model registry before use; a file that fails the check is discarded and the model stays off for the session, and a cached file that fails the check is re-fetched and replaced atomically, the bytes it replaced kept beside it as `.bak` — cache residue, not facts. Like `report/`, this is regenerated, not facts: deleting the directory loses nothing that cannot be re-downloaded. The pinned default model id is `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`. |
 
 ### Generated documents
 
@@ -205,7 +205,45 @@ gate of the decision model). Absent `classifier.model` ⇒ no decision model:
 classification is rules plus overrides only, exactly as before. An unknown
 model id is a configuration problem the core reports as a warning and runs
 rules-and-overrides-only for the session; a failed download is handled the
-same way (the core warns at start-up and continues without the model).
+same way (the core warns at the FIRST classifier use, where the download of
+the cache happens, and continues without the model). Start-up never
+downloads: it keeps only the unknown-model-id warning.
+
+Fixed here (plan 2026-12-15, T13): `phin.toml` is **seeded**. At session open —
+before it reads any configuration and before it connects to or spawns the core
+daemon — the INTERFACE writes the file into a data directory that holds no
+`phin.toml` at all (the D28 rule of `categories.csv`, applied to the
+configuration, so that a store without any configuration is not dead). The
+seeded file is exactly this text, and its keys are all KNOWN keys of this
+section:
+
+    # phin configuration of this data directory — your file, edit it freely.
+    #
+    # The interface wrote these defaults because the store had no `phin.toml`.
+    # Every key of `doc/architecture/data-files.md` ("Configuration (TOML)") may
+    # be added here; a key this file does not name keeps its documented default.
+
+    [classifier]
+    # The decision model that classifies a transaction when neither an override
+    # nor any rule matched. The value must name an entry of the built-in,
+    # hash-pinned model registry; any other value turns the classifier off and
+    # classification stays rules and overrides only.
+    # The weights are NOT downloaded at start-up: the FIRST analysis that uses
+    # the classifier performs the one download and reports its progress then.
+    model = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+    # How close the best score of the model must be to accept its category, a
+    # float in (0, 1].
+    threshold = 0.4
+
+The seed is atomic (temporary file plus rename, the data directory created when
+it is missing) and it NEVER rewrites an existing `phin.toml` — present is
+present, even an empty or unparseable one, which keeps today's read-and-warn
+path. A seed that cannot be written (an unwritable store) warns on stderr and
+the interface opens anyway. `absent ⇒ no decision model` (D17) is therefore
+reached only through a `phin.toml` that exists and names no model, or through a
+failed seed; a store that simply had no configuration gets the classifier ON.
+Seeding is the interface's work and never the core's: the core reads and
+reports the file exactly as documented above.
 
 Fixed here (plan item 4.4b): "which plugins" is the literal key `plugins`,
 an array of executable path strings (e.g.

@@ -77,6 +77,8 @@
 
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::OnceLock;
 
 use proto::command::Command;
 use proto::command::command_name;
@@ -89,14 +91,23 @@ use super::interpret;
 use super::writer;
 use super::writer::EventSink;
 use crate::domain::category;
+use crate::domain::classify::Classification;
 use crate::domain::result;
+use crate::domain::result::Cell;
+use crate::domain::result::Kind;
+use crate::domain::result::add_row;
 use crate::technical::analyse_cashflow;
 use crate::technical::analyse_categories;
+use crate::technical::analyse_categories::belongs_to_year;
 use crate::technical::analyse_stats;
 use crate::technical::analysis_host;
+use crate::technical::category_classifier;
 use crate::technical::export;
 use crate::technical::fs_atomic;
+use crate::technical::model_registry;
+use crate::technical::model_store;
 use crate::technical::render;
+use crate::technical::store_sidefiles;
 use crate::technical::transport_cfg;
 use crate::technical::view;
 
@@ -118,6 +129,13 @@ const SOURCE_BUILTIN: &str = "builtin";
 /// The `source` of a name a configured analysis plugin declared
 /// ([`analysis_host::list_plugin_analyses`], issue #14).
 const SOURCE_PLUGIN: &str = "plugin";
+
+/// The store file holding the category tree, read as TEXT by `list-categories`
+/// (`doc/architecture/data-files.md`, section "`categories.csv`"): the file
+/// order is the display order, so this verb reads the file and never the
+/// derived tree. No shared constant names it (the pattern of `import_work.rs`,
+/// which holds its own four), so this module owns this one.
+const CATEGORIES_FILE: &str = "categories.csv";
 
 /// The report format the core renders natively as Markdown.
 pub const FORMAT_MARKDOWN: &str = "markdown";
@@ -207,6 +225,54 @@ pub struct AnalysisWork {
     /// the `pdf_text::extract_text_with` precedent), and this build has no
     /// `PATH` search of its own.
     program_overrides: Option<(String, String)>,
+    /// The CLASSIFIER keys of `phin.toml`, read ONCE at construction
+    /// ([`transport_cfg::classifier_or_default`], D17/D18): `model` of `None`
+    /// means the view stays rules-and-overrides-only, `threshold` gates the
+    /// model score with `>=` (T5, D30).
+    classifier_config: transport_cfg::ClassifierConfig,
+    /// The TYPED complaints of reading those keys (a malformed key is a
+    /// default-plus-complaint, never a refusal): warned — once per session —
+    /// through the analysis stream beside the load refusal below.
+    classifier_issues: Vec<transport_cfg::ConfigIssue>,
+    /// The ONCE-LOADED model of the session ([T5]'s `OnceLock` slot, T11-
+    /// amended): the FIRST classifier-using analysis ensures the cache (the
+    /// one-time fetch, now HERE and never at start-up — amendment C7) and
+    /// loads from it, every later one takes the slot — a cache that cannot be
+    /// fetched or a model that cannot be loaded is a WARN of one text, then
+    /// rules-and-overrides-only for the WHOLE session, and the session never
+    /// refetches or reloads (no per-analyze 470 MB re-read of a cache that is
+    /// not there).
+    classifier_cell: OnceLock<ClassifierSlot>,
+    /// The warn-ONCE token of the slot complaint: the FIRST call that takes it
+    /// gets the warning text, every later one gets `None`.
+    classifier_warn_cell: OnceLock<()>,
+    /// The FETCH seam of T11's first-use download
+    /// ([`AnalysisWork::classifier_for`]): [`Some`] replaces the PRODUCTION
+    /// fetcher (the ureq route of [`model_store::ensure_model`]) so that the
+    /// first-use fetch — and its ABSENCE at construction, i.e. at the start of
+    /// an interface session — is unit-testable WITHOUT a network
+    /// (the `program_overrides` seam's shape, T11's documented choice). The
+    /// seam is the FETCHER only: the cache-verification and one-time
+    /// semantics stay in [`model_store::ensure_model_with`], which is still
+    /// what runs on the seam.
+    classifier_fetch_test:
+        Option<Arc<dyn Fn(&str) -> Result<Box<dyn std::io::Read + Send>, String> + Send + Sync>>,
+}
+
+/// The slot the session's ONE classifier ensure-and-load lands in (T11): the
+/// fetched cache plus the loaded model, or the plain-text reason either of
+/// them refused (and the session then runs rules-only, D17/D24's warning-and-
+/// continue), plus the download-progress lines the one fetch announced.
+#[derive(Clone)]
+struct ClassifierSlot {
+    scorer: Option<Arc<dyn category_classifier::CategoryScorer>>,
+    warning: Option<String>,
+    /// The progress lines of the ONE fetch ([`model_store`]'s "a line per
+    /// fetched file, BEFORE the fetch and AFTER the verification"), handed to
+    /// the session's warn-once text so the GUI event rows and the CLI stderr
+    /// SHOW the download (T11) instead of the core silently grinding for
+    /// minutes inside the first `analyze`.
+    progress: Vec<String>,
 }
 
 impl AnalysisWork {
@@ -215,11 +281,142 @@ impl AnalysisWork {
     /// `ImportWork` built from the same directory.
     pub fn new(data_dir: PathBuf) -> AnalysisWork {
         let fallback = ImportWork::new(data_dir.to_path_buf());
+        // The classifier keys, read ONCE (T5): D17's absent ⇒ off, D18's
+        // default threshold, and the typed complaints a malformed key carries
+        // — warned once per session through [`AnalysisWork::classifier_for`],
+        // NEVER a refusal.
+        let (classifier_config, classifier_issues) =
+            transport_cfg::classifier_or_default(&data_dir);
         return AnalysisWork {
             data_dir: data_dir,
             fallback: fallback,
             program_overrides: None,
+            classifier_config: classifier_config,
+            classifier_issues: classifier_issues,
+            classifier_cell: OnceLock::new(),
+            classifier_warn_cell: OnceLock::new(),
+            classifier_fetch_test: None,
         };
+    }
+
+    /// The session's classifier, ensured, loaded ONCE through the
+    /// [`OnceLock`] slot (T11, amendment C7): the FIRST classifier-using
+    /// command ensures the model cache — the fetch of a cold cache is THIS
+    /// act, not the core start-up's, so the download progress of a ~458 MB
+    /// model lands in the session's warn-once text (GUI event rows, CLI
+    /// stderr) instead of in front of a handshake — then loads the model from
+    /// the cache, and the tree embeddings travel with the scorer. The SAME
+    /// scorer scores every later `analyze`/`report` of the session, and the
+    /// session never refetches. The returned `Option<String>` is the warning
+    /// the session earns AT MOST ONCE: the slot's ensure or load refusal plus
+    /// the fetch's progress lines plus the typed complaints of a malformed
+    /// key, handed to the FIRST analysis that asks, `None` ever after.
+    fn classifier_for(
+        &self,
+        tree: &category::Tree,
+    ) -> (
+        Option<&dyn category_classifier::CategoryScorer>,
+        Option<String>,
+    ) {
+        let slot = self.classifier_cell.get_or_init(|| {
+            let id = match category_classifier::enabled(&self.classifier_config) {
+                None => {
+                    // D17: no model configured ⇒ no model load, no warning.
+                    return ClassifierSlot {
+                        scorer: None,
+                        warning: None,
+                        progress: Vec::<String>::new(),
+                    };
+                }
+                Some(held) => held,
+            };
+            // T11 (C7): the FETCH lives here, at the session's first
+            // classifier use — the cache-verification and one-time semantics
+            // of `model_store`'s ensure, unchanged, with the PRODUCTION ureq
+            // fetcher (or the test seam), and the progress routed into the
+            // slot's warn-once text. An id the registry does NOT list gets no
+            // fetch at all (D24: the start-up already named it): the load
+            // below reads `models/<id>` and refuses exactly as before.
+            let mut progress = Vec::<String>::new();
+            let mut refused: Option<String> = None;
+            match model_registry::lookup(&id) {
+                None => {}
+                Some(spec) => {
+                    let mut on_progress = |text: &str| progress.push(text.to_string());
+                    let outcome = match &self.classifier_fetch_test {
+                        None => model_store::ensure_model(&self.data_dir, spec, &mut on_progress),
+                        Some(fetch) => model_store::ensure_model_with(
+                            &self.data_dir,
+                            spec,
+                            &mut on_progress,
+                            &**fetch,
+                        ),
+                    };
+                    match outcome {
+                        Err(reason) => {
+                            // The store's OWN complaint, warn-and-continue —
+                            // the SAME semantics as today's load refusal, one
+                            // WARN per session, rules-and-overrides-only.
+                            refused = Some(format!(
+                                "classifier model download failed: {reason} — classification stays rules-only"
+                            ));
+                        }
+                        Ok(()) => {}
+                    }
+                }
+            }
+            match refused {
+                Some(text) => ClassifierSlot {
+                    scorer: None,
+                    warning: Some(text),
+                    progress: progress,
+                },
+                None => match category_classifier::Classifier::load(&self.data_dir, &id, tree) {
+                    Ok(classifier) => ClassifierSlot {
+                        scorer: Some(Arc::new(classifier)),
+                        warning: None,
+                        progress: progress,
+                    },
+                    Err(reason) => ClassifierSlot {
+                        scorer: None,
+                        warning: Some(format!(
+                            "classifier model could not be loaded: {reason} — classification stays rules-only"
+                        )),
+                        progress: progress,
+                    },
+                },
+            }
+        });
+        let warning = {
+            // The warn-ONCE of T5's brief, T11-amended: the typed config
+            // complaints of a malformed classifier key, the ONE fetch's
+            // progress lines, AND the slot's ensure or load refusal together,
+            // handed to the FIRST analysis that asks and never again.
+            let mut parts = Vec::<String>::new();
+            for issue in self.classifier_issues.iter() {
+                parts.push(config_issue_text(issue));
+            }
+            for text in slot.progress.iter() {
+                parts.push(text.to_string());
+            }
+            match &slot.warning {
+                None => {}
+                Some(text) => parts.push(text.to_string()),
+            }
+            if parts.len() == 0 {
+                None
+            } else {
+                match self.classifier_warn_cell.set(()) {
+                    Ok(()) => Some(parts.join("; ")),
+                    Err(()) => None,
+                }
+            }
+        };
+        let scorer = match &slot.scorer {
+            None => None,
+            Some(loaded) => Some(&**loaded as &dyn category_classifier::CategoryScorer),
+        };
+        return (scorer, warning);
     }
 }
 
@@ -242,6 +439,12 @@ impl interpret::Work for AnalysisWork {
             }
             Command::ListAnalyses => {
                 return self.run_list_analyses(&verb, sink);
+            }
+            Command::ListCategories => {
+                return self.run_list_categories(&verb, sink);
+            }
+            Command::ListUnclassified(year) => {
+                return self.run_list_unclassified(&verb, year, sink);
             }
             Command::Report(format, year) => {
                 return self.report_verb(&verb, &format, year, sink);
@@ -356,14 +559,22 @@ impl AnalysisWork {
     /// name goes to every plugin and a plugin answering `end` with no table
     /// simply declines).
     fn analyse_by_name(&self, name: &str, year: Option<i64>) -> AnalysisRun {
-        let view = view::read_view(&self.data_dir);
+        // The TREE first (T5): the classifier is loaded against it, and the
+        // view then reads WITH the model — the tree read itself is unchanged.
         let (tree, tree_complaints) = analyse_categories::category_tree_at(&self.data_dir);
+        let (classifier, classifier_warning) = self.classifier_for(&tree);
+        let view =
+            view::read_view_with(&self.data_dir, classifier, self.classifier_config.threshold);
         let (plugins, issues) = analysis_host::analysis_plugins_from_config(&self.data_dir);
         let mut warnings = store_warnings(
             &issues,
             &tree_complaints,
             &analyse_categories::unknown_category_paths(&view.entries, &tree),
         );
+        match classifier_warning {
+            None => {}
+            Some(text) => warnings.push(text),
+        }
         let built_in = built_in_table(name, &view.entries, &tree, year);
         // Whether the name asked for is one of the built-ins: recorded BEFORE
         // the table itself moves into the table list.
@@ -556,6 +767,188 @@ impl AnalysisWork {
 }
 
 // ---------------------------------------------------------------------------
+// The `list-categories` and `list-unclassified` verbs
+// ---------------------------------------------------------------------------
+
+impl AnalysisWork {
+    /// Drive `list-categories` through its own command stream: the ONE `result`
+    /// whose payload is the doc's `core-event-result-list-categories` shape —
+    /// the `tables` array holding exactly one table, `categories`, whose columns
+    /// are `parent` and `name` (both `text`).
+    ///
+    /// The rows are read from the RAW FILE through
+    /// [`store_sidefiles::read_categories`], never from the derived
+    /// [`category::Tree`], because `doc/architecture/data-files.md` fixes the
+    /// file order as the display order ([`category::from_csv`] would fold a
+    /// hand-edited file into its own node order).
+    ///
+    /// A `categories.csv` that is not there, unreadable or corrupt is a
+    /// header-only table and ONE `log` warning per complaint — the same
+    /// warning-and-carry treatment [`crate::technical::analyse_categories`]'
+    /// empty tree gets — and an unknown name of the store is unaffected: this
+    /// verb reads nothing but one file.
+    fn run_list_categories(&self, verb: &str, sink: &mut dyn EventSink) -> interpret::Answered {
+        let path = self.data_dir.join(CATEGORIES_FILE);
+        let (text, complaint) = read_optional_text(&path);
+        let mut warnings = Vec::<String>::new();
+        match &complaint {
+            None => {}
+            Some(shown) => warnings.push(shown.to_string()),
+        }
+        let (_lines, rows, errors) = store_sidefiles::read_categories(&text);
+        for failure in errors.iter() {
+            warnings.push(format!("categories.csv: {failure:?}"));
+        }
+        let mut table = result::table(
+            "categories",
+            &[("parent", Kind::Text), ("name", Kind::Text)],
+        );
+        for row in rows.iter() {
+            let cells = vec![
+                Cell::Text(row.parent().to_string()),
+                Cell::Text(row.name().to_string()),
+            ];
+            match add_row(&mut table, cells) {
+                Err(why) => {
+                    warnings.push(format!("categories.csv: a row was refused: {why:?}"));
+                }
+                Ok(()) => {}
+            }
+        }
+        // The `total` the stream promises: one item per listed row. NO
+        // `progress` line is written — the listing is one atomic read of one
+        // file (the shape `run_list_analyses` pins).
+        let mut stream = writer::start(verb.to_string(), table.rows.len() as i64);
+        for warning in warnings.iter() {
+            log_line(
+                &mut stream,
+                sink,
+                LEVEL_WARN.to_string(),
+                warning.to_string(),
+            );
+        }
+        let mut payload = Map::<String, Value>::new();
+        payload.insert("tables".to_string(), tables_of(&vec![table]));
+        match writer::succeed(&mut stream, sink, &payload) {
+            Err(_) => {}
+            Ok(_) => {}
+        }
+        return interpret::Answered::EndedWith;
+    }
+
+    /// Drive `list-unclassified` through its own command stream: the ONE
+    /// `result` whose payload is the doc's `core-event-result-list-unclassified`
+    /// shape — the `tables` array holding exactly one table, `unclassified` —
+    /// whose rows are the entries whose classification resolved to
+    /// [`Classification::Unknown`] AFTER the model layer, i.e. the view read
+    /// WITH the session's classifier ([`AnalysisWork::classifier_for`], T5, D30)
+    /// and the threshold of D18.
+    ///
+    /// The `year` filter is the one year filter of the analyses
+    /// ([`analyse_categories::belongs_to_year`]), and a year that holds no
+    /// unclassified entry answers a header-only table — a `result`, never an
+    /// error (the edge case of the plan: the interface asks for the year's
+    /// prompt cases and gets none, which is not a failure).
+    ///
+    /// The rows are sorted by date and then by `id`, the doc's order; the store
+    /// order is not the display order here, because the point of the table is a
+    /// stable prompt list the user can walk through top to bottom.
+    fn run_list_unclassified(
+        &self,
+        verb: &str,
+        year: Option<i64>,
+        sink: &mut dyn EventSink,
+    ) -> interpret::Answered {
+        // The TREE first, the model view SECOND (T5, exactly as in
+        // `analyse_by_name`): the classifier is loaded against the tree, and the
+        // UNCLASSIFIED set is only complete with the model's say included.
+        let (tree, tree_complaints) = analyse_categories::category_tree_at(&self.data_dir);
+        let (classifier, classifier_warning) = self.classifier_for(&tree);
+        let view =
+            view::read_view_with(&self.data_dir, classifier, self.classifier_config.threshold);
+        let mut warnings = Vec::<String>::new();
+        for complaint in tree_complaints.iter() {
+            warnings.push(complaint.to_string());
+        }
+        match classifier_warning {
+            None => {}
+            Some(text) => warnings.push(text),
+        }
+        let mut unclassified = Vec::<&view::Entry>::new();
+        for entry in view.entries.iter() {
+            if entry.category != Classification::Unknown {
+                continue;
+            }
+            if !belongs_to_year(&entry.transaction.date, year) {
+                continue;
+            }
+            unclassified.push(entry);
+        }
+        unclassified.sort_by(|left, right| -> std::cmp::Ordering {
+            return (left.transaction.date.as_str(), left.transaction.id.as_str()).cmp(&(
+                &right.transaction.date.as_str(),
+                &right.transaction.id.as_str(),
+            ));
+        });
+        let mut table = result::table(
+            "unclassified",
+            &[
+                ("id", Kind::Text),
+                ("date", Kind::Date),
+                ("amount", Kind::Money),
+                ("currency", Kind::Text),
+                ("description", Kind::Text),
+                ("counterparty", Kind::Text),
+            ],
+        );
+        for entry in unclassified.iter() {
+            let cells = vec![
+                Cell::Text(entry.transaction.id.to_string()),
+                Cell::Date(entry.transaction.date.to_string()),
+                Cell::Money(entry.transaction.amount),
+                Cell::Text(entry.transaction.currency.to_string()),
+                Cell::Text(entry.transaction.description.to_string()),
+                Cell::Text(entry.transaction.counterparty.to_string()),
+            ];
+            match add_row(&mut table, cells) {
+                Err(why) => {
+                    warnings.push(format!("the unclassified row was refused: {why:?}"));
+                }
+                Ok(()) => {}
+            }
+        }
+        // The `total` the stream promises: one item per listed entry, NO
+        // `progress` line (the listing is one atomic read of the view).
+        let mut stream = writer::start(verb.to_string(), table.rows.len() as i64);
+        for warning in warnings.iter() {
+            log_line(
+                &mut stream,
+                sink,
+                LEVEL_WARN.to_string(),
+                warning.to_string(),
+            );
+        }
+        let mut payload = Map::<String, Value>::new();
+        // The doc's `core-event-result-list-unclassified` line echoes the `year`
+        // the command asked for, exactly as `analyze` and `report` echo theirs
+        // (`run_analyze_by_name` above); a listing with no year asked for carries
+        // NO `year` key at all.
+        match year {
+            None => {}
+            Some(value) => {
+                payload.insert("year".to_string(), number_of(value));
+            }
+        }
+        payload.insert("tables".to_string(), tables_of(&vec![table]));
+        match writer::succeed(&mut stream, sink, &payload) {
+            Err(_) => {}
+            Ok(_) => {}
+        }
+        return interpret::Answered::EndedWith;
+    }
+}
+
+// ---------------------------------------------------------------------------
 // The `report` verb
 // ---------------------------------------------------------------------------
 
@@ -599,8 +992,11 @@ impl AnalysisWork {
     /// once. The tables of an empty year are four header-only tables: a report
     /// of a year that holds nothing is a valid document, not an error.
     fn build_report(&self, year: Option<i64>) -> ReportDocument {
-        let view = view::read_view(&self.data_dir);
+        // The TREE first, the model view SECOND (T5, as in `analyse_by_name`).
         let (tree, tree_complaints) = analyse_categories::category_tree_at(&self.data_dir);
+        let (classifier, classifier_warning) = self.classifier_for(&tree);
+        let view =
+            view::read_view_with(&self.data_dir, classifier, self.classifier_config.threshold);
         let (plugins, issues) = analysis_host::analysis_plugins_from_config(&self.data_dir);
         let mut tables = Vec::<result::Table>::new();
         for name in BUILTIN_ANALYSES.iter() {
@@ -623,6 +1019,10 @@ impl AnalysisWork {
             &tree_complaints,
             &analyse_categories::unknown_category_paths(&view.entries, &tree),
         );
+        match classifier_warning {
+            None => {}
+            Some(text) => warnings.push(text),
+        }
         for warning in plugin_warnings.iter() {
             warnings.push(warning.to_string());
         }
@@ -1007,6 +1407,11 @@ fn config_issue_text(issue: &transport_cfg::ConfigIssue) -> String {
         transport_cfg::ConfigIssue::PluginNotExecutable(text) => {
             return format!("the configured plugin [{text}] is not executable");
         }
+        transport_cfg::ConfigIssue::ThresholdOutOfRange(value) => {
+            return format!(
+                "the classifier threshold {value} is refused: expected a value greater than 0 and lower than 1"
+            );
+        }
     }
 }
 
@@ -1022,6 +1427,32 @@ fn log_line(
     match writer::log(stream, sink, level, text) {
         Err(_) => {}
         Ok(_) => {}
+    }
+}
+
+/// The whole text of `path`, and the complaint when it could NOT be read (the
+/// shape `refine_work.rs`'s `read_store_text` gives the same case, told here as
+/// a value because this module LOGS a complaint and keeps going rather than
+/// ending the command): a file that is not there at all is the empty store with
+/// NO complaint, the rule `technical::view::read_optional` applies to every
+/// store file.
+fn read_optional_text(path: &std::path::Path) -> (String, Option<String>) {
+    match std::fs::read_to_string(path) {
+        Err(reason) => {
+            if reason.kind() == std::io::ErrorKind::NotFound {
+                return (String::new(), None);
+            }
+            return (
+                String::new(),
+                Some(format!(
+                    "[{}] could not be read: {reason}",
+                    path.to_string_lossy()
+                )),
+            );
+        }
+        Ok(text) => {
+            return (text, None);
+        }
     }
 }
 
@@ -2010,6 +2441,283 @@ fn list_analyses_logs_a_malformed_plugin_key_and_still_succeeds() {
     scratch_release(&store);
 }
 
+// ---------------------------------------------------------------------------
+// The `list-categories` and `list-unclassified` verbs
+// ---------------------------------------------------------------------------
+
+/// The `(parent, name)` pairs of one wire table, in the order the wire holds
+/// them, read out of the JSON cells (the shape [`rows_of`] renders but never
+/// folds, so a test that compares pairs is not fooled by its own rendering).
+#[cfg(test)]
+fn parent_name_pairs(held: &Value) -> Vec<(String, String)> {
+    let rows = match held.get("rows") {
+        Some(Value::Array(rows)) => rows.to_vec(),
+        _ => {
+            panic!("the wire table carries no rows array");
+        }
+    };
+    let mut pairs = Vec::<(String, String)>::new();
+    for row in rows.iter() {
+        match row {
+            Value::Array(cells) => {
+                if cells.len() != 2 {
+                    panic!("a categories row holds {} cells, not 2", cells.len());
+                }
+                let parent = match cells[0].as_str() {
+                    None => {
+                        panic!("a categories row carries a parent cell that is not text");
+                    }
+                    Some(one) => one.to_string(),
+                };
+                let name = match cells[1].as_str() {
+                    None => {
+                        panic!("a categories row carries a name cell that is not text");
+                    }
+                    Some(one) => one.to_string(),
+                };
+                pairs.push((parent.to_string(), name.to_string()));
+            }
+            _ => {
+                panic!("a wire row is not an array");
+            }
+        }
+    }
+    return pairs;
+}
+
+/// The `(id, date, amount)` triple of every wire row of the `unclassified`
+/// table, in the order the wire holds them (`rows_of` renders a row as text,
+/// which cannot tell `"2024-01-24"` from any other date string positional).
+#[cfg(test)]
+fn unclassified_ids_dates_amounts(held: &Value) -> Vec<(String, String, i64)> {
+    let rows = match held.get("rows") {
+        Some(Value::Array(rows)) => rows.to_vec(),
+        _ => {
+            panic!("the wire table carries no rows array");
+        }
+    };
+    let mut held_triples = Vec::<(String, String, i64)>::new();
+    for row in rows.iter() {
+        match row {
+            Value::Array(cells) => {
+                if cells.len() != 6 {
+                    panic!("an unclassified row holds {} cells, not 6", cells.len());
+                }
+                let id = match cells[0].as_str() {
+                    None => {
+                        panic!("an unclassified row carries an id cell that is not text");
+                    }
+                    Some(one) => one.to_string(),
+                };
+                let date = match cells[1].as_str() {
+                    None => {
+                        panic!("an unclassified row carries a date cell that is not text");
+                    }
+                    Some(one) => one.to_string(),
+                };
+                let amount = match cells[2].as_i64() {
+                    None => {
+                        panic!("an unclassified row carries an amount cell that is not a number");
+                    }
+                    Some(number) => number,
+                };
+                held_triples.push((id.to_string(), date.to_string(), amount));
+            }
+            _ => {
+                panic!("a wire row is not an array");
+            }
+        }
+    }
+    return held_triples;
+}
+
+#[test]
+fn list_categories_lists_the_rows_of_the_file_in_file_order() {
+    // D32's payload shape and the file-order rule of `data-files.md`: the one
+    // table `categories`, columns `parent` and `name` both `text`, rows in the
+    // order of the FILE — not in the order a derived tree visits its nodes.
+    let store = fixture_store("list_categories_lists_the_file_rows".to_string());
+    let mut work = AnalysisWork::new(store.to_path_buf());
+    let mut out = collecting();
+    let answered = work.do_command(Command::ListCategories, &mut out);
+    assert!(answered == interpret::Answered::EndedWith);
+    let events = events_of(&out.frames);
+    // A payload-only command: ONE result and no progress line (the shape
+    // `run_list_analyses` pins).
+    assert!(kinds_of(&events) == ["result".to_string()].to_vec());
+    let payload = payload_of(&events);
+    let tables = tables_of_payload(&payload);
+    assert!(tables.len() == 1);
+    let table = &tables[0];
+    assert!(table_name(table) == "categories".to_string());
+    assert!(string_list(&table["columns"]) == ["parent".to_string(), "name".to_string()].to_vec());
+    assert!(
+        string_list(&table["column_types"]) == ["text".to_string(), "text".to_string()].to_vec()
+    );
+    // The rows of the fixture file, in the order the file writes them (the
+    // header-only store of the comment lines excepted).
+    let mut expected = Vec::<(String, String)>::new();
+    for line in FIXTURE_CATEGORIES_TEXT.split("\n") {
+        if line.len() == 0 || line.starts_with("#") {
+            continue;
+        }
+        let mut parts = Vec::<String>::new();
+        for part in line.split(';') {
+            parts.push(part.to_string());
+        }
+        assert!(
+            parts.len() == 2,
+            "the fixture category row is not a pair: {line}"
+        );
+        expected.push((parts[0].to_string(), parts[1].to_string()));
+    }
+    assert!(expected.len() == 11);
+    assert!(parent_name_pairs(table) == expected);
+    scratch_release(&store);
+}
+
+#[test]
+fn list_categories_of_a_store_without_categories_is_a_header_only_result() {
+    // The empty-table edge case of the plan: a store with no `categories.csv`
+    // answers its ONE result with the header and no rows — a `result`, never an
+    // error — and creates nothing for it.
+    let store = scratch("list_categories_without_categories".to_string());
+    let mut work = AnalysisWork::new(store.to_path_buf());
+    let mut out = collecting();
+    let answered = work.do_command(Command::ListCategories, &mut out);
+    assert!(answered == interpret::Answered::EndedWith);
+    let events = events_of(&out.frames);
+    assert!(kinds_of(&events) == ["result".to_string()].to_vec());
+    let tables = tables_of_payload(&payload_of(&events));
+    assert!(tables.len() == 1);
+    assert!(table_name(&tables[0]) == "categories".to_string());
+    assert!(rows_of(&tables[0]) == Vec::<String>::new());
+    assert!(
+        string_list(&tables[0]["columns"]) == ["parent".to_string(), "name".to_string()].to_vec()
+    );
+    scratch_release(&store);
+}
+
+#[test]
+fn list_unclassified_lists_the_rows_the_rules_leave_unknown_in_date_id_order() {
+    // NO classifier is configured in this fixture store (D17: absent ⇒ off), so
+    // "after the model layer" here is the rules-and-overrides view — and the
+    // table holds exactly those rows, sorted by date and then by `id`, under the
+    // pinned columns and column types. (The model-classified case is T5's own
+    // `read_view_with` test; this verb reads through that function, and the
+    // integration test `core/tests/category_commands_lifecycle.rs` pins the
+    // no-classifier end to end.)
+    let store = fixture_store("list_unclassified_rules_only".to_string());
+    let mut work = AnalysisWork::new(store.to_path_buf());
+    let mut out = collecting();
+    let answered = work.do_command(Command::ListUnclassified(None), &mut out);
+    assert!(answered == interpret::Answered::EndedWith);
+    let events = events_of(&out.frames);
+    assert!(kinds_of(&events) == ["result".to_string()].to_vec());
+    let tables = tables_of_payload(&payload_of(&events));
+    assert!(tables.len() == 1);
+    let table = &tables[0];
+    assert!(table_name(table) == "unclassified".to_string());
+    assert!(
+        string_list(&table["columns"])
+            == [
+                "id".to_string(),
+                "date".to_string(),
+                "amount".to_string(),
+                "currency".to_string(),
+                "description".to_string(),
+                "counterparty".to_string()
+            ]
+            .to_vec()
+    );
+    assert!(
+        string_list(&table["column_types"])
+            == [
+                "text".to_string(),
+                "date".to_string(),
+                "money".to_string(),
+                "text".to_string(),
+                "text".to_string(),
+                "text".to_string()
+            ]
+            .to_vec()
+    );
+    // The set the store's OWN rules-only view calls `unknown`, in the order the
+    // table promises: date first, then id.
+    let read = view::read_view(&store);
+    let mut expected = Vec::<(String, String, i64)>::new();
+    for entry in read.entries.iter() {
+        if entry.category != Classification::Unknown {
+            continue;
+        }
+        expected.push((
+            entry.transaction.id.to_string(),
+            entry.transaction.date.to_string(),
+            entry.transaction.amount,
+        ));
+    }
+    expected.sort_by(|left, right| -> std::cmp::Ordering {
+        return (&left.1, &left.0).cmp(&(&right.1, &right.0));
+    });
+    assert!(
+        expected.len() > 0,
+        "the fixture store classifies every row of its own view"
+    );
+    assert!(unclassified_ids_dates_amounts(table) == expected);
+    scratch_release(&store);
+}
+
+#[test]
+fn list_unclassified_of_a_year_that_holds_none_is_a_header_only_result() {
+    // The edge case of the plan: a `year` filter with no matching row is NOT an
+    // error — one result, the header, no rows. Every fixture row is 2024, so the
+    // year that holds them lists what no year lists.
+    let store = fixture_store("list_unclassified_year_that_holds_none".to_string());
+    let mut work = AnalysisWork::new(store.to_path_buf());
+    let mut out = collecting();
+    let answered = work.do_command(Command::ListUnclassified(Some(2001)), &mut out);
+    assert!(answered == interpret::Answered::EndedWith);
+    let events = events_of(&out.frames);
+    assert!(kinds_of(&events) == ["result".to_string()].to_vec());
+    let payload = payload_of(&events);
+    let tables = tables_of_payload(&payload);
+    assert!(table_name(&tables[0]) == "unclassified".to_string());
+    assert!(rows_of(&tables[0]) == Vec::<String>::new());
+    // The doc's result line echoes the `year` the command asked for, exactly as
+    // `analyze` and `report` echo theirs.
+    assert!(payload.get("year").and_then(Value::as_i64) == Some(2001));
+    scratch_release(&store);
+
+    let store = fixture_store("list_unclassified_year_2024".to_string());
+    let mut work = AnalysisWork::new(store.to_path_buf());
+    let mut out = collecting();
+    let answered = work.do_command(Command::ListUnclassified(Some(2024)), &mut out);
+    assert!(answered == interpret::Answered::EndedWith);
+    let filtered = tables_of_payload(&payload_of(&events_of(&out.frames)));
+    let store2 = fixture_store("list_unclassified_no_year".to_string());
+    let mut other = AnalysisWork::new(store2.to_path_buf());
+    let mut out2 = collecting();
+    other.do_command(Command::ListUnclassified(None), &mut out2);
+    let unfiltered_payload = payload_of(&events_of(&out2.frames));
+    let unfiltered = tables_of_payload(&unfiltered_payload);
+    // A listing with NO year asked for carries no `year` key, and the filtered
+    // one carries the year it was given.
+    assert!(unfiltered_payload.get("year").is_none());
+    assert!(
+        payload_of(&events_of(&out.frames))
+            .get("year")
+            .and_then(Value::as_i64)
+            == Some(2024)
+    );
+    assert!(
+        unclassified_ids_dates_amounts(&filtered[0])
+            == unclassified_ids_dates_amounts(&unfiltered[0])
+    );
+    assert!(unclassified_ids_dates_amounts(&filtered[0]).len() > 0);
+    scratch_release(&store);
+    scratch_release(&store2);
+}
+
 #[test]
 fn report_markdown_writes_the_expected_file_and_payload() {
     // D-B in both halves: the payload names `report/2024.md` and the file that
@@ -2604,4 +3312,208 @@ fn the_plugin_not_executable_refusal_text_is_pinned_in_full() {
         shown == "the configured plugin [./analysers/unrunnable] is not executable",
         "the unrunnable sentence names the CONFIGURED path and refuses only EXECUTION: {shown}"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Tests: the classifier keys of `phin.toml` and T11's lazy fetch (D17/D18/
+// D30, amendment C7). A configured model whose CACHE is NOT there is the
+// warn-and-continue case: the FIRST classifier-using command fetches (never
+// start-up, never construction), the fetcher is the injected seam so no test
+// touches a network, and the complaint — plus the typed complaints of a
+// malformed key and the ONE fetch's progress lines — is logged AT MOST ONCE
+// per session, not once per analyze.
+// ---------------------------------------------------------------------------
+
+/// The `log` texts of the collected events that are classifier complaints
+/// (T11: the load refusal AND the download refusal both start their sentence
+/// with `classifier model`).
+#[cfg(test)]
+fn classifier_warning_count(events: &Vec<proto::event::Event>) -> usize {
+    let mut found = 0;
+    for text in texts_of(events).iter() {
+        if text.contains("classifier model") {
+            found += 1;
+        }
+    }
+    return found;
+}
+
+/// The seam type of the T11 first-use fetch test: the fetcher only,
+/// `Send + Sync` so the `Arc` seam fits the field's type.
+#[cfg(test)]
+type FetchSeam = dyn Fn(&str) -> Result<Box<dyn std::io::Read + Send>, String> + Send + Sync;
+
+#[test]
+fn classifier_model_download_failure_warns_once_per_session() {
+    // The DEFAULT model id is configured — and T11 moved the fetch to the
+    // FIRST classifier use: the fetcher is the injected seam (no network in
+    // the workspace gate), a FAILING fake fetch is the ONE warning of the
+    // whole session, and the session classifies rules-only afterwards.
+    let store = fixture_store("classifier_model_download_failure_warns_once".to_string());
+    write_file(
+        &store,
+        "phin.toml",
+        "[classifier]\nmodel = \"sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2\"\n",
+    );
+    let mut work = AnalysisWork::new(store.to_path_buf());
+    let asked: std::sync::Arc<std::sync::Mutex<Vec<String>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let asked_for_seam = asked.to_owned();
+    let seam: std::sync::Arc<FetchSeam> = std::sync::Arc::new(move |url: &str| {
+        match asked_for_seam.lock() {
+            Err(poisoned) => poisoned.into_inner().push(url.to_string()),
+            Ok(mut guard) => guard.push(url.to_string()),
+        }
+        return Err("the test fetcher refuses every url".to_string());
+    });
+    work.classifier_fetch_test = Some(seam);
+    // The CONSTRUCTION of the work — the start of an interface session, the
+    // place T4 once fetched — fetches NOTHING (T11's core pin).
+    {
+        let guard = match asked.lock() {
+            Err(poisoned) => poisoned.into_inner(),
+            Ok(guard) => guard,
+        };
+        assert!(guard.is_empty(), "construction never fetches: {guard:?}");
+    }
+    let mut first = collecting();
+    assert!(
+        work.do_command(Command::Analyze("categories".to_string(), None), &mut first)
+            == interpret::Answered::EndedWith
+    );
+    let mut second = collecting();
+    assert!(
+        work.do_command(
+            Command::Analyze("categories".to_string(), None),
+            &mut second
+        ) == interpret::Answered::EndedWith
+    );
+    let first_events = events_of(&first.frames);
+    let second_events = events_of(&second.frames);
+    // ONCE over the two runs — and the FIRST run is the one that earned it.
+    assert!(classifier_warning_count(&first_events) == 1);
+    assert!(classifier_warning_count(&second_events) == 0);
+    // The ONE warn line names the store's OWN complaint (the seam's text)
+    // and carries the fetch's progress line — the download IS visible.
+    let warning = texts_of(&first_events)[0].to_string();
+    assert!(
+        warning.contains("classifier model download failed")
+            && warning.contains("the test fetcher refuses every url"),
+        "the warn line carries the fetcher's complaint: {warning}"
+    );
+    assert!(
+        warning.contains("downloading classifier model file"),
+        "the warn line carries the download progress: {warning}"
+    );
+    // Both runs answered their table: classification stayed rules-only (the
+    // warning text says so, and the `categories` table came back either way).
+    assert!(
+        kinds_of(&first_events)
+            == [
+                "log".to_string(),
+                "progress".to_string(),
+                "result".to_string()
+            ]
+            .to_vec()
+    );
+    assert!(kinds_of(&second_events) == ["progress".to_string(), "result".to_string()].to_vec());
+    // The ONE slot init fetched exactly once — the session never refetches.
+    let guard = match asked.lock() {
+        Err(poisoned) => poisoned.into_inner(),
+        Ok(guard) => guard,
+    };
+    assert!(guard.len() == 1, "exactly one fetch attempt: {guard:?}");
+    scratch_release(&store);
+}
+
+#[test]
+fn the_model_fetch_is_the_first_classifier_uses_act_not_the_sessions_start() {
+    // T11's pin, both halves: construction (the start of an interface
+    // session) fetches NOTHING, and the first classifier-using analysis
+    // DOES call the fetcher — then still answers its table (rules-only, the
+    // seam's bytes are not the pinned ones, so the ensure refuses and the
+    // session never loads a model), with the one warn line naming the
+    // checksum complaint. The second analysis fetches nothing a second time.
+    let store = fixture_store("model_fetch_at_first_classifier_use".to_string());
+    write_file(
+        &store,
+        "phin.toml",
+        "[classifier]\nmodel = \"sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2\"\n",
+    );
+    let mut work = AnalysisWork::new(store.to_path_buf());
+    let asked: std::sync::Arc<std::sync::Mutex<Vec<String>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let asked_for_seam = asked.to_owned();
+    // A fetcher that HANDS BYTES (not the pinned ones — the digest check then
+    // refuses, no network either way) and RECORDS every url it was asked.
+    let seam: std::sync::Arc<FetchSeam> = std::sync::Arc::new(move |url: &str| {
+        match asked_for_seam.lock() {
+            Err(poisoned) => poisoned.into_inner().push(url.to_string()),
+            Ok(mut guard) => guard.push(url.to_string()),
+        }
+        return Ok(Box::new(std::io::Cursor::new(
+            b"not-the-pinned-bytes".to_vec(),
+        )));
+    });
+    work.classifier_fetch_test = Some(seam);
+    {
+        let guard = match asked.lock() {
+            Err(poisoned) => poisoned.into_inner(),
+            Ok(guard) => guard,
+        };
+        assert!(guard.is_empty(), "construction never fetches: {guard:?}");
+    }
+    let mut out = collecting();
+    assert!(
+        work.do_command(Command::Analyze("categories".to_string(), None), &mut out)
+            == interpret::Answered::EndedWith
+    );
+    let events = events_of(&out.frames);
+    // The FIRST classifier-using command fetched: the urls are recorded.
+    let guard = match asked.lock() {
+        Err(poisoned) => poisoned.into_inner(),
+        Ok(guard) => guard,
+    };
+    assert!(guard.len() >= 1, "the first analysis fetched: {guard:?}");
+    let first_fetch_count = guard.len();
+    // And the fetch ran through the model STORE: the refusal text is the
+    // store's own checksum complaint, once, inside the one warn line.
+    assert!(classifier_warning_count(&events) == 1);
+    let warning = texts_of(&events)[0].to_string();
+    assert!(
+        warning.contains("failed its sha256 check"),
+        "the ensure kept its verification: {warning}"
+    );
+    // The analysis answered anyway — rules-only, table and result intact.
+    assert!(
+        kinds_of(&events)
+            == [
+                "log".to_string(),
+                "progress".to_string(),
+                "result".to_string()
+            ]
+            .to_vec()
+    );
+    let payload = payload_of(&events);
+    assert!(tables_of_payload(&payload).len() == 1);
+    // The second analysis takes the slot: NEVER a second fetch, never a
+    // second warn line.
+    drop(guard);
+    let mut out2 = collecting();
+    assert!(
+        work.do_command(Command::Analyze("categories".to_string(), None), &mut out2)
+            == interpret::Answered::EndedWith
+    );
+    let guard = match asked.lock() {
+        Err(poisoned) => poisoned.into_inner(),
+        Ok(guard) => guard,
+    };
+    assert!(
+        guard.len() == first_fetch_count,
+        "the first analysis fetched once and never again"
+    );
+    let second_events = events_of(&out2.frames);
+    assert!(classifier_warning_count(&second_events) == 0);
+    assert!(kinds_of(&second_events) == ["progress".to_string(), "result".to_string()].to_vec());
+    scratch_release(&store);
 }

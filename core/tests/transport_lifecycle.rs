@@ -518,6 +518,7 @@ fn a_daemon_child_handed_only_a_handshake_exits_on_its_idle_timeout_and_removes_
                 let held = core::technical::transport::open_session(
                     &endpoint,
                     daemon.nonce.to_string(),
+                    core::technical::transport_cfg::store_token(&dir),
                     5,
                     1,
                 );
@@ -664,6 +665,7 @@ fn a_real_interface_sending_shutdown_ends_the_daemon_child_and_the_lock_is_gone(
             let held = core::technical::transport::open_session(
                 &endpoint,
                 daemon.nonce.to_string(),
+                core::technical::transport_cfg::store_token(&dir),
                 5,
                 60,
             );
@@ -763,6 +765,11 @@ struct LiveSessionSpec {
     pub host: String,
     pub port: i64,
     pub nonce: String,
+    /// The store identity token of the daemon this session handshakes (the
+    /// token of the scratch directory `start_daemon` started the child for):
+    /// the EXPECTED token of decision I5, which the CHILD answers with as
+    /// well, so the handshake of this helper passes the store gate.
+    pub store: String,
     pub answered_path: String,
     pub lines_path: String,
 }
@@ -819,7 +826,13 @@ fn live_session_work(spec: LiveSessionSpec) {
         host: spec.host.to_string(),
         port: spec.port,
     };
-    let held = core::technical::transport::open_session(&endpoint, spec.nonce.to_string(), 30, 60);
+    let held = core::technical::transport::open_session(
+        &endpoint,
+        spec.nonce.to_string(),
+        spec.store.to_string(),
+        30,
+        60,
+    );
     match held.0 {
         None => {
             // THE HANDSHAKE NEVER CAME UP (a MUTANT that never reaches
@@ -862,7 +875,7 @@ fn live_session_work(spec: LiveSessionSpec) {
                 Err(_) => {}
                 Ok(_) => {}
             }
-            let mut lines = String::new();
+            let mut lines = Vec::<u8>::new();
             loop {
                 let mut buffer = vec![0u8];
                 match connection.text.reader.read(&mut buffer) {
@@ -873,12 +886,12 @@ fn live_session_work(spec: LiveSessionSpec) {
                         if held == 0 {
                             break;
                         }
-                        match String::from_utf8(buffer) {
-                            Err(_) => {}
-                            Ok(decoded) => {
-                                lines += &decoded;
-                            }
-                        }
+                        // RAW BYTES to the END of the socket: a decode per read
+                        // would drop every multi-byte character the kernel
+                        // split across two reads (the T15 transport defect, and
+                        // this is the reader that WATCHES the session's lines).
+                        let bytes = &buffer[..held];
+                        lines.extend_from_slice(bytes);
                     }
                 }
             }
@@ -900,7 +913,7 @@ fn drain_lines(mut socket: std::net::TcpStream) -> String {
     // CHILD CLOSED THIS SOCKET AT THE END OF ITS SESSION — `shutdown`
     // NEVER ANSWERS, the process is EXITED — and everything this
     // reader's session ever received sits in the socket's buffer.
-    let mut lines = String::new();
+    let mut lines = Vec::<u8>::new();
     match socket.set_read_timeout(timeout_value(5)) {
         Err(_) => {}
         Ok(_) => {}
@@ -915,16 +928,15 @@ fn drain_lines(mut socket: std::net::TcpStream) -> String {
                 if held == 0 {
                     break;
                 }
-                match String::from_utf8(buffer) {
-                    Err(_) => {}
-                    Ok(decoded) => {
-                        lines += &decoded;
-                    }
-                }
+                // RAW BYTES, decoded ONCE below: a decode per read DROPS every
+                // multi-byte character the kernel splits across two reads (the
+                // T15 transport defect).
+                let bytes = &buffer[..held];
+                lines.extend_from_slice(bytes);
             }
         }
     }
-    return lines;
+    return String::from_utf8_lossy(&lines).into_owned();
 }
 
 #[cfg(test)]
@@ -1026,6 +1038,7 @@ fn two_live_interfaces_on_one_spawned_daemon_interleave_whole_command_by_whole_c
             let held_a = core::technical::transport::open_session(
                 &endpoint_a,
                 daemon.nonce.to_string(),
+                core::technical::transport_cfg::store_token(&dir),
                 5,
                 60,
             );
@@ -1066,6 +1079,7 @@ fn two_live_interfaces_on_one_spawned_daemon_interleave_whole_command_by_whole_c
                         host: daemon.host.to_string(),
                         port: port,
                         nonce: daemon.nonce.to_string(),
+                        store: core::technical::transport_cfg::store_token(&dir),
                         answered_path: answered_path.to_string_lossy().to_string(),
                         lines_path: lines_path.to_string_lossy().to_string(),
                     };
@@ -1370,4 +1384,184 @@ fn the_configured_idle_timeout_key_ends_a_spawned_daemon_child_at_that_length() 
             cleanup(&dir);
         }
     }
+}
+// ---------------------------------------------------------------------------
+// THE CROSS-STORE REFUSAL (decision I5 of plan 2026-12-15): the handshake proves
+// the STORE too. A STALE lock pointing at a port held by a DIFFERENT store's
+// daemon handshakes PERFECTLY on the nonce — the address IS live, and the
+// interface that used to TRUST the lock pair would send its commands to the
+// WRONG store. The daemon's `hello` line carries its store identity token
+// (`transport_cfg::store_token`, the SHA-256 of the data-directory path), and
+// the interface compares it to the token of ITS data directory BEFORE anything
+// else happens: the refusal is FINAL — no spawn (the address is held by a live
+// phin daemon), the foreign lock is NOT touched, and the text names the address
+// and BOTH tokens.
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+fn read_text_file(path: &std::path::Path) -> String {
+    match std::fs::read_to_string(path) {
+        Err(_) => {
+            return String::new();
+        }
+        Ok(text) => {
+            return text;
+        }
+    }
+}
+
+#[cfg(test)]
+struct CountingSpawner {
+    pub starts: i64,
+}
+
+#[cfg(test)]
+impl core::technical::transport::Spawner for CountingSpawner {
+    fn start(&mut self, _executable: String, _args: Vec<String>) -> bool {
+        self.starts += 1;
+        // LIE ABOUT NOTHING: report the START that the counter records.
+        return false;
+    }
+}
+
+#[test]
+fn a_stale_lock_pointing_at_another_store_daemon_is_refused_by_name_never_spawned() {
+    // STORE A owns the live daemon (started exactly as the tests above start
+    // theirs). STORE B is a data directory whose configuration points at the
+    // SAME address, and whose lock file — written by hand here, the shape of
+    // the stale lock of the bug — carries A's address AND A's current nonce.
+    // B's command therefore finds a live, nonce-echoing phin daemon... of
+    // another store.
+    let port = free_port();
+    let dir_a = scratch("xport_a".to_string());
+    let daemon = start_daemon(&dir_a, "127.0.0.1".to_string(), port, 30);
+    let nonce_a = daemon.nonce.to_string();
+    let address_a = format!("{}:{}", daemon.host, port);
+
+    // STORE B: same configured address, ITS OWN data directory, and a lock of
+    // THE STALE SHAPE — A's address, A's live nonce.
+    let dir_b = scratch("xport_b".to_string());
+    match std::fs::write(
+        &dir_b.join("phin.toml"),
+        format!("core.address = \"{address_a}\"\n").as_str(),
+    ) {
+        Err(_) => {}
+        Ok(_) => {}
+    }
+    let stale = proto::handshake::LockRecord {
+        address: address_a.to_string(),
+        nonce: nonce_a.to_string(),
+    };
+    match core::technical::transport_cfg::write_lock(&dir_b, &stale) {
+        Ok(_) => {}
+        Err(_) => {
+            println!("the stale lock of store B could not be written");
+            cleanup(&dir_a);
+            cleanup(&dir_b);
+            assert!(false);
+        }
+    }
+    let lock_before = read_text_file(&core::technical::transport_cfg::lock_path(&dir_b));
+
+    // THE INTERFACE OF STORE B, with a SPOOF SPAWNER that MUST NEVER BE
+    // ASKED: the address is held by a live phin daemon, so the flow is a
+    // refusal, not a replacement.
+    let mut spawner = CountingSpawner { starts: 0 };
+    let opened = core::technical::transport::connect_or_spawn(
+        executable_path(),
+        &dir_b,
+        30,
+        5,
+        1,
+        &mut spawner,
+    );
+    match opened.0 {
+        Some(_) => {
+            println!("a stale lock onto ANOTHER STORE'S daemon opened a session anyway");
+            cleanup(&dir_a);
+            cleanup(&dir_b);
+            assert!(false);
+        }
+        None => {}
+    }
+    match &opened.1[0] {
+        core::technical::transport::SessionFailure::WrongStore(address, complaint) => {
+            // The refusal NAMES the configured address and BOTH tokens — the
+            // user must see which daemon is standing where, and against which
+            // store's identity.
+            assert!(address == &address_a, "address named: {address}");
+            let token_a = core::technical::transport_cfg::store_token(&dir_a);
+            let token_b = core::technical::transport_cfg::store_token(&dir_b);
+            assert!(
+                complaint.contains(&token_a) && complaint.contains(&token_b),
+                "both tokens carried in the complaint: {complaint}"
+            );
+            assert!(
+                complaint.contains("reports store identity"),
+                "the mismatch wording: {complaint}"
+            );
+        }
+        other => {
+            println!("the cross-store handshake refusal was {other:?}, not WrongStore");
+            cleanup(&dir_a);
+            cleanup(&dir_b);
+            assert!(false);
+        }
+    }
+
+    // NO SPAWN: the daemon never left the door.
+    assert!(
+        spawner.starts == 0,
+        "the spawner was asked {n} time(s)",
+        n = spawner.starts
+    );
+
+    // THE FOREIGN LOCK IS NOT TOUCHED: the stale lock of B still carries the
+    // very text B wrote.
+    let lock_after = read_text_file(&core::technical::transport_cfg::lock_path(&dir_b));
+    assert!(
+        lock_after == lock_before,
+        "the stale lock of store B was rewritten by the refusal"
+    );
+
+    // THE VICTIM DAEMON STILL STANDS AT THE ADDRESS, ANSWERING AS IT DID —
+    // refused-and-not-spawned means the port's owner is UNBOTHERED.
+    let endpoint_a = core::technical::transport_cfg::Endpoint {
+        host: daemon.host.to_string(),
+        port: port,
+    };
+    match daemon.child {
+        None => {
+            println!("the daemon of store A was never up to be PROBED with");
+            cleanup(&dir_a);
+            cleanup(&dir_b);
+            assert!(false);
+        }
+        Some(mut child) => {
+            let probe = core::technical::transport::open_session(
+                &endpoint_a,
+                nonce_a.to_string(),
+                core::technical::transport_cfg::store_token(&dir_a),
+                5,
+                1,
+            );
+            match probe.1 {
+                core::technical::transport::Attempt::Handshook(_, _) => {}
+                _ => {
+                    println!("the refused interface left A's daemon unable to shake hands with A");
+                    stop_daemon(&mut child);
+                    cleanup(&dir_a);
+                    cleanup(&dir_b);
+                    assert!(false);
+                }
+            }
+            stop_daemon(&mut child);
+            match child.wait() {
+                Err(_) => {}
+                Ok(_) => {}
+            }
+        }
+    }
+    cleanup(&dir_a);
+    cleanup(&dir_b);
 }

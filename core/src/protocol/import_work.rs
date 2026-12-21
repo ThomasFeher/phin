@@ -699,6 +699,19 @@ fn process_one_file(
     counters: &mut RunCounters,
 ) {
     let outcome = importer_host::import_file(host, path);
+    if outcome.accepted_by.is_empty() {
+        // Task T16: a file NO configured importer accepted is never silent —
+        // ONE `warn` `log` line names it, so an unsupported file cannot land
+        // `added=0` without a trace. Files a READER rejects with per-line
+        // warnings (accepted, parsed, some rows dropped) keep the existing
+        // warning path untouched; this is only the nobody-claims-it case.
+        log_line(
+            stream,
+            sink,
+            LEVEL_WARN.to_string(),
+            format!("{shown}: no importer accepted this file"),
+        );
+    }
     for held in outcome.accepted_by.iter() {
         log_line(
             stream,
@@ -1255,6 +1268,11 @@ fn config_issue_text(issue: &transport_cfg::ConfigIssue) -> String {
         }
         transport_cfg::ConfigIssue::PluginNotExecutable(text) => {
             return format!("the configured plugin [{text}] is not executable");
+        }
+        transport_cfg::ConfigIssue::ThresholdOutOfRange(value) => {
+            return format!(
+                "the classifier threshold {value} is refused: expected a value greater than 0 and lower than 1"
+            );
         }
     }
 }
@@ -2177,8 +2195,9 @@ fn a_grown_mailbox_annotates_only_the_messages_after_its_marker_offset() {
 #[test]
 fn files_no_importer_accepts_leave_the_counters_at_zero_and_write_no_error() {
     // The second edge case: a file no importer claims is not a failure — one
-    // `progress` line for it, no acceptance log, no `error`, and the same
-    // three zero counters end the command.
+    // `progress` line for it, ONE task-T16 `warn` line naming the file (it is
+    // no longer silent: the user must SEE why the file contributed nothing),
+    // no `error`, and the same three zero counters end the command.
     let source_dir = scratch(
         "files_no_importer_accepts_leave_the_counters_at_zero_and_write_no_error".to_string(),
     );
@@ -2197,8 +2216,24 @@ fn files_no_importer_accepts_leave_the_counters_at_zero_and_write_no_error() {
     scratch_release(&source_dir);
     assert!(answered == interpret::Answered::EndedWith);
     let events = events_of(&out.frames);
-    assert!(kinds_of(&events) == ["progress".to_string(), "result".to_string()].to_vec());
+    assert!(
+        kinds_of(&events)
+            == [
+                "progress".to_string(),
+                "log".to_string(),
+                "result".to_string()
+            ]
+            .to_vec(),
+        "{events:?}"
+    );
     assert!(codes_of(&events).len() == 0);
+    // The ONE log event is the pinned task-T16 signal: level `warn`, naming
+    // the file.
+    assert!(
+        logs_of_level(&events, "warn") == ["notes.txt: no importer accepted this file".to_string()],
+        "{:?}",
+        events_of(&out.frames)
+    );
     assert!(counter_of(&events, "added") == 0);
     assert!(counter_of(&events, "annotations") == 0);
     assert!(counter_of(&events, "linked") == 0);

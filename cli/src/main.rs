@@ -25,6 +25,7 @@
 use std::io::Write;
 
 use cli::args;
+use cli::assign;
 use cli::render;
 use cli::session;
 
@@ -55,20 +56,55 @@ fn main() {
             }
             Ok(held) => held,
         };
-    let outcome = client.run(invocation.command, &mut |event| {
-        println!("{}", render::render_event(event));
-    });
-    match &outcome {
-        session::Outcome::Lost(reason) => {
-            // The events already printed stay on stdout; this says why the
-            // answer is not the whole answer.
-            eprintln!("phin: {reason}");
+    match invocation.verb {
+        // D20 (issue #16): the interactive prompt is CLIENT-SIDE — a loop over
+        // plain listing, add and override commands — so it is dispatched here,
+        // BEFORE the generic command send, and never becomes a frame. The
+        // refresh commands are the two listings; either failing is the error
+        // path of D3 (print, exit 1); the prompt loop's own command errors
+        // were printed by `assign` and never abort it.
+        args::Verb::AssignCategories => {
+            match assign::assign_interactive(&mut client, &mut std::io::stdout()) {
+                Err(reason) => {
+                    eprintln!("phin: {reason}");
+                    match std::io::stdout().flush() {
+                        Err(_reason) => {}
+                        Ok(_) => {}
+                    }
+                    std::process::exit(1);
+                }
+                Ok(summary) => {
+                    println!(
+                        "assign-categories: assigned {assigned}, skipped {skipped}, total {total}",
+                        assigned = summary.assigned,
+                        skipped = summary.skipped,
+                        total = summary.total
+                    );
+                    match std::io::stdout().flush() {
+                        Err(_reason) => {}
+                        Ok(_) => {}
+                    }
+                    std::process::exit(0);
+                }
+            }
         }
-        _ => {}
+        args::Verb::Command(command) => {
+            let outcome = client.run(command, &mut |event| {
+                println!("{}", render::render_event(event));
+            });
+            match &outcome {
+                session::Outcome::Lost(reason) => {
+                    // The events already printed stay on stdout; this says why the
+                    // answer is not the whole answer.
+                    eprintln!("phin: {reason}");
+                }
+                _ => {}
+            }
+            match std::io::stdout().flush() {
+                Err(_reason) => {}
+                Ok(_) => {}
+            }
+            std::process::exit(session::exit_code(&outcome));
+        }
     }
-    match std::io::stdout().flush() {
-        Err(_reason) => {}
-        Ok(_) => {}
-    }
-    std::process::exit(session::exit_code(&outcome));
 }

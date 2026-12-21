@@ -46,6 +46,7 @@ use core::protocol::interpret;
 use core::protocol::refine_work;
 use core::protocol::writer::EventSink;
 use core::technical::analyse_categories;
+use core::technical::model_registry;
 use core::technical::transport;
 use core::technical::transport_cfg;
 use std::io::Write;
@@ -233,6 +234,12 @@ fn config_refusal_text(issue: &transport_cfg::ConfigIssue) -> String {
                 text = text
             );
         }
+        transport_cfg::ConfigIssue::ThresholdOutOfRange(value) => {
+            return format!(
+                "the classifier threshold {value} is refused: expected a value greater than 0 and lower than 1",
+                value = value
+            );
+        }
     }
 }
 
@@ -368,6 +375,28 @@ fn daemon_status(args: Vec<String>) -> i32 {
                         }
                         Ok(_) => {}
                     }
+                    // Issue #16 (D17/D18), plan item T3: the CLASSIFIER keys
+                    // get the SAME start-up warning site the other
+                    // configuration readers have — a malformed `[classifier]`
+                    // section (or an unreadable, or non-TOML, file) comes back
+                    // as the typed complaint list `classifier_or_default`
+                    // pairs with its DEFAULTS, rendered to stderr HERE, and
+                    // the daemon starts anyway: the resolver's default IS the
+                    // rules-and-overrides-only mode every store had before the
+                    // keys existed. T11 (amendment C7): the configured model
+                    // is NOT fetched here — the start-up notice is the config
+                    // lookup and the unknown-id warning ONLY; a cold `models/`
+                    // cache must not put a ~458 MB download in front of the
+                    // handshake. The fetch lives at the session's FIRST
+                    // classifier use (`AnalysisWork::classifier_for`).
+                    let (classifier, classifier_issues) =
+                        transport_cfg::classifier_or_default(&settings.data_dir);
+                    for held in classifier_issues {
+                        report_stderr(config_refusal_text(&held));
+                    }
+                    classifier_model_notice(&classifier, &mut |text| {
+                        report_stderr(text.to_string())
+                    });
                     let mut refine_work = refine_work::RefineWork::new(
                         settings.data_dir.clone(),
                         AnnotationWork::new(
@@ -375,12 +404,19 @@ fn daemon_status(args: Vec<String>) -> i32 {
                             AnalysisWork::new(settings.data_dir.clone()),
                         ),
                     );
+                    // The store identity token of THIS daemon's data directory
+                    // (decision I5): computed ONCE here — the same
+                    // `transport_cfg::store_token` rule the interface applies
+                    // to its own data directory — and carried into every
+                    // handshake answer `serve_daemon` gives on this handle.
+                    let store_identity = transport_cfg::store_token(&settings.data_dir);
                     let exit = transport::serve_daemon(
                         &handle.listener,
                         &settings.data_dir,
                         settings.idle_seconds,
                         &mut refine_work,
                         handle.session,
+                        store_identity,
                     );
                     match exit {
                         // The two DOCUMENTED clean exits; a lock left BEHIND
@@ -447,6 +483,44 @@ fn pipe_data_dir(args: &Vec<String>) -> std::path::PathBuf {
     }
 }
 
+/// Report the configured decision model at start-up — WITHOUT fetching it
+/// (issue #16, D24/D29, T11/amendment C7: the ~458 MB download is NOT a
+/// START-UP act; it happens at the session's FIRST classifier use, in
+/// `AnalysisWork::classifier_for`, where its progress and complaint go to
+/// the command's `log` events).
+///
+/// * `classifier.model` of [`None`] does NOTHING at all (D17: absent ⇒ off).
+/// * An id the built-in registry does not list is a warning naming it,
+///   never a fetch of something else (D24) — this is the ONE warning start-
+///   up keeps, and the classifier's own first-use path refuses later.
+/// * A KNOWN id does NOTHING: no fetch, no cache check, no network — the
+///   daemon answers its handshake without ever touching the network.
+///
+/// Every text goes through `on_text` — [`report_stderr`] in production,
+/// NEVER stdout: in pipe mode stdout is the protocol stream — so that the
+/// two branches are unit-testable without a process and without a network.
+fn classifier_model_notice(
+    classifier: &transport_cfg::ClassifierConfig,
+    on_text: &mut dyn FnMut(&str),
+) {
+    match &classifier.model {
+        None => {
+            return;
+        }
+        Some(id) => match model_registry::lookup(id) {
+            None => {
+                on_text(&format!(
+                    "unknown classifier model id: {id} — classification stays off"
+                ));
+            }
+            Some(_spec) => {
+                // T11: NOTHING happens here for a known id — the fetch is the
+                // FIRST CLASSIFIER USE's act, not the start-up's.
+            }
+        },
+    }
+}
+
 /// Run the daemon: read the commands of one session from stdin, answer them on
 /// stdout, and stop when the stream says to — UNLESS `--serve` is in the
 /// argv, WHICH is the daemon mode of plan item 3.6 ([`daemon_status`]).
@@ -484,6 +558,18 @@ fn main() {
         }
         Ok(_) => {}
     }
+    // Issue #16 (D17/D18/D24), plan item T4 as amended by T11 (C7): the pipe
+    // session reads the CLASSIFIER keys exactly like the daemon branch — the
+    // keys warn on stderr (never stdout, the protocol stream) and CONTINUE,
+    // and an unknown registry id warns and stays off. The configured model is
+    // NOT fetched here (T11): the FIRST CLASSIFIER USE of the session fetches
+    // it, and a download that cannot happen warns there and leaves the
+    // session to rules and overrides.
+    let (classifier, classifier_issues) = transport_cfg::classifier_or_default(&pipe_dir);
+    for held in classifier_issues {
+        report_stderr(config_refusal_text(&held));
+    }
+    classifier_model_notice(&classifier, &mut |text| report_stderr(text.to_string()));
     let mut refine_work = refine_work::RefineWork::new(
         pipe_dir.clone(),
         AnnotationWork::new(pipe_dir.clone(), AnalysisWork::new(pipe_dir.clone())),
@@ -637,6 +723,62 @@ fn the_sink_latches_at_a_flush_that_fails_on_an_already_written_line() {
     assert!(sink.out.accepted.len() == 1);
     assert!(sink.out.accepted[0] == 4);
     assert!(sink.broken);
+}
+
+#[test]
+fn a_configured_model_never_makes_the_start_up_fetch() {
+    // T11 (amendment C7): with `classifier.model` set to a KNOWN registry id
+    // and a cold — indeed absent — cache, the start-up notice produces NO
+    // text of any kind: no warning, no complaint, no download progress. The
+    // hook cannot have fetched, because it holds no fetch at all any more —
+    // the ~458 MB download of a cold cache once blocked the daemon handshake
+    // (the product-test failure of C7), and this test is the pin that the
+    // start-up path never grows network code back.
+    let configured = transport_cfg::ClassifierConfig {
+        model: Some(model_registry::DEFAULT_MODEL_ID.to_string()),
+        threshold: transport_cfg::DEFAULT_THRESHOLD,
+    };
+    let mut texts = Vec::<String>::new();
+    classifier_model_notice(&configured, &mut |text| texts.push(text.to_string()));
+    assert!(
+        texts.is_empty(),
+        "a configured, known model id says NOTHING at start-up: {texts:?}"
+    );
+
+    // D17's other edge: no model configured ⇒ the hook says nothing either.
+    let off = transport_cfg::ClassifierConfig {
+        model: None,
+        threshold: transport_cfg::DEFAULT_THRESHOLD,
+    };
+    let mut off_texts = Vec::<String>::new();
+    classifier_model_notice(&off, &mut |text| off_texts.push(text.to_string()));
+    assert!(
+        off_texts.is_empty(),
+        "an absent model id says NOTHING at start-up: {off_texts:?}"
+    );
+}
+
+#[test]
+fn the_unknown_model_id_warning_stays_at_start_up() {
+    // The ONE warning the start-up keeps (T11): an id the registry does not
+    // list is named on stderr at start-up — NOT at first classifier use — and
+    // the text is the pinned sentence of the T4 route unchanged.
+    let unknown = transport_cfg::ClassifierConfig {
+        model: Some("nursery/not-a-registry-id".to_string()),
+        threshold: transport_cfg::DEFAULT_THRESHOLD,
+    };
+    let mut texts = Vec::<String>::new();
+    classifier_model_notice(&unknown, &mut |text| texts.push(text.to_string()));
+    assert!(
+        texts.len() == 1,
+        "the unknown id is warned exactly once: {texts:?}"
+    );
+    assert!(
+        texts[0]
+            == "unknown classifier model id: nursery/not-a-registry-id — classification stays off",
+        "the unknown-id warning text is pinned: {}",
+        texts[0]
+    );
 }
 
 #[test]

@@ -22,12 +22,14 @@
 //!   `phin.toml` per user decision G3, [`exec_importers`] wiring
 //!   `transport_cfg::plugins_from_config` into the same [`import_file`] loop).
 //!
-//! The built-ins here are the two statement readers of plan items 4.2/4.3 and
-//! the mailbox entry of plan item 4.5 ([`BuiltInMbox]). The statement readers
-//! probe by CONTENT MARKER because no filename convention exists anywhere in
-//! phin for statements (planning decision 13); each one accepts only its own
-//! marker, so a bank B statement is `Unsupported` as far as bank A is
-//! concerned. The mailbox entry is the one built-in decision 13 identifies by
+//! The built-ins here are the two statement readers of plan items 4.2/4.3,
+//! the GLS Kontokorrent reader of task T14, and the mailbox entry of plan
+//! item 4.5 ([`BuiltInMbox]). The statement readers probe by CONTENT MARKER
+//! because no filename convention exists anywhere in phin for statements
+//! (planning decision 13); each one accepts only its own marker, so a bank B
+//! statement is `Unsupported` as far as bank A is concerned and a GLS
+//! statement is nobody's but the GLS reader's. The mailbox entry is the one
+//! built-in decision 13 identifies by
 //! EXTENSION (`.mbox`, case-insensitive): mailbox content is arbitrary text no
 //! content marker could single out — and it never yields transactions (R002,
 //! see [`BuiltInMbox]).
@@ -48,6 +50,7 @@ use crate::technical::mail_annotate::annotation_id;
 use crate::technical::parse_bank_a::ParseReport;
 use crate::technical::parse_bank_a::parse_bank_a;
 use crate::technical::parse_bank_b::parse_bank_b;
+use crate::technical::parse_bank_gls::parse_bank_gls;
 use crate::technical::pdf_text::PdfTextError;
 use crate::technical::pdf_text::extract_text;
 use crate::technical::plugin_proc;
@@ -69,6 +72,9 @@ pub const KIND_BANK_STATEMENT: &str = "bank-statement";
 pub const DIALECT_BANK_A: &str = "bank_a";
 /// Dialect name [`ProbeKind::Dialect`] carries for the layout of fixture bank B.
 pub const DIALECT_BANK_B: &str = "bank_b";
+/// Dialect name [`ProbeKind::Dialect`] carries for the GLS Kontokorrent layout
+/// (task T14).
+pub const DIALECT_BANK_GLS: &str = "bank_gls";
 /// Dialect name the mailbox importer [`BuiltInMbox`] carries (plan item 4.5);
 /// named here so the set of dialect names lives in one place.
 pub const DIALECT_MBOX: &str = "mbox";
@@ -84,6 +90,8 @@ pub const DEFAULT_PLUGIN_TIMEOUT_SECS: u64 = 60;
 const NAME_BUILT_IN_BANK_A: &str = "built-in-bank-a";
 /// Name of the built-in bank B importer.
 const NAME_BUILT_IN_BANK_B: &str = "built-in-bank-b";
+/// Name of the built-in GLS Kontokorrent importer (task T14).
+const NAME_BUILT_IN_BANK_GLS: &str = "built-in-bank-gls";
 /// Name of the built-in mailbox importer of plan item 4.5.
 const NAME_BUILT_IN_MBOX: &str = "built-in-mbox";
 
@@ -192,13 +200,16 @@ pub struct BuiltInBankA;
 /// The built-in importer of the bank B statement layout (plan item 4.3).
 pub struct BuiltInBankB;
 
+/// The built-in importer of the GLS Kontokorrent statement layout (task T14).
+pub struct BuiltInBankGls;
+
 impl Importer for BuiltInBankA {
     fn name(&self) -> String {
         return NAME_BUILT_IN_BANK_A.to_string();
     }
 
     fn probe(&self, path: &Path) -> ProbeKind {
-        return probe_pdf_marker(path, MARKER_BANK_A, DIALECT_BANK_A);
+        return probe_pdf_marker(path, DIALECT_BANK_A, &|line| line.contains(MARKER_BANK_A));
     }
 
     fn extract_transactions(&self, path: &Path) -> Result<Extracted, ImportError> {
@@ -219,12 +230,40 @@ impl Importer for BuiltInBankB {
     }
 
     fn probe(&self, path: &Path) -> ProbeKind {
-        return probe_pdf_marker(path, MARKER_BANK_B, DIALECT_BANK_B);
+        return probe_pdf_marker(path, DIALECT_BANK_B, &|line| line.contains(MARKER_BANK_B));
     }
 
     fn extract_transactions(&self, path: &Path) -> Result<Extracted, ImportError> {
         let source = import_source(path);
         let report = match parse_bank_b(path, &source) {
+            Err(reason) => {
+                return Err(import_error_of(reason));
+            }
+            Ok(report) => report,
+        };
+        return Ok(extracted_of(report));
+    }
+}
+
+impl Importer for BuiltInBankGls {
+    fn name(&self) -> String {
+        return NAME_BUILT_IN_BANK_GLS.to_string();
+    }
+
+    fn probe(&self, path: &Path) -> ProbeKind {
+        // Task T16: the GLS marker match is LETTER-SPACING TOLERANT (some real
+        // GLS statements print their header words spaced out); the reader
+        // module owns that single matcher, probe and parser alike.
+        return probe_pdf_marker(
+            path,
+            DIALECT_BANK_GLS,
+            &crate::technical::parse_bank_gls::statement_marker_matches,
+        );
+    }
+
+    fn extract_transactions(&self, path: &Path) -> Result<Extracted, ImportError> {
+        let source = import_source(path);
+        let report = match parse_bank_gls(path, &source) {
             Err(reason) => {
                 return Err(import_error_of(reason));
             }
@@ -277,7 +316,7 @@ impl Importer for BuiltInMbox {
 
 /// The host: the importers a run consults, in the order they are consulted.
 ///
-/// A built-in host uses [`builtin_importers`] (the two statement readers and
+/// A built-in host uses [`builtin_importers`] (the three statement readers and
 /// the mailbox entry); plan item 4.4b appends the plugin importers it
 /// discovers from `phin.toml`.
 pub struct Host {
@@ -287,13 +326,14 @@ pub struct Host {
 }
 
 /// The built-in importers, in a fixed, deterministic order: bank A first, then
-/// bank B, then the mailbox entry of plan item 4.5 ([`BuiltInMbox`]). The
-/// plugin importers of plan item 4.4b are appended by the host that reads the
-/// configuration.
+/// bank B, then the GLS Kontokorrent reader of task T14, then the mailbox
+/// entry of plan item 4.5 ([`BuiltInMbox`]). The plugin importers of plan item
+/// 4.4b are appended by the host that reads the configuration.
 pub fn builtin_importers() -> Vec<Box<dyn Importer>> {
     let mut importers: Vec<Box<dyn Importer>> = Vec::new();
     importers.push(Box::new(BuiltInBankA));
     importers.push(Box::new(BuiltInBankB));
+    importers.push(Box::new(BuiltInBankGls));
     importers.push(Box::new(BuiltInMbox));
     return importers;
 }
@@ -1140,14 +1180,17 @@ fn extracted_of(report: ParseReport) -> Extracted {
 }
 
 /// Cheap-first probe of a PDF-ish file: reject anything that is not a PDF
-/// without reading it, then compare the first extracted line against
-/// `marker`, answering `dialect` when it matches.
+/// without reading it, then decide the FIRST extracted line with `matches`
+/// (where the statement header of every layout sits), answering `dialect`
+/// when it accepts. The matcher is the importer's OWN marker decision — the
+/// GLS built-in passes the letter-spacing-tolerant matcher of its reader
+/// module (task T16), the two siblings their plain `contains`.
 ///
 /// Any read failure — no `pdftotext`, an unreadable file, a file that is not a
 /// PDF at all — is [`ProbeKind::Unsupported`], never a panic: a probe that
 /// cannot tell must simply decline, and the failure surfaces through the
 /// extract call of an importer that does claim the file.
-fn probe_pdf_marker(path: &Path, marker: &str, dialect: &str) -> ProbeKind {
+fn probe_pdf_marker(path: &Path, dialect: &str, matches: &dyn Fn(&str) -> bool) -> ProbeKind {
     if !extension_is(path, "pdf") {
         return ProbeKind::Unsupported;
     }
@@ -1163,7 +1206,7 @@ fn probe_pdf_marker(path: &Path, marker: &str, dialect: &str) -> ProbeKind {
         }
         Some(line) => line,
     };
-    if first_line.contains(marker) {
+    if matches(first_line) {
         return ProbeKind::Dialect(dialect.to_string());
     }
     return ProbeKind::Unsupported;
@@ -1698,18 +1741,276 @@ fn probe_false_never_extract() {
 fn builtin_importers_order_is_stable() {
     let importers = builtin_importers();
     let names: Vec<String> = importers.iter().map(|importer| importer.name()).collect();
-    // The mailbox importer of plan item 4.5 sits in this list right after the
-    // two built-in statement readers; the order is what makes runs
-    // deterministic.
+    // The GLS Kontokorrent reader of task T14 sits in this list right after the
+    // two fixture-bank statement readers, and the mailbox importer of plan item
+    // 4.5 right after them all; the order is what makes runs deterministic.
     assert!(
         names
             == [
                 NAME_BUILT_IN_BANK_A.to_string(),
                 NAME_BUILT_IN_BANK_B.to_string(),
+                NAME_BUILT_IN_BANK_GLS.to_string(),
                 NAME_BUILT_IN_MBOX.to_string(),
             ],
         "names: {names:?}"
     );
+}
+
+#[test]
+fn gls_file_picked_by_gls_only() {
+    // The GLS fixture through the WHOLE built-in host: exactly the GLS
+    // built-in accepts it, the other two statement readers stay silent, and
+    // the eleven good rows of the fixture survive alongside the one fixture
+    // warning (the `FOO,BAR` row, pinned by name in `parse_bank_gls`).
+    let host = Host {
+        importers: builtin_importers(),
+    };
+    let path = find_testdata_dir().join("gls.pdf");
+    let outcome = import_file(&host, &path);
+
+    let accepted: Vec<(String, String)> = outcome.accepted_by.clone();
+    assert!(
+        accepted
+            == [(
+                NAME_BUILT_IN_BANK_GLS.to_string(),
+                DIALECT_BANK_GLS.to_string()
+            ),],
+        "accepted_by: {accepted:?}"
+    );
+    assert!(
+        outcome.failed.is_empty(),
+        "no built-in may fail on the fixture: {:?}",
+        outcome.failed
+    );
+    assert!(
+        outcome.warnings.len() == 1 && outcome.warnings[0].contains("FOO,BAR"),
+        "the one fixture warning, named by line: {:?}",
+        outcome.warnings
+    );
+    assert!(
+        outcome.transactions.len() == 11,
+        "expected eleven rows, got {:?}",
+        outcome.transactions.len()
+    );
+    for row in &outcome.transactions {
+        assert!(
+            row.source == "gls.pdf",
+            "source must be the file name: {:?}",
+            row.source
+        );
+        assert!(
+            row.counterparty == *"",
+            "counterparty stays empty in Phase 4: {:?}",
+            row
+        );
+    }
+}
+
+#[test]
+fn gls_lifecycle_into_scratch_store_adds_exactly_eleven() {
+    // The lifecycle check of task T14: extract `testdata/gls.pdf` through the
+    // host, append every row into a scratch store's text with the store's OWN
+    // append, and read back — exactly ELEVEN added rows, income/expense signs
+    // as the statement prints them, the December-in-January year rolls landed,
+    // the wrapped description joined with single spaces, and the one warning
+    // named by line. A second append pass skips every candidate (idempotence).
+    let host = Host {
+        importers: builtin_importers(),
+    };
+    let path = find_testdata_dir().join("gls.pdf");
+    let outcome = import_file(&host, &path);
+    assert!(
+        outcome.transactions.len() == 11,
+        "host first: {:?}",
+        outcome.transactions.len()
+    );
+
+    let mut text = String::new();
+    let mut added = 0;
+    for row in &outcome.transactions {
+        match crate::technical::store_transactions::append(&text, row) {
+            Err(reason) => {
+                panic!("the store must accept the GLS row {row:?}: {reason:?}");
+            }
+            Ok((next, outcome_append)) => {
+                text = next;
+                match outcome_append {
+                    crate::technical::store_transactions::AppendOutcome::Appended => {
+                        added += 1;
+                    }
+                    crate::technical::store_transactions::AppendOutcome::Skipped => {}
+                }
+            }
+        }
+    }
+    assert!(added == 11, "the store added {added}, expected exactly 11");
+
+    // Idempotence: re-appending the SAME rows adds nothing a second time.
+    let mut second = 0;
+    for row in &outcome.transactions {
+        match crate::technical::store_transactions::append(&text, row) {
+            Err(reason) => {
+                panic!("the store must accept the GLS row a second time: {reason:?}");
+            }
+            Ok((next, outcome_append)) => {
+                text = next;
+                match outcome_append {
+                    crate::technical::store_transactions::AppendOutcome::Appended => {
+                        second += 1;
+                    }
+                    crate::technical::store_transactions::AppendOutcome::Skipped => {}
+                }
+            }
+        }
+    }
+    assert!(second == 0, "a second pass must add nothing, got {second}");
+
+    let (rows, errors) = crate::technical::store_transactions::read(&text);
+    assert!(
+        errors.is_empty(),
+        "the store text must read clean: {errors:?}"
+    );
+    assert!(
+        rows.len() == 11,
+        "the store holds {} rows, expected 11",
+        rows.len()
+    );
+
+    let mut income = 0;
+    let mut expense = 0;
+    for row in &rows {
+        if row.amount > 0 {
+            income += 1;
+        } else {
+            expense += 1;
+        }
+    }
+    assert!(
+        income == 4 && expense == 7,
+        "income {income}, expense {expense}"
+    );
+
+    // The year rolls and the joined description, read back from the store.
+    let dates: Vec<String> = rows.iter().map(|row| row.date.to_string()).collect();
+    assert!(
+        dates
+            == [
+                "2024-12-03",
+                "2024-12-05",
+                "2024-12-15",
+                "2025-01-02",
+                "2025-01-06",
+                "2025-01-10",
+                "2025-01-15",
+                "2025-01-24",
+                "2025-01-26",
+                "2025-01-28",
+                "2025-01-29",
+            ],
+        "dates: {dates:?}"
+    );
+    let mut joined_wrap = 0;
+    for row in &rows {
+        if row.description
+            == "Überweisungsauftrag PN:0815 Eink auf bei Fixshop Hobbly GmbH ZWECK SPENDE E.V."
+        {
+            joined_wrap += 1;
+        }
+    }
+    assert!(
+        joined_wrap == 1,
+        "the mid-word wrapped description must join with single spaces"
+    );
+
+    // The warning named by line reached the host's text channel (a `log` event
+    // of plan item 4.8 carries exactly this string).
+    assert!(
+        outcome.warnings.len() == 1 && outcome.warnings[0].starts_with("line "),
+        "warnings: {:?}",
+        outcome.warnings
+    );
+}
+
+#[test]
+fn three_statement_markers_exclude_each_other_by_content() {
+    // Task T14's marker tests, all three ways: the bank A and bank B built-ins
+    // answer `Unsupported` for the GLS fixture, the GLS built-in answers
+    // `Unsupported` for the bank A and bank B fixtures, and it claims its own
+    // fixture and nothing else. A GLS statement renamed to a bank-ish name is
+    // still the GLS built-in's file (decision 13: content, not name).
+    let bank_a = BuiltInBankA;
+    let bank_b = BuiltInBankB;
+    let gls = BuiltInBankGls;
+
+    let gls_path = find_testdata_dir().join("gls.pdf");
+    assert!(
+        bank_a.probe(&gls_path) == ProbeKind::Unsupported,
+        "the bank A built-in must not claim the GLS fixture"
+    );
+    assert!(
+        bank_b.probe(&gls_path) == ProbeKind::Unsupported,
+        "the bank B built-in must not claim the GLS fixture"
+    );
+    assert!(
+        gls.probe(&gls_path) == ProbeKind::Dialect(DIALECT_BANK_GLS.to_string()),
+        "the GLS built-in claims its own fixture"
+    );
+
+    for name in ["bank_a.pdf", "bank_b1.pdf", "bank_b2.pdf"].iter() {
+        let path = find_testdata_dir().join(name);
+        assert!(
+            gls.probe(&path) == ProbeKind::Unsupported,
+            "the GLS built-in must not claim the fixture {name}"
+        );
+    }
+
+    let renamed_bytes = match std::fs::read(find_testdata_dir().join("gls.pdf")) {
+        Err(reason) => {
+            panic!("the fixture gls.pdf must be readable for the probe test: {reason}");
+        }
+        Ok(held) => held,
+    };
+    let renamed = scratch_file("markers", "GLS statement Kopie.pdf", &renamed_bytes);
+    assert!(
+        gls.probe(&renamed) == ProbeKind::Dialect(DIALECT_BANK_GLS.to_string()),
+        "the marker decides, not the name"
+    );
+    remove_scratch("markers");
+}
+
+#[test]
+fn letter_spaced_gls_marker_is_claimed_only_by_the_gls_builtin() {
+    // Task T16's pinned three-way exclusion UNDER normalization: the
+    // letter-spaced GLS fixture (`testdata/gls_spaced.pdf`, its header words
+    // printed `G LS G e m e in s c h a f ts b a n k e G`-style) is claimed
+    // ONLY by the GLS built-in — the bank A and bank B probes (plain
+    // `contains`, never normalized) must NOT overreach into it, and the GLS
+    // letter-spacing-tolerant probe must still decline the bank A and bank B
+    // fixtures.
+    let bank_a = BuiltInBankA;
+    let bank_b = BuiltInBankB;
+    let gls = BuiltInBankGls;
+
+    let spaced = find_testdata_dir().join("gls_spaced.pdf");
+    assert!(
+        gls.probe(&spaced) == ProbeKind::Dialect(DIALECT_BANK_GLS.to_string()),
+        "the GLS built-in claims its letter-spaced fixture"
+    );
+    assert!(
+        bank_a.probe(&spaced) == ProbeKind::Unsupported,
+        "the bank A built-in must not claim the letter-spaced GLS fixture"
+    );
+    assert!(
+        bank_b.probe(&spaced) == ProbeKind::Unsupported,
+        "the bank B built-in must not claim the letter-spaced GLS fixture"
+    );
+    for name in ["bank_a.pdf", "bank_b1.pdf", "bank_b2.pdf"].iter() {
+        let path = find_testdata_dir().join(name);
+        assert!(
+            gls.probe(&path) == ProbeKind::Unsupported,
+            "the letter-spacing-tolerant GLS probe must not claim the fixture {name}"
+        );
+    }
 }
 
 #[test]

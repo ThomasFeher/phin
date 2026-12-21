@@ -55,7 +55,12 @@ pub fn render_event(event: &Event) -> String {
     match event {
         // The nonce of a `hello` is not shown: it is the proof the listener is
         // our daemon, checked by the interface that read it from the lock file.
-        Event::Hello(_nonce, session, version) => {
+        Event::Hello(_nonce, session, version, _store) => {
+            // The store identity token is NOT shown either: like the nonce, it
+            // is the proof the listener is OUR daemon of THIS store, checked
+            // by the interface that read it from the lock file (decision I5);
+            // the failure that refuses a wrong token is a `SessionFailure`
+            // text (`session.rs`), never a rendered `hello` line.
             return format!("hello {session} protocol {version}");
         }
         Event::Progress(cmd, done, total, file) => {
@@ -186,7 +191,12 @@ fn render_result(cmd: &str, payload: &Map<String, Value>) -> String {
 /// inverse codec, [`None`] when the payload does not hold an array of tables
 /// that all decode — in which case the payload is rendered generically instead
 /// of guessing at a half-decoded table.
-fn tables_of(payload: &Map<String, Value>) -> Option<Vec<Table>> {
+///
+/// D20 (issue #16): the SAME decode is what `cli::assign` reuses for the
+/// `unclassified` and `categories` tables of the listing verbs — hence `pub`;
+/// the rendering rule that the nested `tables` array is decoded for `analyze`
+/// only is untouched above.
+pub fn tables_of(payload: &Map<String, Value>) -> Option<Vec<Table>> {
     let held = match payload.get("tables") {
         None => {
             return None;

@@ -468,6 +468,31 @@ pub struct Category {
     name: String,
 }
 
+/// The row of `categories.csv` named by `parent` and `name`: an empty `parent`
+/// marks a root row (see [`Category`]). The ONE constructor of the type: the
+/// fields stay private so that a caller cannot build a row whose `name` is
+/// empty, which `category::from_csv` refuses as a malformed row and
+/// [`append_category`] would therefore never write.
+pub fn category(parent: &str, name: &str) -> Category {
+    return Category {
+        parent: parent.to_string(),
+        name: name.to_string(),
+    };
+}
+
+impl Category {
+    /// The `parent` column of the row: the name of the parent node, empty for a
+    /// root row.
+    pub fn parent(&self) -> &str {
+        return self.parent.as_str();
+    }
+
+    /// The `name` column of the row: the node itself.
+    pub fn name(&self) -> &str {
+        return self.name.as_str();
+    }
+}
+
 /// Read the whole text of a `categories.csv` file into document lines, rows
 /// and typed errors.
 ///

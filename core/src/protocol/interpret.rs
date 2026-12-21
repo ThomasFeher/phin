@@ -285,11 +285,21 @@ pub const DEFAULT_SESSION: &str = "core-1";
 /// `core/src/main.rs` calls this: the daemon of this build has ONE session and
 /// no lock file yet to take an id from (that nonce is plan item 3.6).
 pub fn run(input: &mut dyn TextInput, sink: &mut dyn EventSink, work: &mut dyn Work) -> Stop {
-    return run_session(input, sink, work, DEFAULT_SESSION.to_string());
+    // The pipe session of plan items 3.4/3.5 has no daemon identity to report:
+    // `None` is the `hello` line's "reports no store identity" shape
+    // (decision I5), which NO interface of this build compares — the store
+    // check lives on the SOCKET route (`transport::open_session`), and the
+    // pipe session's peer is this process's stdin/stdout, never a lock-file
+    // discovery flow that could be fooled by a stale lock.
+    return run_session(input, sink, work, DEFAULT_SESSION.to_string(), None);
 }
 
 /// Read one session of commands, answering its handshake as the daemon instance
-/// `session`, and answer every line of it.
+/// `session` with the store identity token `store` (decision I5: the token
+/// `core`'s `transport_cfg::store_token` computes over the daemon's data
+/// directory, carried here so the `hello` line names WHICH store this daemon
+/// serves; `None` writes the "reports no store identity" shape — what the pipe
+/// session and an older build answer with), and answer every line of it.
 ///
 /// The framing, the decoding and the vocabulary check are the modules that own
 /// them: [`proto::codec::feed`] keeps a half line pending between reads
@@ -311,6 +321,7 @@ pub fn run_session(
     sink: &mut dyn EventSink,
     work: &mut dyn Work,
     session: String,
+    store: Option<String>,
 ) -> Stop {
     let mut framing = Framing {
         partial: String::new(),
@@ -336,6 +347,7 @@ pub fn run_session(
                         work,
                         most_recent.to_string(),
                         session.to_string(),
+                        store.clone(),
                     ) {
                         Step::CarriedOn(name) => {
                             most_recent = name;
@@ -356,13 +368,15 @@ pub fn run_session(
 /// Answer one line of the stream: `line` is the whole line as framing completed
 /// it, `most_recent` the command this stream most recently ran, `session` the
 /// id of the daemon instance answering, which [`answer_version`] puts into the
-/// `hello` line of the handshake.
+/// `hello` line of the handshake, and `store` the store identity token that
+/// same answer carries (decision I5, see [`run_session`]).
 fn handle_line(
     line: String,
     sink: &mut dyn EventSink,
     work: &mut dyn Work,
     most_recent: String,
     session: String,
+    store: Option<String>,
 ) -> Step {
     match decode_line(&line) {
         Err(reason) => {
@@ -388,7 +402,7 @@ fn handle_line(
         Ok(held) => {
             match held {
                 Message::Inbound(command) => {
-                    return serve(command, sink, work, most_recent, line, session);
+                    return serve(command, sink, work, most_recent, line, session, store);
                 }
                 Message::Outbound(event) => {
                     // An event line is what the daemon writes, never what the
@@ -431,6 +445,7 @@ fn serve(
     most_recent: String,
     line: String,
     session: String,
+    store: Option<String>,
 ) -> Step {
     // The name is read out of the table BEFORE the dispatch below, because the
     // arm that answers the handshake needs it for the `cmd` field of the event
@@ -454,7 +469,7 @@ fn serve(
             return cancel_last(sink, most_recent);
         }
         Command::Version(nonce) => {
-            return answer_version(line, nonce, session, verb, sink);
+            return answer_version(line, nonce, session, store, verb, sink);
         }
         _ => {}
     }
@@ -526,6 +541,7 @@ fn answer_version(
     line: String,
     nonce: String,
     session: String,
+    store: Option<String>,
     verb: String,
     sink: &mut dyn EventSink,
 ) -> Step {
@@ -576,7 +592,12 @@ fn answer_version(
             }
             match write_event(
                 sink,
-                Event::Hello(nonce.to_string(), session.to_string(), PROTOCOL_VERSION),
+                Event::Hello(
+                    nonce.to_string(),
+                    session.to_string(),
+                    PROTOCOL_VERSION,
+                    store,
+                ),
             ) {
                 Some(why) => {
                     return Step::StoppedBroken(why);
@@ -1644,7 +1665,8 @@ fn the_handshake_of_this_builds_version_answers_one_hello_line_the_doc_shows() {
             == Event::Hello(
                 "6f2c1a48e0b7d9c3".to_string(),
                 DEFAULT_SESSION.to_string(),
-                PROTOCOL_VERSION
+                PROTOCOL_VERSION,
+                None
             )
     );
     assert!(terminals_of(&events) == 0);
@@ -1686,7 +1708,13 @@ fn the_hello_answer_names_the_session_the_caller_handed_in_and_echoes_the_nonce_
         ["{\"v\":1,\"cmd\":\"version\",\"nonce\":\"0000deadbeef0000\"}\n".to_string()].to_vec(),
     );
     let mut worker = wired_nowhere();
-    let stopped = run_session(&mut input, &mut out, &mut worker, "core-7".to_string());
+    let stopped = run_session(
+        &mut input,
+        &mut out,
+        &mut worker,
+        "core-7".to_string(),
+        None,
+    );
     assert!(stopped == Stop::EndOfInput);
     let events = events_of(&out.frames);
     assert!(kinds_of(&events) == ["hello".to_string()].to_vec());
@@ -1695,7 +1723,8 @@ fn the_hello_answer_names_the_session_the_caller_handed_in_and_echoes_the_nonce_
             == Event::Hello(
                 "0000deadbeef0000".to_string(),
                 "core-7".to_string(),
-                PROTOCOL_VERSION
+                PROTOCOL_VERSION,
+                None
             )
     );
     assert!(terminals_of(&events) == 0);
@@ -1804,7 +1833,8 @@ fn a_handshake_line_with_no_v_field_answers_hello_because_absent_means_this_vers
             == Event::Hello(
                 "6f2c1a48e0b7d9c3".to_string(),
                 DEFAULT_SESSION.to_string(),
-                PROTOCOL_VERSION
+                PROTOCOL_VERSION,
+                None
             )
     );
 }
@@ -1900,7 +1930,8 @@ fn a_version_command_after_the_handshake_answers_another_hello_and_no_command_is
             == Event::Hello(
                 "6f2c1a48e0b7d9c3".to_string(),
                 DEFAULT_SESSION.to_string(),
-                PROTOCOL_VERSION
+                PROTOCOL_VERSION,
+                None
             )
     );
     assert!(
@@ -1908,7 +1939,8 @@ fn a_version_command_after_the_handshake_answers_another_hello_and_no_command_is
             == Event::Hello(
                 "9f8e7d6c5b4a3921".to_string(),
                 DEFAULT_SESSION.to_string(),
-                PROTOCOL_VERSION
+                PROTOCOL_VERSION,
+                None
             )
     );
     // The mid-session handshake echoes the nonce it was GIVEN, not the first one

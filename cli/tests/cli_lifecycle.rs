@@ -811,8 +811,11 @@ fn import_lifecycle_check(dir: &PathBuf) -> Vec<String> {
     let shown = out.out.to_string();
     // The rendered `result` event of the import, and the counters of these
     // fixtures. `added` is pinned exactly; `annotations` and `linked` are
-    // pinned WITH THEIR NUMBERS, as T2's acceptance words it (`added=14`,
-    // `annotations>=10`, `linked=1`-shaped render): the mail fixtures
+    // pinned WITH THEIR NUMBERS, as T2's acceptance words it (`added=29`
+    // since tasks T14 and T16 added the GLS fixtures' eleven and four rows to
+    // the five fixture
+    // statements, `annotations>=10`, `linked=1`-shaped render): the mail
+    // fixtures
     // annotate AT LEAST ten facts, and GitHub issue #9's January receipt of
     // mail_paypal.mbox is the ONE annotation that links (it fell inside the
     // +-3-day window of the 2024-01-03 REWE row), so `linked` is exactly 1.
@@ -822,9 +825,9 @@ fn import_lifecycle_check(dir: &PathBuf) -> Vec<String> {
     if import_line.is_none() {
         complaints.push(format!("the import result line is missing: {shown}"));
     }
-    if !shown.contains("added=14") {
+    if !shown.contains("added=29") {
         complaints.push(format!(
-            "the three fixture statements add 14 transactions: {shown}"
+            "the five fixture statements add 29 transactions: {shown}"
         ));
     }
     if let Some(line) = import_line {
@@ -853,7 +856,7 @@ fn import_lifecycle_check(dir: &PathBuf) -> Vec<String> {
             }
         }
     }
-    if !shown.contains("progress import 1/11") {
+    if !shown.contains("progress import 1/13") {
         complaints.push(format!(
             "the walk of the fixture directory rendered as progress lines: {shown}"
         ));
@@ -885,9 +888,9 @@ fn import_lifecycle_check(dir: &PathBuf) -> Vec<String> {
             read.1
         ));
     }
-    if read.0.len() != 14 {
+    if read.0.len() != 29 {
         complaints.push(format!(
-            "the store holds {} transactions, not the 14 of the fixtures",
+            "the store holds {} transactions, not the 29 of the fixtures",
             read.0.len()
         ));
     }

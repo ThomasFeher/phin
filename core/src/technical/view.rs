@@ -36,6 +36,7 @@
 //! and a rule file that fails to parse contributes its [`crate::domain::rule::RuleError`]
 //! to [`View::rule_errors`] instead of half its rules.
 
+use super::category_classifier::CategoryScorer;
 use super::store_sidefiles::read_annotations;
 use super::store_sidefiles::read_overrides;
 use super::store_transactions::read as read_transactions;
@@ -149,7 +150,36 @@ fn load_rules(dir: &std::path::Path) -> (Vec<Rule>, Vec<RuleError>) {
 /// [`crate::domain::classify::classify`] from the rules of `rules/` and the
 /// overrides on file, so an override beats a rule and a later rule file beats
 /// an earlier one without any store file being rewritten.
+///
+/// RULES AND OVERRIDES ONLY: the decision model is NOT consulted here —
+/// [`read_view_with`] is where the model of D30 joins, and this stays its
+/// rules-and-overrides projection (D17's "no model ⇒ what every store always
+/// had", and the shape every caller before T5 uses unchanged).
 pub fn read_view(dir: &std::path::Path) -> View {
+    return read_view_with(dir, None, 0.0);
+}
+
+/// The merge-on-read view WITH the decision model of D30: after the override
+/// and the rule had their say, a row that is still
+/// [`crate::domain::classify::Classification::Unknown`] is scored by
+/// `classifier` against its description-and-counterparty text, and a score of
+/// exactly `threshold` or better (`>=`, the gate of D18's default 0.4)
+/// becomes the [`crate::domain::classify::Classification::Category`] the
+/// view reports for the row — DERIVED ON EVERY READ, never stored (R003/R004
+/// survive: this function writes not one byte, and the category is whatever
+/// the next read derives again).
+///
+/// THE PRECEDENCE (D30, and the review focus of T5): the model is consulted
+/// ONLY for rows the override and every rule left `Unknown` — a row a rule
+/// classifies NEVER reaches the scorer — and a below-threshold score (or a
+/// scorer answering [`None`]) leaves the row `Unknown`, the model's "none"
+/// option. A `None` classifier (no `classifier.model`, D17) is exactly
+/// [`read_view`]: `threshold` means nothing without a scorer.
+pub fn read_view_with(
+    dir: &std::path::Path,
+    classifier: Option<&dyn CategoryScorer>,
+    threshold: f64,
+) -> View {
     let (rows, transaction_errors) =
         read_transactions(&read_optional(&dir.join("transactions.csv")));
     let (annotations, annotation_errors) =
@@ -163,7 +193,27 @@ pub fn read_view(dir: &std::path::Path) -> View {
     let (rules, rule_errors) = load_rules(&dir.join("rules"));
     let mut entries = Vec::<Entry>::new();
     for row in rows {
-        let category = classify(&row, &rules, &overrides);
+        let mut category = classify(&row, &rules, &overrides);
+        // D30's LAST rung of precedence, gated on the LAST rung of the first
+        // two: only a row the override and every rule left `Unknown` is even
+        // shown to the scorer.
+        if category == Classification::Unknown {
+            match classifier {
+                None => {}
+                Some(scorer) => {
+                    let text = format!("{} {}", row.description, row.counterparty);
+                    match scorer.score(text.trim()) {
+                        None => {}
+                        Some((path, score)) => {
+                            // THE gate: exactly `threshold` or better (D18).
+                            if score >= threshold {
+                                category = Classification::Category(path);
+                            }
+                        }
+                    }
+                }
+            }
+        }
         entries.push(Entry {
             transaction: row,
             category: category,
@@ -681,5 +731,128 @@ fn fixture_rules_and_categories_drive_classification() {
             }
         }
     }
+    remove_scratch(store.to_path_buf());
+}
+
+// ============================================================================
+// Tests: the DECISION MODEL of D30 — the LAST rung of the read view, gated
+// by the threshold of D18, consulted only for rows the first two rungs left
+// `Unknown`. The scorer is a fixed TABLE of exact texts — the stub answers
+// the texts [`read_view_with`] builds (description, single space,
+// counterparty, trimmed), so the assertion pins the text SHAPE too.
+// ============================================================================
+
+#[cfg(test)]
+struct StubScorer {
+    table: Vec<(String, String, f64)>,
+}
+
+#[cfg(test)]
+impl StubScorer {
+    fn new(table: Vec<(&str, &str, f64)>) -> StubScorer {
+        let mut rows = Vec::<(String, String, f64)>::new();
+        for entry in table.into_iter() {
+            rows.push((entry.0.to_string(), entry.1.to_string(), entry.2));
+        }
+        return StubScorer { table: rows };
+    }
+}
+
+#[cfg(test)]
+impl CategoryScorer for StubScorer {
+    fn score(&self, text: &str) -> Option<(String, f64)> {
+        for entry in self.table.iter() {
+            if entry.0 == text {
+                return Some((entry.1.to_string(), entry.2));
+            }
+        }
+        return None;
+    }
+}
+
+#[test]
+fn model_classifies_only_rule_unmatched_rows() {
+    // D30's precedence THROUGH THE VIEW: a rule-classified row never reaches
+    // the scorer (the stub would score it HIGHER than the rule), an
+    // unmatched row the stub answers becomes the stub's category, and an
+    // unmatched row the stub does NOT answer stays `Unknown`.
+    let store = make_store("view-model-precedence");
+    write_fixture(&store, "transactions.csv", SWAP_TRANSACTIONS_TEXT);
+    write_fixture(&store, "rules/10-built-in.rules", SWAP_BUILT_IN_RULES_TEXT);
+    // The bait: the stub CLAIMS both REWE rows for `leisure:games` with a
+    // score no rule needs to beat — the rule rung decides, so it must not
+    // be asked for them at all (the two `MEGA MART`-free rows carry the
+    // rule text as their joined description-counterparty text).
+    let stub = StubScorer::new(vec![
+        ("REWE MARKT 12 REWE MARKET", "leisure:games", 0.99),
+        ("MEGA MART 04 MEGA MART", "finance:income", 0.9),
+    ]);
+    let view = read_view_with(&store, Some(&stub), 0.4);
+    assert!(view.entries.len() == 3);
+    // The two REWE rows carry the RULE's category, not the stub's.
+    assert!(view.entries[0].category == Classification::Category("food:supermarket".to_string()));
+    assert!(view.entries[1].category == Classification::Category("food:supermarket".to_string()));
+    // The stub scores the MEGA MART row 0.9 — over the gate — and the row
+    // takes the stub's category, DERIVED, not stored.
+    assert!(view.entries[2].category == Classification::Category("finance:income".to_string()));
+    // Nothing was written: the store files hold their exact text.
+    assert!(read_optional(&store.join("transactions.csv")) == SWAP_TRANSACTIONS_TEXT);
+    assert!(
+        read_optional(&store.join("rules").join("10-built-in.rules")) == SWAP_BUILT_IN_RULES_TEXT
+    );
+    remove_scratch(store.to_path_buf());
+}
+
+#[test]
+fn score_below_threshold_stays_unknown() {
+    // The gate of D18 read by the view, not by the scorer: 0.39 at a 0.4
+    // gate stays `Unknown` (the model's "none" option), 0.41 crosses.
+    let store = make_store("view-model-threshold");
+    write_fixture(&store, "transactions.csv", TRANSACTIONS_TEXT);
+    write_fixture(&store, "rules/10-built-in.rules", RULES_TEXT);
+    let below = StubScorer::new(vec![(
+        "PAYMENT TO TOBIAS TAXI BERLIN",
+        "finance:income",
+        0.39,
+    )]);
+    let view = read_view_with(&store, Some(&below), 0.4);
+    // The REWE row is a rule hit (and the stub does not name its text, so
+    // the second row is the whole model case).
+    assert!(view.entries[0].category == Classification::Category("food:supermarket".to_string()));
+    assert!(view.entries[1].category == Classification::Unknown);
+    // 0.41 is OVER the gate (`>=`), and the row crosses: the SAME store,
+    // the SAME scorer shape, one stub value changed.
+    let over = StubScorer::new(vec![(
+        "PAYMENT TO TOBIAS TAXI BERLIN",
+        "finance:income",
+        0.41,
+    )]);
+    let view = read_view_with(&store, Some(&over), 0.4);
+    assert!(view.entries[1].category == Classification::Category("finance:income".to_string()));
+    // A score EXACTLY on the threshold crosses (`>=`, T5's review focus).
+    let exact = StubScorer::new(vec![(
+        "PAYMENT TO TOBIAS TAXI BERLIN",
+        "finance:income",
+        0.4,
+    )]);
+    let view = read_view_with(&store, Some(&exact), 0.4);
+    assert!(view.entries[1].category == Classification::Category("finance:income".to_string()));
+    remove_scratch(store.to_path_buf());
+}
+
+#[test]
+fn read_view_without_scorer_is_rules_only() {
+    // `read_view` today, byte for byte: the SAME store, the SAME view the
+    // plain read derives — a `None` classifier with ANY threshold is the
+    // rules-and-overrides projection of D17, and the existing tests above
+    // keep proving the plain read itself unchanged.
+    let store = fill_store("view-model-off");
+    let plain = read_view(&store);
+    let none = read_view_with(&store, None, 0.4);
+    assert!(plain == none);
+    // ... and the derived view is the rules/override outcome the fixture
+    // pins: override for the REWE row, Unknown for the other.
+    assert!(plain.entries[0].category == Classification::Category("leisure:games".to_string()));
+    assert!(plain.entries[1].category == Classification::Unknown);
     remove_scratch(store.to_path_buf());
 }

@@ -11,7 +11,7 @@
 //! (`confirm-annotation`'s `id` | `reject`, which the doc writes as
 //! alternatives, so neither may be silently dropped).
 //!
-//! [`command_rows`] is the table, seeded with exactly the ten commands the
+//! [`command_rows`] is the table, seeded with exactly the thirteen commands the
 //! doc lists and nothing else; [`command_names`] and [`parameter_names`] hand
 //! out what a row holds, which is what the tests of plan item 3.2 compare
 //! against the doc. [`check_parameters`] is the vocabulary check of one command
@@ -99,11 +99,12 @@ pub const COMMAND_FIELD: &str = "cmd";
 /// The field of the `hello` handshake answer that carries the nonce the interface
 /// sent, which the daemon echoes back ("Handshake").
 ///
-/// The three names of the payload of a `hello` line are held here with the other
-/// names of the protocol, so the answer plan item 3.5 writes to the `version`
-/// command spells them from the vocabulary instead of from a literal in the core,
-/// and the test of this module cross-checks all three against the fields of the
-/// `core-handshake-response` example of the doc.
+/// The three names of the payload of a `hello` line — plus the optional
+/// identity token [`HELLO_STORE_FIELD`] (decision I5) — are held here with the
+/// other names of the protocol, so the answer plan item 3.5 writes to the
+/// `version` command spells them from the vocabulary instead of from a literal
+/// in the core, and the test of this module cross-checks all of them against
+/// the fields of the `core-handshake-response` example of the doc.
 pub const HELLO_NONCE_FIELD: &str = "nonce";
 
 /// The field of the `hello` handshake answer that names this daemon instance; the
@@ -121,6 +122,16 @@ pub const HELLO_SESSION_FIELD: &str = "session";
 /// interface it speaks and the version of the line it tells it on are one value
 /// written from one constant, which the test of this module checks.
 pub const HELLO_VERSION_FIELD: &str = "version";
+
+/// The field of the `hello` handshake answer that carries the daemon's STORE
+/// IDENTITY token (decision I5, plan 2026-12-15 item T12): the lowercase-hex
+/// SHA-256 of the store directory path the daemon serves — the rule
+/// `doc/architecture/core-protocol.md` ("Handshake") states and
+/// `core`'s `transport_cfg::store_token` COMPUTES (no digest lives in `proto`).
+/// The field is OPTIONAL on the wire: a daemon that reports no identity leaves
+/// the key out, and the interface refuses on a mismatch and on the missing key
+/// alike (`proto::handshake::HandshakeCheck`).
+pub const HELLO_STORE_FIELD: &str = "store";
 
 /// The JSON type one parameter value has on the wire.
 #[derive(Debug, Eq, PartialEq, Clone)]
@@ -236,6 +247,25 @@ pub fn command_rows() -> Vec<CommandSpec> {
         // `proto/src/command.rs` relates a variant to a row BY POSITION, so a
         // row inserted before this one would shift every row behind it.
         row("list-analyses", Vec::<Parameter>::new(), None),
+        // Appended after `list-analyses`, in this order and no other: the same
+        // position rule holds for these three rows (positions 10, 11 and 12 of
+        // the table), which is why they follow `list-analyses` instead of
+        // grouping with the other list verbs.
+        row("list-categories", Vec::<Parameter>::new(), None),
+        row(
+            "list-unclassified",
+            [parameter("year", ValueKind::Integer, false)].to_vec(),
+            None,
+        ),
+        row(
+            "add-category",
+            [
+                parameter("name", ValueKind::Text, true),
+                parameter("parent", ValueKind::Text, false),
+            ]
+            .to_vec(),
+            None,
+        ),
     ]
     .to_vec();
 }
@@ -556,6 +586,34 @@ pub fn optional_int_value(
     return Ok(None);
 }
 
+/// The text value of the OPTIONAL parameter at `index` of the command named
+/// `name` among the values [`take_fields`] took — the [`ValueKind::Text`]
+/// parameter `parent` of `add-category`: [`None`] when the line does not carry
+/// it, the JSON string the row declares for it when it does, and a value that
+/// is not a string is [`crate::codec::CodecError::WrongType`] naming the
+/// parameter the row holds at that position. This is the [`ValueKind::Text`]
+/// mate of [`optional_int_value`], added for the optional `parent` of
+/// `add-category` so that the read side of the table stays the only place a
+/// parameter is converted.
+pub fn optional_text_value(
+    rows: &Vec<CommandSpec>,
+    name: String,
+    taken: &Vec<Value>,
+    index: usize,
+) -> Result<Option<String>, CodecError> {
+    let named = parameter_name(&rows, name, index);
+    if let Some(held) = taken.get(index) {
+        if *held != Value::Null {
+            return Ok(Some(
+                held.as_str()
+                    .ok_or(CodecError::WrongType(named.to_string()))?
+                    .to_string(),
+            ));
+        }
+    }
+    return Ok(None);
+}
+
 /// The first field of `fields` whose name the framing of a line writes for
 /// itself ([`PROTOCOL_FIELD`], the version of every line, and the two
 /// discriminators [`EVENT_FIELD`] and [`COMMAND_FIELD`]), [`None`] when `fields`
@@ -822,7 +880,7 @@ fn command_table_holds_exactly_the_commands_of_the_documented_table() {
 }
 
 #[test]
-fn the_documented_command_rows_are_ten_now() {
+fn the_documented_command_rows_are_thirteen_now() {
     // The count the tests of plan item 3.2 pinned at eight grew to NINE with
     // plan item 5.8a (decision D-A of the Phase-5 plan): the `analyze` command
     // of `doc/architecture/core-protocol.md` is the ninth row of the table,
@@ -837,21 +895,27 @@ fn the_documented_command_rows_are_ten_now() {
     // GUI-analyses plan): the row is APPENDED LAST, after `shutdown`, because
     // inserting it anywhere else would shift the position of every row behind
     // it and re-wire the existing verbs on the wire.
+    // The count grew to THIRTEEN with the three category verbs of the
+    // GUI-missing-categories plan (decision D32): `list-categories`,
+    // `list-unclassified` and `add-category` at positions 10, 11 and 12, in
+    // that order, again APPENDED LAST and never grouped with the list verbs
+    // they resemble — position is wire contract.
     let rows = command_rows();
-    assert!(rows.len() == 10);
+    assert!(rows.len() == 13);
     let names = command_names(&rows);
     assert!(names[3] == "analyze".to_string());
     assert!(names[4] == "set-category".to_string());
-    // The row of the new verb carries the parameters the doc's row names, in
-    // that order: `name` required, `year` optional and of the integer wire type
-    // the `report` row already uses for its optional `year`.
+    // The row of the `analyze` verb carries the parameters the doc's row names,
+    // in that order: `name` required, `year` optional and of the integer wire
+    // type the `report` row already uses for its optional `year`.
     let analyze = rows.get(3).unwrap();
     assert!(parameter_names(analyze) == ["name".to_string(), "year".to_string()].to_vec());
     assert!(optional_parameter_names(analyze) == ["year".to_string()].to_vec());
     assert!(analyze.either == None);
     assert!(position_of(&rows, "analyze".to_string()) == Some(3));
     assert!(row_name(&rows, 3) == "analyze".to_string());
-    // The appended row: last of the table, position 9, taking no parameter.
+    // The row appended by the GUI-analyses plan: last of the table until the
+    // category verbs followed it, position 9, taking no parameter.
     assert!(names[9] == "list-analyses".to_string());
     let list_analyses = rows.get(9).unwrap();
     assert!(parameter_names(list_analyses) == Vec::<String>::new());
@@ -859,6 +923,29 @@ fn the_documented_command_rows_are_ten_now() {
     assert!(list_analyses.either == None);
     assert!(position_of(&rows, "list-analyses".to_string()) == Some(9));
     assert!(row_name(&rows, 9) == "list-analyses".to_string());
+    // The parameters of the new verbs carry the parameters the doc's rows name,
+    // in that order.
+    let list_categories = rows.get(10).unwrap();
+    assert!(names[10] == "list-categories".to_string());
+    assert!(parameter_names(list_categories) == Vec::<String>::new());
+    assert!(optional_parameter_names(list_categories) == Vec::<String>::new());
+    assert!(list_categories.either == None);
+    assert!(position_of(&rows, "list-categories".to_string()) == Some(10));
+    assert!(row_name(&rows, 10) == "list-categories".to_string());
+    let list_unclassified = rows.get(11).unwrap();
+    assert!(names[11] == "list-unclassified".to_string());
+    assert!(parameter_names(list_unclassified) == ["year".to_string()].to_vec());
+    assert!(optional_parameter_names(list_unclassified) == ["year".to_string()].to_vec());
+    assert!(list_unclassified.either == None);
+    assert!(position_of(&rows, "list-unclassified".to_string()) == Some(11));
+    assert!(row_name(&rows, 11) == "list-unclassified".to_string());
+    let add_category = rows.get(12).unwrap();
+    assert!(names[12] == "add-category".to_string());
+    assert!(parameter_names(add_category) == ["name".to_string(), "parent".to_string()].to_vec());
+    assert!(optional_parameter_names(add_category) == ["parent".to_string()].to_vec());
+    assert!(add_category.either == None);
+    assert!(position_of(&rows, "add-category".to_string()) == Some(12));
+    assert!(row_name(&rows, 12) == "add-category".to_string());
 }
 
 /// The names of the parameters of the row `row` a command line may leave out,
@@ -913,8 +1000,8 @@ fn appending_a_row_to_the_command_table_validates_the_new_command_with_no_other_
     let documented_rows = command_rows();
     let mut rows = command_rows().to_vec();
     rows.push(extra.clone());
-    assert!(documented_rows.len() == 10);
-    assert!(rows.len() == 11);
+    assert!(documented_rows.len() == 13);
+    assert!(rows.len() == 14);
     assert!(position_of(&rows, "archive".to_string()) != None);
 
     // A complete command line for the appended command validates against its row.
@@ -937,8 +1024,8 @@ fn appending_a_row_to_the_command_table_validates_the_new_command_with_no_other_
     assert!(written.len() == 1);
     // The position and the name of the new row come from the table, not from a
     // caller that knows the vocabulary by heart.
-    assert!(position_of(&rows, "archive".to_string()).unwrap() == 10);
-    assert!(row_name(&rows, 10) == "archive".to_string());
+    assert!(position_of(&rows, "archive".to_string()).unwrap() == 13);
+    assert!(row_name(&rows, 13) == "archive".to_string());
     assert!(parameter_names(&extra) == ["path".to_string()].to_vec());
     assert!(optional_parameter_names(&extra) == Vec::<String>::new());
     // A line for the appended command that leaves the required parameter out is
@@ -1183,6 +1270,17 @@ fn typed_view() -> Vec<crate::command::Command> {
     typed.push(crate::command::Command::Cancel);
     typed.push(crate::command::Command::Shutdown);
     typed.push(crate::command::Command::ListAnalyses);
+    typed.push(crate::command::Command::ListCategories);
+    typed.push(crate::command::Command::ListUnclassified(None));
+    typed.push(crate::command::Command::ListUnclassified(Some(2024)));
+    typed.push(crate::command::Command::AddCategory(
+        "leisure".to_string(),
+        None,
+    ));
+    typed.push(crate::command::Command::AddCategory(
+        "chores".to_string(),
+        Some("leisure".to_string()),
+    ));
     return typed;
 }
 
@@ -1597,13 +1695,17 @@ fn the_handshake_answer_carries_the_version_this_build_speaks_under_the_names_of
     }
     // The fields the doc writes into its answer, besides the framing of the line
     // ([`PROTOCOL_FIELD`] and [`EVENT_FIELD`], which [`object_fields`] skips), are
-    // exactly the three payload names this module owns.
+    // exactly the payload names this module owns — the three of the payload
+    // shape plus the optional identity token of decision I5, which the doc's
+    // example CARRIES (an answer line without `store` is an OLDER daemon, and
+    // the doc documents the current wire).
     let mut documented = object_fields(&response);
     documented.sort();
     let mut owned = [
         HELLO_NONCE_FIELD.to_string(),
         HELLO_SESSION_FIELD.to_string(),
         HELLO_VERSION_FIELD.to_string(),
+        HELLO_STORE_FIELD.to_string(),
     ]
     .to_vec();
     owned.sort();
@@ -1643,6 +1745,27 @@ fn the_handshake_answer_carries_the_version_this_build_speaks_under_the_names_of
         }
         None => {}
     }
+    // The store IDENTITY token of the doc's example, read as text and pinned to
+    // the SHAPE `proto::handshake` validates (decision I5): an example carrying
+    // no token, or a token that is not 64 lowercase hex characters, is a doc
+    // that documents an answer no interface can check.
+    let mut store = String::new();
+    match example.get(HELLO_STORE_FIELD) {
+        Some(held) => {
+            store = held
+                .as_str()
+                .map(|given| -> String {
+                    return given.to_string();
+                })
+                .unwrap_or(String::new());
+        }
+        None => {}
+    }
+    if !crate::handshake::is_wellformed_store_token(&store) {
+        panic!(
+            "the handshake answer of the doc carries no wellformed store identity token under [{HELLO_STORE_FIELD}] (seen [{store}]), while the doc documents the store token of decision I5, so the example answer is not the line the interface is documented to read"
+        );
+    }
     if claimed != PROTOCOL_VERSION {
         let doc_version = claimed;
         let spoken = PROTOCOL_VERSION;
@@ -1666,11 +1789,13 @@ fn the_handshake_answer_carries_the_version_this_build_speaks_under_the_names_of
         nonce.to_string(),
         session.to_string(),
         PROTOCOL_VERSION,
+        Some(store.to_string()),
     ));
     let message = crate::codec::Message::Outbound(crate::event::Event::Hello(
         nonce.to_string(),
         session.to_string(),
         PROTOCOL_VERSION,
+        Some(store.to_string()),
     ));
     let framed = crate::codec::encode_frame(&message);
     if !framed.is_ok() {

@@ -1,8 +1,6 @@
-//! The plain-terminal REPL of phin — plan item 6.4, the thin stdin/stdout half
-//! of `doc/architecture/architecture.md`, "White Box User Interface"
-//! ("terminal UI, same"): maps what
-//! the user types to protocol commands and the daemon's events to the screen,
-//! through the shared pieces of `cli` (D4) and nothing else.
+//! The terminal shell of phin — plan item 6.4 and task T9 (D27): a REAL
+//! terminal UI (the two panes of `tui::app`), and, when there is no terminal
+//! to talk to, the plain REPL of 6.4 stays as the scripted fallback.
 //!
 //! The startup command line holds ONLY the two global flags of D2 —
 //! `--data-dir=PATH` and `--core-executable=PATH`, hand-rolled here and nowhere
@@ -13,26 +11,42 @@
 //! line is a usage
 //! error: the whole table on stderr, exit code 2 (the 2 of D3).
 //!
-//! The REPL itself is [`tui::model`]: an empty line does nothing; `exit` /
-//! `quit` / Ctrl-D (EOF) end it with exit code 0 WITHOUT any `shutdown` (D9);
-//! every other line is one protocol command through the ONE session
-//! [`cli::session::Client`] of this process. A lost session (`Outcome::Lost`,
-//! e.g. the daemon's idle timeout of
-//! `architecture.md` ("Daemon transport and discovery") between two lines)
-//! shows a `lost:` line and the session is RE-OPENED before the next command
-//! (`architecture.md`, "Risks and Technical Debts": "the interface restarts a
-//! daemon transparently"):
-//! the next `Client::open` connects to a running daemon or spawns a fresh one,
-//! which is exactly the discovery rule of D2 and needs no special restart path
-//! of its own.
+//! The TTY gate (T9, pinned): when BOTH stdin and stdout are terminals this
+//! binary runs the real TUI — raw mode plus alternate screen, the two panes,
+//! key events through `tui::app::TuiApp` and commands through the SAME
+//! `tui::model::SessionModel`. Otherwise (piped or scripted stdin, a
+//! redirected stdout) it runs the LEGACY line REPL of 6.4, [`repl_loop`],
+//! verbatim: one line of stdin in, the model's fresh `out` entries printed
+//! once each. That fallback is the compatibility net the scripted
+//! real-process test of `tui_lifecycle.rs` keeps green UNCHANGED.
+//!
+//! Both interfaces end the same way (D9): the local `exit` / `quit` and EOF
+//! (or Ctrl-D / Ctrl-C on an empty line) end the interface with exit code 0
+//! WITHOUT any `shutdown` — the daemon is left running (the idle timeout of
+//! `architecture.md` ("Daemon transport and discovery") does); the
+//! `shutdown` VERB exists for the user who wants to end the daemon. A lost
+//! session (`Outcome::Lost`, e.g. the daemon's idle timeout between two
+//! lines) shows a `lost:` line and the session is RE-OPENED before the next
+//! command (`architecture.md`, "Risks and Technical Debts": "the interface
+//! restarts a daemon transparently"): the next `Client::open` connects to a
+//! running daemon or spawns a fresh one, exactly the discovery rule of D2.
 
 use std::io::BufRead;
+use std::io::IsTerminal;
 use std::path::PathBuf;
 
 use cli::args;
 use cli::session;
+use crossterm::event;
+use crossterm::event::KeyCode;
+use crossterm::event::KeyEvent;
+use crossterm::event::KeyEventKind;
+use crossterm::event::KeyModifiers;
 use proto::command::Command;
 use proto::event::Event;
+use tui::app::Control;
+use tui::app::KeyInfo;
+use tui::app::TuiApp;
 use tui::model::CommandRunner;
 use tui::model::SessionModel;
 
@@ -99,7 +113,7 @@ impl CommandRunner for Daemon {
 
 fn main() {
     // The startup words, the program name excluded; ONLY the two global flags
-    // of D2 are allowed here (D11) — the REPL itself takes the verbs.
+    // of D2 are allowed here (D11) — the shell itself takes the verbs.
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let (data_dir, core_executable) = match startup(&argv) {
         Err(()) => {
@@ -116,6 +130,22 @@ fn main() {
         core_executable: core_executable,
         client: None,
     };
+    // The TTY gate (T9, pinned): the real terminal UI needs a terminal on
+    // BOTH streams; anything less (a pipe, a file, a redirect) runs the
+    // legacy line REPL — the scripted real-process test's compatibility net.
+    if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
+        std::process::exit(run_terminal(&mut daemon));
+    }
+    repl_loop(&mut daemon);
+}
+
+/// The LEGACY line REPL of 6.4 (the fallback of the TTY gate): the stdin
+/// line loop VERBATIM from before T9 — an empty line does nothing; `exit` /
+/// `quit` / EOF end with exit code 0 without `shutdown` (D9); every other
+/// line is one command through the model, and each entry the model appended
+/// is printed EXACTLY once (a multi-line entry is one `println!` carrying
+/// its embedded newlines).
+fn repl_loop(daemon: &mut Daemon) {
     let mut model = SessionModel { out: Vec::new() };
     let stdin = std::io::stdin();
     let mut printed: usize = 0;
@@ -134,7 +164,7 @@ fn main() {
             }
             Some(Ok(text)) => text,
         };
-        let alive = model.handle_line(line.as_str(), &mut daemon);
+        let alive = model.handle_line(line.as_str(), daemon);
         // Print what this line appended, and only that: the model keeps the
         // whole screen, the REPL shows each entry exactly once. A multi-line
         // entry (the analyze tables) is ONE `println!` carrying its newlines.
@@ -151,6 +181,114 @@ fn main() {
     // codes belong to a COMMAND's outcome, which the model has shown; the REPL
     // itself leaves cleanly). The daemon is left running (D9).
     std::process::exit(0);
+}
+
+/// The real terminal UI (D27): ratatui over the crossterm backend, raw mode
+/// plus alternate screen, one key event at a time through `tui::app`. The
+/// EXIT PATHS (T9's review focus): `ratatui::try_init` installs a panic hook
+/// that leaves raw mode / alternate screen BEFORE any panic unwinds, and
+/// every return path of this function runs [`ratatui::try_restore`] — the
+/// explicit leave of the raw mode and the alternate screen — before the exit
+/// code reaches `main`. The whole loop is [`app_loop`], whose error paths
+/// still land in this `restore`.
+fn run_terminal(daemon: &mut Daemon) -> i32 {
+    let mut terminal = match ratatui::try_init() {
+        Err(reason) => {
+            eprintln!("phin: the terminal UI could not be started: {reason}");
+            return 1;
+        }
+        Ok(held) => held,
+    };
+    let code = app_loop(&mut terminal, daemon);
+    match ratatui::try_restore() {
+        Err(reason) => {
+            eprintln!("phin: the terminal could not be restored: {reason}");
+            if code == 0 {
+                return 1;
+            }
+        }
+        Ok(()) => {}
+    }
+    return code;
+}
+
+/// The TUI event loop: draw the two panes, block on the next key event,
+/// translate it into [`KeyInfo`], and let `tui::app::TuiApp` decide what it
+/// changes (Enter flushes the input line through the SAME `SessionModel`;
+/// a local quit answers [`Control::Break`], never a `shutdown` — D9). A
+/// resize only updates the page height; the redraw on the next turn of the
+/// loop picks up the new size (ratatui's rule). A draw or read error ends
+/// the loop with code 1; a [`Control::Break`] ends it with 0.
+fn app_loop(terminal: &mut ratatui::DefaultTerminal, daemon: &mut Daemon) -> i32 {
+    let mut model = SessionModel { out: Vec::new() };
+    let mut app = TuiApp::new();
+    match terminal.size() {
+        Ok(size) => {
+            app.page_height = (size.height as usize).saturating_sub(1);
+        }
+        Err(_reason) => {}
+    }
+    if let Err(reason) = terminal.draw(|frame| app.draw(frame)) {
+        eprintln!("phin: the first frame could not be drawn: {reason}");
+        return 1;
+    }
+    loop {
+        let event = match event::read() {
+            Err(reason) => {
+                eprintln!("phin: the input could not be read: {reason}");
+                return 1;
+            }
+            Ok(held) => held,
+        };
+        match event {
+            event::Event::Key(key) if key.kind == KeyEventKind::Press => {
+                if app.handle_key(key_info_of(&key), &mut model, daemon) == Control::Break {
+                    break;
+                }
+            }
+            event::Event::Resize(_width, height) => {
+                app.page_height = (height as usize).saturating_sub(1);
+            }
+            _other => {}
+        }
+        if let Err(reason) = terminal.draw(|frame| app.draw(frame)) {
+            eprintln!("phin: the frame could not be drawn: {reason}");
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/// One key event of the terminal crate translated into the app's OWN
+/// vocabulary (the app imports nothing of the terminal crate — the purity
+/// gate): the control chords first, so Ctrl-C / Ctrl-D never reach the
+/// printable arm, and everything the app does not know becomes
+/// [`KeyInfo::Other`].
+fn key_info_of(key: &KeyEvent) -> KeyInfo {
+    if key.modifiers.contains(KeyModifiers::CONTROL) {
+        match key.code {
+            KeyCode::Char('c') => return KeyInfo::CtrlC,
+            KeyCode::Char('d') => return KeyInfo::CtrlD,
+            _other => {}
+        }
+    }
+    return match key.code {
+        KeyCode::Char(ch) => KeyInfo::Char(ch),
+        KeyCode::Enter => KeyInfo::Enter,
+        KeyCode::Backspace => KeyInfo::Backspace,
+        KeyCode::Delete => KeyInfo::Delete,
+        KeyCode::Left => KeyInfo::Left,
+        KeyCode::Right => KeyInfo::Right,
+        KeyCode::Home => KeyInfo::Home,
+        KeyCode::End => KeyInfo::End,
+        KeyCode::Up => KeyInfo::Up,
+        KeyCode::Down => KeyInfo::Down,
+        KeyCode::PageUp => KeyInfo::PageUp,
+        KeyCode::PageDown => KeyInfo::PageDown,
+        KeyCode::Tab => KeyInfo::Tab,
+        KeyCode::Esc => KeyInfo::Escape,
+        _other => KeyInfo::Other,
+    };
 }
 
 /// The global flag naming the data directory (D2), spelled `--data-dir=PATH`.

@@ -57,7 +57,12 @@
 //!   a port held by an unrelated process fails the handshake and is an error
 //!   NAMING THE CONFIGURED ADDRESS and no command is ever sent to it;
 //!   process-id liveness is never the test, and this module never inspects
-//!   a pid: the handshake IS the test.
+//!   a pid: the handshake IS the test. THE HANDSHAKE PROVES THE STORE TOO
+//!   (decision I5): the daemon's answer carries its store identity token
+//!   (`transport_cfg::store_token`), and a live phin daemon of ANOTHER store
+//!   — or one reporting no identity at all — is the typed FINAL
+//!   [`SessionFailure::WrongStore`] naming the address and both tokens, with
+//!   NO SPAWN, because the address IS held by a live phin daemon.
 //! * **Sharing** (`architecture.md`, "Daemon transport and discovery"):
 //!   several interfaces share one daemon and
 //!   the core serializes commands. In this build the daemon serves ONE connection
@@ -140,6 +145,19 @@
 //!   decision 20 keeps the event stream itself free of non-protocol output.
 //! * **A daemon error is reported on stderr by `main.rs`** and the exit status is
 //!   the pipe session's table, which already returns 1 for a broken stream.
+//! * **The decode unit is the LINE, never the read (T15).** `StreamText` keeps the
+//!   bytes received after the last line end as a `Vec<u8>` and calls
+//!   `String::from_utf8` ONCE per complete line, terminator removed. The framing
+//!   of `proto::codec` ends a frame at `\n` and refuses an embedded newline, so
+//!   the terminator is always a character boundary and a multi-byte character the
+//!   kernel's buffer split across two reads survives; a per-read decode broke
+//!   every non-ASCII text on the wire (the GLS warning row of the real-store
+//!   probe). Reads stay ONE BYTE AT A TIME on purpose: the two pinned
+//!   [`PENDING_MAX_BYTES`] tests measure the limit byte-exactly, and the
+//!   read-deadline semantics of decision 39 are the same for the accumulation as
+//!   for the single read it replaces. Malformed bytes inside a COMPLETE line keep
+//!   the SAME typed refusal (`NOT_UTF8`, the const both readers share), now
+//!   naming the line.
 //!
 //! # Deferred, and who owes it
 //!
@@ -195,7 +213,7 @@ use crate::technical::transport_cfg::{
 use crate::technical::transport_cfg::{
     ConfigIssue, DEFAULT_PORT, Endpoint, LockReading, Removal, endpoint_complaint,
     endpoint_from_config, endpoint_text, lock_path, mint_nonce, parse_endpoint, read_lock,
-    remove_lock, write_lock,
+    remove_lock, store_token, write_lock,
 };
 
 // [`StreamText`]'s unit tests call the TRAIT METHOD `read_text` DIRECTLY
@@ -232,6 +250,29 @@ pub const IDLE_FLAG: &str = "--idle-timeout=";
 /// not a protocol rule.
 pub const PENDING_MAX_BYTES: usize = 65_536;
 
+/// The ONE typed refusal for bytes that are not UTF-8, carried by BOTH readers
+/// of this module ([`StreamText`] and [`read_answer_line`]) and spelled once on
+/// purpose: the line a peer streamed, not a byte of it, is what this transport
+/// decodes (T15), so the sentence is about the LINE. A test of either reader
+/// compares the text verbatim.
+const NOT_UTF8: &str = "the peer sent bytes that are not UTF-8";
+
+/// The index of the terminator that ends the FIRST complete line of the raw
+/// bytes accumulated so far, `None` while no line is complete. The framing of
+/// `proto::codec` (`split_lines`/`feed`) splits on `'\n'`, so this is the same
+/// byte the framing splits on: the ONE place a transport decode may start.
+fn terminator_index(held: &Vec<u8>) -> Option<usize> {
+    let bytes: &[u8] = &held[..];
+    match bytes.iter().position(|byte| *byte == b'\n') {
+        None => {
+            return None;
+        }
+        Some(at) => {
+            return Some(at);
+        }
+    }
+}
+
 /// The `code` of the ONE refusal the handshake gate of [`serve_one_connection`]
 /// writes (GitHub issue #1, the user's option 1 of 2026-12-01: the DAEMON
 /// enforces the handshake). `core-protocol.md` names the code in the list of its
@@ -257,11 +298,19 @@ pub struct StreamText {
     /// The socket this side reads.
     pub reader: TcpStream,
 
-    /// The text received after the last line end, kept exactly as `proto`'s
+    /// The RAW BYTES received after the last line end, kept exactly as `proto`'s
     /// framing keeps a partial line — "the stream never resynchronizes on a
     /// partial line" (`core-protocol.md`, "Unknown input") — and bounded by
     /// [`PENDING_MAX_BYTES`] (see the module doc).
-    pub pending: String,
+    ///
+    /// BYTES, never text: the framing of `proto::codec` ends a line at `\n`, so
+    /// the line boundary is a BYTE boundary and nothing is decoded until the
+    /// line is COMPLETE. Decoding per read would break every multi-byte
+    /// character the kernel's buffer splits across two reads — the defect this
+    /// field's type encodes (T15: a GLS warning text such as
+    /// `Kontoführungsgebühr` reached the interface as bytes of ONE line and the
+    /// session died on the first split byte).
+    pub pending: Vec<u8>,
 
     /// Set once a read failed or the peer closed its side, so nothing more can
     /// arrive. "Ended" and "failed" stay DIFFERENT, exactly as `StdinText` of
@@ -313,6 +362,15 @@ pub struct StreamText {
 /// ONLY at the end of the stream, where nothing can complete it any more,
 /// which is what keeps the half line PENDING in the interpreter's framing
 /// rather than decoded.
+///
+/// The bytes BEFORE a line end are accumulated RAW ([`StreamText::pending`])
+/// and the COMPLETE line — every byte up to the terminator, terminator removed
+/// — is decoded in ONE [`String::from_utf8`] call. The framing of
+/// `proto::codec` ends a frame at `'\n'` and refuses an embedded newline, so
+/// the terminator is always a character boundary and a character the kernel's
+/// buffer split across two reads is whole again at the decode point. Bytes that
+/// are not UTF-8 inside a complete line are the SAME typed refusal this
+/// transport always gave them, now naming the line instead of a byte.
 impl interpret::TextInput for StreamText {
     fn read_text(&mut self) -> interpret::TextRead {
         if self.ended {
@@ -362,28 +420,35 @@ impl interpret::TextInput for StreamText {
                         // only then does the stream end.
                         self.ended = true;
                         if self.pending.len() > 0 {
-                            let half = self.pending.to_string();
-                            self.pending = String::new();
-                            self.flushed = true;
-                            return interpret::TextRead::Text(half);
+                            // The half line is NOT a line: NOTHING completed it,
+                            // so its BYTES are decoded as a whole, and bytes that
+                            // end inside a character are the SAME typed refusal
+                            // this transport gives undecodable bytes of a
+                            // COMPLETE line — the shape of the older, per-byte
+                            // reading this fix replaced.
+                            match std::string::String::from_utf8(self.pending.to_vec()) {
+                                Err(_) => {
+                                    self.unreadable = NOT_UTF8.to_string();
+                                    return interpret::TextRead::Unreadable(
+                                        self.unreadable.to_string(),
+                                    );
+                                }
+                                Ok(half) => {
+                                    self.pending = Vec::new();
+                                    self.flushed = true;
+                                    return interpret::TextRead::Text(half);
+                                }
+                            }
                         }
                         return interpret::TextRead::Done;
                     }
-                    // The bytes of one read are decoded as UTF-8. A read that
-                    // cut a multi-byte character in half is reported below as an
-                    // unreadable stream, and this transport NEVER decodes such
-                    // text into a message (`proto::codec::decode_line` of plan 3.1
-                    // would reject the line in any case).
-                    match std::string::String::from_utf8(buffer) {
-                        Err(_) => {
-                            self.ended = true;
-                            self.unreadable = "the peer sent bytes that are not UTF-8".to_string();
-                            return interpret::TextRead::Unreadable(self.unreadable.to_string());
-                        }
-                        Ok(decoded) => {
-                            self.pending += &decoded;
-                        }
-                    }
+                    // The bytes of one read are APPENDED, never decoded: the
+                    // decode point is the line end the framing of `proto::codec`
+                    // fixes for one frame, so a read that cuts a multi-byte
+                    // character in half is NOTHING to this transport and the
+                    // WHOLE line is decoded when its terminator arrives.
+                    let held = &buffer[..read];
+                    self.pending.extend_from_slice(held);
                     if self.pending.len() > PENDING_MAX_BYTES {
                         // This transport's own resource limit: a peer that
                         // streams without a line end is DROPPED rather than
@@ -395,18 +460,47 @@ impl interpret::TextInput for StreamText {
                         );
                         return interpret::TextRead::Unreadable(self.unreadable.to_string());
                     }
-                    if self.pending.contains("\n") {
-                        // A COMMAND LINE HAS been read HERE: the doc's idle window
-                        // STARTS over at THIS moment (`core-protocol.md` ("Transport"): the
-                        // timeout is counted "WITHOUT commands", not "WITHOUT
-                        // interfaces"), for the read deadline of this session AND
-                        // for the daemon's shared clock (see
-                        // [`serve_one_connection`] and [`serve_daemon`]).
-                        self.last_command = Instant::now();
-                        self.commands_read = self.commands_read + 1;
-                        let chunk = self.pending.to_string();
-                        self.pending = String::new();
-                        return interpret::TextRead::Text(chunk);
+                    match terminator_index(&self.pending) {
+                        None => {}
+                        Some(at) => {
+                            // The line THIS read completed, its terminator
+                            // removed: the ONE decode point of this transport.
+                            // `proto::codec` writes one frame per line and
+                            // refuses an embedded newline, so the terminator IS
+                            // the byte boundary of a character.
+                            let line = &self.pending[..at];
+                            match std::string::String::from_utf8(line.to_vec()) {
+                                Err(_) => {
+                                    // Malformed UTF-8 INSIDE a complete line: the
+                                    // SAME typed refusal, now about the line
+                                    // rather than about a byte (T15's pinned
+                                    // taxonomy — nothing here changes).
+                                    self.ended = true;
+                                    self.unreadable = NOT_UTF8.to_string();
+                                    return interpret::TextRead::Unreadable(
+                                        self.unreadable.to_string(),
+                                    );
+                                }
+                                Ok(decoded) => {
+                                    // A COMMAND LINE HAS been read HERE: the doc's idle window
+                                    // STARTS over at THIS moment (`core-protocol.md` ("Transport"): the
+                                    // timeout is counted "WITHOUT commands", not "WITHOUT
+                                    // interfaces"), for the read deadline of this session AND
+                                    // for the daemon's shared clock (see
+                                    // [`serve_one_connection`] and [`serve_daemon`]).
+                                    self.last_command = Instant::now();
+                                    self.commands_read = self.commands_read + 1;
+                                    // What the framing of `proto` is fed keeps its
+                                    // terminator, exactly as the per-byte reading
+                                    // handed it out, and anything AFTER this
+                                    // terminator stays pending — as BYTES.
+                                    let rest = self.pending[at + 1..].to_vec();
+                                    self.pending = rest;
+                                    let chunk = format!("{decoded}{terminator}", terminator = "\n");
+                                    return interpret::TextRead::Text(chunk);
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -516,6 +610,22 @@ pub enum Attempt {
     /// plan 3.13's ("the upgrade story"), which is why this transport neither
     /// kills the older daemon nor starts a second one at the same endpoint.
     VersionProblem(i64, i64, String),
+    /// The listener handshaked OUR nonce and version, but its `store` identity
+    /// token (decision I5, `core-protocol.md` "Handshake") is NOT this data
+    /// directory's token: the address holds a live phin daemon of ANOTHER
+    /// store — the stale-lock cross-store case the NONCE ECHO alone could never
+    /// tell apart. The texts are the CONFIGURED ADDRESS, the EXPECTED token and
+    /// the token the listener REPORTED, so the refusal can name both; a
+    /// MALFORMED reported token (not 64 lowercase hex chars) is this same
+    /// reading, carried verbatim as the reported text.
+    WrongStore(String, String, String),
+    /// The listener handshooked our nonce and version but reports NO store
+    /// identity at all (no `store` field on the answer line — an older build):
+    /// WHICH store it serves cannot be told, and guessing is forbidden. The
+    /// texts are the CONFIGURED ADDRESS and the EXPECTED token, for the refusal
+    /// of the SAME family ([`SessionFailure::WrongStore`]) with the doc's
+    /// wording "reports no store identity".
+    NoStoreIdentity(String, String),
     /// The frame naming the version request could not be written: the texts are
     /// the endpoint and the OS's own message. NOTHING was ASKED of this
     /// endpoint, which is why this is not a handshake outcome at all.
@@ -539,7 +649,10 @@ pub enum Attempt {
 /// Why a session was not handed out. Clause (d) depends on the FIRST text naming
 /// the configured address, so the complaint is assembled here rather than
 /// left for a caller to invent.
-#[derive(Debug, Eq, PartialEq, Clone)]
+// `Eq` is NOT derived: [`SessionFailure::ConfigRejected`] carries a list of
+// [`ConfigIssue`] complaints, and that enum lost `Eq` to its `f64`-payload
+// variant — see its own derive.
+#[derive(Debug, PartialEq, Clone)]
 pub enum SessionFailure {
     /// Something listens at the configured address but is NOT our daemon
     /// (`architecture.md`, "Interface start-up (connect or spawn)"): the
@@ -585,6 +698,18 @@ pub enum SessionFailure {
     /// [`DEFAULT_SPAWN_WAIT_SECONDS`] (or the caller-given wait); the texts
     /// are the configured address and why the last attempt failed.
     SpawnedUnreachable(String, String),
+    /// The live phin daemon answering the CONFIGURED ADDRESS serves a
+    /// DIFFERENT store — its handshake answer's store identity token is not
+    /// this data directory's token, or it reports no identity at all (decision
+    /// I5, `core-protocol.md` "Handshake"). This is a FINAL refusal, like
+    /// [`SessionFailure::NotAtEndpoint`]: the address IS held by a live phin
+    /// daemon, so NOTHING here spawns a second one. The texts are the
+    /// CONFIGURED ADDRESS and a message ASSEMBLED by [`refuse`] that names
+    /// BOTH TOKENS (the token this data directory expects and the token the
+    /// daemon reported) or states that the daemon "reports no store identity"
+    /// — the second text is that assembled message, never bare tokens left for
+    /// a caller to arrange.
+    WrongStore(String, String),
 }
 
 /// The seam that starts the daemon child, taking the executable path and the
@@ -758,6 +883,32 @@ fn refuse(attempt: Attempt, address: String) -> Vec<SessionFailure> {
         Attempt::VersionProblem(seen, spoken, at) => {
             return [SessionFailure::VersionSpoken(seen, spoken, at.to_string())].to_vec();
         }
+        // The WRONG-STORE family (decision I5): the listener PROVED it is a
+        // phin daemon echoing this lock's nonce at this build's version — the
+        // question is now WHICH store it serves, and the answer makes the
+        // refusal FINAL. [`connect_or_spawn`] never reaches the SPAWN path for
+        // these readings (its fall-through is `Attempt::NothingListening`
+        // ONLY), and the texts below name the address and BOTH tokens, one
+        // wording for a token that names another store, one for a listener
+        // that reports no identity at all.
+        Attempt::WrongStore(at, expected, reported) => {
+            return [SessionFailure::WrongStore(
+                at.to_string(),
+                format!(
+                    "the live daemon reports store identity [{reported}], while this data directory's store identity is [{expected}]; it serves a different store, and no second daemon is started for a taken address"
+                ),
+            )]
+            .to_vec();
+        }
+        Attempt::NoStoreIdentity(at, expected) => {
+            return [SessionFailure::WrongStore(
+                at.to_string(),
+                format!(
+                    "the live daemon reports no store identity, while this data directory's store identity is [{expected}]; no second daemon is started for a taken address"
+                ),
+            )]
+            .to_vec();
+        }
         Attempt::NothingListening(at, complaint) => {
             return [SessionFailure::SpawnedUnreachable(
                 at.to_string(),
@@ -828,6 +979,15 @@ pub fn connect_or_spawn(
                 );
             }
             let address = endpoint_text(endpoint.host.to_string(), endpoint.port);
+            // The store identity token of THIS data directory (decision I5):
+            // the SAME rule the daemon applies to its own data directory and
+            // reports on every handshake answer, so the store check of
+            // [`open_session`] tells THIS store's daemon from another store's
+            // one — the stale-lock cross-store hijack, closed: a WRONG token
+            // makes the refusal FINAL (the address holds a live phin daemon,
+            // never a second one), and this flow still only ever SPAWNS when
+            // NOTHING listens there.
+            let expected_store = store_token(data_dir);
             let lock_read = read_lock(data_dir);
             let mut stale_nonce = String::new();
             match lock_read {
@@ -893,6 +1053,7 @@ pub fn connect_or_spawn(
                 let attempt = open_session(
                     &endpoint,
                     stale_nonce.to_string(),
+                    expected_store.to_string(),
                     handshake_seconds,
                     idle_seconds,
                 );
@@ -976,6 +1137,7 @@ pub fn connect_or_spawn(
                             let attempt = open_session(
                                 &endpoint,
                                 fresh_nonce,
+                                expected_store.to_string(),
                                 handshake_seconds,
                                 idle_seconds,
                             );
@@ -1033,6 +1195,7 @@ pub fn connect_or_spawn(
 pub fn open_session(
     endpoint: &Endpoint,
     nonce: String,
+    expected_store: String,
     handshake_seconds: i64,
     idle_seconds: i64,
 ) -> (Option<Connection>, Attempt) {
@@ -1137,7 +1300,7 @@ pub fn open_session(
                                     return (None, Attempt::PendingFull(address, seen));
                                 }
                                 AnswerLine::Got(line) => {
-                                    match check_handshake_answer(&nonce, &line) {
+                                    match check_handshake_answer(&nonce, &line, &expected_store) {
                                         HandshakeCheck::Echoed => {
                                             // The pair goes out ONLY here. The read
                                             // timeout is widened to the idle timeout
@@ -1149,7 +1312,7 @@ pub fn open_session(
                                             let session = session_id_of(&nonce);
                                             let text = StreamText {
                                                 reader: socket,
-                                                pending: String::new(),
+                                                pending: Vec::new(),
                                                 ended: false,
                                                 unreadable: String::new(),
                                                 timed_out: false,
@@ -1210,6 +1373,27 @@ pub fn open_session(
                                                 ),
                                             );
                                         }
+                                        // The WRONG-STORE family of decision I5:
+                                        // the echo and the versions passed, so the
+                                        // listener IS a phin daemon — the tokens
+                                        // say it is NOT THIS STORE's one (a wrong
+                                        // token, whatever its shape, and a missing
+                                        // token alike). The pair stays un handed
+                                        // and [`connect_or_spawn`] makes the
+                                        // refusal FINAL: the address is held, a
+                                        // second daemon is never spawned.
+                                        HandshakeCheck::WrongStore(expected, reported) => {
+                                            return (
+                                                None,
+                                                Attempt::WrongStore(address, expected, reported),
+                                            );
+                                        }
+                                        HandshakeCheck::NoStoreIdentity => {
+                                            return (
+                                                None,
+                                                Attempt::NoStoreIdentity(address, expected_store),
+                                            );
+                                        }
                                     }
                                 }
                             }
@@ -1254,7 +1438,11 @@ enum AnswerLine {
 
 fn read_answer_line(mut reader: &TcpStream, timeout_seconds: i64) -> AnswerLine {
     set_read_deadline(&reader, timeout_seconds);
-    let mut pending = String::new();
+    // RAW BYTES, decoded when the line is complete (see [`StreamText`]'s
+    // `read_text` and the T15 finding): the handshake answer line carries the
+    // store identity token and the nonce, both ASCII today, but the reader MUST
+    // NOT decode a byte that the kernel's buffer may cut in half.
+    let mut pending = Vec::<u8>::new();
     loop {
         let mut buffer = vec![0u8];
         match reader.read(&mut buffer) {
@@ -1272,23 +1460,22 @@ fn read_answer_line(mut reader: &TcpStream, timeout_seconds: i64) -> AnswerLine 
                         "the peer closed its side before an answer line ended".to_string(),
                     );
                 }
-                match String::from_utf8(buffer) {
-                    Err(_) => {
-                        return AnswerLine::Broken(
-                            "the peer sent bytes that are not UTF-8".to_string(),
-                        );
-                    }
-                    Ok(decoded) => {
-                        pending += &decoded;
-                        if pending.len() > PENDING_MAX_BYTES {
-                            return AnswerLine::TooLong(pending.len());
-                        }
-                        match pending.find("\n") {
-                            Some(index) => {
-                                let line = &pending[..index];
-                                return AnswerLine::Got(line.to_string());
+                let held = &buffer[..read];
+                pending.extend_from_slice(held);
+                if pending.len() > PENDING_MAX_BYTES {
+                    return AnswerLine::TooLong(pending.len());
+                }
+                match terminator_index(&pending) {
+                    None => {}
+                    Some(index) => {
+                        let line = &pending[..index];
+                        match String::from_utf8(line.to_vec()) {
+                            Err(_) => {
+                                return AnswerLine::Broken(NOT_UTF8.to_string());
                             }
-                            None => {}
+                            Ok(decoded) => {
+                                return AnswerLine::Got(decoded);
+                            }
                         }
                     }
                 }
@@ -1767,8 +1954,10 @@ impl interpret::TextInput for Replayed<'_> {
 
 /// Serve ONE accepted connection: gate its FIRST line on the handshake, then
 /// hand the socket pair to plan 3.4's interpreter loop —
-/// [`interpret::run_session`] with the daemon's lock-DERIVED session id —
-/// exactly as [`open_session`] hands a pair to the same loop on the interface
+/// [`interpret::run_session`] with the daemon's lock-DERIVED session id and its
+/// OWN store identity token (decision I5: every handshake answer this daemon
+/// gives carries it, so an interface can refuse a daemon of another store)
+/// — exactly as [`open_session`] hands a pair to the same loop on the interface
 /// side. THE HANDSHAKE IS ENFORCED HERE (GitHub issue #1, the user's option 1 of
 /// 2026-12-01): `core-protocol.md`'s Handshake section says the `version`
 /// handshake is performed "before any other command", and until this gate that
@@ -1785,6 +1974,7 @@ pub fn serve_one_connection(
     stream: TcpStream,
     window_seconds: i64,
     session: &str,
+    store: &str,
     work: &mut dyn interpret::Work,
 ) -> (SessionEnd, SessionSilence) {
     // The listener of [`serve_daemon`] is NON-BLOCKING, and on this platform
@@ -1813,7 +2003,7 @@ pub fn serve_one_connection(
         Ok(writer) => {
             let mut text = StreamText {
                 reader: stream,
-                pending: String::new(),
+                pending: Vec::new(),
                 ended: false,
                 unreadable: String::new(),
                 timed_out: false,
@@ -1869,7 +2059,13 @@ pub fn serve_one_connection(
                     replay: gate.raw,
                     inner_end: gate.end,
                 };
-                interpret::run_session(&mut input, &mut sink, work, session.to_string())
+                interpret::run_session(
+                    &mut input,
+                    &mut sink,
+                    work,
+                    session.to_string(),
+                    Some(store.to_string()),
+                )
             };
             // What the session LEFT of the SHARED window, measured FROM the
             // last COMMAND LINE it READ — or, when it read NONE, its WHOLE
@@ -1960,6 +2156,7 @@ pub fn serve_daemon(
     idle_seconds: i64,
     work: &mut dyn interpret::Work,
     session: String,
+    store: String,
 ) -> DaemonExit {
     match listener.set_nonblocking(true) {
         Err(_) => {}
@@ -2001,7 +2198,7 @@ pub fn serve_daemon(
                 // accept loop PLUS a FRESH 15 MINUTES on the socket, ~30
                 // MINUTES holding `state/core.lock`) is IMPOSSIBLE.
                 let window_seconds = whole_seconds_left(idle_millis - since_command_ms);
-                let served = serve_one_connection(stream, window_seconds, &session, work);
+                let served = serve_one_connection(stream, window_seconds, &session, &store, work);
                 match served.0 {
                     SessionEnd::IdleTimeout => {
                         return DaemonExit::IdleExit(remove_lock(data_dir));
@@ -2090,7 +2287,10 @@ pub struct DaemonSettings {
 }
 
 /// Why the daemon flags could not be read.
-#[derive(Debug, Eq, PartialEq, Clone)]
+// `Eq` is NOT derived: [`DaemonFlagIssue::ConfigRejected`] carries a list of
+// [`ConfigIssue`] complaints, and that enum lost `Eq` to its `f64`-payload
+// variant — see its own derive.
+#[derive(Debug, PartialEq, Clone)]
 pub enum DaemonFlagIssue {
     /// A `--port=`/`--idle-timeout=` value that is not an integer; the texts
     /// are the flag and the value seen.
@@ -2538,24 +2738,24 @@ fn contains_string(held: &Vec<String>, needle: String) -> bool {
 /// below to SEE what the interface wrote BEFORE anything else).
 #[cfg(test)]
 fn read_all_text(mut socket: &TcpStream) -> String {
+    // EVERY byte this reader saw, decoded ONCE at the END: a decode per read
+    // DROPS every multi-byte character the kernel's buffer splits across two
+    // reads (the T15 defect), and this reader reads the EVENT LINES of a
+    // session, whose text is NOT all ASCII.
     set_read_deadline(socket, 5);
-    let mut collected = String::new();
+    let mut collected = Vec::<u8>::new();
     loop {
         let mut buffer = vec![0u8];
         match socket.read(&mut buffer) {
             Err(_) => {
-                return collected;
+                return String::from_utf8_lossy(&collected).into_owned();
             }
             Ok(read) => {
                 if read == 0 {
-                    return collected;
+                    return String::from_utf8_lossy(&collected).into_owned();
                 }
-                match String::from_utf8(buffer) {
-                    Err(_) => {}
-                    Ok(decoded) => {
-                        collected += &decoded;
-                    }
-                }
+                let held = &buffer[..read];
+                collected.extend_from_slice(held);
             }
         }
     }
@@ -2594,6 +2794,13 @@ struct ListenerSpec {
     /// NOT (route 2 of the review findings). ZERO or NEGATIVE keeps this
     /// build's version.
     pub hello_version: i64,
+
+    /// The `store` IDENTITY token the fake's hello carries (decision I5). When
+    /// NON-EMPTY the fake answers with THIS token; EMPTY is the shape of an
+    /// OLDER daemon whose answer line carries no `store` field at all — the
+    /// interface then refuses with the typed wrong-store/"reports no store
+    /// identity" reading rather than reusing the listener.
+    pub store: String,
 }
 
 /// What a FAKE listener THREAD (the clause (b)/(c) fake daemon answering
@@ -2657,11 +2864,15 @@ fn fake_listener_work(work: BoundFakeListener) {
                     }
                     Ok(held) => {
                         let mut socket = held.0;
-                        let mut received = String::new();
+                        // EVERY byte received, RAW: the clause (d) PROOF writes
+                        // the log as BYTES, so a multi-byte character the kernel
+                        // split across two reads is NOT lost here (T15 — the same
+                        // per-read decode defect the transport had).
+                        let mut received = Vec::<u8>::new();
                         match read_answer_line(&socket, 5) {
                             AnswerLine::Got(line) => {
-                                received += &line.to_string();
-                                received += "\n";
+                                received.extend_from_slice(line.as_bytes());
+                                received.push(b'\n');
                                 if spec.answers_hello {
                                     let mut seen = String::new();
                                     match serde_json::from_str::<Value>(&line) {
@@ -2687,12 +2898,21 @@ fn fake_listener_work(work: BoundFakeListener) {
                                     if spec.hello_version > 0 {
                                         claimed_version = spec.hello_version;
                                     }
+                                    // The `store` identity token of the answer:
+                                    // EMPTY is the older daemon's line with NO
+                                    // `store` key at all (decision I5).
+                                    let answer_store = if spec.store.len() > 0 {
+                                        Some(spec.store.to_string())
+                                    } else {
+                                        None
+                                    };
                                     match proto::codec::encode_frame(
                                         &proto::codec::Message::Outbound(
                                             proto::event::Event::Hello(
                                                 asked_back.to_string(),
                                                 spec.session.to_string(),
                                                 claimed_version,
+                                                answer_store,
                                             ),
                                         ),
                                     ) {
@@ -2745,12 +2965,8 @@ fn fake_listener_work(work: BoundFakeListener) {
                                         if read == 0 {
                                             break;
                                         }
-                                        match String::from_utf8(buffer) {
-                                            Err(_) => {}
-                                            Ok(decoded) => {
-                                                received += &decoded;
-                                            }
-                                        }
+                                        let held_bytes = &buffer[..read];
+                                        received.extend_from_slice(held_bytes);
                                     }
                                 }
                             }
@@ -2783,7 +2999,7 @@ fn start_listening_fake(spec: ListenerSpec) {
 }
 
 #[cfg(test)]
-fn start_fake_daemon(host: String, port: i64, session: String) {
+fn start_fake_daemon(host: String, port: i64, session: String, store: String) {
     let spec = ListenerSpec {
         host: host.to_string(),
         port: port,
@@ -2792,6 +3008,7 @@ fn start_fake_daemon(host: String, port: i64, session: String) {
         answers_hello: true,
         reply_nonce: String::new(),
         hello_version: 0,
+        store: store.to_string(),
     };
     start_listening_fake(spec);
 }
@@ -2806,6 +3023,7 @@ fn start_foreign_listener(host: String, port: i64, log_path: String) {
         answers_hello: false,
         reply_nonce: String::new(),
         hello_version: 0,
+        store: String::new(),
     };
     start_listening_fake(spec);
 }
@@ -3035,6 +3253,12 @@ impl Spawner for FakeSpawner {
                 self.host.to_string(),
                 self.port,
                 self.new_session.to_string(),
+                // The fake daemon plays a REAL one: its hello carries the
+                // store identity token of the data directory the spawn flow
+                // hands it (`--data-dir=`), which is exactly the token the
+                // interface expects from its OWN `store_token(data_dir)`
+                // (decision I5) — so the reuse past the spawn stays green.
+                store_token(&std::path::PathBuf::from(self.data_dir_text.to_string())),
             );
         }
         return self.succeed_start;
@@ -3047,6 +3271,16 @@ impl Spawner for FakeSpawner {
 // process-level halves live in `core/tests/transport_lifecycle.rs`.
 // ----------------------------------------------------------------------------
 
+/// A WELLFORMED store identity token the tests of this module use wherever a
+/// token VALUE does not matter — the same 64-lowercase-hex shape
+/// `proto::handshake::is_wellformed_store_token` fixes. Where the VALUE
+/// matters (the reuse/stale clauses through `connect_or_spawn`), the token is
+/// the one `store_token` computes over the test's own scratch directory, which
+/// the fake daemon of [`FakeSpawner`] and the direct `start_fake_daemon` of the
+/// reuse clauses both answer with.
+#[cfg(test)]
+const TEST_STORE: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
 /// Wait until an open session at the endpoint can be handshaked. Every fake
 /// listener of this module is BOUND BY THE CALLING THREAD (see
 /// [`BoundFakeListener`]), so the listener is THERE before the first attempt;
@@ -3054,7 +3288,7 @@ impl Spawner for FakeSpawner {
 /// is started by ANOTHER thread. Only `NothingListening` RETRIES; every other
 /// outcome — INCLUDING a REFUSAL — means the listener is there.
 #[cfg(test)]
-fn wait_for_handshake(endpoint: &Endpoint, nonce: String) -> Attempt {
+fn wait_for_handshake(endpoint: &Endpoint, nonce: String, expected_store: String) -> Attempt {
     let mut last =
         Attempt::NothingListening(endpoint.host.to_string(), "wait exhausted".to_string());
     let mut tries: i64 = 0;
@@ -3062,6 +3296,7 @@ fn wait_for_handshake(endpoint: &Endpoint, nonce: String) -> Attempt {
         let attempt = open_session(
             endpoint,
             nonce.to_string(),
+            expected_store.to_string(),
             HANDSHAKE_TIMEOUT_SECONDS,
             DEFAULT_IDLE_SECONDS,
         );
@@ -3238,12 +3473,17 @@ fn an_existing_daemon_is_reused_starts_no_second_core_and_keeps_the_lock_file() 
         Err(_) => {}
         Ok(_) => {}
     }
-    start_fake_daemon(DEFAULT_ADDRESS.to_string(), port, session_id_of(&nonce));
+    start_fake_daemon(
+        DEFAULT_ADDRESS.to_string(),
+        port,
+        session_id_of(&nonce),
+        store_token(&dir),
+    );
     let endpoint = Endpoint {
         host: DEFAULT_ADDRESS.to_string(),
         port: port,
     };
-    match wait_for_handshake(&endpoint, nonce.to_string()) {
+    match wait_for_handshake(&endpoint, nonce.to_string(), store_token(&dir)) {
         Attempt::Handshook(_, _) => {}
         _ => {
             assert!(false);
@@ -3389,7 +3629,7 @@ fn an_unrelated_listener_is_refused_naming_the_configured_address_and_only_the_h
     // Make sure the FOREIGN listener is up BEFORE the DISCOVERY runs
     // (else the test would read the port EMPTY and take the spawn path
     // of clause (c) instead):
-    match wait_for_handshake(&endpoint, nonce.to_string()) {
+    match wait_for_handshake(&endpoint, nonce.to_string(), TEST_STORE.to_string()) {
         Attempt::NotOurDaemon(_, _) => {}
         _ => {
             assert!(false);
@@ -3628,14 +3868,19 @@ fn a_malformed_lock_naming_a_wellformed_nonce_handshakes_through_and_starts_no_d
             assert!(false);
         }
     }
-    start_fake_daemon(DEFAULT_ADDRESS.to_string(), port, session_id_of(&nonce));
+    start_fake_daemon(
+        DEFAULT_ADDRESS.to_string(),
+        port,
+        session_id_of(&nonce),
+        store_token(&dir),
+    );
     let endpoint = Endpoint {
         host: DEFAULT_ADDRESS.to_string(),
         port: port,
     };
     // The listener is UP before the discovery runs (else the test would read an
     // EMPTY port and take the spawn path of the stale lock instead).
-    match wait_for_handshake(&endpoint, nonce.to_string()) {
+    match wait_for_handshake(&endpoint, nonce.to_string(), store_token(&dir)) {
         Attempt::Handshook(_, _) => {}
         _ => {
             assert!(false);
@@ -3996,7 +4241,7 @@ fn a_malformed_lock_naming_a_wellformed_nonce_opposite_a_foreign_listener_refuse
     };
     // The FOREIGN peer is up BEFORE the discovery runs, else this test would read
     // an EMPTY port and fall through to the spawn path of the test above.
-    match wait_for_handshake(&endpoint, nonce.to_string()) {
+    match wait_for_handshake(&endpoint, nonce.to_string(), TEST_STORE.to_string()) {
         Attempt::NotOurDaemon(_, _) => {}
         _ => {
             assert!(false);
@@ -4073,6 +4318,7 @@ fn the_connection_gate_refuses_a_hand_built_endpoint_the_configuration_would_ref
     match open_session(
         &wide,
         "aaaaaaaaaaaaaaaa".to_string(),
+        TEST_STORE.to_string(),
         HANDSHAKE_TIMEOUT_SECONDS,
         DEFAULT_IDLE_SECONDS,
     ) {
@@ -4096,6 +4342,7 @@ fn the_connection_gate_refuses_a_hand_built_endpoint_the_configuration_would_ref
     match open_session(
         &blank,
         "aaaaaaaaaaaaaaaa".to_string(),
+        TEST_STORE.to_string(),
         HANDSHAKE_TIMEOUT_SECONDS,
         DEFAULT_IDLE_SECONDS,
     ) {
@@ -4246,7 +4493,7 @@ fn a_peer_just_under_the_pending_limit_with_no_line_end_ends_as_the_half_line_fl
                     set_read_deadline(&interface_end, 1);
                     let mut stream = StreamText {
                         reader: interface_end,
-                        pending: String::new(),
+                        pending: Vec::new(),
                         ended: false,
                         unreadable: String::new(),
                         timed_out: false,
@@ -4317,7 +4564,7 @@ fn the_pending_limit_refuses_a_peer_streaming_without_a_line_end_and_the_buffer_
                     set_read_deadline(&interface_end, 1);
                     let mut stream = StreamText {
                         reader: interface_end,
-                        pending: String::new(),
+                        pending: Vec::new(),
                         ended: false,
                         unreadable: String::new(),
                         timed_out: false,
@@ -4358,6 +4605,450 @@ fn the_pending_limit_refuses_a_peer_streaming_without_a_line_end_and_the_buffer_
     }
 }
 
+// ----------------------------------------------------------------------------
+// T15 (plan `2026-12-15_gui-missing-categories`, the fourth follow-up): the
+// transport decodes WHOLE LINES, never single bytes. The reviewer reproduced
+// this 4/4 on a REAL GLS statement: `read_text` decoded EVERY read, so the
+// first multi-byte character the kernel's buffer split across two reads (the
+// `ü` of a `log` warning such as `Kontoführungsgebühr`) killed the session with
+// "the peer sent bytes that are not UTF-8" — AFTER the store operation had
+// succeeded. The Bank A/B fixtures are pure ASCII, which is why no earlier
+// feature ever reached this path.
+// ----------------------------------------------------------------------------
+
+/// The peer of the two byte-level tests: ONE line written IN TWO PARTS whose
+/// boundary falls INSIDE a multi-byte character, the shape the kernel's buffer
+/// gives a real socket. The connect happens IN THE CALLING THREAD (the backlog
+/// trick of [`start_streaming_peer`]), so the caller's `accept` hands out the
+/// very connection this peer writes at.
+#[cfg(test)]
+struct SplitLinePeerJob {
+    pub socket: Option<TcpStream>,
+    /// The WRITES the peer makes, in order.
+    pub parts: Vec<Vec<u8>>,
+    /// How long the peer sits between two writes, milliseconds: the kernel then
+    /// holds ONE part at a time, which is what makes the split OBSERVABLE.
+    pub pause_millis: i64,
+}
+
+#[cfg(test)]
+fn split_line_peer_work(job: SplitLinePeerJob) {
+    match job.socket {
+        None => {
+            return;
+        }
+        Some(mut socket) => {
+            let parts = job.parts.to_vec();
+            for index in 0..parts.len() {
+                match socket.write_all(&parts[index]) {
+                    Err(_) => {
+                        return;
+                    }
+                    Ok(_) => {}
+                }
+                match socket.flush() {
+                    Err(_) => {
+                        return;
+                    }
+                    Ok(_) => {}
+                }
+                if index + 1 < parts.len() {
+                    std::thread::sleep(millis_pause(job.pause_millis));
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+fn start_split_line_peer(port: i64, parts: Vec<Vec<u8>>) {
+    let short: u16 = port.try_into().unwrap_or(0);
+    match TcpStream::connect(("127.0.0.1".to_string(), short)) {
+        Err(_) => {
+            println!(
+                "the split-line peer could not connect at [{at}] in the calling thread",
+                at = port.to_string()
+            );
+            return;
+        }
+        Ok(socket) => {
+            let job = SplitLinePeerJob {
+                socket: Some(socket),
+                parts: parts,
+                pause_millis: 40,
+            };
+            std::thread::spawn(|| -> () {
+                split_line_peer_work(job);
+            });
+        }
+    }
+}
+
+/// A [`StreamText`] over the socket the peer wrote at: the SAME construction the
+/// two limit tests of this module make, so the reader under test is the reader
+/// the daemon and the interface use.
+#[cfg(test)]
+fn reader_over(peer_end: TcpStream) -> StreamText {
+    set_read_deadline(&peer_end, 5);
+    return StreamText {
+        reader: peer_end,
+        pending: Vec::new(),
+        ended: false,
+        unreadable: String::new(),
+        timed_out: false,
+        flushed: false,
+        window_seconds: 5,
+        last_command: Instant::now(),
+        commands_read: 0,
+    };
+}
+
+#[test]
+fn a_multibyte_character_split_across_the_reads_arrives_as_one_decoded_line() {
+    // THE DEFECT, in its smallest form: ONE line whose `ü` crosses the boundary
+    // between two WRITES (and therefore between the reader's reads). The byte
+    // BEFORE the decode point is the first byte of the character, so a per-read
+    // decode would hand the framing a broken half character — this transport
+    // appends BYTES and decodes the COMPLETE line, so the character arrives.
+    let line = "warn Kontoführungsgebühr 3,90 EUR\n".to_string();
+    let found = match line.find('ü') {
+        None => {
+            println!("the test line carries no umlaut");
+            assert!(false);
+            return;
+        }
+        Some(at) => at,
+    };
+    // INSIDE the two bytes of `ü`: part one ends with 0xC3, part two starts with
+    // the 0xBC that completes it.
+    let head = found + 1;
+    let parts = [
+        line.as_bytes()[..head].to_vec(),
+        line.as_bytes()[head..].to_vec(),
+    ]
+    .to_vec();
+    let port = free_port(41801);
+    match TcpListener::bind(("127.0.0.1".to_string(), port.try_into().unwrap_or(0))) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(listener) => {
+            start_split_line_peer(port, parts);
+            match listener.accept() {
+                Err(_) => {
+                    assert!(false);
+                }
+                Ok(held) => {
+                    let mut stream = reader_over(held.0);
+                    match stream.read_text() {
+                        interpret::TextRead::Text(chunk) => {
+                            // The terminator stays, exactly as an ASCII line
+                            // keeps it (the framing of `proto` splits on it).
+                            if chunk != line.to_string() {
+                                println!("the split line did not arrive whole: [{chunk}]");
+                                assert!(false);
+                            }
+                        }
+                        interpret::TextRead::Done => {
+                            println!("the split line ended the stream");
+                            assert!(false);
+                        }
+                        interpret::TextRead::Unreadable(why) => {
+                            println!("the split line refused as unreadable: {why}");
+                            assert!(false);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_complete_line_of_bytes_that_are_not_utf8_keeps_the_same_typed_refusal() {
+    // The error TAXONOMY is unchanged: bytes that are not UTF-8 inside a
+    // COMPLETE line are the SAME typed refusal, and it is repeated verbatim on
+    // the next read (the stream stays ended). `0xFF` starts no character, split
+    // or not, so the line can never decode.
+    let port = free_port(41901);
+    let parts = [vec![0x46u8, 0xC3, 0x0A], vec![0xFFu8, 0x45u8]].to_vec();
+    match TcpListener::bind(("127.0.0.1".to_string(), port.try_into().unwrap_or(0))) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(listener) => {
+            start_split_line_peer(port, parts);
+            match listener.accept() {
+                Err(_) => {
+                    assert!(false);
+                }
+                Ok(held) => {
+                    let mut stream = reader_over(held.0);
+                    let mut first = String::new();
+                    let mut tries: i64 = 0;
+                    while tries < 30 {
+                        match stream.read_text() {
+                            interpret::TextRead::Unreadable(why) => {
+                                first = why.to_string();
+                                break;
+                            }
+                            interpret::TextRead::Text(chunk) => {
+                                println!("undecodable line handed out as text: [{chunk}]");
+                                assert!(false);
+                            }
+                            interpret::TextRead::Done => {}
+                        }
+                        tries += 1;
+                    }
+                    if first != "the peer sent bytes that are not UTF-8".to_string() {
+                        println!("the typed refusal changed: [{first}]");
+                        assert!(false);
+                    }
+                    match stream.read_text() {
+                        interpret::TextRead::Unreadable(again) => {
+                            if again != first.to_string() {
+                                assert!(false);
+                            }
+                        }
+                        _ => {
+                            assert!(false);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The job of the fake daemon of the end-to-end test: its listener, and the
+/// EVENT line it writes after the `hello` — SPLIT at a byte index that falls
+/// inside a multi-byte character, which is exactly how a GLS warning line
+/// arrives at the interface.
+#[cfg(test)]
+struct UmlautDaemonJob {
+    pub listener: Option<TcpListener>,
+    /// The whole frame line (terminator included) the fake writes after hello.
+    pub frame: String,
+    /// The BYTE index at which the write of `frame` is cut in two.
+    pub split_at: usize,
+}
+
+#[cfg(test)]
+fn umlaut_daemon_work(job: UmlautDaemonJob) {
+    match job.listener {
+        None => {
+            return;
+        }
+        Some(listener) => {
+            match listener.accept() {
+                Err(_) => {
+                    return;
+                }
+                Ok(held) => {
+                    let mut socket = held.0;
+                    match read_answer_line(&socket, 5) {
+                        AnswerLine::Got(line) => {
+                            // ECHO the nonce the interface asked with, exactly as
+                            // the fake of [`fake_listener_work`] does.
+                            let mut asked = String::new();
+                            match serde_json::from_str::<Value>(&line) {
+                                Err(_) => {}
+                                Ok(held) => match held.as_object() {
+                                    None => {}
+                                    Some(fields) => match fields.get("nonce") {
+                                        None => {}
+                                        Some(nonce_value) => match nonce_value.as_str() {
+                                            None => {}
+                                            Some(held_nonce) => {
+                                                asked = held_nonce.to_string();
+                                            }
+                                        },
+                                    },
+                                },
+                            }
+                            match proto::codec::encode_frame(&proto::codec::Message::Outbound(
+                                proto::event::Event::Hello(
+                                    asked.to_string(),
+                                    "core-umlauts".to_string(),
+                                    PROTOCOL_VERSION,
+                                    Some(TEST_STORE.to_string()),
+                                ),
+                            )) {
+                                Err(_) => {
+                                    return;
+                                }
+                                Ok(hello) => match socket.write_all(hello.as_bytes()) {
+                                    Err(_) => {
+                                        return;
+                                    }
+                                    Ok(_) => {}
+                                },
+                            }
+                            let bytes = job.frame.as_bytes().to_vec();
+                            if job.split_at >= bytes.len() {
+                                return;
+                            }
+                            match socket.write_all(&bytes[..job.split_at]) {
+                                Err(_) => {
+                                    return;
+                                }
+                                Ok(_) => {}
+                            }
+                            match socket.flush() {
+                                Err(_) => {}
+                                Ok(_) => {}
+                            }
+                            std::thread::sleep(millis_pause(40));
+                            match socket.write_all(&bytes[job.split_at..]) {
+                                Err(_) => {
+                                    return;
+                                }
+                                Ok(_) => {}
+                            }
+                        }
+                        _ => {
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_interface_reads_a_log_event_whose_text_carries_german_umlauts_end_to_end() {
+    // THE REGRESSION the real-store GLS probe exposed: a `log` event whose TEXT
+    // carries German umlauts crosses the socket as ONE line whose characters the
+    // kernel's buffer splits. The interface's OWN reader ([`StreamText`] behind
+    // [`open_session`]'s `Connection`, which `cli`'s `Client::run` loops on) must
+    // hand it out DECODED — the store write had succeeded, the exit 1 came from
+    // reading the answer.
+    let nonce = "6f2c1a48e0b7d9c3".to_string();
+    let port = free_port(42001);
+    let endpoint = Endpoint {
+        host: DEFAULT_ADDRESS.to_string(),
+        port: port,
+    };
+    let warning = "Kontoführungsgebühr 3,90 EUR — GLS Bank".to_string();
+    let frame = match proto::codec::encode_frame(&proto::codec::Message::Outbound(
+        proto::event::Event::Log("warn".to_string(), warning.to_string()),
+    )) {
+        Err(reason) => {
+            println!(
+                "the log frame could not be written: {}",
+                proto::codec::error_text(&reason)
+            );
+            assert!(false);
+            return;
+        }
+        Ok(held) => held,
+    };
+    // Cut INSIDE a multi-byte character of the TEXT, between the two bytes of
+    // the `ü` — the split the reader has to survive.
+    let found = match frame.find('ü') {
+        None => {
+            println!("the frame carries no umlaut: [{frame}]");
+            assert!(false);
+            return;
+        }
+        Some(at) => at,
+    };
+    let short: u16 = port.try_into().unwrap_or(0);
+    match TcpListener::bind(("127.0.0.1".to_string(), short)) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(listener) => {
+            let job = UmlautDaemonJob {
+                listener: Some(listener),
+                frame: frame.to_string(),
+                split_at: found + 1,
+            };
+            std::thread::spawn(|| -> () {
+                umlaut_daemon_work(job);
+            });
+            let held = open_session(
+                &endpoint,
+                nonce.to_string(),
+                TEST_STORE.to_string(),
+                HANDSHAKE_TIMEOUT_SECONDS,
+                DEFAULT_IDLE_SECONDS,
+            );
+            match held.0 {
+                None => {
+                    println!("the interface never opened a session with the fake daemon");
+                    assert!(false);
+                }
+                Some(mut connection) => {
+                    let mut read: i64 = 0;
+                    let mut arrived = String::new();
+                    while read < 20 {
+                        match connection.text.read_text() {
+                            interpret::TextRead::Text(chunk) => {
+                                arrived = chunk.to_string();
+                                break;
+                            }
+                            interpret::TextRead::Done => {}
+                            interpret::TextRead::Unreadable(why) => {
+                                println!("the interface refused the umlaut line: {why}");
+                                assert!(false);
+                                return;
+                            }
+                        }
+                        read += 1;
+                    }
+                    // ONE line, the terminator included, decoded from the split
+                    // bytes: what the framing of `proto` and the interface read.
+                    let mut decoded = None;
+                    for part in arrived.split('\n') {
+                        if part.len() == 0 {
+                            continue;
+                        }
+                        match proto::codec::decode_line(part) {
+                            Err(reason) => {
+                                println!(
+                                    "the line the interface read does not decode: {}",
+                                    proto::codec::error_text(&reason)
+                                );
+                                assert!(false);
+                            }
+                            Ok(message) => match message {
+                                proto::codec::Message::Outbound(event) => {
+                                    decoded = Some(event);
+                                }
+                                _ => {}
+                            },
+                        }
+                    }
+                    match decoded {
+                        None => {
+                            println!("nothing arrived: [{arrived}]");
+                            assert!(false);
+                        }
+                        Some(event) => match event {
+                            proto::event::Event::Log(level, text) => {
+                                if level != "warn".to_string() {
+                                    println!("the level of the log event: [{level}]");
+                                    assert!(false);
+                                }
+                                if text != warning {
+                                    println!("the text of the log event: [{text}]");
+                                    assert!(false);
+                                }
+                            }
+                            _ => {
+                                println!("the fake daemon answered no log event");
+                                assert!(false);
+                            }
+                        },
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn an_illformed_nonce_is_refused_before_the_peer_is_asked_for_a_version_request() {
     // 3.6a review finding 4 pinned HERE: [`open_session`] is this build's
@@ -4377,6 +5068,7 @@ fn an_illformed_nonce_is_refused_before_the_peer_is_asked_for_a_version_request(
     match open_session(
         &endpoint,
         "NOT-A-NONCE".to_string(),
+        TEST_STORE.to_string(),
         HANDSHAKE_TIMEOUT_SECONDS,
         DEFAULT_IDLE_SECONDS,
     ) {
@@ -4450,6 +5142,7 @@ fn hello_of(lines: &Vec<String>) -> (String, String) {
                 proto::codec::Message::Outbound(proto::event::Event::Hello(
                     nonce_field,
                     session_field,
+                    _,
                     _,
                 )) => {
                     return (nonce_field.to_string(), session_field.to_string());
@@ -4681,6 +5374,7 @@ fn one_daemon_hands_hellos_to_two_interfaces_which_interleave_whole_command_by_w
                                 1,
                                 &mut work,
                                 "core-shared".to_string(),
+                                TEST_STORE.to_string(),
                             );
                             match dbg_exit {
                                 DaemonExit::IdleExit(Removal::WasAbsent) => {}
@@ -4788,7 +5482,14 @@ fn a_connection_sending_shutdown_ends_the_daemon_and_lock_removal_is_reported() 
                         Ok(_) => {}
                     }
                     let mut nowhere = interpret::wired_nowhere();
-                    match serve_daemon(&listener, &dir, 1, &mut nowhere, "core-6f2c".to_string()) {
+                    match serve_daemon(
+                        &listener,
+                        &dir,
+                        1,
+                        &mut nowhere,
+                        "core-6f2c".to_string(),
+                        TEST_STORE.to_string(),
+                    ) {
                         DaemonExit::ShutdownExit(removal) => match removal {
                             Removal::Removed => {}
                             _ => {
@@ -4832,6 +5533,7 @@ fn start_hello_answering_fake(
     session: String,
     reply_nonce: String,
     hello_version: i64,
+    store: String,
 ) {
     // The fake daemon of routes 1 and 2: it answers the version request with
     // a `hello` of THIS build's framing, but with the nonce and/or the
@@ -4848,6 +5550,7 @@ fn start_hello_answering_fake(
         answers_hello: true,
         reply_nonce: reply_nonce.to_string(),
         hello_version: hello_version,
+        store: store.to_string(),
     };
     start_listening_fake(spec);
 }
@@ -4872,12 +5575,13 @@ fn a_hello_answer_echoing_another_nonce_is_refused_as_not_our_daemon() {
         "core-6f2c".to_string(),
         foreign.to_string(),
         PROTOCOL_VERSION,
+        TEST_STORE.to_string(),
     );
     let endpoint = Endpoint {
         host: "127.0.0.1".to_string(),
         port: port,
     };
-    match wait_for_handshake(&endpoint, asked) {
+    match wait_for_handshake(&endpoint, asked, TEST_STORE.to_string()) {
         Attempt::NotOurDaemon(at, complaint) => {
             assert!(at == endpoint_text("127.0.0.1".to_string(), port));
             assert!(complaint.len() > 0);
@@ -4914,12 +5618,13 @@ fn a_hello_answer_at_another_protocol_version_is_reported_as_the_spoken_version_
         "core-6f2c".to_string(),
         String::new(),
         PROTOCOL_VERSION + 1,
+        TEST_STORE.to_string(),
     );
     let endpoint = Endpoint {
         host: "127.0.0.1".to_string(),
         port: port,
     };
-    match wait_for_handshake(&endpoint, asked) {
+    match wait_for_handshake(&endpoint, asked, TEST_STORE.to_string()) {
         Attempt::VersionProblem(seen, spoken, at) => {
             assert!(seen == PROTOCOL_VERSION + 1);
             assert!(spoken == PROTOCOL_VERSION);
@@ -5141,7 +5846,8 @@ fn a_connection_that_never_sends_a_line_ends_the_session_as_the_connections_idle
                 Ok(pair) => {
                     let mut nowhere = interpret::wired_nowhere();
                     let session_text = "core-6f2c".to_string();
-                    let served = serve_one_connection(pair.0, 1, &session_text, &mut nowhere);
+                    let served =
+                        serve_one_connection(pair.0, 1, &session_text, TEST_STORE, &mut nowhere);
                     match served.0 {
                         SessionEnd::IdleTimeout => {}
                         _ => {
@@ -5186,7 +5892,14 @@ fn a_daemon_that_never_sees_a_connection_exits_idle_on_the_accept_loop_clock() {
         }
         Ok(listener) => {
             let mut nowhere = interpret::wired_nowhere();
-            match serve_daemon(&listener, &dir, 1, &mut nowhere, "core-6f2c".to_string()) {
+            match serve_daemon(
+                &listener,
+                &dir,
+                1,
+                &mut nowhere,
+                "core-6f2c".to_string(),
+                TEST_STORE.to_string(),
+            ) {
                 DaemonExit::IdleExit(removal) => match removal {
                     Removal::Removed => {}
                     _ => {
@@ -5273,7 +5986,14 @@ fn a_quiet_connection_ends_the_daemon_through_the_idle_timeout_arm_of_the_accept
             };
             start_quiet_peer(bye);
             let mut nowhere = interpret::wired_nowhere();
-            match serve_daemon(&listener, &dir, 2, &mut nowhere, "core-6f2c".to_string()) {
+            match serve_daemon(
+                &listener,
+                &dir,
+                2,
+                &mut nowhere,
+                "core-6f2c".to_string(),
+                TEST_STORE.to_string(),
+            ) {
                 DaemonExit::IdleExit(removal) => match removal {
                     Removal::Removed => {}
                     _ => {
@@ -5410,6 +6130,7 @@ fn shared_window_run(
                 window_seconds,
                 &mut nowhere,
                 "core-6f2c".to_string(),
+                TEST_STORE.to_string(),
             );
             let spent = millis_between(started, Instant::now());
             match read_lock(&dir) {
@@ -6155,6 +6876,7 @@ fn served_over_gate(
     listener: &TcpListener,
     window_seconds: i64,
     session: String,
+    store: String,
     frames: Vec<String>,
     closes_write: bool,
 ) -> (SessionEnd, SessionSilence, String) {
@@ -6199,7 +6921,8 @@ fn served_over_gate(
         }
         Ok(pair) => {
             let mut nowhere = interpret::wired_nowhere();
-            let served = serve_one_connection(pair.0, window_seconds, &session, &mut nowhere);
+            let served =
+                serve_one_connection(pair.0, window_seconds, &session, &store, &mut nowhere);
             // The daemon ANSWERED and then closed the connection: whatever it
             // wrote is read to the end, deadline bounded in case a refusal ever
             // failed to close the socket.
@@ -6290,7 +7013,14 @@ fn a_first_frame_that_is_not_a_version_handshake_is_refused_and_closed() {
         }
         Ok(listener) => {
             let frames = [inbound_frame(proto::command::Command::Cancel)].to_vec();
-            let served = served_over_gate(&listener, 5, "core-6f2c".to_string(), frames, true);
+            let served = served_over_gate(
+                &listener,
+                5,
+                "core-6f2c".to_string(),
+                TEST_STORE.to_string(),
+                frames,
+                true,
+            );
             match served.0 {
                 SessionEnd::HandshakeRefused => {}
                 _ => {
@@ -6338,7 +7068,14 @@ fn an_unparseable_first_frame_is_refused() {
         }
         Ok(listener) => {
             let frames = ["this is not a frame of the table\n".to_string()].to_vec();
-            let served = served_over_gate(&listener, 5, "core-6f2c".to_string(), frames, true);
+            let served = served_over_gate(
+                &listener,
+                5,
+                "core-6f2c".to_string(),
+                TEST_STORE.to_string(),
+                frames,
+                true,
+            );
             match served.0 {
                 SessionEnd::HandshakeRefused => {}
                 _ => {
@@ -6372,7 +7109,14 @@ fn a_version_first_frame_with_a_malformed_nonce_is_refused() {
         }
         Ok(listener) => {
             let frames = [version_request_frame("6F2C1A48E0B7D9C3")].to_vec();
-            let served = served_over_gate(&listener, 5, "core-6f2c".to_string(), frames, true);
+            let served = served_over_gate(
+                &listener,
+                5,
+                "core-6f2c".to_string(),
+                TEST_STORE.to_string(),
+                frames,
+                true,
+            );
             match served.0 {
                 SessionEnd::HandshakeRefused => {}
                 _ => {
@@ -6412,7 +7156,14 @@ fn a_version_first_frame_is_answered_with_hello_normally() {
                 inbound_frame(proto::command::Command::Shutdown),
             ]
             .to_vec();
-            let served = served_over_gate(&listener, 5, "core-6f2c".to_string(), frames, true);
+            let served = served_over_gate(
+                &listener,
+                5,
+                "core-6f2c".to_string(),
+                TEST_STORE.to_string(),
+                frames,
+                true,
+            );
             match served.0 {
                 SessionEnd::ShutDown => {}
                 _ => {
@@ -6446,7 +7197,15 @@ fn a_version_first_frame_is_answered_with_hello_normally() {
                         echoed,
                         session_text,
                         version,
+                        store_text,
                     )) => {
+                        if store_text != Some(TEST_STORE.to_string()) {
+                            println!(
+                                "the `hello` line reports store identity [{:?}], not this daemon's token [{}] — decision I5 orders the daemon to carry its own token into every handshake answer",
+                                store_text, TEST_STORE
+                            );
+                            assert!(false);
+                        }
                         if echoed != nonce {
                             println!(
                                 "the `hello` line echoes [{echoed}], not the nonce this connection announced [{asked}]",

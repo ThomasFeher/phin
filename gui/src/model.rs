@@ -16,8 +16,8 @@
 //! entries name the drop-down choices the analyze row picks from.
 //!
 //! [`Inputs`] is the raw widget state of one frame — the text fields and the
-//! buttons the user touched — and [`dispatch_requests`] is the ONLY reading of
-//! it: it turns a frame's state into the D1 verbs to run, each with the
+//! buttons the user touched — and [`UiModel::dispatch_requests`] is the ONLY
+//! reading of it: it turns a frame's state into the D1 verbs to run, each with the
 //! reason `doc/architecture/core-protocol.md` fixes for a UI command
 //! ([`REASON_USER`]). A requested button whose fields are empty is no command
 //! at all: nothing partial is ever sent.
@@ -75,6 +75,179 @@ pub struct BrowseEntry {
     pub is_dir: bool,
 }
 
+/// One entry of the `assign` window's entry list: a row of the daemon's
+/// `unclassified` table (the doc section of `core-protocol` for
+/// `list-unclassified`), its cells exactly as the wire delivered them — the
+/// `date` as the canonical string, the `amount` as the integer the `money`
+/// column carries (`analysis_host::json_of_table` emits integers, never
+/// re-scaled). Built by [`UiModel::apply_event`], never by anything else.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UnclassifiedRow {
+    /// The transaction id, the key the `set-category` command needs.
+    pub id: String,
+    /// The date, as the `date` string the wire carried.
+    pub date: String,
+    /// The amount, the integer the `money` cell held.
+    pub amount: i64,
+    /// The currency code.
+    pub currency: String,
+    /// The description.
+    pub description: String,
+    /// The counterparty.
+    pub counterparty: String,
+}
+
+/// One node of the `assign` window's category list: a row of the daemon's
+/// `categories` table (the doc section of `core-protocol` for
+/// `list-categories`), `parent` empty for a root node.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CategoryRow {
+    /// The parent path, empty for a root node.
+    pub parent: String,
+    /// The node's own name.
+    pub name: String,
+}
+
+impl CategoryRow {
+    /// The `parent:name` display path a root node spells by its bare name
+    /// (`name` alone when `parent` is empty, exactly as the daemon names a
+    /// node in an `add-category` answer).
+    pub fn display_path(&self) -> String {
+        if self.parent.len() == 0 {
+            return self.name.to_string();
+        }
+        return format!("{}:{}", self.parent, self.name);
+    }
+}
+
+/// The frame state of the `assign categories` window (D20): whether it is
+/// open, the entries the last two refreshes listed, the categories likewise,
+/// and the picked entry (`None` when none is picked, dropped by every
+/// refresh whose new list no longer holds the picked entry — the stale-rule
+/// of the plan's edge cases). The window's data is filled by
+/// [`UiModel::apply_event`] (the `tables` payloads of the two listings) and
+/// its markers by [`Inputs`]; nothing here is toolkit state.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AssignState {
+    /// Whether the window is showing (the X button and the model's close
+    /// marker leave it false WITHOUT clearing the listed data).
+    pub open: bool,
+    /// The entries of the LAST `unclassified` listing, in the daemon's order.
+    pub entries: Vec<UnclassifiedRow>,
+    /// The categories of the LAST `categories` listing, in file order.
+    pub categories: Vec<CategoryRow>,
+    /// The index of the picked entry into `entries`, `None` when none is.
+    pub picked: Option<usize>,
+}
+
+/// The rows of an `unclassified` table object: every row of six cells with
+/// the pinned types (`text`, `date` string, integer `money`, three `text`)
+/// becomes one [`UnclassifiedRow`]; a row of any other shape is skipped, not
+/// guessed at (the forward-compatibility rule of the other payload folds).
+/// A header-only table (no rows at all — the year that holds none) yields an
+/// empty list, the window's "nothing unclassified" line.
+fn unclassified_rows(table: &Value) -> Vec<UnclassifiedRow> {
+    let mut rows = Vec::<UnclassifiedRow>::new();
+    match table.get("rows") {
+        Some(Value::Array(held)) => {
+            for row in held.iter() {
+                let cells = match row {
+                    Value::Array(cells) => cells,
+                    _other => continue,
+                };
+                if cells.len() != 6 {
+                    continue;
+                }
+                let id = match cell_text(cells, 0) {
+                    Some(held) => held,
+                    None => continue,
+                };
+                let date = match cell_text(cells, 1) {
+                    Some(held) => held,
+                    None => continue,
+                };
+                let amount = match cell_int(cells, 2) {
+                    Some(held) => held,
+                    None => continue,
+                };
+                let currency = match cell_text(cells, 3) {
+                    Some(held) => held,
+                    None => continue,
+                };
+                let description = match cell_text(cells, 4) {
+                    Some(held) => held,
+                    None => continue,
+                };
+                let counterparty = match cell_text(cells, 5) {
+                    Some(held) => held,
+                    None => continue,
+                };
+                rows.push(UnclassifiedRow {
+                    id: id,
+                    date: date,
+                    amount: amount,
+                    currency: currency,
+                    description: description,
+                    counterparty: counterparty,
+                });
+            }
+        }
+        _other => {}
+    }
+    return rows;
+}
+
+/// The rows of a `categories` table object: every two-cell `text` pair
+/// becomes one [`CategoryRow`}; other rows are skipped.
+fn category_rows(table: &Value) -> Vec<CategoryRow> {
+    let mut rows = Vec::<CategoryRow>::new();
+    match table.get("rows") {
+        Some(Value::Array(held)) => {
+            for row in held.iter() {
+                let cells = match row {
+                    Value::Array(cells) => cells,
+                    _other => continue,
+                };
+                if cells.len() != 2 {
+                    continue;
+                }
+                let parent = match cell_text(cells, 0) {
+                    Some(held) => held,
+                    None => continue,
+                };
+                let name = match cell_text(cells, 1) {
+                    Some(held) => held,
+                    None => continue,
+                };
+                rows.push(CategoryRow {
+                    parent: parent,
+                    name: name,
+                });
+            }
+        }
+        _other => {}
+    }
+    return rows;
+}
+
+/// The text of a table cell by position, `None` when the cell is absent or
+/// not a string.
+fn cell_text(cells: &[Value], at: usize) -> Option<String> {
+    match cells.get(at) {
+        Some(Value::String(text)) => Some(text.to_string()),
+        _other => None,
+    }
+}
+
+/// The integer of a table cell by position (`money` and `count` cells arrive
+/// as INTEGER numbers), `None` when the cell is absent or not an integer.
+fn cell_int(cells: &[Value], at: usize) -> Option<i64> {
+    match cells.get(at) {
+        Some(Value::Number(held)) => held.as_i64(),
+        _other => None,
+    }
+}
+
 /// The frame state of the `browse` popup of the `import` row: whether it is
 /// open, the directory it is browsing, the directory its current `listing`
 /// came from (the refresh guard — a listing is computed by
@@ -125,6 +298,9 @@ pub struct UiModel {
     /// after — the drop-down the view shows. Empty until the daemon has
     /// answered one.
     pub analyses: Vec<AnalysisChoice>,
+    /// The state of the `assign categories` window (D20): open flag, the
+    /// two listings of the last refresh, and the picked entry.
+    pub assign: AssignState,
 }
 
 impl UiModel {
@@ -137,6 +313,7 @@ impl UiModel {
             affected: None,
             last_tables: None,
             analyses: Vec::<AnalysisChoice>::new(),
+            assign: AssignState::default(),
         };
     }
 
@@ -229,15 +406,78 @@ impl UiModel {
                     }
                     None => {}
                 }
+                // The tables of the two `assign` listings (D32): the ONE
+                // table named `unclassified` feeds `assign.entries` (and
+                // re-anchors the picked entry), the one named `categories`
+                // feeds `assign.categories`; every other table — the
+                // `analyze` ones first of all — leaves the assign state
+                // untouched.
+                match payload.get("tables") {
+                    Some(Value::Array(held)) => {
+                        for table in held.iter() {
+                            let name = match table.get("name") {
+                                Some(Value::String(name)) => name.to_string(),
+                                _other => continue,
+                            };
+                            if name == "unclassified" {
+                                self.set_unclassified_entries(unclassified_rows(table));
+                            } else if name == "categories" {
+                                self.assign.categories = category_rows(table);
+                            }
+                        }
+                    }
+                    _other => {}
+                }
             }
             _other => {}
+        }
+    }
+
+    /// Replace the `assign` entries with the newest `unclassified` listing,
+    /// re-anchoring `picked`: the picked entry followed its id to the new
+    /// list when it is still there (the list order of the daemon is the
+    /// date order of the store, so the index may well move), and `picked`
+    /// drops to `None` the moment the entry left the list — the edge case's
+    /// stale rule, never a dangling index.
+    fn set_unclassified_entries(&mut self, rows: Vec<UnclassifiedRow>) {
+        let anchor: Option<String> = match self.assign.picked {
+            Some(at) => match self.assign.entries.get(at) {
+                Some(entry) => Some(entry.id.to_string()),
+                None => None,
+            },
+            None => None,
+        };
+        self.assign.entries = rows;
+        match anchor {
+            Some(id) => {
+                self.assign.picked = match self.assign.entries.iter().position(|row| row.id == id) {
+                    Some(at) => Some(at),
+                    None => None,
+                };
+            }
+            None => {
+                self.assign.picked = None;
+            }
+        }
+    }
+
+    /// The id of the entry the `assign` window has picked, `None` when no
+    /// entry stands picked (index stale or none).
+    fn assign_picked_id(&self) -> Option<String> {
+        match self.assign.picked {
+            Some(at) => match self.assign.entries.get(at) {
+                Some(entry) => Some(entry.id.to_string()),
+                None => None,
+            },
+            None => None,
         }
     }
 }
 
 /// One frame of raw widget state: what the text fields hold and which
-/// buttons were clicked THIS frame. The view writes it, [`dispatch_requests`]
-/// reads it, and nothing else does.
+/// buttons were clicked THIS frame. The view writes it,
+/// [`UiModel::dispatch_requests`] reads it (and CONSUMES the window
+/// markers), and nothing else does.
 #[derive(Debug, Default)]
 pub struct Inputs {
     /// The file path of the `import` field.
@@ -270,54 +510,150 @@ pub struct Inputs {
     pub set_category_requested: bool,
     /// `confirm-annotation` was clicked this frame.
     pub confirm_requested: bool,
+    /// The `assign categories` button was clicked this frame: the marker
+    /// opens the window and asks for its two refreshes, and [`UiModel::dispatch_requests`]
+    /// consumes it (cleared after the two commands were asked for).
+    pub assign_open: bool,
+    /// The index of an entry row clicked in the window this frame.
+    pub assign_pick: Option<usize>,
+    /// The display path of a category row clicked in the window this frame.
+    pub assign_choose: Option<String>,
+    /// The text field of the window's new category, persisting between
+    /// frames until a submit consumed it (or the user typed on).
+    pub assign_new_name: String,
+    /// The window's `add category` button was clicked this frame.
+    pub assign_new_submit: bool,
+    /// The window's X closed its header this frame: the marker closes
+    /// `assign.open` WITHOUT clearing the listed data. The view owns the
+    /// toolkit-side close (the popup mechanism keeps its open flag in the
+    /// frame state, and the model is the only writer of `assign.open`), so
+    /// this marker is the one bridge from the X to the model.
+    pub assign_close: bool,
 }
 
-/// The D1 verbs this frame's inputs ask for, in the order of the fields
-/// above. A requested verb whose required fields are EMPTY is skipped — the
-/// user clicked a button but named nothing, and a command missing its one
-/// text field would only be the daemon's complaint.
-///
-/// The commands are the exact typed values the protocol table fixes:
-/// `analyze` and `report` carry no `year` (the current year is the daemon's
-/// default), and every `set-category` carries [`REASON_USER`].
-pub fn dispatch_requests(inputs: &Inputs) -> Vec<Command> {
-    let mut commands = Vec::<Command>::new();
-    if inputs.import_requested && inputs.import_path.len() > 0 {
-        commands.push(Command::Import(inputs.import_path.to_string()));
-    }
-    if inputs.analyze_requested && inputs.analyze_name.len() > 0 {
-        commands.push(Command::Analyze(inputs.analyze_name.to_string(), None));
-    }
-    if inputs.report_markdown_requested {
-        commands.push(Command::Report("markdown".to_string(), None));
-    }
-    if inputs.list_requested {
-        commands.push(Command::ListPending);
-    }
-    if inputs.set_category_requested
-        && inputs.set_category_id.len() > 0
-        && inputs.set_category_category.len() > 0
-    {
-        commands.push(Command::SetCategory(
-            inputs.set_category_id.to_string(),
-            inputs.set_category_category.to_string(),
-            REASON_USER.to_string(),
-        ));
-    }
-    if inputs.confirm_requested && inputs.confirm_annotation.len() > 0 {
-        if inputs.reject_toggle {
-            commands.push(Command::ConfirmAnnotation(
-                inputs.confirm_annotation.to_string(),
-                ConfirmTarget::Reject,
-            ));
-        } else if inputs.confirm_ref.len() > 0 {
-            commands.push(Command::ConfirmAnnotation(
-                inputs.confirm_annotation.to_string(),
-                ConfirmTarget::Id(inputs.confirm_ref.to_string()),
+// The dispatch of this frame's inputs is a method of `UiModel`: the
+// `assign` window's markers mutate the model's own assign state, which a
+// free function reading `&Inputs` alone could never do.
+impl UiModel {
+    /// The D1 verbs this frame's inputs ask for, in the order of the fields
+    /// above. A requested verb whose required fields are EMPTY is skipped —
+    /// the user clicked a button but named nothing, and a command missing
+    /// its one text field would only be the daemon's complaint.
+    ///
+    /// The commands are the exact typed values the protocol table fixes:
+    /// `analyze` and `report` carry no `year` (the current year is the
+    /// daemon's default), and every `set-category` carries [`REASON_USER`].
+    ///
+    /// The `assign` window's markers are read and CONSUMED here, the model
+    /// mutating its own `assign` state through them: the open marker opens
+    /// the window and asks for its two refreshes, the pick marker moves
+    /// `picked`, a category click asks for `set-category` (reason
+    /// [`REASON_USER`], the id taken from the picked entry) and a refresh,
+    /// and a new-name submit asks for `add-category` FIRST (the node must
+    /// exist before `set-category` names it), then `set-category` of the
+    /// same entry, then the refresh — and resets the text field. An empty
+    /// name is no command at all (the same empty-field rule), and the
+    /// close marker closes the window without clearing the data.
+    pub fn dispatch_requests(&mut self, inputs: &mut Inputs) -> Vec<Command> {
+        let mut commands = Vec::<Command>::new();
+        if inputs.import_requested && inputs.import_path.len() > 0 {
+            commands.push(Command::Import(inputs.import_path.to_string()));
+        }
+        if inputs.analyze_requested && inputs.analyze_name.len() > 0 {
+            commands.push(Command::Analyze(inputs.analyze_name.to_string(), None));
+        }
+        if inputs.report_markdown_requested {
+            commands.push(Command::Report("markdown".to_string(), None));
+        }
+        if inputs.list_requested {
+            commands.push(Command::ListPending);
+        }
+        if inputs.set_category_requested
+            && inputs.set_category_id.len() > 0
+            && inputs.set_category_category.len() > 0
+        {
+            commands.push(Command::SetCategory(
+                inputs.set_category_id.to_string(),
+                inputs.set_category_category.to_string(),
+                REASON_USER.to_string(),
             ));
         }
+        if inputs.confirm_requested && inputs.confirm_annotation.len() > 0 {
+            if inputs.reject_toggle {
+                commands.push(Command::ConfirmAnnotation(
+                    inputs.confirm_annotation.to_string(),
+                    ConfirmTarget::Reject,
+                ));
+            } else if inputs.confirm_ref.len() > 0 {
+                commands.push(Command::ConfirmAnnotation(
+                    inputs.confirm_annotation.to_string(),
+                    ConfirmTarget::Id(inputs.confirm_ref.to_string()),
+                ));
+            }
+        }
+        // ---- the `assign categories` window (D20) ----
+        // The open button: the window opens and its two lists refresh, the
+        // daemon's answers folding through `apply_event`. The marker is
+        // consumed the frame it was clicked (the toggle-cleared rule).
+        if inputs.assign_open {
+            self.assign.open = true;
+            inputs.assign_open = false;
+            commands.push(Command::ListUnclassified(None));
+            commands.push(Command::ListCategories);
+        }
+        // The window's X: close WITHOUT clearing the listed data.
+        if inputs.assign_close {
+            self.assign.open = false;
+            inputs.assign_close = false;
+        }
+        // An entry row clicked: `picked` moves, no command is asked for.
+        if let Some(at) = inputs.assign_pick {
+            self.assign.picked = Some(at);
+            inputs.assign_pick = None;
+        }
+        // A category row clicked: the picked entry takes that category —
+        // `set-category` for the picked entry's id, then the refresh so the
+        // list never shows the entry the assignment just classified away.
+        match inputs.assign_choose.take() {
+            None => {}
+            Some(path) => match self.assign_picked_id() {
+                Some(id) => {
+                    commands.push(Command::SetCategory(
+                        id,
+                        path.to_string(),
+                        REASON_USER.to_string(),
+                    ));
+                    commands.push(Command::ListUnclassified(None));
+                }
+                None => {}
+            },
+        }
+        // The `add category` button: the NEW name is appended FIRST (the
+        // `set-category` after it needs the node to exist), then the same
+        // entry takes it, then the entry list refreshes. The empty name is
+        // the model's no-command rule; whenever commands fire, the text
+        // field resets so the same name is never submitted twice.
+        if inputs.assign_new_submit {
+            inputs.assign_new_submit = false;
+            if inputs.assign_new_name.len() > 0 {
+                let name = inputs.assign_new_name.to_string();
+                inputs.assign_new_name = String::new();
+                match self.assign_picked_id() {
+                    Some(id) => {
+                        commands.push(Command::AddCategory(name.to_string(), None));
+                        commands.push(Command::SetCategory(
+                            id,
+                            name.to_string(),
+                            REASON_USER.to_string(),
+                        ));
+                        commands.push(Command::ListUnclassified(None));
+                    }
+                    None => {}
+                }
+            }
+        }
+        return commands;
     }
-    return commands;
 }
 
 // ============================================================================

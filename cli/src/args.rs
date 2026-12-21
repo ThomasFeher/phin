@@ -61,12 +61,34 @@ const REJECT_FLAG: &str = "--reject";
 /// happen, hence the qualified name (T21).
 pub const FALLBACK_CORE_EXECUTABLE: &str = "phin-core";
 
+/// The CLI verb of the D20 interactive prompt: `assign-categories`. It is NOT
+/// a protocol command — the prompt is a client-side loop over the listing and
+/// correction commands (issue #16, D20) — so [`parse_verb`] never answers a
+/// frame for it and [`parse_invocation`] hands the marker of [`Verb::
+/// AssignCategories`] to `main`, which special-cases it.
+const ASSIGN_CATEGORIES_VERB: &str = "assign-categories";
+
 /// The `reason` of every `set-category` the interfaces send (D12): the user
 /// corrected the classification, which is what the worked example of
 /// `doc/architecture/architecture.md` shows and what the override row records.
 /// The CLI does not let the user supply one, because the reason is what the core
 /// learns from, not text the user chooses.
 const SET_CATEGORY_REASON: &str = "user";
+
+/// What the verb word selects: either one protocol command to send, or one of
+/// the client-side verbs the CLI carries ON TOP of the command table.
+///
+/// D20 adds the prompt verb: there is no wire row for `assign-categories`, so
+/// the marker keeps it out of every frame — the TUI's REPL, which goes through
+/// [`parse_verb`] alone, can never send it.
+#[derive(Debug, Eq, PartialEq)]
+pub enum Verb {
+    /// A protocol command, ready to encode as one frame.
+    Command(Command),
+    /// The D20 prompt: the CLI asks the user for a category for every
+    /// unclassified transaction (`cli::assign`), over plain commands.
+    AssignCategories,
+}
 
 /// One parsed command line: the two global flags and the command itself.
 ///
@@ -81,8 +103,9 @@ pub struct Invocation {
     /// The daemon executable: the `--core-executable` value, or the sibling
     /// `phin-core` of this program, or [`FALLBACK_CORE_EXECUTABLE`] (D2).
     pub core_executable: String,
-    /// The command the words name, ready to encode as one frame.
-    pub command: Command,
+    /// What the verb word selects: a protocol command, or the CLI's own
+    /// `assign-categories` prompt verb (D20).
+    pub verb: Verb,
 }
 
 /// Why a command line is not a command. Every case maps to exit code 2 (D3);
@@ -151,8 +174,11 @@ struct Parsed {
 /// hand-rolled reading of the two global flags (D11). The rules of each verb
 /// are those of its row of the command table: `import` needs its `path`,
 /// `analyze` and `report` take the optional `--year`, `set-category` takes `id`
-/// and `category` and fixes the `reason` to [`SET_CATEGORY_REASON`], and
-/// `confirm-annotation` needs EXACTLY ONE of `--id=TXID` and `--reject`.
+/// and `category` and fixes the `reason` to [`SET_CATEGORY_REASON`],
+/// `confirm-annotation` needs EXACTLY ONE of `--id=TXID` and `--reject`,
+/// `list-unclassified` takes the optional `--year` and no positional, and
+/// `add-category` takes the required `name` plus the optional parent PATH as its
+/// second positional.
 pub fn parse_verb(words: &[String]) -> Result<Command, UsageError> {
     if words.is_empty() {
         return Err(UsageError::Usage);
@@ -198,6 +224,26 @@ pub fn parse_verb(words: &[String]) -> Result<Command, UsageError> {
             let taken = scan(rest, &[])?;
             no_positionals(&taken)?;
             return Ok(Command::ListPending);
+        }
+        // The three category verbs of the prompt flow (issue #16): the two
+        // listing verbs read like the analyses they resemble, and `add-category`
+        // takes the name and — optionally — the parent PATH as positionals,
+        // because the wire row gives both as plain text.
+        "list-categories" => {
+            let taken = scan(rest, &[])?;
+            no_positionals(&taken)?;
+            return Ok(Command::ListCategories);
+        }
+        "list-unclassified" => {
+            let taken = scan(rest, &[YEAR_FLAG])?;
+            let year = optional_year(&taken)?;
+            no_positionals(&taken)?;
+            return Ok(Command::ListUnclassified(year));
+        }
+        "add-category" => {
+            let taken = scan(rest, &[])?;
+            let (name, parent) = one_or_two_positionals(&taken, "name")?;
+            return Ok(Command::AddCategory(name, parent));
         }
         "shutdown" => {
             let taken = scan(rest, &[])?;
@@ -259,7 +305,20 @@ pub fn parse_invocation(argv: &[String]) -> Result<Invocation, UsageError> {
         }
         break;
     }
-    let command = parse_verb(&argv[index..])?;
+    // D20's split: `assign-categories` is no wire command, so it does not sit
+    // as an arm of [`parse_verb`] — it is split out HERE, with the argument
+    // rules of a no-argument verb (scan refuses its unknown flags exactly as
+    // the wire verbs do), and `main` dispatches the marker to `cli::assign`
+    // before the generic command send.
+    let verb_words = &argv[index..];
+    let verb = match verb_words.first() {
+        Some(first) if first == ASSIGN_CATEGORIES_VERB => {
+            let taken = scan(&verb_words[1..], &[])?;
+            no_positionals(&taken)?;
+            Verb::AssignCategories
+        }
+        _other => Verb::Command(parse_verb(verb_words)?),
+    };
     let data_dir = match data_dir {
         Some(value) => PathBuf::from(value),
         None => {
@@ -283,7 +342,7 @@ pub fn parse_invocation(argv: &[String]) -> Result<Invocation, UsageError> {
     return Ok(Invocation {
         data_dir,
         core_executable,
-        command,
+        verb,
     });
 }
 
@@ -321,6 +380,16 @@ pub fn usage_text() -> String {
         "                                     accept or reject one pending annotation link\n",
     );
     text.push_str("  list-pending                       list the pending annotation links\n");
+    text.push_str(
+        "  list-categories                      list the categories of the tree, in file order\n",
+    );
+    text.push_str(
+        "  list-unclassified [--year=YEAR]      list the transactions no rule or model classified\n",
+    );
+    text.push_str(
+        "  add-category NAME [PARENT]           append one node to the category tree (PARENT is a parent:child path)\n",
+    );
+    text.push_str("  assign-categories                    ask for a category for each unclassified transaction (interactive)\n");
     text.push_str("  shutdown                           exit the daemon\n");
     return text;
 }
@@ -469,6 +538,33 @@ fn two_positionals(
             return Ok((
                 parsed.positionals[0].to_string(),
                 parsed.positionals[1].to_string(),
+            ));
+        }
+        _other => {
+            return Err(UsageError::Usage);
+        }
+    }
+}
+
+/// The one REQUIRED positional plus the OPTIONAL positional that may follow it:
+/// `add-category` names the node (`name`) and may name the parent path. The
+/// optional positional is not named by this helper because no case of this shape
+/// can diagnose a missing optional parameter — its absence is the ordinary case.
+fn one_or_two_positionals(
+    parsed: &Parsed,
+    required: &str,
+) -> Result<(String, Option<String>), UsageError> {
+    match parsed.positionals.len() {
+        0 => {
+            return Err(UsageError::MissingArgument(required.to_string()));
+        }
+        1 => {
+            return Ok((parsed.positionals[0].to_string(), None));
+        }
+        2 => {
+            return Ok((
+                parsed.positionals[0].to_string(),
+                Some(parsed.positionals[1].to_string()),
             ));
         }
         _other => {
@@ -842,8 +938,8 @@ mod tests {
     }
 
     #[test]
-    fn t1_argtable_verb_vocabulary_is_exactly_seven_verbs() {
-        // D1: the verbs of the CLI are exactly the seven protocol commands an
+    fn t1_argtable_verb_vocabulary_is_exactly_ten_verbs() {
+        // D1: the verbs of the CLI are exactly the ten protocol commands an
         // interface sends on its own. `version` is the handshake, not a user
         // command, and `cancel` has no CLI verb in this phase (6.1 sends ONE
         // command per run, so there is nothing to cancel).
@@ -855,6 +951,9 @@ mod tests {
             "confirm-annotation ann --reject",
             "list-pending",
             "shutdown",
+            "list-categories",
+            "list-unclassified",
+            "add-category name",
         ] {
             assert!(
                 parse_verb(&words(verb)).is_ok(),
@@ -863,13 +962,95 @@ mod tests {
             );
         }
         // And NOTHING else: no invented alias, no `ping`, no `quit`.
-        for invented in ["ping", "quit", "exit", "cancel", "version", "status"] {
+        for invented in [
+            "ping",
+            "quit",
+            "exit",
+            "cancel",
+            "version",
+            "status",
+            "list-category",
+            "list-analysis",
+            "add_categories",
+        ] {
             assert_eq!(
                 parse_verb(&words(invented)),
                 Err(UsageError::UnknownVerb(invented.to_string())),
                 "{invented} is not a CLI verb"
             );
         }
+    }
+
+    #[test]
+    fn t1_argtable_category_verbs_are_the_wire_rows() {
+        // The three verbs of the prompt flow (issue #16) name their rows
+        // verbatim: `list-categories` takes nothing, `list-unclassified` the
+        // optional `--year`, `add-category` the `name` and the optional parent
+        // PATH as positionals (the wire row gives both as plain text).
+        assert_eq!(
+            parse_verb(&words("list-categories")),
+            Ok(Command::ListCategories)
+        );
+        assert_eq!(
+            parse_verb(&words("list-unclassified")),
+            Ok(Command::ListUnclassified(None))
+        );
+        assert_eq!(
+            parse_verb(&words("list-unclassified --year=2024")),
+            Ok(Command::ListUnclassified(Some(2024)))
+        );
+        // A repeated optional flag is last-value-wins, as everywhere.
+        assert_eq!(
+            parse_verb(&words("list-unclassified --year=2024 --year=2025")),
+            Ok(Command::ListUnclassified(Some(2025)))
+        );
+        assert_eq!(
+            parse_verb(&words("add-category chores")),
+            Ok(Command::AddCategory("chores".to_string(), None,))
+        );
+        assert_eq!(
+            parse_verb(&words("add-category chores leisure:books")),
+            Ok(Command::AddCategory(
+                "chores".to_string(),
+                Some("leisure:books".to_string()),
+            ))
+        );
+    }
+
+    #[test]
+    fn t1_verb_category_verbs_refuse_what_their_rows_do_not_take() {
+        // The `name` of `add-category` is required, so the row's first
+        // parameter is named; the listing verbs take no positional at all.
+        assert_eq!(
+            parse_verb(&words("add-category")),
+            Err(UsageError::MissingArgument("name".to_string()))
+        );
+        assert_eq!(
+            parse_verb(&words("add-category a b c")),
+            Err(UsageError::Usage)
+        );
+        assert_eq!(
+            parse_verb(&words("list-categories extra")),
+            Err(UsageError::Usage)
+        );
+        assert_eq!(
+            parse_verb(&words("list-unclassified 2024")),
+            Err(UsageError::Usage)
+        );
+        // The optional year keeps the wire type: not an integer is usage, and a
+        // flag the row does not name is named as such.
+        assert_eq!(
+            parse_verb(&words("list-unclassified --year=last-year")),
+            Err(UsageError::Usage)
+        );
+        assert_eq!(
+            parse_verb(&words("add-category name --year=2024")),
+            Err(UsageError::UnknownFlag("--year".to_string()))
+        );
+        assert_eq!(
+            parse_verb(&words("list-categories --year=2024")),
+            Err(UsageError::UnknownFlag("--year".to_string()))
+        );
     }
 
     #[test]
@@ -998,7 +1179,10 @@ mod tests {
             Ok(invocation) => {
                 assert_eq!(invocation.data_dir, PathBuf::from("/x"));
                 assert_eq!(invocation.core_executable, "/y".to_string());
-                assert_eq!(invocation.command, Command::Import("p".to_string()));
+                assert_eq!(
+                    invocation.verb,
+                    Verb::Command(Command::Import("p".to_string()))
+                );
             }
         }
     }
@@ -1215,6 +1399,10 @@ mod tests {
             "confirm-annotation",
             "list-pending",
             "shutdown",
+            "list-categories",
+            "list-unclassified",
+            "add-category",
+            "assign-categories",
         ] {
             assert!(text.contains(verb), "the usage text names {verb}: {text}");
         }
@@ -1229,6 +1417,37 @@ mod tests {
         assert!(
             text.contains("--year="),
             "the usage text names the optional year: {text}"
+        );
+    }
+
+    #[test]
+    fn t8_assign_categories_is_an_invocation_verb_and_never_a_wire_command() {
+        // D20: `assign-categories` is the CLI's own verb. `parse_invocation`
+        // names the marker; `parse_verb` — the table the TUI's REPL reuses —
+        // NEVER answers a frame for it, so no interface can put the prompt on
+        // the wire.
+        match parse_invocation(&words("assign-categories")) {
+            Err(reason) => {
+                panic!("the bare verb must parse: {reason:?}");
+            }
+            Ok(invocation) => {
+                assert_eq!(invocation.verb, Verb::AssignCategories);
+            }
+        }
+        // The argument rules of a no-argument verb: an extra word is usage, an
+        // unknown flag is named — exactly as `shutdown` behaves.
+        assert_eq!(
+            parse_invocation(&words("assign-categories now")),
+            Err(UsageError::Usage)
+        );
+        assert_eq!(
+            parse_invocation(&words("assign-categories --year=2024")),
+            Err(UsageError::UnknownFlag("--year".to_string()))
+        );
+        // And the pin that it is NO protocol command.
+        assert_eq!(
+            parse_verb(&words("assign-categories")),
+            Err(UsageError::UnknownVerb("assign-categories".to_string()))
         );
     }
 
