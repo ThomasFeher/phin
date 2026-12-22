@@ -11,8 +11,8 @@ VCS: git | branch: main | base: ab044102436d0dbd1ac38a8aa913db990113d6db | plan 
 | id | status (TODO | DOING | REVIEW | USER_REVIEW | DONE | BLOCKED(user-decision)) | cycles | commit (sha) | dsa (optional) |
 |----|-------------------------------|--------|--------------|----------------|
 | T1 | DONE | 1 | 9a27d8a875f10169b5bcce72a05a24aa7b05e5d2 | dev:01MAECMJFY23FDEBVD348ABDW8/tasks:0; rev:01MAEEPX3J5RQTX8CM06FX88JC |
-| T2 | REVIEW | 1 |  | dev:01MAEFP0ZMPQQDAE1ZMDZMQW5J/tasks:0; rev:pending |
-| T3 | TODO | 0 |  |  |
+| T2 | DONE | 1 | c39277bb495c565964ea71663202b94f2eee26e8 | dev:01MAEFP0ZMPQQDAE1ZMDZMQW5J/tasks:0; rev:01MAEH4NJ7PX2QDAY25AZRET5X |
+| T3 | REVIEW | 1 |  | dev:01MAEJ3X52YGF8A9BFXHBXA2AR/tasks:0; rev:01MAEPEQP405CWCS5T1YX3Q8Q0 |
 | T4 | TODO | 0 |  |  |
 
 ## Findings log (implementation)
@@ -21,6 +21,8 @@ VCS: git | branch: main | base: ab044102436d0dbd1ac38a8aa913db990113d6db | plan 
 - [developer] candle-core 0.11.1 `Tensor::dims()` returns `&[usize]` (not Result) — source: T1 dev handoff
 - [reviewer] T1 APPROVE cycle 1; LOW findings: mask-fallback sync logic duplicated between `encode_batch` and `pad_rows` (verified identical composition; candidate cleanup for a later pass); `pad_rows` signature deviates from the brief sketch (documented, sound); B=1 batch case structurally untestable model-free; handoff baseline test-count was misremembered (513/3 is current) — source: T1 review 01MAEEPX3J5RQTX8CM06FX88JC
 - [reviewer] parallel `cargo test` invocations race on daemon/scratch (`plugin_contract` flake) — run the gate serially — source: T1 review notes
+- [reviewer] T2 APPROVE cycle 1; LOW findings: StubEncoder::encode_batch override shadows the trait default body (no test exercises EncoderLike::encode_batch's default anymore — fix while T3 touches same code); `chunk.iter().zip(vectors)` leaves trailing None on a short encoder answer (safe direction, optional assert); with the REAL encoder one bad text zeroes all 64 scores of its chunk (brief-pinned) — T3's cache must not make that permanent; `Some(_scorer)` placeholder binding in view.rs:212 — source: T2 review 01MAEH4NJ7PX2QDAY25AZRET5X
+- [developer] T3 ignored real-model route: first pass 20 texts / 14-node tree encoded 5.73 s; second load re-reads sidecar, 20 cached dots in 1.87 ms, ZERO encoding, answers identical — source: `cargo test -p core --lib -- --ignored --nocapture the_persisted_sidecar` (durable T3 dev run)
 
 ## Decision log (implementation)
 | # | decision | rationale | decider (agent|user) | status (JUSTIFIED | NEEDS_USER resolved) |

@@ -170,6 +170,7 @@ Order in the file is the display order and is preserved.
 |------|---------|
 | `state/core.lock` | Lock file of the running core daemon: the address it listens on plus its nonce (see `core-protocol.md`). Written at daemon start-up, removed on exit. |
 | `state/markers.csv` | Import markers, one record per source file so the mail importer can resume incrementally. Uses the CSV codec above; columns `path;mtime;size;offset`, documented in a `# columns:` comment. A corrupt marker file is treated as empty, i.e. everything is reprocessed. Fixed here (decision 8, plan item 2.7); the deferral to plan item 4.5 is superseded. |
+| `state/classifier-cache.csv` | Cached sentence embeddings of already-encoded transaction texts: columns `text_key;dim;embedding` (text key = first 20 hex of the SHA-256 of the trimmed scoring text), with a `# identity:` comment stamping the configured model (its id plus the registry file digests). Machine state, regenerable: a changed identity, a corrupt line, or a missing file just means re-encoding; deleting the file loses nothing but time. Like `models/`, this is cache, not facts, and the core never reads it back into anything the user sees directly. |
 
 ### `models/` — cached model weights, machine state
 

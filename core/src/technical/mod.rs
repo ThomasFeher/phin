@@ -10,6 +10,7 @@ pub mod analyse_categories;
 pub mod analyse_stats;
 pub mod analysis_host;
 pub mod category_classifier;
+pub mod classifier_cache;
 pub mod csv;
 pub mod export;
 pub mod fs_atomic;

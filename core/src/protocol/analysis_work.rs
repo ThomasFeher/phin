@@ -418,6 +418,38 @@ impl AnalysisWork {
         };
         return (scorer, warning);
     }
+
+    /// The write every classifier-using read ends with (issue #20, decision
+    /// 10): the FULL atomic rewrite of the embedding sidecar, and ONLY when
+    /// the read encoded something — the scorer's own `persist_cache` answers
+    /// the no-miss case as a no-op. A `None` scorer (no model, D17) persists
+    /// nothing and warns nothing.
+    ///
+    /// The failure is NOT a command failure: the sidecar is regenerable
+    /// machine state, and the rows the read already answered stay answered.
+    /// The complaint therefore rides the run's OWN warning path (one `log`
+    /// line beside the classifier's other warnings, no new event type) and
+    /// costs the next run its encoding time — nothing more.
+    fn persist_classifier_cache(
+        &self,
+        scorer: Option<&dyn category_classifier::CategoryScorer>,
+        warnings: &mut Vec<String>,
+    ) {
+        let scorer = match scorer {
+            None => {
+                return;
+            }
+            Some(held) => held,
+        };
+        match scorer.persist_cache() {
+            Ok(()) => {
+                return;
+            }
+            Err(text) => {
+                warnings.push(format!("classifier embedding cache not saved: {text}"));
+            }
+        }
+    }
 }
 
 /// The whole answer of `interpret::Work` for this type: the two analysis verbs
@@ -575,6 +607,9 @@ impl AnalysisWork {
             None => {}
             Some(text) => warnings.push(text),
         }
+        // The sidecar rewrite of THIS read (issue #20, decision 10): after
+        // the view consumed the batch, before the warnings ride out.
+        self.persist_classifier_cache(classifier, &mut warnings);
         let built_in = built_in_table(name, &view.entries, &tree, year);
         // Whether the name asked for is one of the built-ins: recorded BEFORE
         // the table itself moves into the table list.
@@ -874,6 +909,8 @@ impl AnalysisWork {
             None => {}
             Some(text) => warnings.push(text),
         }
+        // The sidecar rewrite of THIS read (issue #20, decision 10).
+        self.persist_classifier_cache(classifier, &mut warnings);
         let mut unclassified = Vec::<&view::Entry>::new();
         for entry in view.entries.iter() {
             if entry.category != Classification::Unknown {
@@ -1023,6 +1060,9 @@ impl AnalysisWork {
             None => {}
             Some(text) => warnings.push(text),
         }
+        // The sidecar rewrite of THIS read (issue #20, decision 10): the
+        // report reads the view exactly like `analyze` does.
+        self.persist_classifier_cache(classifier, &mut warnings);
         for warning in plugin_warnings.iter() {
             warnings.push(warning.to_string());
         }
@@ -3515,5 +3555,81 @@ fn the_model_fetch_is_the_first_classifier_uses_act_not_the_sessions_start() {
     let second_events = events_of(&out2.frames);
     assert!(classifier_warning_count(&second_events) == 0);
     assert!(kinds_of(&second_events) == ["progress".to_string(), "result".to_string()].to_vec());
+    scratch_release(&store);
+}
+
+/// The SCORER SEAM of the cache-warning test (brief test (g), the analysis
+/// half): a scorer that scores nothing, batched or not, and a sidecar that
+/// REFUSES the atomic write — the very text [`super::category_classifier`]
+/// hands the caller when `fs_atomic` refuses the rename.
+#[cfg(test)]
+struct RefusingCacheScorer {}
+
+#[cfg(test)]
+impl category_classifier::CategoryScorer for RefusingCacheScorer {
+    fn score(&self, _text: &str) -> Option<(String, f64)> {
+        return None;
+    }
+
+    fn persist_cache(&self) -> Result<(), String> {
+        return Err("the sidecar path is a directory in this test".to_string());
+    }
+}
+
+/// The scorer whose sidecar is CLEAN — either nothing to persist (the trait
+/// DEFAULT) or a write that works. Neither earns a warning.
+#[cfg(test)]
+struct QuietCacheScorer {}
+
+#[cfg(test)]
+impl category_classifier::CategoryScorer for QuietCacheScorer {
+    fn score(&self, _text: &str) -> Option<(String, f64)> {
+        return None;
+    }
+}
+
+#[test]
+fn a_sidecar_that_refuses_the_write_rides_the_run_warnings() {
+    // Issue #20, decision 10's warn path: EVERY classifier-using read ends
+    // with the sidecar rewrite, and the rewrite's failure is ONE warning
+    // beside the classifier's other warnings — the same `log` line the
+    // stream already renders, never a new event type, never a refused
+    // command. The helper of the three read sites is what this pins (the
+    // REAL write of a REAL model is the ignored route of the classifier
+    // module; the workspace gate loads no model).
+    let store = fixture_store("sidecar_refusal_rides_the_warnings".to_string());
+    let work = AnalysisWork::new(store.to_path_buf());
+    // A `None` scorer — D17's no-model session — persists nothing and owes
+    // not one warning.
+    let mut warnings = Vec::<String>::new();
+    work.persist_classifier_cache(None, &mut warnings);
+    assert!(warnings.is_empty(), "no model, no cache, no warning");
+    // The refusal becomes the pinned text.
+    let refusing = RefusingCacheScorer {};
+    work.persist_classifier_cache(Some(&refusing), &mut warnings);
+    assert!(
+        warnings.len() == 1,
+        "the refusal is exactly one warning: {warnings:?}"
+    );
+    let text = match warnings.first() {
+        None => {
+            panic!("the refusal is a warning");
+        }
+        Some(held) => held.to_string(),
+    };
+    assert!(
+        text.starts_with("classifier embedding cache not saved: ")
+            && text.contains("the sidecar path is a directory in this test"),
+        "the warning names the cache and carries the store's own complaint: [{text}]"
+    );
+    // A clean persist — the trait DEFAULT of a scorer that caches nothing —
+    // adds nothing to the run.
+    let quiet = QuietCacheScorer {};
+    let mut clean = Vec::<String>::new();
+    work.persist_classifier_cache(Some(&quiet), &mut clean);
+    assert!(
+        clean.is_empty(),
+        "a scorer that caches nothing warns nothing"
+    );
     scratch_release(&store);
 }
