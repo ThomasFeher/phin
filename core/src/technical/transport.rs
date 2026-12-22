@@ -71,7 +71,10 @@
 //!   before the daemon reads another connection. See the deferred item below.
 //! * **Shutdown** (`core-protocol.md`: "Shutdown" and the idle-timeout rule
 //!   of "Transport"): the `shutdown` command exits the daemon and removes the
-//!   lock; the idle timeout does the same.
+//!   lock; the idle timeout does the same. A RUNNING command is not idle time:
+//!   the window re-arms when a command starts AND when its terminal event is
+//!   read or written, and the interface's read carries NO deadline while its
+//!   command is in flight (`CommandClock`, user decision 8c and 14).
 //! * **Unknown input** (`core-protocol.md`, "Unknown input"): an unparseable line is
 //!   answered by the interpreter and the daemon stays alive; a partial line is
 //!   never resynchronized — which is also why the pending text of a peer is kept
@@ -291,8 +294,73 @@ pub const HANDSHAKE_REQUIRED_TEXT: &str =
 // One connection: the pair the interpreter of plan 3.4 is fed
 // ---------------------------------------------------------------------------
 
+/// The idle clock of ONE connection, SHARED by its two halves
+/// ([`StreamText`] reading and [`LatchSink`] writing). It exists as ONE value
+/// because the rule of `core-protocol.md` ("Transport", user decision 8c) is
+/// one clock: the idle window RE-ARMS when a command STARTS and when it is
+/// DONE, and the two moments are observed on OPPOSITE halves of the
+/// connection — a command line ARRIVES on the read side and DEPARTS on the
+/// write side, and the command's TERMINAL event (`result`, `error`,
+/// `cancelled`) DEPARTS on the daemon's write side and ARRIVES on the
+/// interface's read side.
+///
+/// `Rc`, not `Arc`: the pair of one connection never leaves its own thread in
+/// this build — the daemon serves ONE session at a time, and every interface
+/// drives its own connection from its own thread.
+#[derive(Debug)]
+pub struct CommandClock {
+    /// WHEN the last COMMAND EVENT of this connection was observed — a command
+    /// line read, a command line written, or a command's TERMINAL event read
+    /// or written — and the ONLY moment the read deadline is measured from:
+    /// the window RESTARTS at THAT moment.
+    pub last_command: Instant,
+
+    /// Whether a command is IN FLIGHT on this connection: set when a command
+    /// line goes out over [`LatchSink`], cleared when that command's terminal
+    /// event arrives over [`StreamText`]. While it is SET, the blocking read of
+    /// the interface carries NO read deadline at all — a RUNNING command is not
+    /// idle time (decision 8c), and ANY finite in-flight deadline would kill a
+    /// command longer than the window (decision 14). The liveness of the daemon
+    /// is STILL detected: a dead daemon closes the socket, and a closed peer
+    /// ends the read exactly as [`interpret::TextRead::Done`].
+    pub in_flight: bool,
+}
+
+/// The [`CommandClock`] one connection SHARES between its read half and its
+/// write half.
+pub type SharedClock = std::rc::Rc<std::cell::RefCell<CommandClock>>;
+
+/// Give one connection its OWN [`CommandClock`], started at `started` with
+/// NOTHING in flight. The handshake NEVER arms the in-flight flag: the 5-
+/// second handshake bounds of this module stay untouched.
+fn new_command_clock(started: Instant) -> SharedClock {
+    return std::rc::Rc::new(std::cell::RefCell::new(CommandClock {
+        last_command: started,
+        in_flight: false,
+    }));
+}
+
+/// Whether an event is the TERMINAL event of a command (`core-protocol.md`,
+/// "Events": `result`, `error`, `cancelled`) — the moment the idle window
+/// RESTARTS at command COMPLETION (decision 8c), seen on whichever half of the
+/// connection the terminal event crosses.
+fn is_terminal_event(event: &proto::event::Event) -> bool {
+    return match event {
+        proto::event::Event::Result(_, _) => true,
+        proto::event::Event::Error(_, _, _) => true,
+        proto::event::Event::Cancelled(_) => true,
+        _other => false,
+    };
+}
+
 /// The read side of one connection: the abstract command stream
 /// [`interpret::run_session`] reads, over a socket instead of over stdin.
+///
+/// Its idle rule (`core-protocol.md`, "Transport", decision 8c): the read
+/// deadline is the REMAINDER of this connection's window measured from the
+/// last COMMAND EVENT of the shared [`CommandClock`] — while the connection's
+/// command is IN FLIGHT the read carries NO deadline, and the window restarts
+/// at command start AND at the command's terminal event.
 #[derive(Debug)]
 pub struct StreamText {
     /// The socket this side reads.
@@ -342,10 +410,15 @@ pub struct StreamText {
     /// window).
     pub window_seconds: i64,
 
-    /// WHEN the last COMMAND LINE of this stream was READ, and the only
-    /// moment the read deadline below is ever measured from: ARRIVAL sets it
-    /// (never EXTENDS the shared window, decision 39), a line read HERE does.
-    pub last_command: Instant,
+    /// The idle clock this side shares with the paired [`LatchSink`] of the
+    /// SAME connection (decision 8c: the window RE-ARMS at command START — the
+    /// command line READ HERE restarts it, and the command the interface WRITES
+    /// restarts it on the sink's half — AND at command COMPLETION — the
+    /// terminal event the daemon WRITES restarts it on the sink's half, and the
+    /// one the interface READS restarts it HERE). ARRIVAL of a connection sets
+    /// NOTHING (decision 39: it never EXTENDS the shared window); only COMMAND
+    /// EVENTS do.
+    pub clock: SharedClock,
 
     /// How many COMMAND LINES this session has READ. The daemon needs the
     /// difference between "the silence SINCE the last line read HERE" and
@@ -385,18 +458,28 @@ impl interpret::TextInput for StreamText {
             return interpret::TextRead::Done;
         }
         loop {
-            // RE-ARM the socket read deadline BEFORE EVERY blocking read to the
-            // REMAINDER of the window from the last COMMAND LINE read HERE
-            // (decision 39), NEVER below ONE SECOND — so a session that sits
+            // RE-ARM the socket read deadline BEFORE EVERY blocking read — with
+            // the clock of the WHOLE connection, not just this half (decision
+            // 8c). WHILE A COMMAND IS IN FLIGHT the read carries NO DEADLINE at
+            // all: a running command is NOT idle time, and any finite deadline
+            // would kill a command longer than the window (decision 14); a dead
+            // daemon still closes the socket, and the closed peer ends the read
+            // as `TextRead::Done` above. OTHERWISE the deadline is the
+            // REMAINDER of the window from the last COMMAND EVENT (decision 39
+            // for the connection the daemon handed a REMAINDER, decision 8c for
+            // the restarts), NEVER below ONE SECOND — so a session that sits
             // silent LOSES the window it was GIVEN, and the NEXT connection is
             // handed only what is LEFT by [`serve_daemon`].
-            set_read_deadline(
-                &self.reader,
-                remaining_window_seconds(
-                    self.window_seconds,
-                    millis_between(self.last_command, Instant::now()),
-                ),
-            );
+            if self.clock.borrow().in_flight {
+                set_untimed_read(&self.reader);
+            } else {
+                let since_last_command =
+                    millis_between(self.clock.borrow().last_command, Instant::now());
+                set_read_deadline(
+                    &self.reader,
+                    remaining_window_seconds(self.window_seconds, since_last_command),
+                );
+            }
             let mut buffer = vec![0u8];
             match self.reader.read(&mut buffer) {
                 Err(reason) => {
@@ -488,8 +571,24 @@ impl interpret::TextInput for StreamText {
                                     // interfaces"), for the read deadline of this session AND
                                     // for the daemon's shared clock (see
                                     // [`serve_one_connection`] and [`serve_daemon`]).
-                                    self.last_command = Instant::now();
+                                    self.clock.borrow_mut().last_command = Instant::now();
                                     self.commands_read = self.commands_read + 1;
+                                    // When the line just read IS the command's TERMINAL event
+                                    // (the interface's half of the connection reads the daemon's
+                                    // events; on the daemon's half the line is a COMMAND, never a
+                                    // terminal event, so this arm changes NOTHING), the command is
+                                    // DONE: the clock ABOVE already restarted at this moment, and the
+                                    // NEXT read is a BETWEEN-command read with the window's
+                                    // remainder again — the read of this stream is NEVER left
+                                    // untimeouted by a command that has answered (decision 8c/14).
+                                    match proto::codec::decode_line(decoded.as_str()) {
+                                        Ok(proto::codec::Message::Outbound(event)) => {
+                                            if is_terminal_event(&event) {
+                                                self.clock.borrow_mut().in_flight = false;
+                                            }
+                                        }
+                                        _other => {}
+                                    }
                                     // What the framing of `proto` is fed keeps its
                                     // terminator, exactly as the per-byte reading
                                     // handed it out, and anything AFTER this
@@ -510,6 +609,12 @@ impl interpret::TextInput for StreamText {
 
 /// The write side of one connection: the event sink of plan 3.3 over a socket
 /// instead of over stdout.
+///
+/// Its half of the idle rule (decision 8c): a line this sink DELIVERS is
+/// observed against the shared [`CommandClock`] — an INBOUND command line
+/// RE-ARMS the clock and sets the command IN FLIGHT (the interface's write
+/// side), and a TERMINAL OUTBOUND event RE-ARMS the clock again and ends the
+/// flight (the daemon's write side).
 #[derive(Debug)]
 pub struct LatchSink {
     /// The socket this side writes.
@@ -523,6 +628,52 @@ pub struct LatchSink {
     /// A failure of EITHER the write or the flush latches, exactly as
     /// `LatchLines` of `core/src/main.rs` does.
     pub broken: bool,
+
+    /// The idle clock this sink SHARES with the paired [`StreamText`] of the
+    /// SAME connection: the write-side moments of decision 8c (command OUT,
+    /// terminal event OUT) move THIS clock, and the read side's next deadline
+    /// is measured from it.
+    pub clock: SharedClock,
+}
+
+impl LatchSink {
+    /// Observe the line this sink JUST DELIVERED against the shared clock: an
+    /// INBOUND command line (ONLY the interface writes one) RE-ARMS the window
+    /// at command START and puts the command IN FLIGHT; a TERMINAL OUTBOUND
+    /// event (ONLY the daemon writes one) RE-ARMS the window at command
+    /// COMPLETION and ends the flight. Every other line — `hello`, `progress`,
+    /// `log`, the handshake answer, a line the codec cannot read — touches
+    /// NOTHING: the window NEVER re-arms at the handshake, and a command's
+    /// progress events are NOT completions. An UNDECODABLE line is simply not a
+    /// command event (the interpreter still RECEIVED or WROTE it, and the typed
+    /// refusal for it is the interpreter's, not the clock's).
+    fn note_delivered_line(&mut self, line: String) {
+        let text = match line.strip_suffix("\n") {
+            None => line.to_string(),
+            Some(cut) => cut.to_string(),
+        };
+        if text.len() == 0 {
+            return;
+        }
+        match proto::codec::decode_line(text.as_str()) {
+            Err(_reason) => {}
+            Ok(message) => {
+                let mut clock = self.clock.borrow_mut();
+                match message {
+                    proto::codec::Message::Inbound(_command) => {
+                        clock.last_command = Instant::now();
+                        clock.in_flight = true;
+                    }
+                    proto::codec::Message::Outbound(event) => {
+                        if is_terminal_event(&event) {
+                            clock.last_command = Instant::now();
+                            clock.in_flight = false;
+                        }
+                    }
+                };
+            }
+        }
+    }
 }
 
 impl EventSink for LatchSink {
@@ -538,7 +689,12 @@ impl EventSink for LatchSink {
                     Err(_) => {
                         self.broken = true;
                     }
-                    Ok(_) => {}
+                    Ok(_) => {
+                        // The line DELIVERED moves the shared clock at its own
+                        // half of decision 8c — only a line that LEFT this sink
+                        // may start or finish a command.
+                        self.note_delivered_line(line);
+                    }
                 },
             }
         }
@@ -1310,6 +1466,10 @@ pub fn open_session(
                                             // read timeout).
                                             set_read_deadline(&socket, idle_seconds);
                                             let session = session_id_of(&nonce);
+                                            // The connection's ONE clock — read half AND
+                                            // write half see the same COMMAND events
+                                            // (`CommandClock`, decision 8c).
+                                            let clock = new_command_clock(Instant::now());
                                             let text = StreamText {
                                                 reader: socket,
                                                 pending: Vec::new(),
@@ -1318,12 +1478,13 @@ pub fn open_session(
                                                 timed_out: false,
                                                 flushed: false,
                                                 window_seconds: idle_seconds,
-                                                last_command: Instant::now(),
+                                                clock: clock.clone(),
                                                 commands_read: 0,
                                             };
                                             let sink = LatchSink {
                                                 writer: writer,
                                                 broken: false,
+                                                clock: clock,
                                             };
                                             return (
                                                 Some(Connection {
@@ -1518,6 +1679,22 @@ fn millis_pause(value: i64) -> Duration {
 /// not the socket's own deadline).
 fn set_read_deadline(socket: &TcpStream, seconds: i64) {
     match socket.set_read_timeout(timeout_value(seconds)) {
+        Err(_) => {}
+        Ok(_) => {}
+    }
+}
+
+/// Give a socket's read NO TIMEOUT at all: while a command is IN FLIGHT on the
+/// connection, its read blocks until the peer CLOSES the socket or an answer
+/// LINE completes (`core-protocol.md`, "Transport", decision 8c: a RUNNING
+/// command is not idle time; decision 14: no finite in-flight deadline can
+/// exist, and the CLOSE of a dead daemon is the liveness signal that ends the
+/// read as `interpret::TextRead::Done`). Keeping the toolchain's REPORT of a
+/// refusal is the same deal as [`set_read_deadline`]'s: this is the DEFAULT of
+/// a socket anyway, so a refusal to ACCEPT the untimeouted read leaves the read
+/// behaving as the socket chooses.
+fn set_untimed_read(socket: &TcpStream) {
+    match socket.set_read_timeout(None) {
         Err(_) => {}
         Ok(_) => {}
     }
@@ -1818,12 +1995,15 @@ pub enum SessionEnd {
 /// and the ONLY thing the accept loop of [`serve_daemon`] advances its clock
 /// with. The DISTINCTION the doc forces: `core-protocol.md` ("Transport") counts
 /// timeout "WITHOUT commands", so a session that READ a command line RESETS
-/// the count from THAT line, while a session that read NOTHING AT ALL
-/// CONSUMES its whole length.
+/// the count from THAT line — and RESETS it again at the TERMINAL event of a
+/// command that completed later (decision 8c) — while a session that read
+/// NOTHING AT ALL CONSUMES its whole length.
 #[derive(Debug, Eq, PartialEq)]
 pub enum SessionSilence {
     /// The session READ at least one COMMAND LINE: the milliseconds are the
-    /// silence SINCE that line, which is what the shared clock BECOMES.
+    /// silence SINCE the last COMMAND EVENT of its clock — that line, or the
+    /// terminal event of a command that completed AFTER it — which is what the
+    /// shared clock BECOMES.
     Restarted(i64),
     /// The session read NO command line whatsoever: the milliseconds are the
     /// WHOLE length of the session, which the shared clock ADDS UP.
@@ -2001,6 +2181,7 @@ pub fn serve_one_connection(
             );
         }
         Ok(writer) => {
+            let clock = new_command_clock(started);
             let mut text = StreamText {
                 reader: stream,
                 pending: Vec::new(),
@@ -2009,12 +2190,13 @@ pub fn serve_one_connection(
                 timed_out: false,
                 flushed: false,
                 window_seconds: window_seconds,
-                last_command: started,
+                clock: clock.clone(),
                 commands_read: 0,
             };
             let mut sink = LatchSink {
                 writer: writer,
                 broken: false,
+                clock: clock,
             };
             // THE GATE, ahead of EVERYTHING: the first line of the connection is
             // read here and nowhere else can an unhandshaked peer get a word in
@@ -2047,7 +2229,10 @@ pub fn serve_one_connection(
                     }
                 }
                 let left = if text.commands_read > 0 {
-                    SessionSilence::Restarted(millis_between(text.last_command, Instant::now()))
+                    SessionSilence::Restarted(millis_between(
+                        text.clock.borrow().last_command,
+                        Instant::now(),
+                    ))
                 } else {
                     SessionSilence::Silent(millis_between(started, Instant::now()))
                 };
@@ -2068,12 +2253,19 @@ pub fn serve_one_connection(
                 )
             };
             // What the session LEFT of the SHARED window, measured FROM the
-            // last COMMAND LINE it READ — or, when it read NONE, its WHOLE
-            // length, because then the doc's "WITHOUT commands" ran
-            // uninterrupted through this session (decision 39).
+            // last COMMAND EVENT of the session's own clock — the last command
+            // line it READ, or the TERMINAL event of a command that completed
+            // AFTER it (decision 8c: the window restarts at completion too, so
+            // the silence of a session whose command JUST completed is measured
+            // from THAT completion) — or, when it read NONE, its WHOLE length,
+            // because then the doc's "WITHOUT commands" ran uninterrupted
+            // through this session (decision 39).
             let elapsed = millis_between(started, Instant::now());
             let left = if text.commands_read > 0 {
-                SessionSilence::Restarted(millis_between(text.last_command, Instant::now()))
+                SessionSilence::Restarted(millis_between(
+                    text.clock.borrow().last_command,
+                    Instant::now(),
+                ))
             } else {
                 SessionSilence::Silent(elapsed)
             };
@@ -4499,7 +4691,7 @@ fn a_peer_just_under_the_pending_limit_with_no_line_end_ends_as_the_half_line_fl
                         timed_out: false,
                         flushed: false,
                         window_seconds: 1,
-                        last_command: Instant::now(),
+                        clock: new_command_clock(Instant::now()),
                         commands_read: 0,
                     };
                     let mut handed = String::new();
@@ -4570,7 +4762,7 @@ fn the_pending_limit_refuses_a_peer_streaming_without_a_line_end_and_the_buffer_
                         timed_out: false,
                         flushed: false,
                         window_seconds: 1,
-                        last_command: Instant::now(),
+                        clock: new_command_clock(Instant::now()),
                         commands_read: 0,
                     };
                     let mut first = String::new();
@@ -4698,7 +4890,7 @@ fn reader_over(peer_end: TcpStream) -> StreamText {
         timed_out: false,
         flushed: false,
         window_seconds: 5,
-        last_command: Instant::now(),
+        clock: new_command_clock(Instant::now()),
         commands_read: 0,
     };
 }
@@ -5716,6 +5908,7 @@ fn the_sink_latches_at_a_write_that_fails_on_a_socket_whose_reader_has_gone_away
                     let mut sink = LatchSink {
                         writer: pair.0,
                         broken: false,
+                        clock: new_command_clock(Instant::now()),
                     };
                     let mut tries: i64 = 0;
                     while !sink.broken && tries < 20 {
@@ -6549,6 +6742,178 @@ fn a_late_connection_gets_the_remainder_of_the_window_as_its_first_read_deadline
             ms = ran.1.to_string()
         );
         assert!(false);
+    }
+}
+
+#[test]
+fn once_a_command_completes_the_full_window_is_available_again_on_the_shared_clock() {
+    // THE CLOCK RULE of decisions 8c and 14, spelled against the remainder
+    // math (`remaining_window_seconds`): writing a command OUT sets the shared
+    // clock's flight flag and re-arms the clock; the TERMINAL event arriving
+    // INBOUND clears the flight and re-arms the clock at COMPLETION — so
+    // AFTER a completed command, the WHOLE window is available again, and a
+    // long run consumed NONE of it. One socket pair, ONE thread: this thread is
+    // the interface (its [`StreamText`] and [`LatchSink`], ONE shared clock) and
+    // the accepted peer stands for the daemon that WRITES the terminal event.
+    let port = free_port(58511);
+    match TcpListener::bind(("127.0.0.1".to_string(), port.try_into().unwrap_or(0))) {
+        Err(_reason) => {
+            println!(
+                "the completion-clock test could not bind its listener at port [{at}]",
+                at = port.to_string()
+            );
+            assert!(false);
+        }
+        Ok(listener) => {
+            let interface_side_attempt =
+                TcpStream::connect(("127.0.0.1".to_string(), port.try_into().unwrap_or(0)));
+            match interface_side_attempt {
+                Err(_reason) => {
+                    println!("the completion-clock test could not connect to its own listener");
+                    assert!(false);
+                }
+                Ok(interface_side) => {
+                    match listener.accept() {
+                        Err(_reason) => {
+                            println!("the completion-clock test could not accept its own connect");
+                            assert!(false);
+                        }
+                        Ok(daemon_pair) => {
+                            let mut daemon_side = daemon_pair.0;
+                            // THE INTERFACE's pair: ONE clock, read half and
+                            // write half of the SAME connection.
+                            let clock = new_command_clock(Instant::now());
+                            match interface_side.try_clone() {
+                                Err(_reason) => {
+                                    println!("the interface socket could not be cloned");
+                                    assert!(false);
+                                }
+                                Ok(sink_writer) => {
+                                    let mut sink = LatchSink {
+                                        writer: sink_writer,
+                                        broken: false,
+                                        clock: clock.clone(),
+                                    };
+                                    let mut text = StreamText {
+                                        reader: interface_side,
+                                        pending: Vec::new(),
+                                        ended: false,
+                                        unreadable: String::new(),
+                                        timed_out: false,
+                                        flushed: false,
+                                        window_seconds: 60,
+                                        clock: clock.clone(),
+                                        commands_read: 0,
+                                    };
+                                    // STEP 1 — the command goes OUT over the sink:
+                                    // the clock RE-ARMS at command START and the
+                                    // command is IN FLIGHT (the read that follows
+                                    // carries NO deadline — decision 14).
+                                    let command_frame = proto::codec::encode_frame(
+                                        &proto::codec::Message::Inbound(
+                                            proto::command::Command::Analyze(
+                                                "expense-count".to_string(),
+                                                None,
+                                            ),
+                                        ),
+                                    );
+                                    match command_frame {
+                                        Err(_reason) => {
+                                            println!("the codec refused the analyze frame");
+                                            assert!(false);
+                                        }
+                                        Ok(frame) => {
+                                            sink.write_line(frame);
+                                        }
+                                    }
+                                    if sink.broken || !clock.borrow().in_flight {
+                                        println!(
+                                            "writing a command line set nothing in flight on the shared clock"
+                                        );
+                                        assert!(false);
+                                    }
+                                    // STEP 2 — the DAEMON completes the command,
+                                    // writing its terminal `result` event on the
+                                    // peer's half of the socket.
+                                    let result_frame = proto::codec::encode_frame(
+                                        &proto::codec::Message::Outbound(
+                                            proto::event::Event::Result(
+                                                "analyze".to_string(),
+                                                serde_json::Map::new(),
+                                            ),
+                                        ),
+                                    );
+                                    match result_frame {
+                                        Err(_reason) => {
+                                            println!("the codec refused the result frame");
+                                            assert!(false);
+                                        }
+                                        Ok(frame) => {
+                                            match daemon_side.write_all(frame.as_bytes()) {
+                                                Err(_reason) => {
+                                                    println!(
+                                                        "the peer could not write the result frame"
+                                                    );
+                                                    assert!(false);
+                                                }
+                                                Ok(_count) => match daemon_side.flush() {
+                                                    Err(_reason) => {
+                                                        println!(
+                                                            "the peer could not flush the result frame"
+                                                        );
+                                                        assert!(false);
+                                                    }
+                                                    Ok(_count) => {}
+                                                },
+                                            }
+                                        }
+                                    }
+                                    // STEP 3 — the interface READS the terminal
+                                    // event: the in-flight read delivered the
+                                    // line, and the line CLEARS the flight.
+                                    match interpret::TextInput::read_text(&mut text) {
+                                        interpret::TextRead::Text(line) => {
+                                            if !line.contains("result") {
+                                                println!(
+                                                    "the line read was not the result event: [{line}]"
+                                                );
+                                                assert!(false);
+                                            }
+                                        }
+                                        other => {
+                                            println!(
+                                                "the in-flight read ended as {read:?} instead of handing out the result line",
+                                                read = other
+                                            );
+                                            assert!(false);
+                                        }
+                                    }
+                                    if clock.borrow().in_flight {
+                                        println!("the terminal event left the command in flight");
+                                        assert!(false);
+                                    }
+                                    // STEP 4 — THE SUCCESS CHECK OF DECISION 8c:
+                                    // the completion re-armed the clock, so the
+                                    // remainder math sees the FULL window again
+                                    // — the five seconds the command MIGHT have
+                                    // run consumes NOTHING.
+                                    let since_completion =
+                                        millis_between(clock.borrow().last_command, Instant::now());
+                                    if remaining_window_seconds(60, since_completion) < 60 {
+                                        println!(
+                                            "after the terminal event the window reads {left} of 60, not the FULL window again",
+                                            left = remaining_window_seconds(60, since_completion)
+                                                .to_string()
+                                        );
+                                        assert!(false);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
