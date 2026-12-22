@@ -14,7 +14,7 @@ VCS: git | branch: main | base: ab044102436d0dbd1ac38a8aa913db990113d6db | plan 
 | T2 | DONE | 1 | c39277bb495c565964ea71663202b94f2eee26e8 | dev:01MAEFP0ZMPQQDAE1ZMDZMQW5J/tasks:0; rev:01MAEH4NJ7PX2QDAY25AZRET5X |
 | T3 | DONE | 1 | 6951987d1cdebf70afeac338f286719529f0f87d | dev:01MAEJ3X52YGF8A9BFXHBXA2AR/tasks:0; rev:01MAEPEQP405CWCS5T1YX3Q8Q0 |
 | T4 | DONE | 1 | ad602069e54a799d021826abb54327d68369a6da | dev:01MAEQVX2XW9DHF264H5F40ZM7/tasks:0; rev:01MAEVT6BZBR5V2HDVRQRJ588K |
-| T5 | DONE | 1 | (next commit) | dev:01MAF0ZYK5V5JPFHM7VHZ6G0RV/tasks:0; rev:01MAFC5WXKPH3D788TMXRSQGQS |
+| T5 | DONE | 1 | 6c3da9a95b81b86bfaed6d4d503dc5549f9459b2 | dev:01MAF0ZYK5V5JPFHM7VHZ6G0RV/tasks:0; rev:01MAFC5WXKPH3D788TMXRSQGQS |
 
 ## Findings log (implementation)
 - [developer] tokenizers 1.0.0 `EncodeHandle` iterator yields `(usize, Result<Encoding>)` in COMPLETION order (`tk-encode::HandleIter`) — batch results must be placed by index — source: T1 dev handoff (tk-encode)
@@ -36,6 +36,7 @@ VCS: git | branch: main | base: ab044102436d0dbd1ac38a8aa913db990113d6db | plan 
 |---|----------|-----------|----------------------|------------------------------------------|
 | I1 | Keep T2/T3-review MEDIUM-adjacent and LOW findings (mask-sync duplication, vacuous T4 unit-test assertion, doc prose wording, double decode) as later-pass candidates, not in-task fixes. | All four reviews APPROVED with findings at LOW/MEDIUM test-strength/cost only; behaviour pinned elsewhere (lifecycle test, poison tests); no correctness impact; per skill, commit on APPROVE. | agent | JUSTIFIED |
 | I2 | Persistence-reflection offer made at all-DONE final report; user answered YES; reflection performed. | Skill mandates the offer at every all-DONE final report. | user | NEEDS_USER resolved |
+| I4 | Persistence-reflection offer repeated at the re-completion all-DONE report (after T5); answer pending. | Skill: offer at EVERY all-DONE final report, including re-completions. | agent | NEEDS_USER resolved |
 | I3 | Reflection result: ONE strong-evidence candidate (serial-gate rule: parallel `cargo test` runs race on daemon/scratch fixtures — `plugin_contract` flake; recurrence proved across T1-T4 reviews, T1 review diagnosed own parallel runs). Proposed as AGENTS.md addition; awaiting explicit accept/decline for follow-up task. Other observations (tokenizer completion-order, Rc clock caveat, plugin 60 s cap) are one-off/mechanical - not suggested. | Skill: only strong-evidence candidates; project-skill/AGENTS.md target needs explicit user acceptance before task creation. | agent | NEEDS_USER resolved |
 
 ## Plan amendments
