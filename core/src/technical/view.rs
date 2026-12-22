@@ -175,6 +175,12 @@ pub fn read_view(dir: &std::path::Path) -> View {
 /// scorer answering [`None`]) leaves the row `Unknown`, the model's "none"
 /// option. A `None` classifier (no `classifier.model`, D17) is exactly
 /// [`read_view`]: `threshold` means nothing without a scorer.
+///
+/// Scoring happens in batches (issue #20), order-preserving: every text
+/// pass A left `Unknown` goes to the scorer in ONE `score_batch` call, and
+/// the answer at a text's position gates exactly as the one-at-a-time read
+/// always gated it — the table this function returns is byte-for-byte the
+/// table the inline single-score loop produced.
 pub fn read_view_with(
     dir: &std::path::Path,
     classifier: Option<&dyn CategoryScorer>,
@@ -192,25 +198,25 @@ pub fn read_view_with(
         read_overrides(&read_optional(&dir.join("overrides.csv")), &known_ids);
     let (rules, rule_errors) = load_rules(&dir.join("rules"));
     let mut entries = Vec::<Entry>::new();
+    // PASS A of the batched read (issue #20): the rows are collected as
+    // always, and the (entry index, scoring text) pairs of the rows the
+    // override and every rule left `Unknown` are REMEMBERED for pass B — a
+    // `None` classifier remembers nothing, exactly as it scored nothing.
+    let mut scored = Vec::<(usize, String)>::new();
     for row in rows {
-        let mut category = classify(&row, &rules, &overrides);
+        let category = classify(&row, &rules, &overrides);
         // D30's LAST rung of precedence, gated on the LAST rung of the first
         // two: only a row the override and every rule left `Unknown` is even
         // shown to the scorer.
         if category == Classification::Unknown {
             match classifier {
                 None => {}
-                Some(scorer) => {
+                Some(_scorer) => {
+                    // THE text, built exactly once and shared by the
+                    // remembered pair and the batch — the shape the tests
+                    // pin (description, single space, counterparty, trimmed).
                     let text = format!("{} {}", row.description, row.counterparty);
-                    match scorer.score(text.trim()) {
-                        None => {}
-                        Some((path, score)) => {
-                            // THE gate: exactly `threshold` or better (D18).
-                            if score >= threshold {
-                                category = Classification::Category(path);
-                            }
-                        }
-                    }
+                    scored.push((entries.len(), text.trim().to_string()));
                 }
             }
         }
@@ -218,6 +224,38 @@ pub fn read_view_with(
             transaction: row,
             category: category,
         });
+    }
+    // PASS B: the whole batch of still-`Unknown` texts through the scorer's
+    // batch fast path (issue #20), then the gate at each remembered entry
+    // position. Zero remembered rows means NO scorer call at all, and a
+    // `None` answer at a position leaves that row `Unknown` without
+    // shifting any other.
+    match classifier {
+        None => {}
+        Some(scorer) => {
+            if scored.len() > 0 {
+                let texts: Vec<String> = scored
+                    .iter()
+                    .map(|(_entry, text)| text.to_string())
+                    .collect();
+                let scores = scorer.score_batch(texts.as_slice());
+                for (position, (entry, _text)) in scored.into_iter().enumerate() {
+                    match scores.get(position) {
+                        None => {}
+                        Some(answer) => match answer {
+                            None => {}
+                            Some((path, score)) => {
+                                // THE gate: exactly `threshold` or better (D18).
+                                if *score >= threshold {
+                                    entries[entry].category =
+                                        Classification::Category(path.to_string());
+                                }
+                            }
+                        },
+                    }
+                }
+            }
+        }
     }
     let mut dangling = Vec::<DanglingRef>::new();
     for annotation in annotations.iter() {
@@ -854,5 +892,57 @@ fn read_view_without_scorer_is_rules_only() {
     // pins: override for the REWE row, Unknown for the other.
     assert!(plain.entries[0].category == Classification::Category("leisure:games".to_string()));
     assert!(plain.entries[1].category == Classification::Unknown);
+    remove_scratch(store.to_path_buf());
+}
+
+#[test]
+fn a_batch_of_65_unknown_rows_scores_all_rows() {
+    // Issue #20's TWO-PHASE read through the view: MORE still-`Unknown`
+    // rows than one chunk — 65 rows, two alternating texts — and every
+    // row keeps its OWN answer: an answer spliced one position off would
+    // flip one of the alternating rows. The `Classifier`'s chunk split
+    // itself is pinned by the classifier tests in `category_classifier`;
+    // this `StubScorer` default-routes `score_batch` through `score`.
+    let store = make_store("view-model-batch");
+    let mut lines =
+        String::from("# columns: id;date;amount;currency;description;counterparty;source\n");
+    for number in 0..65 {
+        let even = number % 2 == 0;
+        let description = if even {
+            "GAS WERKE ZAHLUNG"
+        } else {
+            "STROM SPUELI SUED"
+        };
+        let counterparty = if even { "GAS AG" } else { "STROM SUED" };
+        lines.push_str(&format!(
+            "row{number:07};2024-01-03;-100;EUR;{description};{counterparty};bank_batch.csv\n"
+        ));
+    }
+    write_fixture(&store, "transactions.csv", lines.as_str());
+    // NO rule file: every one of the 65 rows reaches the batch.
+    let stub = StubScorer::new(vec![
+        ("GAS WERKE ZAHLUNG GAS AG", "finance:expense", 0.5),
+        ("STROM SPUELI SUED STROM SUED", "finance:expense", 0.35),
+    ]);
+    let view = read_view_with(&store, Some(&stub), 0.4);
+    assert!(view.entries.len() == 65, "every row is in the view");
+    assert!(view.corrupt_lines == 0, "the batch fixture parses");
+    for (number, entry) in view.entries.iter().enumerate() {
+        if number % 2 == 0 {
+            // The over-gate text: the model's category, the gate `>=` at
+            // 0.4 against 0.5.
+            assert!(
+                entry.category == Classification::Category("finance:expense".to_string()),
+                "even row {number} must cross the gate"
+            );
+        } else {
+            // The below-gate text stays `Unknown` — a score spliced into
+            // the wrong position would flip this row.
+            assert!(
+                entry.category == Classification::Unknown,
+                "odd row {number} must stay Unknown"
+            );
+        }
+    }
     remove_scratch(store.to_path_buf());
 }
