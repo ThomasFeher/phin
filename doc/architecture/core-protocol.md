@@ -13,7 +13,7 @@ Commands in, events out. Restates the accepted decisions of
 | Carrier | TCP stream on `127.0.0.1`, one connection per session. TCP, not a Unix domain socket, so Windows and macOS work without platform-specific code. | accepted |
 | Address | `core.address` and `core.port` in the TOML configuration, default `127.0.0.1:47623`. Both the host and the port are configuration keys; nothing else about the carrier is. | accepted |
 | Sharing | Several interface processes may share one daemon; the core serializes commands, so commands from different interfaces interleave **whole-command-by-whole-command**, never line by line. | accepted |
-| Shutdown | The core exits after an idle timeout — the `core.idle_timeout` key of the configuration, an integer number of **seconds**, default **900** (15 minutes) without commands — or on an explicit `shutdown` command. The lock file is removed on exit. | accepted |
+| Shutdown | The core exits after an idle timeout — the `core.idle_timeout` key of the configuration, an integer number of **seconds**, default **900** (15 minutes) without commands — or on an explicit `shutdown` command. A **running** command is not idle time: the window restarts when a command starts and when its terminal event is written (see below). The lock file is removed on exit. | accepted |
 
 The daemon an interface starts for itself is configured by its command line as
 well as by the configuration file, so that the interface and the daemon cannot
@@ -26,11 +26,21 @@ key, and an absent key falls back to the defaults above.
 
 The idle window is ONE clock shared by all connections of a daemon, never one
 clock per connection: a session that has read at least one command line
-restarts the clock from that line, while a session that read no command line at
-all contributes its whole length, which the shared clock adds up. The timeout is
-therefore counted "without commands", not "without interfaces", and the read
-timeout of one connection is the remainder of the shared window, never a fresh
-window.
+restarts the clock from that line, and restarts it again when the command it
+received wrote its terminal event — a command that is still running is NOT
+idle time, it is the clock's own START — while a session that read no command
+line at all contributes its whole length, which the shared clock adds up. The
+timeout is therefore counted "without commands", not "without interfaces", and
+never against a command that is running: the long silent middle of a command
+consumes nothing, because the window restarts at the command's START and again
+at its COMPLETION. The read timeout of one connection is the remainder of the
+shared window, never a fresh window — measured from the last of those restarts
+— and while a command is in flight on an interface's connection the interface
+blocks WITHOUT a read timeout at all: a finite deadline would kill every
+command longer than the window. The connection of a running command is never
+the one that catches an idle exit. If the daemon goes away while a command is
+in flight, the socket's close ends the read: the close of the connection IS the
+liveness signal; there is no keepalive or heartbeat event in this protocol.
 
 ## Lock file and discovery
 

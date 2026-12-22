@@ -28,6 +28,14 @@ ONE fixture serves every `run_plugin_analyses` test:
         ONE total timeout budget (issue #4) must kill it. The sleep is long so
         a killed child cannot answer late; the core's window, not this sleep,
         bounds the test.
+  sleep-then-answer [SECONDS]
+        sleeps SECONDS (default 5) and ONLY THEN answers the `analyse` request
+        with a FIXED one-row table and the `end` terminator — the SLEEPING
+        variant of T4 (issue #20): a command that runs LONGER than the idle
+        window must still answer, because the window restarts at command start
+        AND completion (`core-protocol.md`, "Transport", decision 8c). The
+        sleep is deliberately finite, unlike `no-answer`'s: the answer MUST
+        land, and the sleep only has to outlast a SHORT test window.
   no-column-types
         answers with a `table` line that carries NO `column_types` — the
         user-decision D-D case the core must infer its way: columns `date`,
@@ -158,6 +166,13 @@ def main():
         elif mode == "no-answer":
             time.sleep(30)
             return 0
+        elif mode == "sleep-then-answer":
+            delay = float(sys.argv[2]) if len(sys.argv) > 2 else 5.0
+            time.sleep(delay)
+            send({"v": 1, "event": "table", "name": "sleeping analysis",
+                  "columns": ["month", "count"], "column_types": ["text", "count"],
+                  "rows": [["2024-01", 1]]})
+            send({"v": 1, "event": "end"})
         elif mode == "no-column-types":
             send({"v": 1, "event": "table", "name": "no column types",
                   "columns": ["date", "description", "amount"],

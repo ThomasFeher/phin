@@ -221,7 +221,7 @@ CFG -> ANA
 
 #### Decision Model
 
-:   Optional: present only when the configuration names a model (`classifier.model`); without that key the layer is off and classification stays rules plus overrides. A multilingual sentence-embedding encoder running locally on the user's CPU: transaction descriptions the rules did not match are embedded and scored against the embeddings of the category names; the result is used only when its best score reaches the configured threshold (`classifier.threshold`, default `0.4`), otherwise the transaction stays `unknown`. The weights are downloaded once, sha256-verified against a built-in, hash-pinned registry, and cached in the data directory (`models/`, see `data-files.md`). The score is derived on every read and never stored.
+:   Optional: present only when the configuration names a model (`classifier.model`); without that key the layer is off and classification stays rules plus overrides. A multilingual sentence-embedding encoder running locally on the user's CPU: transaction descriptions the rules did not match are embedded and scored against the embeddings of the category names; the result is used only when its best score reaches the configured threshold (`classifier.threshold`, default `0.4`), otherwise the transaction stays `unknown`. The weights and (regenerable) transaction embeddings are cached in the data directory — the weights in `models/`, the embeddings in `state/classifier-cache.csv`, see `data-files.md`; the weights are downloaded once and sha256-verified against a built-in, hash-pinned registry. The score is derived on every read and never stored.
 
 #### Data Store
 
@@ -308,7 +308,7 @@ UI -> CORE : {"cmd":"report","format":"html","year":2024}
 
 ### Data directory
 
-:   `transactions.csv`, `annotations.csv`, `overrides.csv`, `categories.csv`, `rules/` (user rule files `*.rules`, the core-appended learned file `rules/90-learned.txt`), `state/` (import markers), `report/` (generated documents: the rendered analysis documents, which are core-written output and are never read back), `models/` (cached decision-model weights, re-downloadable machine state). The store files are all human editable, all plain text; `report/` is regenerated, see `data-files.md` ("Generated documents").
+:   `transactions.csv`, `annotations.csv`, `overrides.csv`, `categories.csv`, `rules/` (user rule files `*.rules`, the core-appended learned file `rules/90-learned.txt`), `state/` (import markers and the regenerable classifier embedding cache `state/classifier-cache.csv`), `report/` (generated documents: the rendered analysis documents, which are core-written output and are never read back), `models/` (cached decision-model weights, re-downloadable machine state). The store files are all human editable, all plain text; `report/` is regenerated, see `data-files.md` ("Generated documents").
 
 ### External converters
 
@@ -338,9 +338,11 @@ The category of a transaction is a pure function of (transaction, rules, overrid
 
 Precedence: **user override > rules > decision model (only when its best score reaches the configured threshold) > unknown**. The model is consulted only when neither an override nor any rule matched, and its result is derived on every read and **never stored**: the model never writes an override or a rule, and `set-category` still stores an override and learns a rule, so R003 and R004 survive unchanged.
 
+The decision model may persist its *intermediate embeddings* in the regenerable `state/classifier-cache.csv` (machine state, see `data-files.md`); the category itself stays derived from (transaction, rules, overrides, model, threshold) on every read.
+
 ## Optional Decision Model
 
-The decision model is an optional classification layer: no `classifier.model` key in the configuration means no model, exactly the rules-plus-overrides behaviour of today. It is a multilingual sentence-embedding encoder running locally on the user's CPU; its weights are cached in the data directory (`models/`) and downloaded into that one-time cache — sha256-verified against a built-in hash-pinned registry — at the first classifier use, never at core start-up: a core that starts with a configured model and a cold cache answers its handshake without any network. A failed or unverified download, and an unknown model id, are warnings: the session then runs rules-and-overrides-only. Nothing about the model changes what is stored on disk: classification stays derived (above).
+The decision model is an optional classification layer: no `classifier.model` key in the configuration means no model, exactly the rules-plus-overrides behaviour of today. It is a multilingual sentence-embedding encoder running locally on the user's CPU; its weights and (regenerable) transaction embeddings are cached in the data directory — the weights in `models/`, the embeddings in `state/classifier-cache.csv` — and the weights are downloaded into that one-time cache, sha256-verified against a built-in hash-pinned registry, at the first classifier use, never at core start-up: a core that starts with a configured model and a cold cache answers its handshake without any network. A failed or unverified download, and an unknown model id, are warnings: the session then runs rules-and-overrides-only. Nothing about the model changes what is stored on disk: classification stays derived (above), and the embedding cache of `state/` holds no category, no threshold and no rule — deleting it loses encoding time and nothing else.
 
 ## Rules as Text Files
 

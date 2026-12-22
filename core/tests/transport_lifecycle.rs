@@ -1386,6 +1386,410 @@ fn the_configured_idle_timeout_key_ends_a_spawned_daemon_child_at_that_length() 
     }
 }
 // ---------------------------------------------------------------------------
+// T4 (issue #20, decisions 8c and 14): THE IDLE WINDOW SURVIVES A RUNNING
+// COMMAND. The store's `phin.toml` carries `core.idle_timeout = 2` AND an
+// `analysis_plugins` entry naming a `#!/bin/sh` wrapper of the test fixture
+// `core/tests/fixtures/fake_analysis.py` in `sleep-then-answer` mode (FIVE
+// SECONDS — the same wrapper mechanism `plugin_contract.rs` pins for a
+// plugin-taking-arguments configuration entry). The interface sends
+// `analyze`, its read goes IN FLIGHT, and the daemon's command runs FIVE
+// SECONDS — LONGER than the two-second window. The terminal `result` must
+// ARRIVE anyway (the in-flight read carries NO deadline, and the shared clock
+// re-armed at command completion), and the daemon THEN must still idle out
+// about a window LATER and remove its lock — the child exiting EARLIER would
+// mean the command died with it, and its NEVER exiting would mean the
+// completion re-arm extended the window forever.
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+fn repo_fixture(subpath: String) -> std::path::PathBuf {
+    // The fixture UNDER THE REPOSITORY ROOT: walk up from the integration
+    // test's working directory (the `core/` package directory) until the
+    // sub-path EXISTS — the pattern of `plugin_contract.rs`'s `repo_file` and
+    // `import_lifecycle.rs`'s `fixture_dir`.
+    let start = match std::env::current_dir() {
+        Err(reason) => {
+            panic!("cannot read the current directory: {reason}");
+        }
+        Ok(held) => held,
+    };
+    let mut dir = start;
+    loop {
+        let candidate = dir.join(subpath.as_str());
+        if candidate.is_file() {
+            return match std::fs::canonicalize(&candidate) {
+                Err(_reason) => candidate,
+                Ok(held) => held,
+            };
+        }
+        match dir.parent() {
+            None => {
+                panic!(
+                    "no ancestor of the current directory holds [{wanted}]",
+                    wanted = subpath
+                );
+            }
+            Some(parent) => {
+                dir = parent.to_path_buf();
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+struct InFlightSessionSpec {
+    pub host: String,
+    pub port: i64,
+    pub nonce: String,
+    pub data_dir: std::path::PathBuf,
+    // The toolchain's free-variable capture rule (E0373, the pattern of
+    // `LiveSessionSpec` above) keeps the thread's data in a BY-VALUE struct.
+    pub done: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub open_failed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub kinds_cell: std::sync::Arc<std::sync::Mutex<String>>,
+}
+
+#[cfg(test)]
+fn in_flight_session_work(spec: InFlightSessionSpec) {
+    // THE LIVE INTERFACE ON ITS OWN THREAD: open a session, write ONE
+    // `analyze` line THROUGH THE CONNECTION'S SINK (the `EventSink` method —
+    // exactly the route `cli/src/session.rs` runs, and the route that marks
+    // the connection's clock IN FLIGHT), then read events until a TERMINAL one
+    // (or the stream's end). The kinds of the events RECEIVED go, `|`-joined,
+    // into `kinds_cell` BEFORE `done` is set, so the main thread reading `done`
+    // sees a COMPLETE list.
+    use core::protocol::interpret::TextInput;
+    use core::protocol::writer::EventSink;
+    let endpoint = core::technical::transport_cfg::Endpoint {
+        host: spec.host.to_string(),
+        port: spec.port,
+    };
+    let held = core::technical::transport::open_session(
+        &endpoint,
+        spec.nonce.to_string(),
+        core::technical::transport_cfg::store_token(&spec.data_dir),
+        5,
+        2,
+    );
+    let connection = match held.0 {
+        None => {
+            spec.open_failed
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            spec.done.store(true, std::sync::atomic::Ordering::SeqCst);
+            return;
+        }
+        Some(held_connection) => held_connection,
+    };
+    let mut session = connection;
+    let analyze = command_frame(proto::command::Command::Analyze(
+        "sleeping-analysis".to_string(),
+        None,
+    ));
+    session.sink.write_line(analyze);
+    if session.sink.broken {
+        spec.open_failed
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        spec.done.store(true, std::sync::atomic::Ordering::SeqCst);
+        return;
+    }
+    let mut kinds = Vec::<String>::new();
+    let mut terminal_seen = false;
+    while !terminal_seen {
+        match session.text.read_text() {
+            core::protocol::interpret::TextRead::Text(chunk) => {
+                for line in chunk.split("\n") {
+                    if line.len() == 0 {
+                        continue;
+                    }
+                    match proto::codec::decode_line(line) {
+                        Err(_reason) => {}
+                        Ok(held) => match held {
+                            proto::codec::Message::Outbound(event) => {
+                                let kind = proto::event::event_kind(&event);
+                                kinds.push(kind.to_string());
+                                if kind == "result" || kind == "error" || kind == "cancelled" {
+                                    terminal_seen = true;
+                                    break;
+                                }
+                            }
+                            _other => {}
+                        },
+                    }
+                }
+            }
+            core::protocol::interpret::TextRead::Done => {
+                break;
+            }
+            core::protocol::interpret::TextRead::Unreadable(_why) => {
+                break;
+            }
+        }
+    }
+    match spec.kinds_cell.lock() {
+        Err(_poisoned) => {}
+        Ok(mut held) => {
+            *held = kinds.join("|");
+        }
+    }
+    spec.done.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[test]
+fn a_command_running_past_the_idle_window_still_answers_and_the_daemon_idles_out_after_it() {
+    // THE TEST OF DECISIONS 8c AND 14, ACROSS A PROCESS BOUNDARY. Bounds, all
+    // BOUNDED: the lock wait 160 × 50 ms (the pattern of this file), the
+    // session's `done` flag ≤ 20 × 100 ms, the idle exit via
+    // `wait_for_daemon_exit` (20 SECONDS). A client-side in-flight bug cannot
+    // HANG the suite: if the read went on forever, the poll times out, the
+    // CHILD IS KILLED (closing the socket, which ends the thread's read as
+    // `TextRead::Done`), and the assert reports; if the read TIMED OUT at the
+    // two-second window instead, the thread ends EARLY with NO terminal event
+    // and the kinds assert reports.
+    let name =
+        "a_command_running_past_the_idle_window_still_answers_and_the_daemon_idles_out_after_it"
+            .to_string();
+    let dir = scratch(name.to_string());
+    let port = free_port();
+    // THE SLEEPING ANALYSIS PLUGIN: the fixture WRAPPED as a configured
+    // entry's ONE argv element, with the exec bit `plugin_program_issue`
+    // insists on (the wrapper pattern of `plugin_contract.rs`). The sleep, 5
+    // SECONDS, is the command's RUN time — LONGER than the 2-second window the
+    // SAME store's `core.idle_timeout` fixes.
+    let wrapper = dir.join("sleep_analysis.sh");
+    match std::fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\nexec python3 \"{fixture}\" sleep-then-answer 5\n",
+            fixture = repo_fixture("core/tests/fixtures/fake_analysis.py".to_string())
+                .to_string_lossy()
+                .to_string()
+        )
+        .as_bytes(),
+    ) {
+        Err(reason) => {
+            cleanup(&dir);
+            panic!("cannot write the sleeping-plugin wrapper: {reason}");
+        }
+        Ok(_) => {}
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        match std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)) {
+            Err(reason) => {
+                cleanup(&dir);
+                panic!("cannot make the wrapper executable: {reason}");
+            }
+            Ok(_) => {}
+        }
+    }
+    let wrapper_text = match std::fs::canonicalize(&wrapper) {
+        Err(_reason) => wrapper.to_string_lossy().to_string(),
+        Ok(held) => held.to_string_lossy().to_string(),
+    };
+    match std::fs::write(
+        &dir.join("phin.toml"),
+        format!(
+            "core.address = \"localhost:{at}\"\ncore.idle_timeout = 2\nanalysis_plugins = [\"{plugin}\"]\n",
+            at = port.to_string(),
+            plugin = wrapper_text
+        ),
+    ) {
+        Err(reason) => {
+            cleanup(&dir);
+            panic!("cannot write the scratch phin.toml: {reason}");
+        }
+        Ok(_) => {}
+    }
+    // THE CHILD: NOTHING but `--serve --data-dir=` (the :1265 route) — the
+    // idle value, the plugin entry and the address ALL come from the store's
+    // OWN configuration, exactly as an interface's `connect_or_spawn` leaves
+    // them for a real store.
+    let argv = [
+        core::technical::transport::DAEMON_FLAG.to_string(),
+        format!(
+            "{flag}{value}",
+            flag = core::technical::transport::DATA_DIR_FLAG,
+            value = dir.display().to_string()
+        ),
+    ]
+    .to_vec();
+    match std::process::Command::new(&executable_path())
+        .args(&argv)
+        .spawn()
+    {
+        Err(reason) => {
+            cleanup(&dir);
+            panic!("cannot spawn the daemon child for the running-command test: {reason}");
+        }
+        Ok(mut child) => {
+            let mut nonce = String::new();
+            let mut tries: i64 = 0;
+            while tries < 160 {
+                match core::technical::transport_cfg::read_lock(&dir) {
+                    core::technical::transport_cfg::LockReading::Read(record) => {
+                        nonce = record.nonce.to_string();
+                    }
+                    _ => {}
+                }
+                if nonce.len() == 16 {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                tries += 1;
+            }
+            if nonce.len() != 16 {
+                stop_daemon(&mut child);
+                cleanup(&dir);
+                assert!(false);
+            }
+            // THE INTERFACE ON ITS OWN THREAD — the ONE LIVE session of this
+            // test, holding its connection OPEN past the two-second window.
+            let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let open_failed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let kinds_cell = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+            // THE ZERO-ARGUMENT-CLOSURE / BY-VALUE-SPEC PATTERN of this file's
+            // fake-peer seams: the thread's data is BUILT OUTSIDE the closure
+            // and MOVED into the worker as ONE value.
+            let spec = InFlightSessionSpec {
+                host: "localhost".to_string(),
+                port: port,
+                nonce: nonce.to_string(),
+                data_dir: dir.to_path_buf(),
+                done: done.clone(),
+                open_failed: open_failed.clone(),
+                kinds_cell: kinds_cell.clone(),
+            };
+            let session_thread = std::thread::spawn(|| -> () { in_flight_session_work(spec) });
+            // THE BOUNDED WAIT FOR THE SESSION'S TERMINAL EVENT: ≤ 20 SECONDS,
+            // 100 ms apart — the command needs ~5, so FIFTEEN SECONDS of slack
+            // stay for a broken client, whose read we then KILL by killing the
+            // CHILD on the failure path below.
+            let mut observed = false;
+            let mut tries: i64 = 0;
+            while tries < 200 {
+                if done.load(std::sync::atomic::Ordering::SeqCst) {
+                    observed = true;
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                tries += 1;
+            }
+            if !observed {
+                stop_daemon(&mut child);
+                println!(
+                    "the analyze command running FIVE SECONDS never answered within the bounded 20 SECONDS: its connection's read was NOT untimeouted while in flight, or the daemon died mid-command"
+                );
+                cleanup(&dir);
+                assert!(false);
+            }
+            if open_failed.load(std::sync::atomic::Ordering::SeqCst) {
+                stop_daemon(&mut child);
+                println!(
+                    "the in-flight interface could not open its session against the sleeping-analysis store"
+                );
+                cleanup(&dir);
+                assert!(false);
+            }
+            let kinds = match kinds_cell.lock() {
+                Err(_poisoned) => String::new(),
+                Ok(held) => held.to_string(),
+            };
+            let mut last_kind = String::new();
+            for part in kinds.split("|") {
+                last_kind = part.to_string();
+            }
+            if last_kind != "result" {
+                stop_daemon(&mut child);
+                println!(
+                    "the sleeping analyze ended as [{seen}], NOT a terminal `result`: the in-flight read died at the two-second window (or the command failed)",
+                    seen = kinds
+                );
+                cleanup(&dir);
+                assert!(false);
+            }
+            // THE WINDOW STILL IDLES THE DAEMON OUT: the result landed about
+            // FIVE SECONDS into a TWO-SECOND window, so the child must go by
+            // ITSELF about a window LATER — not never (the completion re-arm
+            // holding the daemon forever) and not long before the answer (the
+            // kinds assert above already refused that case). The bound: the
+            // bounded wait must SUCCEED, and the wait's own length stays well
+            // under the 20 SECONDS that would mean "the idle never came"; the
+            // 250 ms accept poll and a scheduler-tolerant margin cover the
+            // rest. The lower half is NOT pinned: the interface's connection
+            // closes when its thread ENDS, so an EOF-driven exit may beat the
+            // read-deadline exit by a hair — either way the CHILD exits on its
+            // OWN, with code 0 and the lock gone, which is what this half
+            // pins.
+            let idle_started = std::time::Instant::now();
+            if !wait_for_daemon_exit(&child, "localhost".to_string(), port) {
+                stop_daemon(&mut child);
+                println!(
+                    "the daemon NEVER idled out after its completed command: the completion re-arm extended the shared window past the configured 2 seconds"
+                );
+                cleanup(&dir);
+                assert!(false);
+            }
+            let spent = match i64::try_from(idle_started.elapsed().as_millis()) {
+                Err(_reason) => 0,
+                Ok(held) => held,
+            };
+            if spent > 10000 {
+                println!(
+                    "the daemon took {ms} ms to idle out after the terminal event, far past the 2 SECONDS of the configured window",
+                    ms = spent.to_string()
+                );
+                stop_daemon(&mut child);
+                cleanup(&dir);
+                assert!(false);
+            }
+            match session_thread.join() {
+                Err(_) => {
+                    println!("the in-flight session thread panicked");
+                    cleanup(&dir);
+                    assert!(false);
+                }
+                Ok(_held) => {}
+            }
+            match child.wait() {
+                Err(_) => {
+                    cleanup(&dir);
+                    assert!(false);
+                }
+                Ok(status) => match status.code() {
+                    Some(held) => {
+                        if held != 0 {
+                            println!(
+                                "the idle exit of the running-command child was exit code {code}, not the clean 0 of main.rs",
+                                code = held.to_string()
+                            );
+                            cleanup(&dir);
+                            assert!(false);
+                        }
+                    }
+                    None => {
+                        println!(
+                            "the child was ended by a signal, not by its own post-command idle exit"
+                        );
+                        cleanup(&dir);
+                        assert!(false);
+                    }
+                },
+            }
+            match core::technical::transport_cfg::read_lock(&dir) {
+                core::technical::transport_cfg::LockReading::Absent => {}
+                _ => {
+                    println!("the lock file survived the post-command idle exit of the child");
+                    cleanup(&dir);
+                    assert!(false);
+                }
+            }
+            cleanup(&dir);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // THE CROSS-STORE REFUSAL (decision I5 of plan 2026-12-15): the handshake proves
 // the STORE too. A STALE lock pointing at a port held by a DIFFERENT store's
 // daemon handshakes PERFECTLY on the nonce — the address IS live, and the
