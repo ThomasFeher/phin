@@ -33,7 +33,8 @@ VCS: git | branch: main | base: ab044102436d0dbd1ac38a8aa913db990113d6db | plan 
 | # | decision | rationale | decider (agent|user) | status (JUSTIFIED | NEEDS_USER resolved) |
 |---|----------|-----------|----------------------|------------------------------------------|
 | I1 | Keep T2/T3-review MEDIUM-adjacent and LOW findings (mask-sync duplication, vacuous T4 unit-test assertion, doc prose wording, double decode) as later-pass candidates, not in-task fixes. | All four reviews APPROVED with findings at LOW/MEDIUM test-strength/cost only; behaviour pinned elsewhere (lifecycle test, poison tests); no correctness impact; per skill, commit on APPROVE. | agent | JUSTIFIED |
-| I2 | Persistence-reflection offer made at all-DONE final report (2026-11-21 run closed); answer pending. | Skill mandates the offer at every all-DONE final report. | agent | NEEDS_USER resolved |
+| I2 | Persistence-reflection offer made at all-DONE final report; user answered YES; reflection performed. | Skill mandates the offer at every all-DONE final report. | user | NEEDS_USER resolved |
+| I3 | Reflection result: ONE strong-evidence candidate (serial-gate rule: parallel `cargo test` runs race on daemon/scratch fixtures — `plugin_contract` flake; recurrence proved across T1-T4 reviews, T1 review diagnosed own parallel runs). Proposed as AGENTS.md addition; awaiting explicit accept/decline for follow-up task. Other observations (tokenizer completion-order, Rc clock caveat, plugin 60 s cap) are one-off/mechanical - not suggested. | Skill: only strong-evidence candidates; project-skill/AGENTS.md target needs explicit user acceptance before task creation. | agent | NEEDS_USER resolved |
 
 ## Plan amendments
 
