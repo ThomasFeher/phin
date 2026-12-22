@@ -11,6 +11,11 @@
 //! sides are L2-normalized embeddings, so the DOT PRODUCT is the cosine, and
 //! a NaN score collapses to `0.0` rather than poisoning the comparison.
 //!
+//! The [`EncoderLike`] seam carries a batched `encode_batch` besides
+//! `encode_text` (issue #20): a DEFAULTED method, one text at a time unless
+//! the implementor offers a real batch. NOTHING scores in batches YET — the
+//! scoring side of the seam is untouched here (T2's brief).
+//!
 //! THE PRECEDENCE (D30, spelled out where it is enforced): the classifier
 //! runs LAST, after override and rule, and only for [`crate::domain::
 //! classify::Classification::Unknown`] rows — see
@@ -60,11 +65,28 @@ pub trait EncoderLike: Send + Sync {
     /// The ONE embedding of one text — the mean-pooled, L2-normalized
     /// sentence vector of [`super::sentence_encoder`]'s recipe.
     fn encode_text(&self, text: &str) -> Result<Vec<f32>, String>;
+
+    /// The embeddings of MANY texts at once, in the order of `texts` (issue
+    /// #20): the batched fast path an encoder offers when one forward can
+    /// carry a whole batch. The DEFAULT is one text at a time, so an
+    /// implementor owes it nothing; the vectors it returns are the very
+    /// vectors `encode_text` returns per text, and an empty slice is the
+    /// empty answer, never an error.
+    fn encode_batch(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, String> {
+        return texts
+            .iter()
+            .map(|one| self.encode_text(one))
+            .collect::<Result<Vec<Vec<f32>>, String>>();
+    }
 }
 
 impl EncoderLike for SentenceEncoder {
     fn encode_text(&self, text: &str) -> Result<Vec<f32>, String> {
         return SentenceEncoder::encode(self, text);
+    }
+
+    fn encode_batch(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, String> {
+        return SentenceEncoder::encode_batch(self, texts);
     }
 }
 
@@ -579,6 +601,66 @@ fn an_off_by_construction_model_id_stays_the_plain_text_refusal() {
         }
     }
     remove_scratch(scratch);
+}
+
+#[test]
+fn the_seam_batches_the_very_vectors_it_ones_at_a_time() {
+    // Issue #20's DEFAULTED batch method: an implementor that offers no batch
+    // of its own (the stub here) gets exactly one `encode_text` call per
+    // text, in the order asked, with the very same vectors — and the empty
+    // batch is the empty answer, never an error.
+    let table: Vec<(String, Vec<f32>)> = vec![
+        ("REWE MARKT".to_string(), vec![1.0f32, 0.0]),
+        ("S-BAHN MONATSKARTE".to_string(), vec![0.0f32, 1.0]),
+    ];
+    let stub = StubEncoder::new(table);
+    let asked: [&str; 3] = ["REWE MARKT", "S-BAHN MONATSKARTE", "not on the table"];
+    let batched = match stub.encode_batch(asked.as_slice()) {
+        Err(reason) => {
+            panic!("the stub batch should work: {reason}");
+        }
+        Ok(vectors) => vectors,
+    };
+    let mut singly: Vec<Vec<f32>> = Vec::new();
+    for text in asked.iter() {
+        match stub.encode_text(text) {
+            Err(reason) => {
+                panic!("the stub single path should work: {reason}");
+            }
+            Ok(vector) => singly.push(vector),
+        }
+    }
+    assert!(
+        batched == singly,
+        "the default batch answers what the texts answer one at a time: {batched:?} versus {singly:?}"
+    );
+    assert!(
+        batched.len() == 3 && batched[2] == vec![0.0f32; 1],
+        "a text off the table still embeds as the zero vector through the batch"
+    );
+    // The default path asks the encoder ONE text at a time: the batch of
+    // three is six asks (the batch's three, then the single three).
+    assert!(
+        stub.asked_texts()
+            == vec![
+                "REWE MARKT".to_string(),
+                "S-BAHN MONATSKARTE".to_string(),
+                "not on the table".to_string(),
+                "REWE MARKT".to_string(),
+                "S-BAHN MONATSKARTE".to_string(),
+                "not on the table".to_string()
+            ],
+        "the default batch is one ask per text: {:?}",
+        stub.asked_texts()
+    );
+    match stub.encode_batch(&[]) {
+        Err(reason) => {
+            panic!("the empty batch is the empty answer, not [{reason}]");
+        }
+        Ok(vectors) => {
+            assert!(vectors.is_empty(), "the empty batch answers nothing");
+        }
+    }
 }
 
 #[test]
