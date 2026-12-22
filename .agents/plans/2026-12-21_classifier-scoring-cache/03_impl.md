@@ -14,6 +14,7 @@ VCS: git | branch: main | base: ab044102436d0dbd1ac38a8aa913db990113d6db | plan 
 | T2 | DONE | 1 | c39277bb495c565964ea71663202b94f2eee26e8 | dev:01MAEFP0ZMPQQDAE1ZMDZMQW5J/tasks:0; rev:01MAEH4NJ7PX2QDAY25AZRET5X |
 | T3 | DONE | 1 | 6951987d1cdebf70afeac338f286719529f0f87d | dev:01MAEJ3X52YGF8A9BFXHBXA2AR/tasks:0; rev:01MAEPEQP405CWCS5T1YX3Q8Q0 |
 | T4 | DONE | 1 | ad602069e54a799d021826abb54327d68369a6da | dev:01MAEQVX2XW9DHF264H5F40ZM7/tasks:0; rev:01MAEVT6BZBR5V2HDVRQRJ588K |
+| T5 | DONE | 1 | (next commit) | dev:01MAF0ZYK5V5JPFHM7VHZ6G0RV/tasks:0; rev:01MAFC5WXKPH3D788TMXRSQGQS |
 
 ## Findings log (implementation)
 - [developer] tokenizers 1.0.0 `EncodeHandle` iterator yields `(usize, Result<Encoding>)` in COMPLETION order (`tk-encode::HandleIter`) — batch results must be placed by index — source: T1 dev handoff (tk-encode)
@@ -28,6 +29,7 @@ VCS: git | branch: main | base: ab044102436d0dbd1ac38a8aa913db990113d6db | plan 
 - [reviewer] T4 APPROVE cycle 1; MEDIUM (non-blocking): unit test `once_a_command_completes_the_full_window_is_available_again_on_the_shared_clock` STEP-4 remainder assertion is vacuous (elapsed ≈0 ⇒ 60 in any mutant) — behaviour itself pinned non-vacuously by the new lifecycle test; strengthen by ageing the clock before the terminal frame; LOW: core-protocol.md:31-32 wording muddy; LOW: LatchSink decodes every delivered line twice (cost only) — source: T4 review 01MAEVT6BZBR5V2HDVRQRJ588K
 - [reviewer] analysis plugins stay capped by `DEFAULT_ANALYSIS_TIMEOUT_SECS=60` (analysis_host.rs:81-130) — a 30-min PLUGIN-based analyze would die there, not in the idle window (out of T4 scope, worth knowing for issue #20) — source: T4 review notes
 - [reviewer] `CommandClock` is `Rc<RefCell<..>>` — safe only while a connection pair never crosses threads; a future worker-thread session needs Arc+mutex — source: T4 review notes
+- [reviewer] T5 APPROVE cycle 1 (diff = exactly the accepted one-line AGENTS.md bullet). Pre-existing flake recorded for a possible future task: cli session suite `cleanup()` (cli/src/session.rs:889-905) unconditionally `remove_dir`s the shared `test-scratch-cli-session/p<pid>` segment — within-process race between sibling threads can ENOENT a sibling test (observed once: `t13_an_unseedable_store_warns_and_the_open_continues`; second run green) — source: T5 review 01MAFC5WXKPH3D788TMXRSQGQS
 
 ## Decision log (implementation)
 | # | decision | rationale | decider (agent|user) | status (JUSTIFIED | NEEDS_USER resolved) |
@@ -37,6 +39,10 @@ VCS: git | branch: main | base: ab044102436d0dbd1ac38a8aa913db990113d6db | plan 
 | I3 | Reflection result: ONE strong-evidence candidate (serial-gate rule: parallel `cargo test` runs race on daemon/scratch fixtures — `plugin_contract` flake; recurrence proved across T1-T4 reviews, T1 review diagnosed own parallel runs). Proposed as AGENTS.md addition; awaiting explicit accept/decline for follow-up task. Other observations (tokenizer completion-order, Rc clock caveat, plugin 60 s cap) are one-off/mechanical - not suggested. | Skill: only strong-evidence candidates; project-skill/AGENTS.md target needs explicit user acceptance before task creation. | agent | NEEDS_USER resolved |
 
 ## Plan amendments
+### C1 - T5 (add)
+- Added follow-up task T5 (new `02_T5_agents-md-serial-gate.md` + Task-index row): persist the serial-gate rule to `AGENTS.md`.
+- Reason: persistence reflection at the all-DONE report; user answered "yes" to the offer and explicitly accepted this specific candidate (decision I3 -> acceptance).
+- Source: user verdict 2026-12-22 reflection exchange; evidence trail in the findings log (T1 review false-failure diagnosis; rule held across T2-T4).
 
 ## User review log (implementation)
 <!-- no checkpoints in this plan (decision 12: user declined all barriers). -->
