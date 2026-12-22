@@ -13,7 +13,7 @@ VCS: git | branch: main | base: ab044102436d0dbd1ac38a8aa913db990113d6db | plan 
 | T1 | DONE | 1 | 9a27d8a875f10169b5bcce72a05a24aa7b05e5d2 | dev:01MAECMJFY23FDEBVD348ABDW8/tasks:0; rev:01MAEEPX3J5RQTX8CM06FX88JC |
 | T2 | DONE | 1 | c39277bb495c565964ea71663202b94f2eee26e8 | dev:01MAEFP0ZMPQQDAE1ZMDZMQW5J/tasks:0; rev:01MAEH4NJ7PX2QDAY25AZRET5X |
 | T3 | DONE | 1 | 6951987d1cdebf70afeac338f286719529f0f87d | dev:01MAEJ3X52YGF8A9BFXHBXA2AR/tasks:0; rev:01MAEPEQP405CWCS5T1YX3Q8Q0 |
-| T4 | REVIEW | 1 |  | dev:01MAEQVX2XW9DHF264H5F40ZM7/tasks:0; rev:01MAEVT6BZBR5V2HDVRQRJ588K |
+| T4 | DONE | 1 | ad602069e54a799d021826abb54327d68369a6da | dev:01MAEQVX2XW9DHF264H5F40ZM7/tasks:0; rev:01MAEVT6BZBR5V2HDVRQRJ588K |
 
 ## Findings log (implementation)
 - [developer] tokenizers 1.0.0 `EncodeHandle` iterator yields `(usize, Result<Encoding>)` in COMPLETION order (`tk-encode::HandleIter`) — batch results must be placed by index — source: T1 dev handoff (tk-encode)
@@ -25,9 +25,14 @@ VCS: git | branch: main | base: ab044102436d0dbd1ac38a8aa913db990113d6db | plan 
 - [developer] T3 ignored real-model route: first pass 20 texts / 14-node tree encoded 5.73 s; second load re-reads sidecar, 20 cached dots in 1.87 ms, ZERO encoding, answers identical — source: `cargo test -p core --lib -- --ignored --nocapture the_persisted_sidecar` (durable T3 dev run)
 - [reviewer] T3 APPROVE cycle 1 (real-model route re-run independently: 5.73 s encode / 2.1 ms cached, answers bit-identical); LOW findings: parse-comment wording overstates stamp guard (rows before a later matching stamp kept — harmless, render always stamps first); brief test (b) pinned at classifier level not through view threshold gate (documented) — source: T3 review 01MAEPEQP405CWCS5T1YX3Q8Q0
 - [reviewer] if persist fails, dirty stays set and the next command retries the write — source: T3 review notes
+- [reviewer] T4 APPROVE cycle 1; MEDIUM (non-blocking): unit test `once_a_command_completes_the_full_window_is_available_again_on_the_shared_clock` STEP-4 remainder assertion is vacuous (elapsed ≈0 ⇒ 60 in any mutant) — behaviour itself pinned non-vacuously by the new lifecycle test; strengthen by ageing the clock before the terminal frame; LOW: core-protocol.md:31-32 wording muddy; LOW: LatchSink decodes every delivered line twice (cost only) — source: T4 review 01MAEVT6BZBR5V2HDVRQRJ588K
+- [reviewer] analysis plugins stay capped by `DEFAULT_ANALYSIS_TIMEOUT_SECS=60` (analysis_host.rs:81-130) — a 30-min PLUGIN-based analyze would die there, not in the idle window (out of T4 scope, worth knowing for issue #20) — source: T4 review notes
+- [reviewer] `CommandClock` is `Rc<RefCell<..>>` — safe only while a connection pair never crosses threads; a future worker-thread session needs Arc+mutex — source: T4 review notes
 
 ## Decision log (implementation)
 | # | decision | rationale | decider (agent|user) | status (JUSTIFIED | NEEDS_USER resolved) |
+|---|----------|-----------|----------------------|------------------------------------------|
+| I1 | Keep T2/T3-review MEDIUM-adjacent and LOW findings (mask-sync duplication, vacuous T4 unit-test assertion, doc prose wording, double decode) as later-pass candidates, not in-task fixes. | All four reviews APPROVED with findings at LOW/MEDIUM test-strength/cost only; behaviour pinned elsewhere (lifecycle test, poison tests); no correctness impact; per skill, commit on APPROVE. | agent | JUSTIFIED |
 
 ## Plan amendments
 
