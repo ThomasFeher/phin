@@ -33,6 +33,7 @@ VCS: git | branch: main | base: ab044102436d0dbd1ac38a8aa913db990113d6db | plan 
 | # | decision | rationale | decider (agent|user) | status (JUSTIFIED | NEEDS_USER resolved) |
 |---|----------|-----------|----------------------|------------------------------------------|
 | I1 | Keep T2/T3-review MEDIUM-adjacent and LOW findings (mask-sync duplication, vacuous T4 unit-test assertion, doc prose wording, double decode) as later-pass candidates, not in-task fixes. | All four reviews APPROVED with findings at LOW/MEDIUM test-strength/cost only; behaviour pinned elsewhere (lifecycle test, poison tests); no correctness impact; per skill, commit on APPROVE. | agent | JUSTIFIED |
+| I2 | Persistence-reflection offer made at all-DONE final report (2026-11-21 run closed); answer pending. | Skill mandates the offer at every all-DONE final report. | agent | NEEDS_USER resolved |
 
 ## Plan amendments
 
