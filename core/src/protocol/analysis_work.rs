@@ -257,6 +257,17 @@ pub struct AnalysisWork {
     /// what runs on the seam.
     classifier_fetch_test:
         Option<Arc<dyn Fn(&str) -> Result<Box<dyn std::io::Read + Send>, String> + Send + Sync>>,
+    /// The ENCODER seam of the issue-#21 tests (the same seam shape as
+    /// [`Self::classifier_fetch_test`], T11's documented choice): [`Some`]
+    /// replaces the model-backed [`category_classifier::Classifier::load`]
+    /// with the ENCODER SEAM constructor
+    /// [`category_classifier::Classifier::with_encoder_cached`] against the
+    /// SAME id, so a loaded session classifier — its tree-node encode, its
+    /// scoring and its sidecar alike — is unit-testable WITHOUT a model file
+    /// or a network. Setting it also skips the fetch: there is nothing to
+    /// fetch for an encoder that is already handed in. `None` in production,
+    /// where the model-backed load route is untouched.
+    classifier_encoder_test: Option<Arc<dyn category_classifier::EncoderLike + Send + Sync>>,
 }
 
 /// The slot the session's ONE classifier ensure-and-load lands in (T11): the
@@ -296,6 +307,7 @@ impl AnalysisWork {
             classifier_cell: OnceLock::new(),
             classifier_warn_cell: OnceLock::new(),
             classifier_fetch_test: None,
+            classifier_encoder_test: None,
         };
     }
 
@@ -311,9 +323,20 @@ impl AnalysisWork {
     /// the session earns AT MOST ONCE: the slot's ensure or load refusal plus
     /// the fetch's progress lines plus the typed complaints of a malformed
     /// key, handed to the FIRST analysis that asks, `None` ever after.
+    ///
+    /// `cmd` and `sink` (issue #21, D10-B): the load's TREE-NODE ENCODE
+    /// streams LIVE through the `writer::stream_phase(cmd)` sub-stream — one
+    /// `progress` frame per encoded node, `total` the WHOLE node count known
+    /// before the first encode. The phase lives inside the ONE `get_or_init`
+    /// closure and is dropped when the slot initializes, which is exactly the
+    /// OnceLock-once rule: a WARM slot re-runs neither the closure nor the
+    /// tree phase, so a second classifier verb of the session emits no tree
+    /// phase at all. `cmd` is what T2's download phase will reuse.
     fn classifier_for(
         &self,
         tree: &category::Tree,
+        cmd: &str,
+        sink: &mut dyn EventSink,
     ) -> (
         Option<&dyn category_classifier::CategoryScorer>,
         Option<String>,
@@ -342,26 +365,34 @@ impl AnalysisWork {
             match model_registry::lookup(&id) {
                 None => {}
                 Some(spec) => {
-                    let mut on_progress = |text: &str| progress.push(text.to_string());
-                    let outcome = match &self.classifier_fetch_test {
-                        None => model_store::ensure_model(&self.data_dir, spec, &mut on_progress),
-                        Some(fetch) => model_store::ensure_model_with(
-                            &self.data_dir,
-                            spec,
-                            &mut on_progress,
-                            &**fetch,
-                        ),
-                    };
-                    match outcome {
-                        Err(reason) => {
-                            // The store's OWN complaint, warn-and-continue —
-                            // the SAME semantics as today's load refusal, one
-                            // WARN per session, rules-and-overrides-only.
-                            refused = Some(format!(
-                                "classifier model download failed: {reason} — classification stays rules-only"
-                            ));
+                    if self.classifier_encoder_test.is_some() {
+                        // The ENCODER seam test of issue #21: an encoder that
+                        // is already handed in owes no fetch, and the workspace
+                        // gate never touches the network through it.
+                    } else {
+                        let mut on_progress = |text: &str| progress.push(text.to_string());
+                        let outcome = match &self.classifier_fetch_test {
+                            None => {
+                                model_store::ensure_model(&self.data_dir, spec, &mut on_progress)
+                            }
+                            Some(fetch) => model_store::ensure_model_with(
+                                &self.data_dir,
+                                spec,
+                                &mut on_progress,
+                                &**fetch,
+                            ),
+                        };
+                        match outcome {
+                            Err(reason) => {
+                                // The store's OWN complaint, warn-and-continue —
+                                // the SAME semantics as today's load refusal, one
+                                // WARN per session, rules-and-overrides-only.
+                                refused = Some(format!(
+                                    "classifier model download failed: {reason} — classification stays rules-only"
+                                ));
+                            }
+                            Ok(()) => {}
                         }
-                        Ok(()) => {}
                     }
                 }
             }
@@ -371,20 +402,63 @@ impl AnalysisWork {
                     warning: Some(text),
                     progress: progress,
                 },
-                None => match category_classifier::Classifier::load(&self.data_dir, &id, tree) {
-                    Ok(classifier) => ClassifierSlot {
-                        scorer: Some(Arc::new(classifier)),
-                        warning: None,
-                        progress: progress,
-                    },
-                    Err(reason) => ClassifierSlot {
-                        scorer: None,
-                        warning: Some(format!(
-                            "classifier model could not be loaded: {reason} — classification stays rules-only"
-                        )),
-                        progress: progress,
-                    },
-                },
+                None => {
+                    // The TREE phase of the load (issue #21, D10-B): the
+                    // node-encode events go out LIVE through the sink, the
+                    // phase dropped when the slot initializes. A refused
+                    // encode leaves the events partial — the warning path
+                    // below is unchanged.
+                    let mut phase = writer::stream_phase(cmd);
+                    let mut on_node = |done: usize, total: usize| {
+                        match phase.progress(done as i64, total as i64, None, sink) {
+                            Err(_) => {}
+                            Ok(_) => {}
+                        }
+                    };
+                    match &self.classifier_encoder_test {
+                        None => match category_classifier::Classifier::load(
+                            &self.data_dir,
+                            &id,
+                            tree,
+                            &mut on_node,
+                        ) {
+                            Ok(classifier) => ClassifierSlot {
+                                scorer: Some(Arc::new(classifier)),
+                                warning: None,
+                                progress: progress,
+                            },
+                            Err(reason) => ClassifierSlot {
+                                scorer: None,
+                                warning: Some(format!(
+                                    "classifier model could not be loaded: {reason} — classification stays rules-only"
+                                )),
+                                progress: progress,
+                            },
+                        },
+                        Some(encoder) => {
+                            match category_classifier::Classifier::with_encoder_cached(
+                                encoder.to_owned(),
+                                tree,
+                                &self.data_dir,
+                                &id,
+                                &mut on_node,
+                            ) {
+                                Ok(classifier) => ClassifierSlot {
+                                    scorer: Some(Arc::new(classifier)),
+                                    warning: None,
+                                    progress: progress,
+                                },
+                                Err(reason) => ClassifierSlot {
+                                    scorer: None,
+                                    warning: Some(format!(
+                                        "classifier model could not be loaded: {reason} — classification stays rules-only"
+                                    )),
+                                    progress: progress,
+                                },
+                            }
+                        }
+                    }
+                }
             }
         });
         let warning = {
@@ -590,13 +664,43 @@ impl AnalysisWork {
     /// asked for the same name (decision 22: there is no probe step, so every
     /// name goes to every plugin and a plugin answering `end` with no table
     /// simply declines).
-    fn analyse_by_name(&self, name: &str, year: Option<i64>) -> AnalysisRun {
+    ///
+    /// `cmd` and `sink` (issue #21): the session classifier streams its TREE
+    /// phase through [`AnalysisWork::classifier_for`], and the per-text
+    /// SCORING phase streams through the `report` of the one `read_view_with`
+    /// call — the pair `(done, total)` the batch itself supplies, so the phase
+    /// frames exactly one `progress` per still-`Unknown` text.
+    fn analyse_by_name(
+        &self,
+        name: &str,
+        year: Option<i64>,
+        cmd: &str,
+        sink: &mut dyn EventSink,
+    ) -> AnalysisRun {
         // The TREE first (T5): the classifier is loaded against it, and the
         // view then reads WITH the model — the tree read itself is unchanged.
         let (tree, tree_complaints) = analyse_categories::category_tree_at(&self.data_dir);
-        let (classifier, classifier_warning) = self.classifier_for(&tree);
-        let view =
-            view::read_view_with(&self.data_dir, classifier, self.classifier_config.threshold);
+        let (classifier, classifier_warning) = self.classifier_for(&tree, cmd, sink);
+        // The SCORING phase (issue #21, D1-A/D8-A): the phase runs through
+        // the ONE batch of `read_view_with`; a `None` classifier (or a store
+        // with no `Unknown` row) never fires the callback, so NO scoring
+        // lines are written — the total-0 shape of the writer's rule.
+        let mut scoring = writer::stream_phase(cmd);
+        let mut report = |done: usize, total: usize| {
+            // The `(done, total)` pair comes from the batch itself and is
+            // monotonic by construction; a refusal here would be a bug of
+            // the pair, never a reason to stop a read that is half answered.
+            match scoring.progress(done as i64, total as i64, None, sink) {
+                Err(_) => {}
+                Ok(_) => {}
+            }
+        };
+        let view = view::read_view_with(
+            &self.data_dir,
+            classifier,
+            self.classifier_config.threshold,
+            Some(&mut report),
+        );
         let (plugins, issues) = analysis_host::analysis_plugins_from_config(&self.data_dir);
         let mut warnings = store_warnings(
             &issues,
@@ -649,7 +753,7 @@ impl AnalysisWork {
         year: Option<i64>,
         sink: &mut dyn EventSink,
     ) -> interpret::Answered {
-        let run = self.analyse_by_name(name, year);
+        let run = self.analyse_by_name(name, year, verb, sink);
         // The refusal of a name NOTHING produced a table for comes BEFORE the
         // stream exists, because it is the interpreter's `AnswerWith` route that
         // writes the ONE `error` event (decision D-H, and the doc's own rule:
@@ -669,7 +773,7 @@ impl AnalysisWork {
                 format!("unknown analysis: {name} (built-ins: {known})"),
             );
         }
-        let mut stream = writer::start(verb.to_string(), run.tables.len() as i64);
+        let mut stream = writer::start(verb.to_string(), 0);
         for warning in run.warnings.iter() {
             log_line(
                 &mut stream,
@@ -678,12 +782,23 @@ impl AnalysisWork {
                 warning.to_string(),
             );
         }
+        // The TABLES phase (issue #21, D13-A): the per-table progress moved
+        // from the command stream onto a phase sub-stream whose `total` the
+        // run KNOWS — the frames are the very `progress` lines the verb wrote
+        // through `writer::progress(verb, done, total)` before, and the
+        // command stream now only logs, succeeds and fails.
+        let mut tables_phase = writer::stream_phase(verb);
+        let tables_total = run.tables.len() as i64;
+        let mut table_index = 0usize;
         for _table in run.tables.iter() {
-            match writer::progress(&mut stream, sink, None) {
+            let done = table_index as i64 + 1;
+            table_index = table_index + 1;
+            match tables_phase.progress(done, tables_total, None, sink) {
                 Err(reason) => {
-                    // The stream itself refused the event (already ended, or a
-                    // `done` number past `total` — neither reachable here by
-                    // construction, answered typed rather than assumed).
+                    // The phase itself refused the event (a `done`/`total`
+                    // pair that repeats, goes backwards or overshoots —
+                    // neither reachable here by construction, answered
+                    // typed rather than assumed).
                     match writer::fail(
                         &mut stream,
                         sink,
@@ -898,9 +1013,24 @@ impl AnalysisWork {
         // `analyse_by_name`): the classifier is loaded against the tree, and the
         // UNCLASSIFIED set is only complete with the model's say included.
         let (tree, tree_complaints) = analyse_categories::category_tree_at(&self.data_dir);
-        let (classifier, classifier_warning) = self.classifier_for(&tree);
-        let view =
-            view::read_view_with(&self.data_dir, classifier, self.classifier_config.threshold);
+        let (classifier, classifier_warning) = self.classifier_for(&tree, verb, sink);
+        // The SCORING phase (issue #21, D8-A), exactly as in `analyse_by_name`.
+        let mut scoring = writer::stream_phase(verb);
+        let mut report = |done: usize, total: usize| match scoring.progress(
+            done as i64,
+            total as i64,
+            None,
+            sink,
+        ) {
+            Err(_) => {}
+            Ok(_) => {}
+        };
+        let view = view::read_view_with(
+            &self.data_dir,
+            classifier,
+            self.classifier_config.threshold,
+            Some(&mut report),
+        );
         let mut warnings = Vec::<String>::new();
         for complaint in tree_complaints.iter() {
             warnings.push(complaint.to_string());
@@ -1013,13 +1143,23 @@ impl AnalysisWork {
             }
             Some(held) => held,
         };
-        let document = self.build_report(year);
-        // The total of the command: one item per rendered table PLUS the one
-        // write the report ends with (which is why exactly one further progress
-        // event names the file).
-        let total = 1 + (document.tables.len() as i64);
-        let mut stream = writer::start(verb.to_string(), total);
-        return self.run_report(&mut stream, sink, &document, format, year, &relative);
+        let document = self.build_report(year, verb, sink);
+        // The `total` the stream promises lives on the TABLES phase (issue
+        // #21, D13-A): one item per rendered table PLUS the one write the
+        // report ends with (which is why exactly one further progress event
+        // names the file). The command stream only logs, succeeds, fails and
+        // keeps the cancel rule.
+        let mut stream = writer::start(verb.to_string(), 0);
+        let mut tables_phase = writer::stream_phase(verb);
+        return self.run_report(
+            &mut stream,
+            &mut tables_phase,
+            sink,
+            &document,
+            format,
+            year,
+            &relative,
+        );
     }
 
     /// The report document of one year: the four built-in analyses in
@@ -1028,12 +1168,36 @@ impl AnalysisWork {
     /// deduplicated — decisions 16 and 30), rendered as BOTH document forms
     /// once. The tables of an empty year are four header-only tables: a report
     /// of a year that holds nothing is a valid document, not an error.
-    fn build_report(&self, year: Option<i64>) -> ReportDocument {
+    ///
+    /// `cmd` and `sink` (issue #21): the tree phase of the classifier load
+    /// and the per-text scoring phase stream through them, exactly as in
+    /// `analyse_by_name`.
+    fn build_report(
+        &self,
+        year: Option<i64>,
+        cmd: &str,
+        sink: &mut dyn EventSink,
+    ) -> ReportDocument {
         // The TREE first, the model view SECOND (T5, as in `analyse_by_name`).
         let (tree, tree_complaints) = analyse_categories::category_tree_at(&self.data_dir);
-        let (classifier, classifier_warning) = self.classifier_for(&tree);
-        let view =
-            view::read_view_with(&self.data_dir, classifier, self.classifier_config.threshold);
+        let (classifier, classifier_warning) = self.classifier_for(&tree, cmd, sink);
+        // The SCORING phase (issue #21, D8-A), exactly as in `analyse_by_name`.
+        let mut scoring = writer::stream_phase(cmd);
+        let mut report = |done: usize, total: usize| match scoring.progress(
+            done as i64,
+            total as i64,
+            None,
+            sink,
+        ) {
+            Err(_) => {}
+            Ok(_) => {}
+        };
+        let view = view::read_view_with(
+            &self.data_dir,
+            classifier,
+            self.classifier_config.threshold,
+            Some(&mut report),
+        );
         let (plugins, issues) = analysis_host::analysis_plugins_from_config(&self.data_dir);
         let mut tables = Vec::<result::Table>::new();
         for name in BUILTIN_ANALYSES.iter() {
@@ -1096,6 +1260,7 @@ impl AnalysisWork {
     fn run_report(
         &self,
         stream: &mut writer::CommandStream,
+        tables_phase: &mut writer::PhaseStream,
         sink: &mut dyn EventSink,
         document: &ReportDocument,
         format: &str,
@@ -1115,8 +1280,16 @@ impl AnalysisWork {
             }
             return interpret::Answered::EndedWith;
         }
+        // The TABLES-AND-WRITE phase (issue #21, D13-A): the very frames the
+        // verb wrote through `writer::progress` before — one per rendered
+        // table, the last one naming the written file — now on the phase
+        // whose `total` is tables plus the one write.
+        let tables_total = 1 + (document.tables.len() as i64);
+        let mut table_index = 0usize;
         for _table in document.tables.iter() {
-            match writer::progress(stream, sink, None) {
+            let done = table_index as i64 + 1;
+            table_index = table_index + 1;
+            match tables_phase.progress(done, tables_total, None, sink) {
                 Err(reason) => {
                     match writer::fail(stream, sink, ErrorReason::Io, write_refusal_text(reason)) {
                         Err(_) => {}
@@ -1198,7 +1371,7 @@ impl AnalysisWork {
             }
             Ok(_) => {}
         }
-        match writer::progress(stream, sink, Some(relative.to_string())) {
+        match tables_phase.progress(tables_total, tables_total, Some(relative.to_string()), sink) {
             Err(reason) => {
                 match writer::fail(stream, sink, ErrorReason::Io, write_refusal_text(reason)) {
                     Err(_) => {}
@@ -3009,12 +3182,17 @@ fn report_cancelled_before_the_write_leaves_no_file() {
     // nothing half-written, nothing written at all.
     let store = fixture_store("report_cancelled_before_write".to_string());
     let work = AnalysisWork::new(store.to_path_buf());
-    let document = work.build_report(Some(2024));
     let mut out = collecting();
-    let mut stream = writer::start("report".to_string(), 1 + (document.tables.len() as i64));
+    // The no-classifier fixture keeps `build_report` progress-free; the tree
+    // and scoring phases of issue #21 ride this sink (D8-A pins them for the
+    // classifier case in the stub-encoder tests below).
+    let document = work.build_report(Some(2024), "report", &mut out);
+    let mut stream = writer::start("report".to_string(), 0);
+    let mut tables_phase = writer::stream_phase("report");
     writer::request_cancel(&mut stream);
     let answered = work.run_report(
         &mut stream,
+        &mut tables_phase,
         &mut out,
         &document,
         "markdown",
@@ -3555,6 +3733,255 @@ fn the_model_fetch_is_the_first_classifier_uses_act_not_the_sessions_start() {
     let second_events = events_of(&out2.frames);
     assert!(classifier_warning_count(&second_events) == 0);
     assert!(kinds_of(&second_events) == ["progress".to_string(), "result".to_string()].to_vec());
+    scratch_release(&store);
+}
+
+// ---------------------------------------------------------------------------
+// Tests: the LIVE phases of issue #21 — the tree-node encode, the per-text
+// scoring and the tables all stream `progress` while the command WORKS, not
+// after it. The stub ENCODER seam (D10-B's visibility, no model file, no
+// network) loads a real session classifier whose every score sits under the
+// 0.4 gate, so the store's `Unknown` set stays the rules-only set the
+// fixtures pin while all three phases still stream.
+// ---------------------------------------------------------------------------
+
+/// The recording stub ENCODER of the phase tests (the shape of the
+/// `classifier_encoder_test` seam): every text embeds as the SAME single
+/// zero vector — every score is `0.0`, under every threshold — and every
+/// ask and batch is RECORDED, which is how a test says the tree encode and
+/// the scoring batch happened exactly once per session.
+#[cfg(test)]
+struct PhaseStubEncoder {
+    asked: std::sync::Mutex<Vec<String>>,
+    batches: std::sync::Mutex<Vec<Vec<String>>>,
+}
+
+#[cfg(test)]
+impl PhaseStubEncoder {
+    fn new() -> PhaseStubEncoder {
+        return PhaseStubEncoder {
+            asked: std::sync::Mutex::new(Vec::<String>::new()),
+            batches: std::sync::Mutex::new(Vec::<Vec<String>>::new()),
+        };
+    }
+
+    fn batch_sizes(&self) -> Vec<usize> {
+        let guard = match self.batches.lock() {
+            Err(poisoned) => poisoned.into_inner(),
+            Ok(guard) => guard,
+        };
+        return guard.iter().map(|one| one.len()).collect();
+    }
+}
+
+#[cfg(test)]
+impl category_classifier::EncoderLike for PhaseStubEncoder {
+    fn encode_text(&self, text: &str) -> Result<Vec<f32>, String> {
+        match self.asked.lock() {
+            Err(poisoned) => poisoned.into_inner().push(text.to_string()),
+            Ok(mut guard) => guard.push(text.to_string()),
+        }
+        return Ok(vec![0.0f32; 1]);
+    }
+
+    fn encode_batch(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, String> {
+        let chunk: Vec<String> = texts.iter().map(|one| one.to_string()).collect();
+        match self.batches.lock() {
+            Err(poisoned) => poisoned.into_inner().push(chunk),
+            Ok(mut guard) => guard.push(chunk),
+        };
+        return texts
+            .iter()
+            .map(|one| self.encode_text(one))
+            .collect::<Result<Vec<Vec<f32>>, String>>();
+    }
+}
+
+/// The `phin.toml` that TURNS the model on: the DEFAULT registry id, the one
+/// `model_registry::lookup` lists (the fetch rides the encoder seam's skip,
+/// no network either way).
+#[cfg(test)]
+const PHIN_MODEL_TOML: &str =
+    "[classifier]\nmodel = \"sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2\"\n";
+
+/// The store's OWN still-`Unknown` rows (the rules-only view): the scoring
+/// phase must report exactly that many events, and the model under the gate
+/// changes nothing of the set.
+#[cfg(test)]
+fn unknown_rows(store: &std::path::PathBuf) -> usize {
+    let mut unknown = 0;
+    for entry in view::read_view(store).entries.iter() {
+        if entry.category == Classification::Unknown {
+            unknown = unknown + 1;
+        }
+    }
+    assert!(unknown > 0, "the fixture store classifies every row");
+    return unknown;
+}
+
+#[test]
+fn analyze_with_a_stub_model_streams_tree_then_scoring_then_tables() {
+    // Issue #21's WHOLE point, `analyze` half (D1-A, D8-A, D10-B, D13-A):
+    // the FIRST analyze of the session emits the tree phase (1..=11 of 11 —
+    // the eleven nodes of the fixture `categories.csv`, before the FIRST
+    // scored text), the scoring phase (1..=N of N, N the store's `Unknown`
+    // rows), and the tables phase (1..=1 of 1) — ALL strictly before the
+    // one `result`. The WARM session (second analyze, same `AnalysisWork`)
+    // emits NO tree line at all (the OnceLock slot re-runs neither the load
+    // nor the tree phase) and the FULL scoring phase again — cache hits
+    // resolve immediately and still report per text.
+    let store = fixture_store("analyze_stub_model_streams_phases".to_string());
+    write_file(&store, "phin.toml", PHIN_MODEL_TOML);
+    let encoder = std::sync::Arc::new(PhaseStubEncoder::new());
+    let mut work = AnalysisWork::new(store.to_path_buf());
+    work.classifier_encoder_test = Some(encoder.to_owned());
+    let unknowns = unknown_rows(&store) as i64;
+    let mut out = collecting();
+    assert!(
+        work.do_command(Command::Analyze("categories".to_string(), None), &mut out)
+            == interpret::Answered::EndedWith
+    );
+    let events = events_of(&out.frames);
+    let kinds = kinds_of(&events);
+    // 11 tree + N scoring + 1 table progress lines, then the one result.
+    let progress = progress_of(&events);
+    let mut expected_kinds = vec!["progress".to_string(); 11 + unknowns as usize + 1];
+    expected_kinds.push("result".to_string());
+    assert!(kinds == expected_kinds, "the analyze phases are {kinds:?}");
+    let tree_expected: Vec<(i64, i64, String)> =
+        (1..=11).map(|one| (one, 11, String::new())).collect();
+    let scoring_expected: Vec<(i64, i64, String)> = (1..=unknowns)
+        .map(|one| (one, unknowns, String::new()))
+        .collect();
+    let tables_expected = vec![(1, 1, String::new())];
+    let mut expected = tree_expected.to_vec();
+    expected.extend(scoring_expected.to_vec());
+    expected.extend(tables_expected.to_vec());
+    assert!(
+        progress == expected,
+        "tree (1..=11,11) THEN scoring (1..=N,N) THEN tables (1..=1,1): {progress:?}"
+    );
+    // The encoder saw ONE batch of N scoring texts, and NOTHING else, for
+    // the whole session so far (the tree encode is 11 one-text asks).
+    assert!(
+        encoder.batch_sizes() == vec![unknowns as usize],
+        "one scoring batch for the first analyze: {:?}",
+        encoder.batch_sizes()
+    );
+    // The WARM session: no tree line, full scoring, one table, one result.
+    let mut out2 = collecting();
+    assert!(
+        work.do_command(
+            Command::Analyze("biggest-spendings".to_string(), None),
+            &mut out2
+        ) == interpret::Answered::EndedWith
+    );
+    let warm_events = events_of(&out2.frames);
+    let warm_progress = progress_of(&warm_events);
+    let mut warm_expected = scoring_expected.to_vec();
+    warm_expected.extend(tables_expected.to_vec());
+    assert!(
+        warm_progress == warm_expected,
+        "the warm session streams NO tree line and the full scoring again: {warm_progress:?}"
+    );
+    assert!(
+        kinds_of(&warm_events).last() == Some(&"result".to_string()),
+        "the warm analyze still ends with its result"
+    );
+    assert!(
+        encoder.batch_sizes() == vec![unknowns as usize],
+        "the warm analyze re-dots the CACHE, it does not re-encode: {:?}",
+        encoder.batch_sizes()
+    );
+    scratch_release(&store);
+}
+
+#[test]
+fn list_unclassified_with_a_stub_model_streams_scoring_before_its_result() {
+    // D8-A's `list-unclassified` half: a verb that streamed NOTHING before
+    // now streams the tree phase (11 of 11) and the scoring phase (N of N)
+    // before the one `result` — and the RESULT PAYLOAD stays the rules-only
+    // table (the stub scores under the gate, the set is unchanged).
+    let store = fixture_store("list_unclassified_stub_model_phases".to_string());
+    write_file(&store, "phin.toml", PHIN_MODEL_TOML);
+    let encoder = std::sync::Arc::new(PhaseStubEncoder::new());
+    let mut work = AnalysisWork::new(store.to_path_buf());
+    work.classifier_encoder_test = Some(encoder.to_owned());
+    let unknowns = unknown_rows(&store) as i64;
+    let mut out = collecting();
+    assert!(
+        work.do_command(Command::ListUnclassified(None), &mut out)
+            == interpret::Answered::EndedWith
+    );
+    let events = events_of(&out.frames);
+    let kinds = kinds_of(&events);
+    let mut expected_kinds = vec!["progress".to_string(); 11 + unknowns as usize];
+    expected_kinds.push("result".to_string());
+    assert!(kinds == expected_kinds, "the list phases are {kinds:?}");
+    let progress = progress_of(&events);
+    let tree_expected: Vec<(i64, i64, String)> =
+        (1..=11).map(|one| (one, 11, String::new())).collect();
+    let scoring_expected: Vec<(i64, i64, String)> = (1..=unknowns)
+        .map(|one| (one, unknowns, String::new()))
+        .collect();
+    let mut expected = tree_expected.to_vec();
+    expected.extend(scoring_expected.to_vec());
+    assert!(
+        progress == expected,
+        "tree THEN scoring, both before the result: {progress:?}"
+    );
+    // The result payload: the doc's `unclassified` table, the same rows the
+    // rules-only view calls unknown (the stub scores `0.0` under the gate).
+    let tables = tables_of_payload(&payload_of(&events));
+    assert!(table_name(&tables[0]) == "unclassified".to_string());
+    assert!(unclassified_ids_dates_amounts(&tables[0]).len() == unknowns as usize);
+    scratch_release(&store);
+}
+
+#[test]
+fn report_with_a_stub_model_streams_tree_scoring_and_tables_phases() {
+    // D8-A's `report` half: tree (1..=11,11), scoring (1..=N,N), and the
+    // tables-AND-write phase (1..=5,5, the last one naming the written
+    // file) — all before the one `result`, whose payload is UNCHANGED.
+    let store = fixture_store("report_stub_model_phases".to_string());
+    write_file(&store, "phin.toml", PHIN_MODEL_TOML);
+    let encoder = std::sync::Arc::new(PhaseStubEncoder::new());
+    let mut work = AnalysisWork::new(store.to_path_buf());
+    work.classifier_encoder_test = Some(encoder.to_owned());
+    let unknowns = unknown_rows(&store) as i64;
+    let mut out = collecting();
+    assert!(
+        work.do_command(
+            Command::Report("markdown".to_string(), Some(2024)),
+            &mut out
+        ) == interpret::Answered::EndedWith
+    );
+    let events = events_of(&out.frames);
+    let kinds = kinds_of(&events);
+    let mut expected_kinds = vec!["progress".to_string(); 11 + unknowns as usize + 5];
+    expected_kinds.push("result".to_string());
+    assert!(kinds == expected_kinds, "the report phases are {kinds:?}");
+    let progress = progress_of(&events);
+    let tree_expected: Vec<(i64, i64, String)> =
+        (1..=11).map(|one| (one, 11, String::new())).collect();
+    let scoring_expected: Vec<(i64, i64, String)> = (1..=unknowns)
+        .map(|one| (one, unknowns, String::new()))
+        .collect();
+    let mut tables_expected: Vec<(i64, i64, String)> =
+        (1..=5).map(|one| (one, 5, String::new())).collect();
+    tables_expected[4] = (5, 5, "report/2024.md".to_string());
+    let mut expected = tree_expected.to_vec();
+    expected.extend(scoring_expected.to_vec());
+    expected.extend(tables_expected.to_vec());
+    assert!(
+        progress == expected,
+        "tree THEN scoring THEN tables-and-write, all before the result: {progress:?}"
+    );
+    let payload = payload_of(&events);
+    assert!(payload.get("format").and_then(Value::as_str) == Some("markdown"));
+    assert!(payload.get("year").and_then(Value::as_i64) == Some(2024));
+    assert!(payload.get("path").and_then(Value::as_str) == Some("report/2024.md"));
+    assert!(read_file(&store, "report/2024.md").starts_with("# Phin report 2024\n"));
     scratch_release(&store);
 }
 

@@ -156,7 +156,7 @@ fn load_rules(dir: &std::path::Path) -> (Vec<Rule>, Vec<RuleError>) {
 /// rules-and-overrides projection (D17's "no model ⇒ what every store always
 /// had", and the shape every caller before T5 uses unchanged).
 pub fn read_view(dir: &std::path::Path) -> View {
-    return read_view_with(dir, None, 0.0);
+    return read_view_with(dir, None, 0.0, None);
 }
 
 /// The merge-on-read view WITH the decision model of D30: after the override
@@ -185,6 +185,7 @@ pub fn read_view_with(
     dir: &std::path::Path,
     classifier: Option<&dyn CategoryScorer>,
     threshold: f64,
+    report: Option<&mut dyn FnMut(usize, usize)>,
 ) -> View {
     let (rows, transaction_errors) =
         read_transactions(&read_optional(&dir.join("transactions.csv")));
@@ -238,7 +239,15 @@ pub fn read_view_with(
                     .iter()
                     .map(|(_entry, text)| text.to_string())
                     .collect();
-                let scores = scorer.score_batch(texts.as_slice());
+                // The SCORING progress of issue #21 (D1-A): the caller's
+                // `report` rides the batch, a `None` report the silent no-op.
+                let scores = match report {
+                    None => {
+                        let mut silent = |_done: usize, _total: usize| {};
+                        scorer.score_batch(texts.as_slice(), &mut silent)
+                    }
+                    Some(held) => scorer.score_batch(texts.as_slice(), held),
+                };
                 for (position, (entry, _text)) in scored.into_iter().enumerate() {
                     match scores.get(position) {
                         None => {}
@@ -825,7 +834,7 @@ fn model_classifies_only_rule_unmatched_rows() {
         ("REWE MARKT 12 REWE MARKET", "leisure:games", 0.99),
         ("MEGA MART 04 MEGA MART", "finance:income", 0.9),
     ]);
-    let view = read_view_with(&store, Some(&stub), 0.4);
+    let view = read_view_with(&store, Some(&stub), 0.4, None);
     assert!(view.entries.len() == 3);
     // The two REWE rows carry the RULE's category, not the stub's.
     assert!(view.entries[0].category == Classification::Category("food:supermarket".to_string()));
@@ -853,7 +862,7 @@ fn score_below_threshold_stays_unknown() {
         "finance:income",
         0.39,
     )]);
-    let view = read_view_with(&store, Some(&below), 0.4);
+    let view = read_view_with(&store, Some(&below), 0.4, None);
     // The REWE row is a rule hit (and the stub does not name its text, so
     // the second row is the whole model case).
     assert!(view.entries[0].category == Classification::Category("food:supermarket".to_string()));
@@ -865,7 +874,7 @@ fn score_below_threshold_stays_unknown() {
         "finance:income",
         0.41,
     )]);
-    let view = read_view_with(&store, Some(&over), 0.4);
+    let view = read_view_with(&store, Some(&over), 0.4, None);
     assert!(view.entries[1].category == Classification::Category("finance:income".to_string()));
     // A score EXACTLY on the threshold crosses (`>=`, T5's review focus).
     let exact = StubScorer::new(vec![(
@@ -873,7 +882,7 @@ fn score_below_threshold_stays_unknown() {
         "finance:income",
         0.4,
     )]);
-    let view = read_view_with(&store, Some(&exact), 0.4);
+    let view = read_view_with(&store, Some(&exact), 0.4, None);
     assert!(view.entries[1].category == Classification::Category("finance:income".to_string()));
     remove_scratch(store.to_path_buf());
 }
@@ -886,7 +895,7 @@ fn read_view_without_scorer_is_rules_only() {
     // keep proving the plain read itself unchanged.
     let store = fill_store("view-model-off");
     let plain = read_view(&store);
-    let none = read_view_with(&store, None, 0.4);
+    let none = read_view_with(&store, None, 0.4, None);
     assert!(plain == none);
     // ... and the derived view is the rules/override outcome the fixture
     // pins: override for the REWE row, Unknown for the other.
@@ -924,7 +933,7 @@ fn a_batch_of_65_unknown_rows_scores_all_rows() {
         ("GAS WERKE ZAHLUNG GAS AG", "finance:expense", 0.5),
         ("STROM SPUELI SUED STROM SUED", "finance:expense", 0.35),
     ]);
-    let view = read_view_with(&store, Some(&stub), 0.4);
+    let view = read_view_with(&store, Some(&stub), 0.4, None);
     assert!(view.entries.len() == 65, "every row is in the view");
     assert!(view.corrupt_lines == 0, "the batch fixture parses");
     for (number, entry) in view.entries.iter().enumerate() {

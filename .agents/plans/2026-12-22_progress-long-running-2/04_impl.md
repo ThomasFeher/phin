@@ -5,12 +5,12 @@ title: Progress for long-running commands (issue #21) — implementation state
 # Implementation state
 Plan: ./03_plan.md (overview; task briefs are 03_plan_T<n>_<slug>.md; no prototype briefs in this plan)
 Plan format: detailed-v3
-VCS: git | branch: main | base: 0260bf64fcfb68200aae681874dd4a81ccf7ea69 | plan commit: <pending>
+VCS: git | branch: main | base: 0260bf64fcfb68200aae681874dd4a81ccf7ea69 | plan commit: 349f8eb
 
 ## Item state
 | id | status (TODO | DOING | REVIEW | USER_REVIEW | DONE | BLOCKED(user-decision)) | cycles | commit (sha) | dsa (optional) |
 |----|-------------------------------|--------|--------------|----------------|
-| T1 | TODO | 0 | | |
+| T1 | REVIEW | 1 | | dev:01MAHE528VM76VJBKVA7BADVKB/dev-t1; rev:01MAHH2Y1W1A302800FCQQF29N/rev-t1 |
 | T2 | TODO | 0 | | |
 | T3 | TODO | 0 | | |
 | T4 | TODO | 0 | | |
@@ -21,12 +21,17 @@ VCS: git | branch: main | base: 0260bf64fcfb68200aae681874dd4a81ccf7ea69 | plan 
 <!-- Checkpoint B1 (kind: review, ref T4, position after T4) is a user barrier on the T4 row; no separate row. -->
 
 ## Findings log (implementation)
+- [developer] brief's assumed pin churn for analysis_work pins (:2058-2076, :2154, :2795-2801, :2911-2918, :3437-3446/:3532-3557) does not occur: those fixture stores have no [classifier] configured, so tree/scoring phases legitimately don't exist and the pins pass unchanged (progress_of == [(1,1,"")] is now the byte-identical TABLES-phase frame) — source: T1 dev handoff, cargo test -p core green
+- [developer] added test-only seam `AnalysisWork::classifier_encoder_test` (+ `PhaseStubEncoder`), pattern copied from existing `classifier_fetch_test`; needed for stub-model acceptance tests without a real model — source: T1 dev handoff (addition beyond pinned Interfaces list)
+- [developer] interpretation: PhaseStream with total==0 answers Ok(()) silently (no later TotalPassed(0)); no T1 caller passes (done>0, total=0) — source: T1 dev handoff
+- [developer] new (allowed) wire shape: classifier-configured + unknown analysis name now streams progress lines before the interpreter's error event (progress-before-terminal is doc-allowed) — source: T1 dev handoff
 
 ## Decision log (implementation)
 | # | decision | rationale | decider (agent|user) | status (JUSTIFIED | NEEDS_USER resolved) |
 |---|----------|-----------|-----------------------|------------------------------------------|
 | 1 | Gate check passed: detailed-v3 plan accepted (frozen 00_spec.md, resolved 02_decisions.md, task index 1:1 with T1–T7 files, checkpoint B1 review after T4 references existing T4) | format gate per implement skill | orchestrator | JUSTIFIED |
-| 2 | Untracked legacy directory `.agents/plans/2026-12-22_progress-long-running/` (00_task.md + 01_research.md only, abandoned pre-v3 attempt at same issue) is dirty OUTSIDE the plan dir | VCS pre-flight rule 4: must not sweep foreign changes into task commits; staging is path-scoped so risk is nil, but user must decide commit/stash/leave | user | NEEDS_USER (asked at run start: leave as-is recommended) |
+| 2 | Untracked legacy directory `.agents/plans/2026-12-22_progress-long-running/` (00_task.md + 01_research.md only, abandoned pre-v3 attempt at same issue) is dirty OUTSIDE the plan dir | VCS pre-flight rule 4: must not sweep foreign changes into task commits; staging is path-scoped so risk is nil, but user must decide commit/stash/leave | user | NEEDS_USER resolved: user said "Leave as-is, it is obsolete and can be ignored" — directory left untouched, never staged |
+| 3 | T1 dispatched to durable developer run (cycle 1) | task index order, T1 has no dependencies | orchestrator | JUSTIFIED |
 
 ## Plan amendments
 

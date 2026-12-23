@@ -369,6 +369,118 @@ pub fn cancel(stream: &mut CommandStream, sink: &mut dyn EventSink) -> Result<()
     return frame_of(stream, Event::Cancelled(Some(stream.cmd.to_string())), sink);
 }
 
+/// The event stream of ONE PHASE of a running command (issue #21, D2-B/D13-A):
+/// a whole-command [`CommandStream`] counts its items behind a `total` fixed at
+/// [`start`], but a command whose visible work has SEVERAL phases — the tree
+/// encode, the scoring and the tables of `analyze` — learns each phase's total
+/// only when the phase begins, so a phase stream takes the `done`/`total` pair
+/// as an EXPLICIT, caller-pinned input per event and validates it here.
+///
+/// The frames a [`PhaseStream`] writes are byte-identical in shape to the
+/// `progress` lines of [`progress`] ([`Event::Progress`], the same `cmd` name,
+/// the same `done`/`total`/`file` fields), which is why the wire of
+/// `doc/architecture/core-protocol.md` needs no new event for phases. The
+/// validation mirrors the promise of [`CommandStream`] where a counter cannot
+/// do it: within ONE [`PhaseStream`], a `done` number must be STRICTLY GREATER
+/// than the last one reported (no duplicate, no backwards), and may never pass
+/// the `total` of that very call — either way the event is refused with
+/// [`WriteError::TotalPassed`] and NOTHING is written, so the numbers of a
+/// stream can never repeat, go backwards or overshoot. A `total` of `0` writes
+/// NO progress line, the rule [`start`] applies to a command of no items.
+///
+/// A [`PhaseStream`] carries no terminal or cancel state of its own: the
+/// "exactly one terminal event, nothing after it" rule of the command stays
+/// with the [`CommandStream`] that ends it, and the CALLER (the analysis verb)
+/// is what orders phases strictly BEFORE that terminal event.
+#[derive(Debug, Eq, PartialEq)]
+pub struct PhaseStream {
+    /// The `cmd` field of every progress event of this phase.
+    cmd: String,
+    /// The `done` number last reported through this phase; the next one must
+    /// be strictly greater. `0` before the first event.
+    last_done: i64,
+}
+
+/// Start the progress sub-stream of ONE phase of a running command (issue #21,
+/// D13-A): `cmd` is the name the progress frames carry, the SAME name the
+/// command's terminal event carries. Counters start empty; every
+/// [`PhaseStream::progress`] call pins its own `(done, total)` pair.
+pub fn stream_phase(cmd: &str) -> PhaseStream {
+    return PhaseStream {
+        cmd: cmd.to_string(),
+        last_done: 0,
+    };
+}
+
+impl PhaseStream {
+    /// Write the `progress` event of one RESOLVED item of this phase, pinning
+    /// the `done`/`total` pair explicitly (the pair the caller KNOWS: the
+    /// tree phase knows `total` from the walk, the scoring phase from the
+    /// batch, and neither can know it at [`stream_phase`]).
+    ///
+    /// The pair is validated, not trusted: `done` strictly greater than this
+    /// phase's last `done`, `done` at most `total` of this very call, and a
+    /// `total` of `0` (or less) refuses the line — the first two refusals
+    /// answering [`WriteError::TotalPassed`] with the `total` asked for, the
+    /// `total` of `0` writing NOTHING and answering `Ok`. `file` is the
+    /// optional `file` field, the way [`progress`] spells it.
+    pub fn progress(
+        &mut self,
+        done: i64,
+        total: i64,
+        file: Option<String>,
+        sink: &mut dyn EventSink,
+    ) -> Result<(), WriteError> {
+        if total == 0 {
+            // The rule of [`start`]: a phase that promised nothing reports
+            // nothing. Validation is moot when nothing is promised.
+            return Ok(());
+        }
+        if total < 0 || done <= self.last_done || done > total {
+            // Backwards, duplicate, or past the `total` of THIS call: the
+            // same typed refusal [`progress`] of a [`CommandStream`] answers
+            // for a `done` number past the promised `total`, the payload the
+            // `total` asked for.
+            return Err(WriteError::TotalPassed(total));
+        }
+        let event = Event::Progress(self.cmd.to_string(), done, total, file);
+        let message = Message::Outbound(event);
+        match encode_frame(&message) {
+            Err(reason) => {
+                return Err(WriteError::Codec(reason));
+            }
+            Ok(line) => {
+                sink.write_line(line);
+                self.last_done = done;
+                return Ok(());
+            }
+        }
+    }
+
+    /// Write one `log` event of this command ("Events": any number of them in
+    /// between): the SAME framing [`log`] of a [`CommandStream`] writes, told
+    /// through a phase because the phase runs while the work of the command
+    /// is running, not through the terminal half of a [`CommandStream`].
+    pub fn log(
+        &mut self,
+        level: &str,
+        text: &str,
+        sink: &mut dyn EventSink,
+    ) -> Result<(), WriteError> {
+        let event = Event::Log(level.to_string(), text.to_string());
+        let message = Message::Outbound(event);
+        match encode_frame(&message) {
+            Err(reason) => {
+                return Err(WriteError::Codec(reason));
+            }
+            Ok(line) => {
+                sink.write_line(line);
+                return Ok(());
+            }
+        }
+    }
+}
+
 /// The per-item work of a command, supplied by the caller so that this module owns
 /// only the framing of the event stream and never the work itself.
 ///
@@ -1467,4 +1579,83 @@ fn reserved_payload() -> Map<String, Value> {
     let mut payload = Map::<String, Value>::new();
     payload.insert("cmd".to_string(), Value::String("report".to_string()));
     return payload;
+}
+
+// ---------------------------------------------------------------------------
+// Tests: the phase sub-streams of issue #21 (D2-B, D13-A).
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_phase_stream_refuses_duplicate_backwards_and_overshooting_done_numbers() {
+    // The validation of a `PhaseStream` mirrors the counter promise of a
+    // `CommandStream` where no private counter can do it: within ONE phase,
+    // `done` must be strictly greater than the phase's last `done` and at
+    // most the `total` of that very call. A duplicate, a backwards number or
+    // an overshoot is the typed `TotalPassed` refusal of the `total` asked
+    // for, writes NOTHING, and leaves the phase usable for the next honest
+    // number.
+    let mut collected = collector();
+    let mut phase = stream_phase("analyze");
+    assert!(phase.progress(1, 3, None, &mut collected) == Ok(()));
+    // DUPLICATE of the last `done`.
+    assert!(phase.progress(1, 3, None, &mut collected) == Err(WriteError::TotalPassed(3)));
+    // BACKWARDS from the last `done`.
+    assert!(phase.progress(0, 3, None, &mut collected) == Err(WriteError::TotalPassed(3)));
+    // OVERSHOOT past the `total` of the call.
+    assert!(phase.progress(4, 3, None, &mut collected) == Err(WriteError::TotalPassed(3)));
+    // A negative `total` promises nothing sensible.
+    assert!(phase.progress(1, -1, None, &mut collected) == Err(WriteError::TotalPassed(-1)));
+    // None of the refusals wrote a line, and the honest next number still
+    // frames — the refused attempts left `last_done` where it was.
+    assert!(collected.frames.len() == 1);
+    assert!(phase.progress(2, 3, None, &mut collected) == Ok(()));
+    assert!(phase.progress(3, 3, None, &mut collected) == Ok(()));
+    let (done_of, total_of) = progress_numbers(&events_of(&collected));
+    assert!(done_of == vec![1, 2, 3]);
+    assert!(total_of == vec![3, 3, 3]);
+}
+
+#[test]
+fn a_phase_with_a_total_of_zero_writes_no_progress_line() {
+    // The rule of [`start`] for a command of no items, told for a phase: a
+    // `total` of `0` promises nothing and reports nothing — NO line, and the
+    // phase stays untouched for a later phase-total that DOES promise.
+    let mut collected = collector();
+    let mut phase = stream_phase("analyze");
+    assert!(phase.progress(1, 0, None, &mut collected) == Ok(()));
+    assert!(collected.frames.len() == 0);
+    assert!(phase.progress(1, 2, None, &mut collected) == Ok(()));
+    assert!(collected.frames.len() == 1);
+}
+
+#[test]
+fn a_phase_progress_frame_is_the_very_shape_of_a_command_progress_frame() {
+    // The wire needs no new event for phases: the frame a `PhaseStream`
+    // writes reads back as exactly the `Event::Progress` a `CommandStream`
+    // writes, the same `cmd`, `done`, `total` and optional `file` fields, and
+    // a phase `log` the very `Event::Log` of the command stream.
+    let mut collected = collector();
+    let mut command = start("analyze".to_string(), 0);
+    let mut phase = stream_phase("analyze");
+    assert!(phase.progress(1, 2, None, &mut collected) == Ok(()));
+    assert!(phase.progress(2, 2, Some("report/2024.md".to_string()), &mut collected) == Ok(()));
+    assert!(phase.log("warning", "a phase log", &mut collected) == Ok(()));
+    assert!(succeed(&mut command, &mut collected, &payload_of(-1)) == Ok(()));
+    let events = events_of(&collected);
+    assert!(
+        events[0] == Event::Progress("analyze".to_string(), 1, 2, None)
+            && events[1]
+                == Event::Progress(
+                    "analyze".to_string(),
+                    2,
+                    2,
+                    Some("report/2024.md".to_string())
+                )
+            && events[2] == Event::Log("warning".to_string(), "a phase log".to_string())
+            && counted_terminals(&events) == 1
+    );
+    // The frames decode byte-for-byte through the same codec, and the phase
+    // `log` is refused by NOTHING but a sink that cannot take it — the phase
+    // itself has no terminal state, which is what orders phases BEFORE the
+    // command's terminal event (the caller's rule, pinned in the verbs).
 }
