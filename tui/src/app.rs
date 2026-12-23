@@ -21,6 +21,20 @@
 //! NEVER send `shutdown`), through the SAME [`crate::model::CommandRunner`]
 //! seam, and the drained `out` of the model becomes the log.
 //!
+//! T4 (issue #21) splits what was one blocking `run` into the LIVE seam:
+//! Enter (or a screen action) STARTS a command through
+//! [`crate::model::CommandRunner::start`] and records the busy state — the
+//! key handler NEVER blocks — while the binary's event loop drains
+//! [`CommandRunner::poll`] and feeds [`TuiApp::apply_activity`], whose
+//! entries land in the very same log the blocking REPL produces. While a
+//! command runs the prompt log carries a transient `working…` row (spinner
+//! turning on every activity and every poll timeout of the binary,
+//! [`TuiApp::note_tick`]) and the assign screen's status row names it; new
+//! submits are IGNORED (the pinned choice: no cancel exists), the local ends
+//! and the assign screen's leave keys still work. The worker thread, the
+//! channel and the socket stay the binary's — this module sees a plain
+//! trait, no threads, no timer (the purity gate holds).
+//!
 //! T10 (D20) adds the category-assignment screen: the token
 //! `assign-categories` is intercepted LOCALLY (through
 //! [`crate::model::local_screen_command`, exactly like `quit`/`exit`, BEFORE
@@ -33,12 +47,13 @@
 //! category list plus the optional new-name input) instead of the prompt
 //! panes.
 
+use crate::model::Activity;
 use crate::model::CommandRunner;
+use crate::model::LineDisposition;
 use crate::model::ScreenCommand;
 use crate::model::SessionModel;
 use crate::model::local_screen_command;
 use crate::model::split_words;
-use cli::session::Outcome;
 use core::domain::money;
 use core::domain::result::Cell;
 use core::domain::result::Table;
@@ -143,6 +158,30 @@ pub struct TuiApp {
     /// "stuck to the bottom" (the smart scroll: new entries keep the bottom
     /// view while this is `0`, and a scrolled-back reader is not yanked).
     scrollback: usize,
+    /// A command started through the [`CommandRunner`] seam is RUNNING (T4,
+    /// the live state): while set, the prompt log carries a `working…` row,
+    /// the assign screen's status row names it, and new submits are ignored
+    /// (the pinned choice of T4: no cancel exists). The binary clears it on
+    /// the command's [`Activity::Outcome`] through [`TuiApp::apply_activity`].
+    pub busy: bool,
+    /// The kind of the in-flight command, [`None`] while idle: decides what
+    /// the arriving events mean to the fold ( [`CommandKind`]).
+    in_flight: Option<CommandKind>,
+    /// The verb the `working…` row names: the first word of a prompt line,
+    /// the listing/mutation name on the assign screen.
+    busy_verb: String,
+    /// The step of the [`SPINNER_GLYPHS`] rotation: every activity and every
+    /// poll timeout of the binary turns it (event-driven, no timer).
+    spinner: usize,
+    /// The commands the assign screen asked for and that have not run yet
+    /// (T4): started ONE AT A TIME in order, never two at once.
+    pending: std::collections::VecDeque<QueuedCommand>,
+    /// The rows staged by an in-flight `list-unclassified` fetch (the whole
+    /// listing rides its terminal `result` event), [`None`] between fetches.
+    staged_entries: Option<Vec<UnclassifiedRow>>,
+    /// The rows staged by an in-flight `list-categories` fetch, [`None`]
+    /// between fetches.
+    staged_categories: Option<Vec<CategoryRow>>,
 }
 
 /// The hard cap of [`TuiApp::log`]: at most this many entries are kept, the
@@ -210,11 +249,42 @@ pub enum ScreenAction {
     Refresh,
 }
 
+/// One screen command in the app's queue (T4): the command, what its events
+/// mean to the fold ( [`CommandKind`]), and the verb the `working…` row
+/// names while it runs.
+#[derive(Debug)]
+struct QueuedCommand {
+    command: Command,
+    kind: CommandKind,
+    verb: String,
+}
+
+/// What the events of an in-flight command mean to the fold: every event
+/// renders (a prompt line, a screen mutation — the terminal `result`
+/// included, exactly the REPL's shape), or the terminal `result` payload is
+/// a listing the assign screen asked for and STAGES (the screen re-ingests
+/// on the command's outcome).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CommandKind {
+    /// Render every event as a log entry.
+    RenderAll,
+    /// Stage the `unclassified` table of the `result` for the assign screen.
+    FetchEntries,
+    /// Stage the `categories` table of the `result` for the assign screen.
+    FetchCategories,
+}
+
+/// The glyph the `working…` row turns with (T4): event-driven, every
+/// activity and every poll timeout of the binary turns it one step.
+pub const SPINNER_GLYPHS: [char; 4] = ['|', '/', '-', '\\'];
+
 /// The category-assignment screen of T10 (D20): the two listings the last
-/// fetch listed, the picked row of each, which list the arrows move, and the
-/// optional new-category name input. [`AssignScreen::handle`] is the PURE
-/// state machine: one key press answers the [`ScreenAction`]s it means; the
-/// app runs them through the [`CommandRunner`] seam and re-fetches.
+/// fetch listed, the picked row of each, which list the arrows move, the
+/// optional new-category name input, and the busy mirror of the app's live
+/// state (T4: the status row says `working…` while a screen command runs and
+/// the keys answer nothing). [`AssignScreen::handle`] is the PURE state
+/// machine: one key press answers the [`ScreenAction`]s it means; the app
+/// runs them through the [`CommandRunner`] seam one at a time and re-fetches.
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub struct AssignScreen {
     pub entries: Vec<UnclassifiedRow>,
@@ -223,6 +293,8 @@ pub struct AssignScreen {
     pub cat_idx: usize,
     pub focus: Focus,
     pub name_input: Option<Vec<char>>,
+    /// The mirror of [`TuiApp::busy`] while this screen is shown (T4): set
+    /// and cleared by the app, read by the status row of [`AssignScreen::draw`].
     pub busy: bool,
 }
 
@@ -314,9 +386,22 @@ impl AssignScreen {
     /// the pick back to index 0 (the row that does not exist — the pick
     /// answers nothing).
     pub fn ingest_lists(&mut self, entries: Vec<UnclassifiedRow>, categories: Vec<CategoryRow>) {
+        self.ingest_entries(entries);
+        self.ingest_categories(categories);
+    }
+
+    /// Replace the entry list alone (T4: the two fetches of a refresh complete
+    /// on their own outcomes, each ingesting the half it listed) and clamp
+    /// the entry pick the same way [`AssignScreen::ingest_lists`] does.
+    pub fn ingest_entries(&mut self, entries: Vec<UnclassifiedRow>) {
         self.entries = entries;
-        self.categories = categories;
         self.entry_idx = self.entry_idx.min(self.entries.len().saturating_sub(1));
+    }
+
+    /// Replace the category list alone, clamping the category pick the same
+    /// way (see [`AssignScreen::ingest_entries`]).
+    pub fn ingest_categories(&mut self, categories: Vec<CategoryRow>) {
+        self.categories = categories;
         self.cat_idx = self.cat_idx.min(self.categories.len().saturating_sub(1));
     }
 
@@ -447,12 +532,19 @@ impl AssignScreen {
         );
 
         // The status row: the key map of the screen, the hints of the FOCUSED
-        // half first.
-        let status = match self.focus {
-            Focus::NameInput => {
-                String::from("type the name · enter creates it · esc cancels · tab changes focus")
+        // half first — while a screen command runs (T4), the row says so and
+        // the keys answer nothing anyway.
+        let status = if self.busy {
+            String::from("working… · the screen answers when the command ends")
+        } else {
+            match self.focus {
+                Focus::NameInput => String::from(
+                    "type the name · enter creates it · esc cancels · tab changes focus",
+                ),
+                _ => String::from(
+                    "up/down move · tab focus · enter pick · n new category · esc back",
+                ),
             }
-            _ => String::from("up/down move · tab focus · enter pick · n new category · esc back"),
         };
         frame.render_widget(Paragraph::new(status), status_area);
 
@@ -465,69 +557,6 @@ impl AssignScreen {
             frame.set_cursor_position((column, last_row));
         }
     }
-}
-
-/// Run ONE mutation of the assign screen through the [`CommandRunner`] seam,
-/// rendering every event of its stream through the SAME renderer the prompt
-/// path renders with — an `error` event (the refused duplicate name!) lands
-/// in the log exactly as the REPL would show it. The terminal outcome needs
-/// the same lines [`SessionModel::handle_line`] appends: a `shutdown`'s
-/// closed stream and a lost session are named, a `result`/`error` was
-/// already rendered by the event half.
-fn run_command(runner: &mut dyn CommandRunner, model: &mut SessionModel, command: Command) {
-    let outcome = runner.run(command, &mut |event: &Event| {
-        model.out.push(cli::render::render_event(event));
-    });
-    match outcome {
-        Outcome::Done(_event) | Outcome::Error(_event) => {}
-        Outcome::Ended => {
-            model.out.push(String::from("ended: daemon shut down"));
-        }
-        Outcome::Lost(reason) => {
-            model.out.push(format!("lost: {reason}"));
-        }
-    }
-}
-
-/// The pair of listings the assign screen shows: fetched NOW, through the
-/// runner, on OPEN and on every `Refresh` (the stale rule of T10). The
-/// `result` payloads are decoded with [`cli::render::tables_of`] — the same
-/// inverse codec `cli::render` and `cli::assign` use — and the named tables
-/// folded by this module's row decoders; every OTHER event of the two
-/// streams (a `log` warning, an `error`) renders into the model's `out` so
-/// the log keeps what the daemon complained about. A lost or ended session
-/// answers the empty pair like any failed listing: the screen then shows
-/// "nothing unclassified", never a stale list.
-fn fetch_assign_lists(
-    runner: &mut dyn CommandRunner,
-    model: &mut SessionModel,
-) -> (Vec<UnclassifiedRow>, Vec<CategoryRow>) {
-    let mut entries = Vec::<UnclassifiedRow>::new();
-    let mut categories = Vec::<CategoryRow>::new();
-    {
-        let entries_out = &mut entries;
-        let categories_out = &mut categories;
-        let out = &mut model.out;
-        let mut on_event = |event: &Event| match event {
-            Event::Result(_cmd, payload) => {
-                if let Some(tables) = cli::render::tables_of(payload) {
-                    for table in tables.iter() {
-                        if table.name == "unclassified" {
-                            entries_out.extend(unclassified_rows_of(table));
-                        } else if table.name == "categories" {
-                            categories_out.extend(category_rows_of(table));
-                        }
-                    }
-                }
-            }
-            other => {
-                out.push(cli::render::render_event(other));
-            }
-        };
-        runner.run(Command::ListUnclassified(None), &mut on_event);
-        runner.run(Command::ListCategories, &mut on_event);
-    }
-    return (entries, categories);
 }
 
 /// The cell of one table row at the column named `name` — the columns are
@@ -658,26 +687,41 @@ impl TuiApp {
             mode: Mode::Prompt,
             page_height: DEFAULT_PAGE_HEIGHT,
             scrollback: 0,
+            busy: false,
+            in_flight: None,
+            busy_verb: String::new(),
+            spinner: 0,
+            pending: std::collections::VecDeque::new(),
+            staged_entries: None,
+            staged_categories: None,
         };
     }
 
     /// The ONE entry point of input: apply one key press. In
     /// [`Mode::Assign`] the press goes to [`AssignScreen::handle`] and the
-    /// [`ScreenAction`]s it answers run through the SAME
-    /// [`CommandRunner`] seam (`add-category` before `set-category`, reason
-    /// [`REASON_USER`], a re-fetch after every mutation); `Esc`/`q` outside
-    /// the name input — Ctrl-C / Ctrl-D there too — leave to
-    /// [`Mode::Prompt`], NEVER end the interface.
+    /// [`ScreenAction`]s it answers QUEUE their commands on the SAME
+    /// [`CommandRunner`] seam, run ONE AT A TIME in the pinned order
+    /// (`add-category` before `set-category`, reason [`REASON_USER`], a
+    /// re-fetch after every mutation); `Esc`/`q` outside the name input —
+    /// Ctrl-C / Ctrl-D there too — leave to [`Mode::Prompt`], NEVER end the
+    /// interface (leaving while a command runs drops its staged listing).
     ///
     /// In [`Mode::Prompt`] Enter flushes the input line: the local token
     /// `assign-categories` is intercepted LOCALLY (it is no wire command —
-    /// the verb table would only refuse it) and OPENS the screen with a
-    /// FRESH fetch of both listings (T10's always-fetch-on-open rule);
-    /// every other line goes through [`SessionModel::handle_line`] (the
-    /// EXACT REPL semantics: empty line does nothing, `quit`/`exit` end
-    /// locally, every other line is one command through the runner) and
-    /// drains the model's fresh `out` into the log; a local end answers
-    /// [`Control::Break`].
+    /// the verb table would only refuse it) and OPENS the screen with the
+    /// fresh pair of fetches QUEUED (T10's always-fetch-on-open rule, T4's
+    /// live: the screen shows `working…` until they arrive); every other
+    /// line goes through [`SessionModel::start_line`] (the EXACT REPL
+    /// semantics: empty line does nothing, `quit`/`exit` end locally, every
+    /// other line STARTS one command through the runner) and sets the busy
+    /// state — the command's activity then arrives through
+    /// [`TuiApp::apply_activity`], the key handler NEVER blocks; a local end
+    /// answers [`Control::Break`]. While a command runs, new submits are
+    /// IGNORED (the pinned choice of T4: no cancel exists) — the local ends
+    /// and the leaving keys of the assign screen still work, and quitting
+    /// while a command runs ends the interface with the command abandoned
+    /// (the process leaves, the daemon and its session with the idle
+    /// timeout).
     pub fn handle_key(
         &mut self,
         key: KeyInfo,
@@ -686,13 +730,14 @@ impl TuiApp {
     ) -> Control {
         if let Mode::Assign(screen) = &mut self.mode {
             // The screen's leave keys are decided HERE (the app owns the
-            // mode); the screen's own keys answer the actions.
+            // mode); the screen's own keys answer the actions — while a
+            // command is in flight (T4) the submitting keys answer nothing.
             let leave_key_outside_input = key == KeyInfo::Escape || key == KeyInfo::Char('q');
             let name_input = screen.focus == Focus::NameInput;
             let leave = matches!(key, KeyInfo::CtrlC | KeyInfo::CtrlD)
                 || (leave_key_outside_input && !name_input)
-                || (key == KeyInfo::Enter && screen.entries.is_empty());
-            let actions = if leave {
+                || (key == KeyInfo::Enter && screen.entries.is_empty() && !self.busy);
+            let actions = if leave || self.busy {
                 Vec::new()
             } else {
                 screen.handle(key)
@@ -700,30 +745,39 @@ impl TuiApp {
             for action in actions {
                 match action {
                     ScreenAction::SetCategory { entry_id, category } => {
-                        run_command(
-                            runner,
-                            model,
-                            Command::SetCategory(entry_id, category, REASON_USER.to_string()),
-                        );
+                        self.pending.push_back(QueuedCommand {
+                            command: Command::SetCategory(
+                                entry_id,
+                                category,
+                                REASON_USER.to_string(),
+                            ),
+                            kind: CommandKind::RenderAll,
+                            verb: String::from("set-category"),
+                        });
                     }
                     ScreenAction::AddCategoryNew { entry_id, name } => {
                         // The pinned T6/T8 order: ADD before SET; the add's
                         // refusal (duplicate name, bad name) prints and the
                         // set is STILL attempted — the existing category of
                         // the same name is what the user meant.
-                        run_command(runner, model, Command::AddCategory(name.clone(), None));
-                        run_command(
-                            runner,
-                            model,
-                            Command::SetCategory(entry_id, name, REASON_USER.to_string()),
-                        );
+                        self.pending.push_back(QueuedCommand {
+                            command: Command::AddCategory(name.clone(), None),
+                            kind: CommandKind::RenderAll,
+                            verb: String::from("add-category"),
+                        });
+                        self.pending.push_back(QueuedCommand {
+                            command: Command::SetCategory(entry_id, name, REASON_USER.to_string()),
+                            kind: CommandKind::RenderAll,
+                            verb: String::from("set-category"),
+                        });
                     }
                     ScreenAction::Refresh => {
-                        let (entries, categories) = fetch_assign_lists(runner, model);
-                        screen.ingest_lists(entries, categories);
+                        self.queue_assign_fetches();
                     }
                 }
             }
+            self.pump_queue(model, runner);
+            self.pump(runner, model);
             self.take_model_output(model);
             if leave {
                 // Back to the prompt line — NEVER an end of the interface
@@ -743,20 +797,44 @@ impl TuiApp {
                 self.input.clear();
                 self.cursor = 0;
                 let words = split_words(line.as_str());
+                if self.busy {
+                    // The pinned choice of T4: while a command runs, new
+                    // submits are IGNORED (the status says `working…`; no
+                    // cancel exists). The local ends still end the interface
+                    // — the running command is abandoned with the process.
+                    if words.len() == 1 && (words[0] == "exit" || words[0] == "quit") {
+                        return Control::Break;
+                    }
+                    return Control::Continue;
+                }
                 if local_screen_command(&words) == Some(ScreenCommand::Assign) {
                     // The assign screen opens with a FRESH pair of listings
-                    // (always fetch on OPEN: a re-entry without a fetch
-                    // would show a stale list).
-                    let (entries, categories) = fetch_assign_lists(runner, model);
-                    self.mode = Mode::Assign(AssignScreen::new(entries, categories));
+                    // QUEUED (always fetch on OPEN: a re-entry without a
+                    // fetch would show a stale list). The screen starts
+                    // EMPTY and ingests each half on its fetch outcome.
+                    self.mode = Mode::Assign(AssignScreen::new(Vec::new(), Vec::new()));
+                    self.queue_assign_fetches();
+                    self.pump_queue(model, runner);
+                    self.pump(runner, model);
                     self.take_model_output(model);
                 } else {
-                    let alive = model.handle_line(line.as_str(), runner);
-                    self.take_model_output(model);
-                    if !alive {
-                        // The local `quit`/`exit` (or the empty-line check the
-                        // model does) ending the interface — D9: nothing ran.
-                        return Control::Break;
+                    match model.start_line(line.as_str(), runner) {
+                        LineDisposition::Break => {
+                            // The local `quit`/`exit` (or the empty-line check the
+                            // model does) ending the interface — D9: nothing ran.
+                            self.take_model_output(model);
+                            return Control::Break;
+                        }
+                        LineDisposition::Handled => {
+                            self.take_model_output(model);
+                        }
+                        LineDisposition::Started => {
+                            self.busy = true;
+                            self.in_flight = Some(CommandKind::RenderAll);
+                            self.busy_verb = words[0].to_string();
+                            self.pump(runner, model);
+                            self.take_model_output(model);
+                        }
                     }
                 }
             }
@@ -817,6 +895,149 @@ impl TuiApp {
         return Control::Continue;
     }
 
+    /// The pair of assign-screen listings QUEUED as commands (T4): the two
+    /// fetches run one at a time, each staging its `result` table for the
+    /// screen ( [`CommandKind::FetchEntries`] / [`CommandKind::FetchCategories`]).
+    fn queue_assign_fetches(&mut self) {
+        self.pending.push_back(QueuedCommand {
+            command: Command::ListUnclassified(None),
+            kind: CommandKind::FetchEntries,
+            verb: String::from("list-unclassified"),
+        });
+        self.pending.push_back(QueuedCommand {
+            command: Command::ListCategories,
+            kind: CommandKind::FetchCategories,
+            verb: String::from("list-categories"),
+        });
+    }
+
+    /// Start QUEUED screen commands as the runner takes them: ONE at a time
+    /// (two commands never overlap the single session), in the order the
+    /// screen asked. A refused start appends the `lost:` line the model
+    /// appends for a refused command and moves on to the next queued one.
+    fn pump_queue(&mut self, model: &mut SessionModel, runner: &mut dyn CommandRunner) {
+        while !self.busy {
+            let Some(next) = self.pending.pop_front() else {
+                break;
+            };
+            match runner.start(next.command) {
+                Ok(()) => {
+                    self.busy = true;
+                    self.in_flight = Some(next.kind);
+                    self.busy_verb = next.verb;
+                    if next.kind == CommandKind::FetchEntries {
+                        self.staged_entries = Some(Vec::new());
+                    }
+                    if next.kind == CommandKind::FetchCategories {
+                        self.staged_categories = Some(Vec::new());
+                    }
+                    if let Mode::Assign(screen) = &mut self.mode {
+                        screen.busy = true;
+                    }
+                }
+                Err(reason) => {
+                    model.out.push(format!("lost: {}", reason.text));
+                }
+            }
+        }
+    }
+
+    /// Drain EVERYTHING the runner has to hand right now — never blocking,
+    /// the binary calls this after every key and every poll timeout of its
+    /// event loop. Against a scripted fake that releases at once this drains
+    /// a whole command; against the real runner it is the activity the
+    /// worker thread already read from the socket.
+    pub fn pump(&mut self, runner: &mut dyn CommandRunner, model: &mut SessionModel) {
+        while let Some(activity) = runner.poll() {
+            self.apply_activity(activity, model, runner);
+        }
+    }
+
+    /// Apply ONE piece of the in-flight command's activity (the fold the
+    /// binary drives as its runner hands it out): the spinner turns, an
+    /// event renders into the model's `out` — or, for a listing the assign
+    /// screen asked, STAGES its `result` table — and the outcome clears the
+    /// busy state, appends the outcome line through the model's own fold
+    /// (the very entries [`SessionModel::handle_line`] produces), commits a
+    /// staged listing into the screen that asked for it, and lets the next
+    /// queued screen command run. A screen left while its fetch ran drops
+    /// the staged rows (the stale rule of T10: nothing stale is shown).
+    pub fn apply_activity(
+        &mut self,
+        activity: Activity,
+        model: &mut SessionModel,
+        runner: &mut dyn CommandRunner,
+    ) {
+        self.spinner = self.spinner.wrapping_add(1);
+        let mut outcome_arrived = false;
+        match activity {
+            Activity::Event(event) => {
+                // What the event means to the fold is decided by the kind of
+                // the command that is running: a listing the assign screen
+                // asked for STAGES its whole `result` table (the terminal
+                // event carries it), everything else renders.
+                let kind = self.in_flight;
+                match (kind, &event) {
+                    (Some(CommandKind::FetchEntries), Event::Result(_cmd, payload)) => {
+                        if let Some(rows) = self.staged_entries.as_mut() {
+                            if let Some(tables) = cli::render::tables_of(payload) {
+                                for table in tables.iter() {
+                                    if table.name == "unclassified" {
+                                        rows.extend(unclassified_rows_of(table));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    (Some(CommandKind::FetchCategories), Event::Result(_cmd, payload)) => {
+                        if let Some(rows) = self.staged_categories.as_mut() {
+                            if let Some(tables) = cli::render::tables_of(payload) {
+                                for table in tables.iter() {
+                                    if table.name == "categories" {
+                                        rows.extend(category_rows_of(table));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    _other => {
+                        model.out.push(cli::render::render_event(&event));
+                    }
+                }
+            }
+            Activity::Outcome(outcome) => {
+                self.in_flight.take();
+                self.busy = false;
+                self.busy_verb.clear();
+                if let Mode::Assign(screen) = &mut self.mode {
+                    screen.busy = false;
+                }
+                if let Some(staged) = self.staged_entries.take() {
+                    if let Mode::Assign(screen) = &mut self.mode {
+                        screen.ingest_entries(staged);
+                    }
+                }
+                if let Some(staged) = self.staged_categories.take() {
+                    if let Mode::Assign(screen) = &mut self.mode {
+                        screen.ingest_categories(staged);
+                    }
+                }
+                outcome_arrived = model.apply_activity(Activity::Outcome(outcome));
+            }
+        }
+        if outcome_arrived {
+            self.pump_queue(model, runner);
+        }
+        self.take_model_output(model);
+    }
+
+    /// The binary's poll timeout went by with no key and no activity (T4):
+    /// the spinner of the `working…` state turns one step — the rotation is
+    /// event-driven, no timer lives in this module.
+    pub fn note_tick(&mut self) {
+        self.spinner = self.spinner.wrapping_add(1);
+    }
+
     /// Render the two panes: the log filling everything above the input row,
     /// bottom-aligned (the smart scroll: the newest rows unless the reader
     /// scrolled back with PageUp), and the input row below with the cursor
@@ -835,7 +1056,9 @@ impl TuiApp {
         }
     }
 
-    /// The prompt panes (T9): the log over the input row.
+    /// The prompt panes (T9): the log over the input row — while a command
+    /// runs (T4) the log's LAST row is the transient `working…` state (it is
+    /// no log entry and never reaches [`TuiApp::log`]).
     fn draw_prompt(&self, frame: &mut Frame) {
         let area = frame.area();
         let layout = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]);
@@ -844,7 +1067,22 @@ impl TuiApp {
         // The log pane: the display rows of the entries (a multi-line entry
         // splits into rows here), the visible window of `scrollback` rows
         // from the bottom, padded on top so a short log sits BOTTOM-aligned.
-        let rows = self.flat_rows();
+        // While busy, the transient working row rides below the newest entry.
+        let working = if self.busy {
+            let verb = if self.busy_verb.is_empty() {
+                String::new()
+            } else {
+                format!(" {}", self.busy_verb)
+            };
+            let glyph = SPINNER_GLYPHS[self.spinner % SPINNER_GLYPHS.len()];
+            Some(format!("{glyph} working…{verb}"))
+        } else {
+            None
+        };
+        let mut rows = self.flat_rows();
+        if let Some(text) = working.as_ref() {
+            rows.push(text.as_str());
+        }
         let visible = log_area.height as usize;
         let end = rows.len().saturating_sub(self.scrollback);
         let start = end.saturating_sub(visible);
@@ -914,15 +1152,17 @@ mod tests {
     use crate::model::SessionModel;
     use cli::session::Outcome;
     use proto::command::Command;
-    use proto::event::Event;
 
     /// The scripted runner of these tests: it records the COMMANDS (as debug
     /// text, the commands are not readable another way here) and answers the
     /// scripted outcome, one script entry per call, exactly the
-    /// `tui_lifecycle` fake's job in miniature.
+    /// `tui_lifecycle` fake's job in miniature — over the SPLIT seam: the
+    /// outcome is queued as the one activity of the command, poll hands it
+    /// out and the app's pump drains it (a scripted fake is never empty).
     struct FakeRunner {
         script: Vec<Outcome>,
         commands: Vec<String>,
+        pending: std::collections::VecDeque<Activity>,
     }
 
     impl FakeRunner {
@@ -930,18 +1170,26 @@ mod tests {
             return FakeRunner {
                 script: script,
                 commands: Vec::new(),
+                pending: std::collections::VecDeque::new(),
             };
         }
     }
 
     impl CommandRunner for FakeRunner {
-        fn run(&mut self, command: Command, _on_event: &mut dyn FnMut(&Event)) -> Outcome {
+        fn start(&mut self, command: Command) -> Result<(), crate::model::TuiError> {
             self.commands.push(format!("{command:?}"));
-            if self.commands.len() - 1 < self.script.len() {
+            let outcome = if self.commands.len() - 1 < self.script.len() {
                 // The closed stream of a `shutdown`: the scripted answer.
-                return self.script.swap_remove(self.commands.len() - 1);
-            }
-            return Outcome::Ended;
+                self.script.swap_remove(self.commands.len() - 1)
+            } else {
+                Outcome::Ended
+            };
+            self.pending.push_back(Activity::Outcome(outcome));
+            return Ok(());
+        }
+
+        fn poll(&mut self) -> Option<Activity> {
+            return self.pending.pop_front();
         }
     }
 

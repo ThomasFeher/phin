@@ -37,25 +37,90 @@
 //! takes the command by VALUE because `proto`'s frames are not `Clone` and
 //! `cli::session::Client::run` consumes its command — the plan's
 //! `&proto::Command` sketch cannot be met against the committed client.
-//! Quoting is NOT supported: [`split_words`] splits on whitespace, which is
-//! the documented limitation of a plain-terminal REPL without a parser.
+//! The seam is SPLIT (T4, D4-A): [`CommandRunner::start`] accepts ONE command
+//! and answers at once, [`CommandRunner::poll`] hands out the session's
+//! activity as it arrived — each piece one [`Activity`] at a time, never
+//! blocking a caller that asks whether anything is ready. [`SessionModel`]
+//! consumes the whole activity of one command through
+//! [`SessionModel::handle_line`] (start, then pump until the outcome), while
+//! the live TUI flushes through [`SessionModel::start_line`] and applies
+//! activity as it arrives — the de-blocking of the key handler is the
+//! binary's, the worker thread lives ONLY in `main`, this seam is a plain
+//! trait with no threads in it. Quoting is NOT supported: [`split_words`]
+//! splits on whitespace, which is the documented limitation of a plain-terminal
+//! REPL without a parser.
 
 use cli::session::Outcome;
 use proto::command::Command;
 use proto::event::Event;
 
 /// The seam between the screen model and the daemon: whoever runs the typed
-/// command and reports how it ended. `main` implements this over
-/// [`cli::session::Client`] (re-opening it when the session was lost), and the
-/// tests script a whole session through a fake.
+/// command in the background and hands its activity out one piece at a time.
+/// `main` implements this over [`cli::session::Client`] ON A WORKER THREAD
+/// (D4-A — the client is MOVED to the thread, never shared, and re-opened
+/// when the session was lost), and the tests script a whole session through
+/// a fake that releases one scripted piece per poll.
 ///
 /// The command is OWNED, exactly as `cli::session::Client::run` owns it:
 /// `proto`'s frames carry no `Clone`, so a reference could not become a frame
 /// anyway.
 pub trait CommandRunner {
-    /// Send the ONE command, handing every event of the session to `on_event`
-    /// in the order the daemon wrote it, and report the terminal outcome.
-    fn run(&mut self, command: Command, on_event: &mut dyn FnMut(&Event)) -> Outcome;
+    /// Accept the ONE command; the answer returns at once and the session's
+    /// activity arrives through [`CommandRunner::poll`]. TWO commands never
+    /// overlap: a start while one is in flight is refused
+    /// ([`TuiError`]) — the UI ignores new submits while working.
+    fn start(&mut self, command: Command) -> Result<(), TuiError>;
+
+    /// The NEXT piece of activity, [`None`] when nothing is ready right now
+    /// (this never blocks). Every command ends with exactly one
+    /// [`Activity::Outcome`], the same typed end [`cli::session`] reports.
+    fn poll(&mut self) -> Option<Activity>;
+}
+
+/// One piece of a running command's activity: an event the daemon sent, or
+/// the terminal outcome of the command (the outcome of every kind, the lost
+/// and ended lines included, is the model's to show).
+#[derive(Debug)]
+pub enum Activity {
+    /// One event of the session, in the order the daemon wrote it, the
+    /// terminal event included.
+    Event(Event),
+    /// The end of the command: the same [`Outcome`] the blocking session
+    /// client answers, and the LAST activity of that command.
+    Outcome(Outcome),
+}
+
+/// Why a [`CommandRunner::start`] refused: the text says what the user (or
+/// the screen) should know; the UI shows it as a `lost:` line exactly like a
+/// lost session.
+#[derive(Debug)]
+pub struct TuiError {
+    /// The reason, already in the interface's own words.
+    pub text: String,
+}
+
+impl TuiError {
+    /// The refusal with the given text.
+    pub fn new(text: &str) -> TuiError {
+        return TuiError {
+            text: text.to_string(),
+        };
+    }
+}
+
+/// What [`SessionModel::start_line`] made of one input line, before any of
+/// its activity arrived: the screen's busy state is the CALLER's to record
+/// on [`LineDisposition::Started`] and to clear on the outcome.
+#[derive(Debug, PartialEq, Eq)]
+pub enum LineDisposition {
+    /// Nothing runs: the line was empty, or a usage error was already
+    /// appended to `out`.
+    Handled,
+    /// The runner accepted the command: its activity arrives through
+    /// [`CommandRunner::poll`].
+    Started,
+    /// The local `exit` / `quit` (D9): the interface ends, nothing ran.
+    Break,
 }
 
 /// The screen of the REPL: the lines shown to the user, oldest first.
@@ -73,12 +138,37 @@ pub struct SessionModel {
 impl SessionModel {
     /// Consume one line of REPL input. `true` keeps the REPL running, `false`
     /// ends it (the local `exit` / `quit`, and only those: no protocol frame
-    /// goes out — D9).
+    /// goes out — D9). Over the SPLIT seam this is the BLOCKING shape of the
+    /// REPL: [`SessionModel::start_line`] and then a pump that waits (with a
+    /// bounded sleep between empty polls) until the command's
+    /// [`Activity::Outcome`] — the REPL fallback prints each entry exactly
+    /// once, so the whole command has to be over before the next line is
+    /// read; the live TUI path uses the split halves instead and never
+    /// blocks the screen.
     pub fn handle_line(&mut self, line: &str, runner: &mut dyn CommandRunner) -> bool {
+        match self.start_line(line, runner) {
+            LineDisposition::Break => false,
+            LineDisposition::Handled => true,
+            LineDisposition::Started => {
+                self.pump_until_outcome(runner);
+                true
+            }
+        }
+    }
+
+    /// The PARSE half of [`SessionModel::handle_line`]: the local rules and
+    /// the verb table, and — for every real command — exactly one
+    /// [`CommandRunner::start`]. Nothing is pumped: the caller either pumps
+    /// to the end (the REPL) or applies activity as it arrives (the live
+    /// TUI), recording the busy state on [`LineDisposition::Started`]. A
+    /// refused start (a runner that could not take the command) appends the
+    /// `lost:` line the REPL appends for a lost session and answers
+    /// [`LineDisposition::Handled`].
+    pub fn start_line(&mut self, line: &str, runner: &mut dyn CommandRunner) -> LineDisposition {
         let words = split_words(line);
         if words.is_empty() {
             // An empty line is no command and no complaint.
-            return true;
+            return LineDisposition::Handled;
         }
         if words.len() == 1 && (words[0] == "exit" || words[0] == "quit") {
             // Local end of the REPL: NOTHING was run, NOTHING is appended, and
@@ -86,7 +176,7 @@ impl SessionModel {
             // argument stays in the verb table's reach, which answers
             // "unknown command: exit" — the strict spelling pins that an
             // argument the model silently dropped was never intended.
-            return false;
+            return LineDisposition::Break;
         }
         match cli::args::parse_verb(&words) {
             Err(reason) => {
@@ -97,16 +187,55 @@ impl SessionModel {
                 for usage_line in cli::args::usage_text().lines() {
                     self.out.push(usage_line.to_string());
                 }
-                return true;
+                return LineDisposition::Handled;
             }
-            Ok(command) => {
-                let out = &mut self.out;
-                let outcome = runner.run(command, &mut |event| {
-                    out.push(cli::render::render_event(event));
-                });
+            Ok(command) => match runner.start(command) {
+                Err(reason) => {
+                    self.out.push(format!("lost: {}", reason.text));
+                    return LineDisposition::Handled;
+                }
+                Ok(()) => return LineDisposition::Started,
+            },
+        }
+    }
+
+    /// The BLOCKING half of [`SessionModel::handle_line`]: apply activity from
+    /// [`CommandRunner::poll`] — one event rendered per entry, the outcome
+    /// appended after them — until the command's [`Activity::Outcome`]. An
+    /// empty poll is the worker still reading the socket: the wait is a
+    /// bounded sleep, never a spin.
+    pub fn pump_until_outcome(&mut self, runner: &mut dyn CommandRunner) {
+        loop {
+            match runner.poll() {
+                None => {
+                    std::thread::sleep(std::time::Duration::from_millis(PUMP_POLL_SLEEP_MS));
+                }
+                Some(activity) => {
+                    if self.apply_activity(activity) {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Apply ONE piece of activity to the screen model: an event renders
+    /// through the CLI renderer as ONE entry (D4 — the TUI does NOT re-render
+    /// events, it reuses the CLI renderer), the outcome appends the typed end
+    /// line exactly once and answers `true` (the caller clears its busy state
+    /// on that answer). `apply_activity` is the fold the live TUI drives with
+    /// the SAME entries in the SAME order the blocking pump produces.
+    pub fn apply_activity(&mut self, activity: Activity) -> bool {
+        let out = &mut self.out;
+        match activity {
+            Activity::Event(event) => {
+                out.push(cli::render::render_event(&event));
+                return false;
+            }
+            Activity::Outcome(outcome) => {
                 match outcome {
                     // The terminal event of a `result`/`cancelled` and an
-                    // `error` event were handed to `on_event` already: the
+                    // `error` event arrived as an activity already: the
                     // rendered line IS the status line.
                     Outcome::Done(_event) | Outcome::Error(_event) => {}
                     // `shutdown`: the closed stream was the answer, with no
@@ -114,14 +243,14 @@ impl SessionModel {
                     // plan's
                     // status list has no variant for it, so this line names it.
                     Outcome::Ended => {
-                        self.out.push(String::from("ended: daemon shut down"));
+                        out.push(String::from("ended: daemon shut down"));
                     }
                     // The REPL's `main` re-opens the session before the NEXT
                     // command (`architecture.md`, "Risks and Technical
                     // Debts"); this line only says what
                     // happened since the last one.
                     Outcome::Lost(reason) => {
-                        self.out.push(format!("lost: {reason}"));
+                        out.push(format!("lost: {reason}"));
                     }
                 }
                 return true;
@@ -136,6 +265,11 @@ impl SessionModel {
 pub fn split_words(line: &str) -> Vec<String> {
     return line.split_whitespace().map(|one| one.to_string()).collect();
 }
+
+/// How long [`SessionModel::pump_until_outcome`] sleeps when a poll found
+/// nothing ready: long enough to spare the CPU, short enough that the REPL
+/// never notices the wait.
+const PUMP_POLL_SLEEP_MS: u64 = 2;
 
 /// A local screen command of the TUI (T10, D20): a token the shell answers by
 /// CHANGING SCREEN instead of by sending a command — the twin of the

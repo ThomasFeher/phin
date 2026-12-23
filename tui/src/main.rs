@@ -34,6 +34,7 @@
 use std::io::BufRead;
 use std::io::IsTerminal;
 use std::path::PathBuf;
+use std::sync::mpsc;
 
 use cli::args;
 use cli::session;
@@ -43,12 +44,15 @@ use crossterm::event::KeyEvent;
 use crossterm::event::KeyEventKind;
 use crossterm::event::KeyModifiers;
 use proto::command::Command;
+use proto::event::ErrorReason;
 use proto::event::Event;
 use tui::app::Control;
 use tui::app::KeyInfo;
 use tui::app::TuiApp;
+use tui::model::Activity;
 use tui::model::CommandRunner;
 use tui::model::SessionModel;
+use tui::model::TuiError;
 
 /// The ONE session of the REPL process: the client stays open across commands
 /// (one connection, one `hello`, many commands — `core-protocol.md`,
@@ -56,59 +60,220 @@ use tui::model::SessionModel;
 /// session that ended (`lost` or the daemon's answer to `shutdown`) is DROPPED
 /// so the next command opens a fresh one (`architecture.md`, "Risks and
 /// Technical Debts").
+///
+/// T4 (D4-A, the de-blocking of the TUI): ONE session worker thread (the
+/// threading precedent of `core::technical::plugin_proc`) owns the client
+/// for the life of the interface; the main thread only SENDS commands over
+/// a `std::sync::mpsc` channel and drains the session's activity back
+/// without ever blocking the screen. The client NEVER crosses the thread
+/// boundary — `cli::session::Client` is NOT `Send` (it holds
+/// `core::technical::transport::SharedClock`, an `Rc` clock), so the review
+/// focus "no `Rc` leaks across threads" is held by CONSTRUCTION: the client
+/// is opened, used and dropped ON the worker, and only owned copies of the
+/// plain `proto` frames ([`owned_event`]) travel the channel. One command
+/// at a time reaches the worker (the screen ignores submits while busy and
+/// the seam refuses a second start), and the client survives BETWEEN the
+/// worker's commands — one connection, one `hello`, many commands, the
+/// reuse-and-reopen rule of the old main-thread runner, lived by the
+/// worker.
 struct Daemon {
     /// The resolved `--data-dir` (D2: the current directory when absent).
     data_dir: PathBuf,
     /// The resolved `--core-executable` (D2: the sibling `phin-core`, else PATH
     /// `phin-core`).
     core_executable: String,
-    /// The session connection, [`None`] between "there is no session" and the
-    /// next command's re-open (`None` at the very start too: the first command
-    /// is what finds or spawns the daemon, exactly as it is for the CLI).
-    client: Option<session::Client>,
+    /// The main-thread end of the worker's command channel, [`None`] before
+    /// the first command (the worker is BORN with it) — keeping one sender
+    /// alive is what keeps the worker alive with the interface.
+    command_tx: Option<mpsc::Sender<Command>>,
+    /// The main-thread end of the worker's activity channel, [`None`] before
+    /// the worker exists or after its end was detected.
+    receiver: Option<mpsc::Receiver<WorkerMessage>>,
+    /// The session worker thread, [`None`] before the first command: at most
+    /// ONE command is in flight at a time, and quitting the interface leaves
+    /// the worker blocked in its `recv` out the process (fine — the process
+    /// exits).
+    worker: Option<std::thread::JoinHandle<()>>,
+    /// Set between [`CommandRunner::start`] and the delivery of the command's
+    /// outcome: the seam's own guard that the ONE client never sees two
+    /// commands at once.
+    in_flight: bool,
+}
+
+/// One piece of the worker's report: an event it read, or the end of the
+/// command. (The client itself is NEVER reported — it stays on the worker
+/// thread, `Send`-free by construction.)
+enum WorkerMessage {
+    /// One event of the session, copied out of the client's read loop by
+    /// [`owned_event`] (the frames are not `Clone` and the read loop hands
+    /// the closure a reference).
+    Event(Event),
+    /// The terminal outcome of the command.
+    Done(session::Outcome),
 }
 
 impl CommandRunner for Daemon {
-    fn run(&mut self, command: Command, on_event: &mut dyn FnMut(&Event)) -> session::Outcome {
-        if self.client.is_none() {
-            // The transparent re-open: `Client::open` follows the whole D2
-            // discovery rule (connect through a readable lock, else spawn),
-            // and its failure text already names the configured address
-            // (`architecture.md`, "Interface start-up (connect or spawn)").
-            // A failed open leaves `None` in place, so the NEXT line tries
-            // again — the REPL never dies on one unreachable daemon.
-            match session::Client::open(&self.data_dir, self.core_executable.as_str()) {
-                Err(reason) => {
-                    return session::Outcome::Lost(reason);
+    fn start(&mut self, command: Command) -> Result<(), TuiError> {
+        if self.in_flight {
+            // The screen ignores submits while a command runs; this is the
+            // seam's guard that the ONE client never gets two at once.
+            return Err(TuiError::new("a command is already running"));
+        }
+        if self.worker.is_none() {
+            // The worker is born with the FIRST command and lives as long as
+            // the interface: the client it opens survives BETWEEN commands
+            // exactly like the main-thread client did.
+            let (command_tx, commands) = mpsc::channel();
+            let (report_tx, reports) = mpsc::channel();
+            self.command_tx = Some(command_tx.clone());
+            self.receiver = Some(reports);
+            let data_dir = self.data_dir.clone();
+            let core_executable = self.core_executable.clone();
+            self.worker = Some(std::thread::spawn(move || {
+                // The client lives HERE, on this thread, for the whole
+                // process — opened, used and dropped without ever crossing a
+                // thread boundary.
+                let mut client = Option::<session::Client>::None;
+                while let Ok(command) = commands.recv() {
+                    // The transparent re-open, ON THE WORKER: `Client::open`
+                    // follows the whole D2 discovery rule (connect through a
+                    // readable lock, else spawn), and its failure text
+                    // already names the configured address
+                    // (`architecture.md`, "Interface start-up (connect or
+                    // spawn)"). A failed open leaves no client behind, so the
+                    // NEXT command tries again — the interface never dies on
+                    // one unreachable daemon.
+                    let mut held = match client.take() {
+                        Some(old) => old,
+                        None => match session::Client::open(&data_dir, core_executable.as_str()) {
+                            Err(reason) => {
+                                let _ = report_tx
+                                    .send(WorkerMessage::Done(session::Outcome::Lost(reason)));
+                                continue;
+                            }
+                            Ok(opened) => opened,
+                        },
+                    };
+                    let outcome = held.run(command, &mut |event| {
+                        let _ = report_tx.send(WorkerMessage::Event(owned_event(event)));
+                    });
+                    match &outcome {
+                        // A lost session is not trustable for a next command
+                        // (the protocol says nothing can be trusted after a
+                        // broken line, and an idle timeout left no daemon at
+                        // all), and the closed stream of a `shutdown` is the
+                        // end of THAT daemon: in both cases the client is
+                        // DROPPED and the next command re-opens one.
+                        session::Outcome::Lost(_) | session::Outcome::Ended => {}
+                        _other => {
+                            client = Some(held);
+                        }
+                    }
+                    let _ = report_tx.send(WorkerMessage::Done(outcome));
                 }
-                Ok(opened) => {
-                    self.client = Some(opened);
-                }
+            }));
+        }
+        let sent = match self.command_tx.as_ref() {
+            Some(tx) => tx.send(command).map_err(|_| ()),
+            None => Err(()),
+        };
+        match sent {
+            Ok(()) => {
+                self.in_flight = true;
+                return Ok(());
+            }
+            Err(()) => {
+                // The worker is gone (its panic or channel death is the only
+                // way here): the next command re-open builds the whole pair
+                // again.
+                self.worker = None;
+                self.command_tx = None;
+                self.receiver = None;
+                return Err(TuiError::new("the session worker was gone"));
             }
         }
-        let client = match self.client.as_mut() {
-            None => {
-                // Unreachable: the `None` above either opened or returned.
-                return session::Outcome::Lost(
-                    "no session is open and none could be opened".to_string(),
-                );
-            }
+    }
+
+    fn poll(&mut self) -> Option<Activity> {
+        let receiver = match self.receiver.as_ref() {
+            None => return None,
             Some(held) => held,
         };
-        let outcome = client.run(command, on_event);
-        match &outcome {
-            // A lost session is not trustable for a next command (the protocol
-            // says nothing can be trusted after a broken line, and an idle
-            // timeout left no daemon at all), and the closed stream of a
-            // `shutdown` is the end of THAT daemon: in both cases the session
-            // is dropped and the next command re-opens one.
-            session::Outcome::Lost(_) | session::Outcome::Ended => {
-                self.client = None;
-            }
-            _other => {}
+        enum Take {
+            Piece(Activity),
+            Idle,
+            Gone,
         }
-        return outcome;
+        // NEVER blocking: `try_recv` is the whole point — the UI keeps its
+        // 250 ms rhythm whatever the worker is reading on the socket.
+        let take = loop {
+            match receiver.try_recv() {
+                Ok(WorkerMessage::Event(event)) => break Take::Piece(Activity::Event(event)),
+                Ok(WorkerMessage::Done(outcome)) => {
+                    self.in_flight = false;
+                    break Take::Piece(Activity::Outcome(outcome));
+                }
+                Err(mpsc::TryRecvError::Empty) => break Take::Idle,
+                Err(mpsc::TryRecvError::Disconnected) => break Take::Gone,
+            }
+        };
+        match take {
+            Take::Piece(activity) => return Some(activity),
+            Take::Idle => return None,
+            Take::Gone => {
+                self.receiver = None;
+                self.worker = None;
+                self.command_tx = None;
+                if self.in_flight {
+                    // The worker thread is GONE without its Done (its own
+                    // panic is the only way here): nothing on that session
+                    // can be trusted — the same typed end the read loop
+                    // answers for a broken line, and the next command
+                    // re-opens the worker and the session.
+                    self.in_flight = false;
+                    return Some(Activity::Outcome(session::Outcome::Lost(
+                        "the command thread ended without an outcome".to_string(),
+                    )));
+                }
+                return None;
+            }
+        }
     }
+}
+
+/// Copy an event out of the worker's read loop (the frames are not `Clone`
+/// and `session::Client::run` hands its closure a reference; the typed
+/// [`Activity`] the seam pins is OWNED, so the copy happens HERE, on the
+/// worker's side, never on the shared socket).
+fn owned_event(event: &Event) -> Event {
+    return match event {
+        Event::Hello(nonce, session_id, version, store) => {
+            Event::Hello(nonce.clone(), session_id.clone(), *version, store.clone())
+        }
+        Event::Progress(cmd, done, total, file, unit) => {
+            Event::Progress(cmd.clone(), *done, *total, file.clone(), unit.clone())
+        }
+        Event::Log(level, text) => Event::Log(level.clone(), text.clone()),
+        Event::Result(cmd, payload) => Event::Result(cmd.clone(), payload.clone()),
+        Event::Error(cmd, reason, text) => {
+            Event::Error(cmd.clone(), owned_reason(reason), text.clone())
+        }
+        Event::Cancelled(cmd) => Event::Cancelled(cmd.clone()),
+    };
+}
+
+/// The copy of one error code ([`owned_event`] cannot move out of a
+/// reference; `proto`'s frames carry no `Clone`, but the codes are plain
+/// words).
+fn owned_reason(reason: &ErrorReason) -> ErrorReason {
+    return match reason {
+        ErrorReason::UnknownCommand => ErrorReason::UnknownCommand,
+        ErrorReason::PluginFailed => ErrorReason::PluginFailed,
+        ErrorReason::ConverterMissing => ErrorReason::ConverterMissing,
+        ErrorReason::Io => ErrorReason::Io,
+        ErrorReason::Busy => ErrorReason::Busy,
+        ErrorReason::Other(text) => ErrorReason::Other(text.clone()),
+    };
 }
 
 fn main() {
@@ -128,7 +293,10 @@ fn main() {
     let mut daemon = Daemon {
         data_dir: data_dir,
         core_executable: core_executable,
-        client: None,
+        command_tx: None,
+        receiver: None,
+        worker: None,
+        in_flight: false,
     };
     // The TTY gate (T9, pinned): the real terminal UI needs a terminal on
     // BOTH streams; anything less (a pipe, a file, a redirect) runs the
@@ -212,13 +380,23 @@ fn run_terminal(daemon: &mut Daemon) -> i32 {
     return code;
 }
 
-/// The TUI event loop: draw the two panes, block on the next key event,
-/// translate it into [`KeyInfo`], and let `tui::app::TuiApp` decide what it
-/// changes (Enter flushes the input line through the SAME `SessionModel`;
-/// a local quit answers [`Control::Break`], never a `shutdown` — D9). A
-/// resize only updates the page height; the redraw on the next turn of the
-/// loop picks up the new size (ratatui's rule). A draw or read error ends
-/// the loop with code 1; a [`Control::Break`] ends it with 0.
+/// The TUI event loop (T4's poll-driven shape, D4-A): draw the two panes,
+/// wait AT MOST [`INPUT_POLL_TIMEOUT_MS`] for the next key (`event::poll`
+/// never blocks the loop for longer than that), translate the key into
+/// [`KeyInfo`], and let `tui::app::TuiApp` decide what it changes (Enter
+/// STARTS the input line through the SAME `SessionModel` and answers at
+/// once — the command keeps running on the `Daemon`'s worker thread while
+/// the screen lives on); a local quit answers [`Control::Break`], never a
+/// `shutdown` — D9). AFTER every turn of the loop the worker's channel is
+/// drained WITHOUT blocking, each piece through [`TuiApp::apply_activity`]
+/// into the log — a command's progress therefore shows up as it arrives,
+/// and the `working…` state turns its spinner on every activity and every
+/// timeout. A redraw happens when a key was handled or any activity
+/// arrived; a poll-timeout-only turn redraws only while a command runs (the
+/// spinner). A resize only updates the page height; the redraw on the next
+/// turn of the loop picks up the new size (ratatui's rule). A draw, poll or
+/// read error ends the loop with code 1; a [`Control::Break`] ends it with
+/// 0.
 fn app_loop(terminal: &mut ratatui::DefaultTerminal, daemon: &mut Daemon) -> i32 {
     let mut model = SessionModel { out: Vec::new() };
     let mut app = TuiApp::new();
@@ -233,31 +411,66 @@ fn app_loop(terminal: &mut ratatui::DefaultTerminal, daemon: &mut Daemon) -> i32
         return 1;
     }
     loop {
-        let event = match event::read() {
+        let mut redraw = false;
+        match event::poll(std::time::Duration::from_millis(INPUT_POLL_TIMEOUT_MS)) {
             Err(reason) => {
-                eprintln!("phin: the input could not be read: {reason}");
+                eprintln!("phin: the input could not be waited for: {reason}");
                 return 1;
             }
-            Ok(held) => held,
-        };
-        match event {
-            event::Event::Key(key) if key.kind == KeyEventKind::Press => {
-                if app.handle_key(key_info_of(&key), &mut model, daemon) == Control::Break {
-                    break;
+            Ok(true) => {
+                let event = match event::read() {
+                    Err(reason) => {
+                        eprintln!("phin: the input could not be read: {reason}");
+                        return 1;
+                    }
+                    Ok(held) => held,
+                };
+                match event {
+                    event::Event::Key(key) if key.kind == KeyEventKind::Press => {
+                        if app.handle_key(key_info_of(&key), &mut model, daemon) == Control::Break {
+                            break;
+                        }
+                        redraw = true;
+                    }
+                    event::Event::Resize(_width, height) => {
+                        app.page_height = (height as usize).saturating_sub(1);
+                        redraw = true;
+                    }
+                    _other => {}
                 }
             }
-            event::Event::Resize(_width, height) => {
-                app.page_height = (height as usize).saturating_sub(1);
+            Ok(false) => {
+                // The timeout went by with no key: the spinner turns, and a
+                // frame only changes while a command runs.
+                app.note_tick();
+                redraw = app.busy;
             }
-            _other => {}
         }
-        if let Err(reason) = terminal.draw(|frame| app.draw(frame)) {
-            eprintln!("phin: the frame could not be drawn: {reason}");
-            return 1;
+        // Drain the worker's channel, NEVER blocking (the review focus of
+        // T4: the channel drain cannot stall the UI; at most ONE activity
+        // piece per turn below is enough for a live-enough redraw, the rest
+        // waits for the next turn).
+        let mut activity_seen = false;
+        while let Some(activity) = daemon.poll() {
+            app.apply_activity(activity, &mut model, daemon);
+            activity_seen = true;
+        }
+        if activity_seen {
+            redraw = true;
+        }
+        if redraw {
+            if let Err(reason) = terminal.draw(|frame| app.draw(frame)) {
+                eprintln!("phin: the frame could not be drawn: {reason}");
+                return 1;
+            }
         }
     }
     return 0;
 }
+
+/// How long the TUI event loop waits for a key at most before checking the
+/// worker's activity and turning the spinner (T4, pinned at 250 ms).
+const INPUT_POLL_TIMEOUT_MS: u64 = 250;
 
 /// One key event of the terminal crate translated into the app's OWN
 /// vocabulary (the app imports nothing of the terminal crate — the purity

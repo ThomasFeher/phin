@@ -12,8 +12,8 @@ VCS: git | branch: main | base: 0260bf64fcfb68200aae681874dd4a81ccf7ea69 | plan 
 |----|-------------------------------|--------|--------------|----------------|
 | T1 | DONE | 1 | 1fd8833 | dev:01MAHE528VM76VJBKVA7BADVKB/dev-t1; rev:01MAHH2Y1W1A302800FCQQF29N/rev-t1 |
 | T2 | DONE | 1 | ec3422a | dev:01MAHJAGAXRNHNGW47Q6TJSZR5/dev-t2; rev:01MAHN006D237FGD43VJZC8B4K/rev-t2 |
-| T3 | REVIEW | 1 | | dev:01MAHQ7901Y2YV1AMFRHB88HQH/dev-t3; rev:01MAHTTY2CABKHRG3ENW8GQ4CH/rev-t3 |
-| T4 | TODO | 0 | | |
+| T3 | DONE | 1 | 9a3b62d | dev:01MAHQ7901Y2YV1AMFRHB88HQH/dev-t3; rev:01MAHTTY2CABKHRG3ENW8GQ4CH/rev-t3 |
+| T4 | USER_REVIEW | 1 | | dev:01MAHWAVR63NZPXEECAXRD8GV3/dev-t4; rev:01MAJ8EF0TCTF9DSFY5W54EMP3/rev-t4 |
 | T5 | TODO | 0 | | |
 | T6 | TODO | 0 | | |
 | T7 | TODO | 0 | | |
@@ -21,6 +21,13 @@ VCS: git | branch: main | base: 0260bf64fcfb68200aae681874dd4a81ccf7ea69 | plan 
 <!-- Checkpoint B1 (kind: review, ref T4, position after T4) is a user barrier on the T4 row; no separate row. -->
 
 ## Findings log (implementation)
+- [reviewer] T4 APPROVE cycle 1: key handler never blocks, non-blocking try_recv drain, new pins prove progress + `working…` drawn BEFORE result frame; lost-mid-session ordering + render-shape pins preserved; persistent-worker deviation provably forced by Client's Rc clock (transport.rs:337) and preserves all D4-A invariants — source: rev-t4
+- [reviewer] minor notes (accepted unfixed): vestigial inner loop main.rs:209; Esc-leave-while-busy leaves queued fetches running (prompt busy-blocked until drained); `working…` row clipped when scrolled back (scrollback>0) — cosmetic — source: rev-t4 findings 2-4
+- [reviewer] note: 2ms pump sleep lives in model.rs (sleep, not thread/channel; purity gate app.rs-only unaffected) — source: rev-t4 finding 5
+- [developer] T4: `cli::session::Client` is NOT `Send` — holds `SharedClock = Rc<RefCell<CommandClock>>` from transport; per-command moved client cannot compile on a worker thread. Implemented ONE persistent worker thread that CREATES/owns the Client on itself (never crosses boundary; no Rc leaks by construction), commands via mpsc, connection reused (one hello, many commands). D4-A (worker thread + mpsc in main.rs) shape unchanged. — source: dev-t4
+- [developer] T4: worker copies non-Clone `&Event` frames into owned proto frames (`owned_event`/`owned_reason`) before channel send; `Client::run` untouched; worker panic -> synthesized `Outcome::Lost`; REPL fallback routed through same seam. — source: dev-t4
+- [reviewer] T3 APPROVE cycle 1: D6-B arm exactly as specified (last_command only, gated on in_flight, inert after terminal; no commands_read mutation; sole commands_read mutator is read side :581); doc edit confined to Shutdown row, proto doc-pin proves; developer's inertness finding verified true (single in_flight=true writer :676; analysis host table/end/error only); A3 evidence checked against code — source: rev-t3
+- [reviewer] minor (T3, unfixed by design): transport.rs:232,:414,:2391 + transport_cfg.rs:403 doc comments still quote "without commands" (brief said keep everything else); optional wording drift — source: rev-t3 finding 2
 - [developer] T3: D6-B arm (outbound progress/log while in_flight re-arms clock) is inert in every current connection shape — daemon clock's in_flight never set; interface sink never writes progress/log; direct clock test only (mutation-verified). Real content of T3 = protocol/doc rule. — source: dev-t3
 - [developer] T3: analysis_host.rs read loop accepts ONLY table/end/error (probe refused, any other event => invalid_line) — a fake plugin cannot stream progress to the wire; brief step 5 impossible. — source: dev-t3
 - [developer] T2: brief internal contradiction (step 3 "every ~2 MB when total unknown" vs step 4/edge-cases/acceptance "content_length None ⇒ milestone-only, no byte counters") — developer implemented the latter (majority + pinned acceptance); 2 MB fallback left dead deliberately — source: dev-t2 handoff
@@ -53,3 +60,9 @@ T2 reviewer confirmed (finding 4): the 03_plan_T2 brief contradicts itself (step
 Decider: developer (code-verified) + orchestrator (accepted). Source: dev-t3 handoff with mutation check. Evidence: (1) the D6-B re-arm arm is observationally inert in the current build — the daemon-side clock's `in_flight` is never set (daemon never writes inbound commands) and the interface-side sink never writes progress/log; session survival during streaming comes from #20's untimed in-flight reads + terminal re-arms; the direct clock-level pin is the only test that can exercise the arm (mutation-verified: removing it fails only that test). (2) Brief step 5 (child-daemon lifecycle test with sleep-with-progress fake) is impossible: `analysis_host.rs` accepts only `table`/`end`/`error`; a plugin progress line becomes an invalid-line. Amended 03_plan_T3_liveness-rearm.md: step 5 + lifecycle acceptance withdrawn with evidence inline. Content of D6-B remains the protocol/doc amendment itself, which is what the user decision D6-B asked for. Optional future pin (sleep-with-slow-files on fake_importer.py) noted in the amendment, not tasked.
 
 ## User review log (implementation)
+### B1 (barrier on T4) - pending
+- Change: uncommitted T4 work — `tui/src/main.rs` (persistent worker thread + mpsc Daemon, poll-driven app_loop), `tui/src/model.rs` (CommandRunner split start/poll + Activity + shared fold), `tui/src/app.rs` (non-blocking handle_key, busy/`working…` + spinner, submits-while-busy ignored, AssignScreen.busy repurposed), tests `tui/tests/tui_lifecycle.rs` (+2 new pins), `tui/tests/main_open_assign.rs`, `tui/tests/assign_screen_state_machine.rs`
+- Run: `cd /mnt/ssd/tom/src/phin && cargo build -p phin-tui -p phin-core -p phin-cli && rm -f /mnt/ssd/tom/src/phin_test/2025/state/core.lock && ./target/debug/phin-tui --data-dir=/mnt/ssd/tom/src/phin_test/2025`
+- Expect: inside the TUI type `analyze biggest-spendings` — status/log row shows `working…analyze` with rotating spinner immediately, live `progress …` lines stream per text DURING the run (never a silent hang), result tables after; keystrokes stay responsive (typing/scrolling works mid-command); submits while busy are ignored; `quit` exits cleanly (exit 0, daemon left running is fine). Optionally try `import` or arrow/scrollback mid-command.
+- Provisional after this: T5 (GUI — provisional until B1 per D7-A) then T6, T7; verdict: approved -> commit T4+B1, start T5; changes -> dev cycle with your feedback; rejected -> discard|keep|re-plan question
+- Verdict: <pending — please answer approved | changes | rejected | re-plan>
