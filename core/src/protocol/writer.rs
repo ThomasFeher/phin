@@ -286,7 +286,7 @@ pub fn progress(
     if stream.terminal == Terminal::Open && !stream.cancel_requested && done_now > stream.total {
         return Err(WriteError::TotalPassed(stream.total));
     }
-    let event = Event::Progress(stream.cmd.to_string(), done_now, stream.total, file);
+    let event = Event::Progress(stream.cmd.to_string(), done_now, stream.total, file, None);
     match frame_of(stream, event, sink) {
         Err(reason) => {
             return Err(reason);
@@ -431,6 +431,23 @@ impl PhaseStream {
         file: Option<String>,
         sink: &mut dyn EventSink,
     ) -> Result<(), WriteError> {
+        return self.progress_with_unit(done, total, file, None, sink);
+    }
+
+    /// Write the `progress` event of one phase entry that counts something
+    /// OTHER than items, carrying the doc's optional `unit` field (issue #21,
+    /// D3-A): `Some("bytes")` for a byte-counted phase (the model download),
+    /// `None` for the item-counted shape [`PhaseStream::progress`] writes.
+    /// The validation is the very same of [`PhaseStream::progress`] — the
+    /// `unit` changes the FRAME, never the counter promise.
+    pub fn progress_with_unit(
+        &mut self,
+        done: i64,
+        total: i64,
+        file: Option<String>,
+        unit: Option<String>,
+        sink: &mut dyn EventSink,
+    ) -> Result<(), WriteError> {
         if total == 0 {
             // The rule of [`start`]: a phase that promised nothing reports
             // nothing. Validation is moot when nothing is promised.
@@ -443,7 +460,7 @@ impl PhaseStream {
             // `total` asked for.
             return Err(WriteError::TotalPassed(total));
         }
-        let event = Event::Progress(self.cmd.to_string(), done, total, file);
+        let event = Event::Progress(self.cmd.to_string(), done, total, file, unit);
         let message = Message::Outbound(event);
         match encode_frame(&message) {
             Err(reason) => {
@@ -861,7 +878,7 @@ fn progress_numbers(events: &Vec<Event>) -> (Vec<i64>, Vec<i64>) {
     let mut total = Vec::<i64>::new();
     for event in events.iter() {
         match event {
-            Event::Progress(_, item_done, item_total, _) => {
+            Event::Progress(_, item_done, item_total, _, _) => {
                 done.push(*item_done);
                 total.push(*item_total);
             }
@@ -1643,13 +1660,14 @@ fn a_phase_progress_frame_is_the_very_shape_of_a_command_progress_frame() {
     assert!(succeed(&mut command, &mut collected, &payload_of(-1)) == Ok(()));
     let events = events_of(&collected);
     assert!(
-        events[0] == Event::Progress("analyze".to_string(), 1, 2, None)
+        events[0] == Event::Progress("analyze".to_string(), 1, 2, None, None)
             && events[1]
                 == Event::Progress(
                     "analyze".to_string(),
                     2,
                     2,
-                    Some("report/2024.md".to_string())
+                    Some("report/2024.md".to_string()),
+                    None,
                 )
             && events[2] == Event::Log("warning".to_string(), "a phase log".to_string())
             && counted_terminals(&events) == 1
@@ -1658,4 +1676,52 @@ fn a_phase_progress_frame_is_the_very_shape_of_a_command_progress_frame() {
     // `log` is refused by NOTHING but a sink that cannot take it — the phase
     // itself has no terminal state, which is what orders phases BEFORE the
     // command's terminal event (the caller's rule, pinned in the verbs).
+}
+
+#[test]
+fn a_phase_progress_with_a_unit_carries_the_optional_wire_field() {
+    // Issue #21 (D3-A): a byte-counted phase writes the SAME progress event
+    // plus the doc's optional `unit` field — `Some("bytes")` reads back as
+    // exactly that, the counters keep the phase's monotonic promise, and a
+    // `unit`-less phase from the very same stream carries NO field (round-
+    // trips to a `None` `unit`), so item-counted lines never grow one.
+    let mut collected = collector();
+    let mut phase = stream_phase("analyze");
+    assert!(
+        phase.progress_with_unit(
+            1024,
+            4096,
+            Some("model.safetensors".to_string()),
+            Some("bytes".to_string()),
+            &mut collected,
+        ) == Ok(())
+    );
+    // The monotonic promise is the phase's own, `unit` or not: a repeat of
+    // the `done` number is refused and writes NOTHING.
+    assert!(
+        phase.progress_with_unit(
+            1024,
+            4096,
+            Some("model.safetensors".to_string()),
+            Some("bytes".to_string()),
+            &mut collected,
+        ) == Err(WriteError::TotalPassed(4096))
+    );
+    // A `unit`-less phase of the same command: its own stream, its own
+    // counters, and a frame that round-trips to a `None` `unit`.
+    let mut plain = stream_phase("analyze");
+    assert!(plain.progress(1, 2, None, &mut collected) == Ok(()));
+    assert!(collected.frames.len() == 2);
+    let events = events_of(&collected);
+    assert!(
+        events[0]
+            == Event::Progress(
+                "analyze".to_string(),
+                1024,
+                4096,
+                Some("model.safetensors".to_string()),
+                Some("bytes".to_string()),
+            )
+            && events[1] == Event::Progress("analyze".to_string(), 1, 2, None, None)
+    );
 }

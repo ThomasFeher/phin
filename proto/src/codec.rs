@@ -930,12 +930,23 @@ fn every_event_of_the_event_vocabulary_round_trips() {
             12,
             30,
             Some("bank_a.pdf".to_string()),
+            None,
         )),
         "progress with file",
     );
     assert_frame_round_trips(
-        Message::Outbound(Event::Progress("import".to_string(), 0, 0, None)),
+        Message::Outbound(Event::Progress("import".to_string(), 0, 0, None, None)),
         "progress without file",
+    );
+    assert_frame_round_trips(
+        Message::Outbound(Event::Progress(
+            "analyze".to_string(),
+            221457152,
+            492837888,
+            Some("model.safetensors".to_string()),
+            Some("bytes".to_string()),
+        )),
+        "progress with a byte unit (issue #21, D3-A)",
     );
     assert_frame_round_trips(
         Message::Outbound(Event::Log(

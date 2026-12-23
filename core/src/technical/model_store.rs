@@ -127,11 +127,22 @@ fn hex_of(bytes: &[u8]) -> String {
 
 /// The production fetcher: one HTTPS GET, ureq with a 10 s connect timeout
 /// and a 60 s per-read timeout (T4's brief), redirect following ON (ureq's
-/// own default of at most ten hops, the `follow_location(true)` of the brief).
-/// A non-2xx answer is an error (ureq's `http_status_as_error` default), and
-/// the body is handed on as a reader so the caller can hash while streaming —
-/// the 470 MB of the default model never sit in memory twice.
-fn ureq_fetch(url: &str) -> Result<Box<dyn Read + Send>, String> {
+/// own default of at most ten hops, the `follow_location(true)` of the
+/// brief). A non-2xx answer is an error (ureq's `http_status_as_error`
+/// default), and the body is handed on as a reader so the caller can hash
+/// while streaming — the 470 MB of the default model never sit in memory
+/// twice.
+///
+/// The `Option<u64>` in front of the reader is the response's
+/// `Content-Length` when the server offers one (ureq reports `None` for a
+/// gzip-encoded or chunked body): the byte progress of issue #21 (D3-A)
+/// counts against it, and its absence is the spec-sanctioned fallback —
+/// milestone lines only, no byte counters.
+///
+/// `pub(crate)` beyond this module because `protocol::analysis_work` routes
+/// the SESSION's own download through [`ensure_model_with`] to stream byte
+/// events live; the production verb of this module stays [`ensure_model`].
+pub(crate) fn ureq_fetch(url: &str) -> Result<(Option<u64>, Box<dyn Read + Send>), String> {
     let config = ureq::Agent::config_builder()
         .timeout_connect(Some(Duration::from_secs(10)))
         .timeout_per_read(Some(Duration::from_secs(60)))
@@ -143,47 +154,69 @@ fn ureq_fetch(url: &str) -> Result<Box<dyn Read + Send>, String> {
         }
         Ok(response) => {
             let (_parts, body) = response.into_parts();
-            return Ok(Box::new(body.into_reader()));
+            // `content_length` BEFORE the reader is taken: the same answer,
+            // now with the promised size (when the server carried one).
+            let length = body.content_length();
+            return Ok((length, Box::new(body.into_reader())));
         }
     }
 }
 
+/// What one download reports as it happens (issue #21, D3-A/D14-A): a
+/// per-file MILESTONE line (the text shape [`ensure_model`] keeps for its
+/// text-only callers) and the THROTTLED byte counters of a file whose size
+/// the server promised. `done`/`total` of a `Bytes` event are cumulative and
+/// monotonic per file, the final one carrying `done == total` exactly; no
+/// `Bytes` event is ever emitted when the fetch carried no `Content-Length`
+/// (the milestone lines are then the whole report, the fallback the brief
+/// sanctions).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DownloadEvent {
+    /// One milestone text: the line BEFORE a file's fetch and the line
+    /// AFTER its verification.
+    Milestone(String),
+    /// Cumulative bytes of one file against the size its fetch promised.
+    Bytes {
+        /// The file being downloaded, the registry's own name.
+        file: String,
+        /// Bytes read so far, cumulative over this one file's fetch.
+        done: u64,
+        /// The size promised (never below `done`; it equals `done` when the
+        /// server sent more than it promised).
+        total: u64,
+    },
+}
+
 /// Ensure the cache holds every file of `spec`, fetching what is missing:
-/// the production ureq route of [`ensure_model_with`].
+/// the production ureq route of [`ensure_model_with`], kept text-only for
+/// callers that can only show a line (the milestone variant; the byte
+/// variant of this route has no text-only caller that can act on it — the
+/// session's live streaming goes through `ensure_model_with` directly,
+/// `protocol::analysis_work`).
 pub fn ensure_model(
     data_dir: &Path,
     spec: &ModelSpec,
     on_progress: &mut dyn FnMut(&str),
 ) -> Result<(), ModelError> {
-    return ensure_model_with(data_dir, spec, on_progress, &ureq_fetch);
+    let mut milestone_only = |event: DownloadEvent| match event {
+        DownloadEvent::Milestone(text) => on_progress(&text),
+        DownloadEvent::Bytes { .. } => {}
+    };
+    return ensure_model_with(data_dir, spec, &mut milestone_only, &ureq_fetch);
 }
 
-/// Ensure the cache holds every file of `spec`, taking the fetch as a
-/// parameter — the seam the unit tests of this module drive without a
-/// network. The rule per file, in order:
-///
-/// * a cached file whose sha256 ALREADY matches the pinned digest is DONE,
-///   fetch never asked (a second start-up with a warm cache downloads
-///   nothing);
-/// * anything else is fetched, and the sha256 is computed over the EXACT
-///   bytes the fetch handed, streaming — a fetch that breaks mid-stream is
-///   [`ModelError::Downloaded`], never a half-written file;
-/// * a digest MISMATCH is [`ModelError::ChecksumMismatched`] and the file
-///   that was there before stays byte-for-byte untouched (a corrupt cache
-///   the server cannot repair stays a VISIBLE problem, not a silent
-///   overwrite);
-/// * a digest MATCH goes through [`crate::technical::fs_atomic::write_atomic_bytes`]
-///   — the corrupt-cache repair therefore lands atomically, and the corrupt
-///   bytes it replaces appear beside it as `.bak` (machine state, regenerable,
-///   never facts: `data-files.md`, `models/`).
-///
-/// Progress is a line per fetched file, BEFORE the fetch and after the
-/// verification; a skipped, already-verified file says nothing.
+/// Progress is a [`DownloadEvent::Milestone`] line per fetched file, BEFORE
+/// the fetch and after the verification; a skipped, already-verified file
+/// says nothing. While a fetch runs, a THROTTLED stream of
+/// [`DownloadEvent::Bytes`] events rides the same callback whenever the
+/// server promised a `Content-Length` (issue #21, D14-A: at most one event
+/// per 1% of the promised bytes, plus the final `done == total` event);
+/// a fetch that promised NO size emits milestone lines alone.
 pub fn ensure_model_with(
     data_dir: &Path,
     spec: &ModelSpec,
-    on_progress: &mut dyn FnMut(&str),
-    fetch: &dyn Fn(&str) -> Result<Box<dyn Read + Send>, String>,
+    on_progress: &mut dyn FnMut(DownloadEvent),
+    fetch: &dyn Fn(&str) -> Result<(Option<u64>, Box<dyn Read + Send>), String>,
 ) -> Result<(), ModelError> {
     for file in spec.files {
         let path = local_path(data_dir, spec, file.name);
@@ -197,18 +230,39 @@ pub fn ensure_model_with(
             }
             Err(_) => {}
         }
-        on_progress(&format!("downloading classifier model file {}…", file.name));
+        on_progress(DownloadEvent::Milestone(format!(
+            "downloading classifier model file {}…",
+            file.name
+        )));
         let bytes = match fetch(file.url) {
             Err(reason) => {
                 return Err(ModelError::Downloaded(reason));
             }
-            Ok(mut reader) => {
+            Ok((content_length, mut reader)) => {
                 // Read AND hash in the same pass: the sha256 is computed over
                 // the exact bytes the fetch handed, never over a re-read of a
                 // file that could have changed underneath.
                 let mut hasher = <sha2::Sha256 as sha2::Digest>::new();
                 let mut bytes = Vec::<u8>::new();
                 let mut buffer = [0u8; 8 * 1024];
+                // The byte accounting of issue #21 (D14-A): one event per
+                // crossed 1% of the promised size, NEVER one per read. A
+                // fetch that promised no size counts nothing at all — the
+                // milestone lines are its whole report (the fallback the
+                // brief sanctions; no `Bytes` event can promise a total the
+                // server never promised).
+                let step: u64 = match content_length {
+                    Some(promised) => {
+                        let hundredth = promised / 100;
+                        if hundredth < 1 { 1 } else { hundredth }
+                    }
+                    None => 0,
+                };
+                let mut done: u64 = 0;
+                // The `done` of the LAST `Bytes` event emitted (never
+                // re-issued); `0` before the first.
+                let mut emitted: u64 = 0;
+                let mut next_at: u64 = step;
                 loop {
                     match reader.read(&mut buffer) {
                         Err(reason) => {
@@ -224,6 +278,43 @@ pub fn ensure_model_with(
                         Ok(got) => {
                             sha2::Digest::update(&mut hasher, &buffer[..got]);
                             bytes.extend_from_slice(&buffer[..got]);
+                            match content_length {
+                                None => {}
+                                Some(promised) => {
+                                    done += got as u64;
+                                    // A server that sends MORE than it
+                                    // promised is shown a total that never
+                                    // undercounts: the `total` of one event
+                                    // is at least its own `done`.
+                                    if done > emitted && (done >= next_at || done >= promised) {
+                                        emitted = done;
+                                        next_at = done + step;
+                                        let shown = if promised > done { promised } else { done };
+                                        on_progress(DownloadEvent::Bytes {
+                                            file: file.name.to_string(),
+                                            done,
+                                            total: shown,
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                // The FINAL event, exactly `done == total`, when the reads
+                // ended short of the last throttle point: the math above can
+                // never skip it, and a fetch that already crossed the last
+                // point does not repeat it.
+                match content_length {
+                    None => {}
+                    Some(promised) => {
+                        if done > emitted {
+                            let shown = if promised > done { promised } else { done };
+                            on_progress(DownloadEvent::Bytes {
+                                file: file.name.to_string(),
+                                done,
+                                total: shown,
+                            });
                         }
                     }
                 }
@@ -245,10 +336,10 @@ pub fn ensure_model_with(
             }
             Ok(_) => {}
         }
-        on_progress(&format!(
+        on_progress(DownloadEvent::Milestone(format!(
             "classifier model file {} verified (sha256)",
             file.name
-        ));
+        )));
     }
     return Ok(());
 }
@@ -462,12 +553,13 @@ fn test_spec() -> ModelSpec {
     };
 }
 
-/// A fetcher answering every known url with its known bytes, RECORDING every
-/// url it was asked for — the seam type of [`ensure_model_with`].
+/// A fetcher answering every known url with its known bytes and the length
+/// of those bytes (the seam shape of [`ensure_model_with`], issue #21),
+/// RECORDING every url it was asked for.
 #[cfg(test)]
 fn good_fetcher() -> (
     std::rc::Rc<std::cell::RefCell<Vec<String>>>,
-    impl Fn(&str) -> Result<Box<dyn Read + Send>, String>,
+    impl Fn(&str) -> Result<(Option<u64>, Box<dyn Read + Send>), String>,
 ) {
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -477,18 +569,60 @@ fn good_fetcher() -> (
         .iter()
         .map(|(name, bytes)| (format!("https://invalid.invalid/{name}"), bytes.to_vec()))
         .collect();
-    let fetcher = move |url: &str| -> Result<Box<dyn Read + Send>, String> {
+    let fetcher = move |url: &str| -> Result<(Option<u64>, Box<dyn Read + Send>), String> {
         asked_for_fetcher.borrow_mut().push(url.to_string());
         match by_url.get(url) {
             None => {
                 return Err(format!("the test fetcher knows nothing about [{url}]"));
             }
             Some(bytes) => {
-                return Ok(Box::new(std::io::Cursor::new(bytes.clone())));
+                let length = bytes.len() as u64;
+                return Ok((Some(length), Box::new(std::io::Cursor::new(bytes.clone()))));
             }
         }
     };
     return (asked, fetcher);
+}
+
+/// A reader handing out at most `chunk` bytes per `read` — the fake of a
+/// network body arriving in small pieces, where a Cursor hands EVERYTHING
+/// in one read and could never show a read loop iterating.
+#[cfg(test)]
+struct ChunkReader {
+    bytes: Vec<u8>,
+    position: usize,
+    chunk: usize,
+}
+
+#[cfg(test)]
+impl Read for ChunkReader {
+    fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+        if self.position >= self.bytes.len() {
+            return Ok(0);
+        }
+        let remaining = self.bytes.len() - self.position;
+        let take = std::cmp::min(std::cmp::min(into.len(), remaining), self.chunk);
+        into[..take].copy_from_slice(&self.bytes[self.position..self.position + take]);
+        self.position += take;
+        return Ok(take);
+    }
+}
+
+/// One test entry with exactly ONE file of `bytes`, the digest computed
+/// in-test — for the byte-progress tests, whose file must be bigger than
+/// the tiny stand-ins of [`GOOD_BYTES`] without a 470 MB fixture.
+#[cfg(test)]
+fn one_file_spec(name: &str, bytes: &[u8]) -> ModelSpec {
+    let digest = good_sha(bytes);
+    let files = vec![crate::technical::model_registry::ModelFileSpec {
+        name: name.to_string().leak(),
+        url: format!("https://invalid.invalid/{name}").leak(),
+        sha256: digest.leak(),
+    }];
+    return ModelSpec {
+        id: "test-model-store/one-file",
+        files: files.leak(),
+    };
 }
 
 /// The names of the files directly below `dir`, sorted (for the "exactly the
@@ -525,10 +659,16 @@ fn absent_files_download_then_verify() {
     let scratch = scratch_dir("absent_files_download_then_verify");
     let (asked, fetcher) = good_fetcher();
     let mut progress = Vec::<String>::new();
+    let mut byte_events = Vec::<(String, u64, u64)>::new();
     let outcome = ensure_model_with(
         &scratch,
         &spec,
-        &mut |text| progress.push(text.to_string()),
+        &mut |event| match event {
+            DownloadEvent::Milestone(text) => progress.push(text.to_string()),
+            DownloadEvent::Bytes { file, done, total } => {
+                byte_events.push((file.to_string(), done, total))
+            }
+        },
         &fetcher,
     );
     match outcome {
@@ -569,6 +709,24 @@ fn absent_files_download_then_verify() {
         progress.contains(&"classifier model file config.json verified (sha256)".to_string()),
         "a fetch is announced after its sha256 matched: {progress:?}"
     );
+    // The seam promised a `Content-Length` for every file, so every fetched
+    // file ends its fetch with exactly one final byte event, `done == total`
+    // (the tiny test files fit inside ONE 1% step, so that final event is
+    // their only one).
+    for (name, bytes) in GOOD_BYTES.iter() {
+        let finals: Vec<&(String, u64, u64)> = byte_events
+            .iter()
+            .filter(|(file, done, total)| file == name && done == total)
+            .collect();
+        assert!(
+            finals.len() == 1,
+            "exactly one final byte event for [{name}]: {byte_events:?}"
+        );
+        assert!(
+            finals[0].1 == bytes.len() as u64 && finals[0].2 == bytes.len() as u64,
+            "the final byte event of [{name}] ends at exactly its byte count: {byte_events:?}"
+        );
+    }
     remove_scratch(scratch_below_root("absent_files_download_then_verify"));
 }
 
@@ -674,9 +832,10 @@ fn checksum_mismatch_reports_expected_and_got_and_keeps_old_bytes() {
     let wrong_sha = good_sha(&wrong);
     let asked = std::rc::Rc::new(std::cell::RefCell::new(0usize));
     let asked_for_fetcher = asked.clone();
-    let fetcher = move |_url: &str| -> Result<Box<dyn Read + Send>, String> {
+    let fetcher = move |_url: &str| -> Result<(Option<u64>, Box<dyn Read + Send>), String> {
         *asked_for_fetcher.borrow_mut() += 1;
-        return Ok(Box::new(std::io::Cursor::new(wrong.clone())));
+        let length = wrong.len() as u64;
+        return Ok((Some(length), Box::new(std::io::Cursor::new(wrong.clone()))));
     };
     match ensure_model_with(&scratch, &spec, &mut |_| {}, &fetcher) {
         Ok(()) => {
@@ -719,6 +878,147 @@ fn checksum_mismatch_reports_expected_and_got_and_keeps_old_bytes() {
 }
 
 #[test]
+fn byte_events_are_throttled_and_end_at_exactly_total() {
+    // The acceptance of issue #21 (D14-A): a fetch that promises 8192 bytes
+    // and arrives in 4 KiB pieces reports CUMULATIVE byte counters, never
+    // one event per read, with the final event at EXACTLY the promised
+    // total — and the verify milestone still lands exactly once.
+    let bytes: Vec<u8> = (0..8192usize).map(|one| (one % 251) as u8).collect();
+    let spec = one_file_spec("model.safetensors", &bytes);
+    let scratch = scratch_dir("byte_events_throttled");
+    let promised = bytes.len() as u64;
+    let held = bytes.to_vec();
+    let fetcher = move |_url: &str| -> Result<(Option<u64>, Box<dyn Read + Send>), String> {
+        return Ok((
+            Some(promised),
+            Box::new(ChunkReader {
+                bytes: held.to_vec(),
+                position: 0,
+                chunk: 4 * 1024,
+            }),
+        ));
+    };
+    let mut milestones = Vec::<String>::new();
+    let mut byte_events = Vec::<(u64, u64)>::new();
+    match ensure_model_with(
+        &scratch,
+        &spec,
+        &mut |event| match event {
+            DownloadEvent::Milestone(text) => milestones.push(text),
+            DownloadEvent::Bytes { file, done, total } => {
+                assert!(file == "model.safetensors", "the event names its file");
+                byte_events.push((done, total));
+            }
+        },
+        &fetcher,
+    ) {
+        Err(reason) => {
+            remove_scratch(scratch_below_root("byte_events_throttled"));
+            panic!("the throttled download should succeed: {reason}");
+        }
+        Ok(()) => {}
+    }
+    // Throttled AT SOURCE: two 4 KiB reads of an 8 KiB file may never blow
+    // up into one event per read — at most one event per crossing 1% step
+    // plus the final one (here: at most a handfull, never 8192/4096+… per
+    // byte counts).
+    assert!(
+        byte_events.len() <= 8,
+        "throttled to well below one event per read: {byte_events:?}"
+    );
+    // Cumulative, monotonic, never past the promised total, ending EXACTLY
+    // at the promised total.
+    let mut last_done: u64 = 0;
+    for (done, total) in byte_events.iter() {
+        assert!(
+            *total == promised,
+            "the promised total never moves: {byte_events:?}"
+        );
+        assert!(
+            *done > last_done,
+            "cumulative and strictly increasing: {byte_events:?}"
+        );
+        assert!(
+            *done <= *total,
+            "never past the promised total: {byte_events:?}"
+        );
+        last_done = *done;
+    }
+    assert!(
+        byte_events[byte_events.len() - 1].0 == promised,
+        "the last byte event ends at exactly total: {byte_events:?}"
+    );
+    assert!(
+        byte_events
+            .iter()
+            .filter(|(done, _total)| *done == promised)
+            .count()
+            == 1,
+        "the final done == total event lands exactly once: {byte_events:?}"
+    );
+    // The milestones: the fetch line and the VERIFY line, each exactly once.
+    assert!(
+        milestones
+            .iter()
+            .filter(|text| text.starts_with("downloading classifier model file"))
+            .count()
+            == 1,
+        "one start milestone: {milestones:?}"
+    );
+    assert!(
+        milestones
+            .iter()
+            .filter(|text| text.contains("verified (sha256)"))
+            .count()
+            == 1,
+        "the verify milestone is reported once: {milestones:?}"
+    );
+    remove_scratch(scratch_below_root("byte_events_throttled"));
+}
+
+#[test]
+fn a_fetch_without_content_length_reports_milestones_only() {
+    // The fallback the brief sanctions (and the gzip/chunked edge): a fetch
+    // that promises NO size emits no byte counters at all — the milestone
+    // lines are the whole report, and the download still verifies.
+    let bytes: Vec<u8> = b"bytes-without-a-promised-length".to_vec();
+    let spec = one_file_spec("tokenizer.json", &bytes);
+    let scratch = scratch_dir("no_content_length");
+    let held = bytes.to_vec();
+    let fetcher = move |_url: &str| -> Result<(Option<u64>, Box<dyn Read + Send>), String> {
+        return Ok((None, Box::new(std::io::Cursor::new(held.to_vec()))));
+    };
+    let mut milestones = Vec::<String>::new();
+    let mut byte_events = 0usize;
+    match ensure_model_with(
+        &scratch,
+        &spec,
+        &mut |event| match event {
+            DownloadEvent::Milestone(text) => milestones.push(text),
+            DownloadEvent::Bytes { .. } => byte_events += 1,
+        },
+        &fetcher,
+    ) {
+        Err(reason) => {
+            remove_scratch(scratch_below_root("no_content_length"));
+            panic!("the sizeless download should succeed: {reason}");
+        }
+        Ok(()) => {}
+    }
+    assert!(
+        byte_events == 0,
+        "no byte counters without a promised total"
+    );
+    assert!(
+        milestones.len() == 2
+            && milestones[0].starts_with("downloading classifier model file")
+            && milestones[1].contains("verified (sha256)"),
+        "milestones only, exactly the two of the old shape: {milestones:?}"
+    );
+    remove_scratch(scratch_below_root("no_content_length"));
+}
+
+#[test]
 fn second_ensure_is_noop() {
     // A warm cache downloads NOTHING a second time: the fetcher of the
     // second call panics the test if it is asked once.
@@ -732,7 +1032,7 @@ fn second_ensure_is_noop() {
         }
         Ok(()) => {}
     }
-    let panicking = |_url: &str| -> Result<Box<dyn Read + Send>, String> {
+    let panicking = |_url: &str| -> Result<(Option<u64>, Box<dyn Read + Send>), String> {
         panic!("a warm cache performs no fetch");
     };
     match ensure_model_with(&scratch, &spec, &mut |_| {}, &panicking) {
@@ -794,7 +1094,7 @@ fn downloads_and_verifies_the_default_model() {
     }
     // The cache is warm: the second run downloads nothing, on the seam so no
     // ureq request can sneak past the pin.
-    let panicking = |_url: &str| -> Result<Box<dyn Read + Send>, String> {
+    let panicking = |_url: &str| -> Result<(Option<u64>, Box<dyn Read + Send>), String> {
         panic!("the second run of the real cache downloads nothing");
     };
     match ensure_model_with(&scratch, spec, &mut |_| {}, &panicking) {

@@ -248,15 +248,21 @@ pub struct AnalysisWork {
     classifier_warn_cell: OnceLock<()>,
     /// The FETCH seam of T11's first-use download
     /// ([`AnalysisWork::classifier_for`]): [`Some`] replaces the PRODUCTION
-    /// fetcher (the ureq route of [`model_store::ensure_model`]) so that the
-    /// first-use fetch — and its ABSENCE at construction, i.e. at the start of
-    /// an interface session — is unit-testable WITHOUT a network
+    /// fetcher (the ureq route [`model_store::ureq_fetch`], handed to
+    /// [`model_store::ensure_model_with`]) so that the first-use fetch — and
+    /// its ABSENCE at construction, i.e. at the start of an interface
+    /// session — is unit-testable WITHOUT a network
     /// (the `program_overrides` seam's shape, T11's documented choice). The
     /// seam is the FETCHER only: the cache-verification and one-time
     /// semantics stay in [`model_store::ensure_model_with`], which is still
     /// what runs on the seam.
-    classifier_fetch_test:
-        Option<Arc<dyn Fn(&str) -> Result<Box<dyn std::io::Read + Send>, String> + Send + Sync>>,
+    classifier_fetch_test: Option<
+        Arc<
+            dyn Fn(&str) -> Result<(Option<u64>, Box<dyn std::io::Read + Send>), String>
+                + Send
+                + Sync,
+        >,
+    >,
     /// The ENCODER seam of the issue-#21 tests (the same seam shape as
     /// [`Self::classifier_fetch_test`], T11's documented choice): [`Some`]
     /// replaces the model-backed [`category_classifier::Classifier::load`]
@@ -273,17 +279,14 @@ pub struct AnalysisWork {
 /// The slot the session's ONE classifier ensure-and-load lands in (T11): the
 /// fetched cache plus the loaded model, or the plain-text reason either of
 /// them refused (and the session then runs rules-only, D17/D24's warning-and-
-/// continue), plus the download-progress lines the one fetch announced.
+/// continue). The download's PROGRESS content is not in here (issue #21,
+/// D3-A): it streams LIVE through the session's event sink; only a genuine
+/// problem (the ensure or the load refusing) stays text for the warn-once
+/// line.
 #[derive(Clone)]
 struct ClassifierSlot {
     scorer: Option<Arc<dyn category_classifier::CategoryScorer>>,
     warning: Option<String>,
-    /// The progress lines of the ONE fetch ([`model_store`]'s "a line per
-    /// fetched file, BEFORE the fetch and AFTER the verification"), handed to
-    /// the session's warn-once text so the GUI event rows and the CLI stderr
-    /// SHOW the download (T11) instead of the core silently grinding for
-    /// minutes inside the first `analyze`.
-    progress: Vec<String>,
 }
 
 impl AnalysisWork {
@@ -315,23 +318,27 @@ impl AnalysisWork {
     /// [`OnceLock`] slot (T11, amendment C7): the FIRST classifier-using
     /// command ensures the model cache — the fetch of a cold cache is THIS
     /// act, not the core start-up's, so the download progress of a ~458 MB
-    /// model lands in the session's warn-once text (GUI event rows, CLI
-    /// stderr) instead of in front of a handshake — then loads the model from
-    /// the cache, and the tree embeddings travel with the scorer. The SAME
+    /// model streams LIVE through the session's event sink (issue #21, D3-A)
+    /// instead of in front of a handshake — then loads the model from the
+    /// cache, and the tree embeddings travel with the scorer. The SAME
     /// scorer scores every later `analyze`/`report` of the session, and the
     /// session never refetches. The returned `Option<String>` is the warning
     /// the session earns AT MOST ONCE: the slot's ensure or load refusal plus
-    /// the fetch's progress lines plus the typed complaints of a malformed
-    /// key, handed to the FIRST analysis that asks, `None` ever after.
+    /// the typed complaints of a malformed key — NEVER the download's
+    /// progress content, which streams LIVE (issue #21, D3-A) — handed to the
+    /// FIRST analysis that asks, `None` ever after.
     ///
-    /// `cmd` and `sink` (issue #21, D10-B): the load's TREE-NODE ENCODE
-    /// streams LIVE through the `writer::stream_phase(cmd)` sub-stream — one
+    /// `cmd` and `sink` (issue #21, D10-B and D3-A): BOTH slow halves of the
+    /// load stream LIVE through the `writer::stream_phase(cmd)` sub-streams —
+    /// the model DOWNLOAD (one phase per model file, the byte counters of
+    /// that file's `Content-Length` with `unit: "bytes"`, milestone `log`
+    /// lines when the server promised no size) and the TREE-NODE ENCODE (one
     /// `progress` frame per encoded node, `total` the WHOLE node count known
-    /// before the first encode. The phase lives inside the ONE `get_or_init`
-    /// closure and is dropped when the slot initializes, which is exactly the
-    /// OnceLock-once rule: a WARM slot re-runs neither the closure nor the
-    /// tree phase, so a second classifier verb of the session emits no tree
-    /// phase at all. `cmd` is what T2's download phase will reuse.
+    /// before the first encode). The phases live inside the ONE `get_or_init`
+    /// closure and are dropped when the slot initializes, which is exactly
+    /// the OnceLock-once rule: a WARM slot re-runs neither the closure nor
+    /// any phase, so a second classifier verb of the session emits no
+    /// download and no tree phase at all.
     fn classifier_for(
         &self,
         tree: &category::Tree,
@@ -348,7 +355,6 @@ impl AnalysisWork {
                     return ClassifierSlot {
                         scorer: None,
                         warning: None,
-                        progress: Vec::<String>::new(),
                     };
                 }
                 Some(held) => held,
@@ -356,11 +362,9 @@ impl AnalysisWork {
             // T11 (C7): the FETCH lives here, at the session's first
             // classifier use — the cache-verification and one-time semantics
             // of `model_store`'s ensure, unchanged, with the PRODUCTION ureq
-            // fetcher (or the test seam), and the progress routed into the
-            // slot's warn-once text. An id the registry does NOT list gets no
-            // fetch at all (D24: the start-up already named it): the load
-            // below reads `models/<id>` and refuses exactly as before.
-            let mut progress = Vec::<String>::new();
+            // fetcher (or the test seam). An id the registry does NOT list
+            // gets no fetch at all (D24: the start-up already named it): the
+            // load below reads `models/<id>` and refuses exactly as before.
             let mut refused: Option<String> = None;
             match model_registry::lookup(&id) {
                 None => {}
@@ -370,15 +374,69 @@ impl AnalysisWork {
                         // is already handed in owes no fetch, and the workspace
                         // gate never touches the network through it.
                     } else {
-                        let mut on_progress = |text: &str| progress.push(text.to_string());
-                        let outcome = match &self.classifier_fetch_test {
-                            None => {
-                                model_store::ensure_model(&self.data_dir, spec, &mut on_progress)
+                        // The DOWNLOAD phase of issue #21 (D2-B, D3-A,
+                        // D14-A): the fetch reports LIVE through the sink —
+                        // one phase sub-stream per model file, each carrying
+                        // that file's OWN byte counters (`unit: "bytes"`, the
+                        // monotonic pair promise of the phase), plus one
+                        // phase for the milestone `log` lines. A refused
+                        // event (a broken sink, a `done`/`total` pair below
+                        // the phase's own last number) NEVER aborts the
+                        // download — the bytes and the sha256 keep flowing,
+                        // the interface just misses that frame. No
+                        // `Content-Length` from the server means milestone
+                        // lines only, the fallback the brief sanctions.
+                        let mut milestone_phase = writer::stream_phase(cmd);
+                        let mut file_phases =
+                            Vec::<(String, writer::PhaseStream)>::new();
+                        let mut on_event = |event: model_store::DownloadEvent| match event {
+                            model_store::DownloadEvent::Milestone(text) => {
+                                match milestone_phase.log("info", &text, sink) {
+                                    Err(_) => {}
+                                    Ok(_) => {}
+                                }
                             }
+                            model_store::DownloadEvent::Bytes {
+                                file,
+                                done,
+                                total,
+                            } => {
+                                let index = match file_phases
+                                    .iter()
+                                    .position(|(name, _)| *name == file)
+                                {
+                                    Some(found) => found,
+                                    None => {
+                                        file_phases.push((
+                                            file.to_string(),
+                                            writer::stream_phase(cmd),
+                                        ));
+                                        file_phases.len() - 1
+                                    }
+                                };
+                                match file_phases[index].1.progress_with_unit(
+                                    done as i64,
+                                    total as i64,
+                                    Some(file.to_string()),
+                                    Some("bytes".to_string()),
+                                    sink,
+                                ) {
+                                    Err(_) => {}
+                                    Ok(_) => {}
+                                }
+                            }
+                        };
+                        let outcome = match &self.classifier_fetch_test {
+                            None => model_store::ensure_model_with(
+                                &self.data_dir,
+                                spec,
+                                &mut on_event,
+                                &model_store::ureq_fetch,
+                            ),
                             Some(fetch) => model_store::ensure_model_with(
                                 &self.data_dir,
                                 spec,
-                                &mut on_progress,
+                                &mut on_event,
                                 &**fetch,
                             ),
                         };
@@ -400,7 +458,6 @@ impl AnalysisWork {
                 Some(text) => ClassifierSlot {
                     scorer: None,
                     warning: Some(text),
-                    progress: progress,
                 },
                 None => {
                     // The TREE phase of the load (issue #21, D10-B): the
@@ -425,14 +482,12 @@ impl AnalysisWork {
                             Ok(classifier) => ClassifierSlot {
                                 scorer: Some(Arc::new(classifier)),
                                 warning: None,
-                                progress: progress,
                             },
                             Err(reason) => ClassifierSlot {
                                 scorer: None,
                                 warning: Some(format!(
                                     "classifier model could not be loaded: {reason} — classification stays rules-only"
                                 )),
-                                progress: progress,
                             },
                         },
                         Some(encoder) => {
@@ -446,14 +501,12 @@ impl AnalysisWork {
                                 Ok(classifier) => ClassifierSlot {
                                     scorer: Some(Arc::new(classifier)),
                                     warning: None,
-                                    progress: progress,
                                 },
                                 Err(reason) => ClassifierSlot {
                                     scorer: None,
                                     warning: Some(format!(
                                         "classifier model could not be loaded: {reason} — classification stays rules-only"
                                     )),
-                                    progress: progress,
                                 },
                             }
                         }
@@ -462,16 +515,14 @@ impl AnalysisWork {
             }
         });
         let warning = {
-            // The warn-ONCE of T5's brief, T11-amended: the typed config
-            // complaints of a malformed classifier key, the ONE fetch's
-            // progress lines, AND the slot's ensure or load refusal together,
-            // handed to the FIRST analysis that asks and never again.
+            // The warn-ONCE of T5's brief, T11- and issue-#21-amended: the
+            // typed config complaints of a malformed classifier key AND the
+            // slot's ensure or load refusal together — NEVER progress
+            // content, which now streams LIVE (D3-A) — handed to the FIRST
+            // analysis that asks and never again.
             let mut parts = Vec::<String>::new();
             for issue in self.classifier_issues.iter() {
                 parts.push(config_issue_text(issue));
-            }
-            for text in slot.progress.iter() {
-                parts.push(text.to_string());
             }
             match &slot.warning {
                 None => {}
@@ -2097,7 +2148,7 @@ fn progress_of(events: &Vec<proto::event::Event>) -> Vec<(i64, i64, String)> {
     let mut found = Vec::<(i64, i64, String)>::new();
     for event in events.iter() {
         match event {
-            proto::event::Event::Progress(_, done, total, file) => {
+            proto::event::Event::Progress(_, done, total, file, _) => {
                 let shown = match file {
                     None => String::new(),
                     Some(held) => held.to_string(),
@@ -3537,29 +3588,58 @@ fn the_plugin_not_executable_refusal_text_is_pinned_in_full() {
 // D30, amendment C7). A configured model whose CACHE is NOT there is the
 // warn-and-continue case: the FIRST classifier-using command fetches (never
 // start-up, never construction), the fetcher is the injected seam so no test
-// touches a network, and the complaint — plus the typed complaints of a
-// malformed key and the ONE fetch's progress lines — is logged AT MOST ONCE
-// per session, not once per analyze.
+// touches a network, and the genuine complaint — the typed complaints of a
+// malformed key and the ensure or load refusal, NEVER progress content, that
+// issue #21 (D3-A) streams LIVE as log and progress events — is logged AT
+// MOST ONCE per session, not once per analyze.
 // ---------------------------------------------------------------------------
 
 /// The `log` texts of the collected events that are classifier complaints
 /// (T11: the load refusal AND the download refusal both start their sentence
-/// with `classifier model`).
+/// with `classifier model`). Issue #21 (D3-A) narrowed this to the WARN-level
+/// complaint: the download's progress content streams LIVE as `info` lines
+/// and byte events now, so only a genuine problem — level `warning` — counts.
 #[cfg(test)]
 fn classifier_warning_count(events: &Vec<proto::event::Event>) -> usize {
     let mut found = 0;
-    for text in texts_of(events).iter() {
-        if text.contains("classifier model") {
-            found += 1;
+    for event in events.iter() {
+        match event {
+            proto::event::Event::Log(level, text) => {
+                if level.as_str() == "warning" && text.contains("classifier model") {
+                    found += 1;
+                }
+            }
+            _ => {}
         }
     }
     return found;
 }
 
-/// The seam type of the T11 first-use fetch test: the fetcher only,
-/// `Send + Sync` so the `Arc` seam fits the field's type.
+/// The ONE `warning`-level log text of the collected events — the warn-ONCE
+/// complaint itself, isolated from the LIVE `info` lines issue #21 emits
+/// around it.
 #[cfg(test)]
-type FetchSeam = dyn Fn(&str) -> Result<Box<dyn std::io::Read + Send>, String> + Send + Sync;
+fn warn_log_text(events: &Vec<proto::event::Event>) -> String {
+    for event in events.iter() {
+        match event {
+            proto::event::Event::Log(level, text) => {
+                if level.as_str() == "warning" {
+                    return text.to_string();
+                }
+            }
+            _ => {}
+        }
+    }
+    panic!("the session wrote no warn-level log event");
+}
+
+/// The seam type of the T11 first-use fetch test: the fetcher only,
+/// `Send + Sync` so the `Arc` seam fits the field's type — the SAME shape
+/// [`model_store::ensure_model_with`] takes (issue #21: `Content-Length`
+/// promised, then reader).
+#[cfg(test)]
+type FetchSeam =
+    dyn Fn(&str) -> Result<(Option<u64>, Box<dyn std::io::Read + Send>), String> + Send + Sync;
 
 #[test]
 fn classifier_model_download_failure_warns_once_per_session() {
@@ -3612,27 +3692,44 @@ fn classifier_model_download_failure_warns_once_per_session() {
     assert!(classifier_warning_count(&first_events) == 1);
     assert!(classifier_warning_count(&second_events) == 0);
     // The ONE warn line names the store's OWN complaint (the seam's text)
-    // and carries the fetch's progress line — the download IS visible.
-    let warning = texts_of(&first_events)[0].to_string();
+    // and NOTHING of progress content: issue #21 (D3-A) dropped the joined
+    // progress warn, the download reports LIVE.
+    let warning = warn_log_text(&first_events);
     assert!(
         warning.contains("classifier model download failed")
             && warning.contains("the test fetcher refuses every url"),
         "the warn line carries the fetcher's complaint: {warning}"
     );
     assert!(
-        warning.contains("downloading classifier model file"),
-        "the warn line carries the download progress: {warning}"
+        !warning.contains("downloading classifier model file"),
+        "the warn line carries NO joined progress content: {warning}"
     );
-    // Both runs answered their table: classification stayed rules-only (the
-    // warning text says so, and the `categories` table came back either way).
+    // The fetch's MILESTONE line is a live `info` log event now — the
+    // download IS visible without any joined warn.
+    let milestone_live = first_events.iter().any(|event| match event {
+        proto::event::Event::Log(level, text) => {
+            level.as_str() == "info" && text.contains("downloading classifier model file")
+        }
+        _ => false,
+    });
+    assert!(
+        milestone_live,
+        "the milestone line streams live: {first_events:?}"
+    );
+    // A REFUSED fetch promised no bytes, so no byte events — and the shape
+    // of the first run is the live milestone log, the warn, the tables
+    // phase, the result.
     assert!(
         kinds_of(&first_events)
             == [
                 "log".to_string(),
+                "log".to_string(),
                 "progress".to_string(),
                 "result".to_string()
             ]
-            .to_vec()
+            .to_vec(),
+        "live milestone log before the one warn: {:?}",
+        kinds_of(&first_events)
     );
     assert!(kinds_of(&second_events) == ["progress".to_string(), "result".to_string()].to_vec());
     // The ONE slot init fetched exactly once — the session never refetches.
@@ -3669,9 +3766,9 @@ fn the_model_fetch_is_the_first_classifier_uses_act_not_the_sessions_start() {
             Err(poisoned) => poisoned.into_inner().push(url.to_string()),
             Ok(mut guard) => guard.push(url.to_string()),
         }
-        return Ok(Box::new(std::io::Cursor::new(
-            b"not-the-pinned-bytes".to_vec(),
-        )));
+        let bytes = b"not-the-pinned-bytes".to_vec();
+        let length = bytes.len() as u64;
+        return Ok((Some(length), Box::new(std::io::Cursor::new(bytes))));
     });
     work.classifier_fetch_test = Some(seam);
     {
@@ -3695,22 +3792,46 @@ fn the_model_fetch_is_the_first_classifier_uses_act_not_the_sessions_start() {
     assert!(guard.len() >= 1, "the first analysis fetched: {guard:?}");
     let first_fetch_count = guard.len();
     // And the fetch ran through the model STORE: the refusal text is the
-    // store's own checksum complaint, once, inside the one warn line.
+    // store's own checksum complaint, once, inside the one warn line —
+    // WITHOUT any joined progress content (issue #21, D3-A): the byte
+    // counters of the promised `Content-Length` streamed as `progress`
+    // events BEFORE the result, and the milestone line streamed as a live
+    // `info` log.
     assert!(classifier_warning_count(&events) == 1);
-    let warning = texts_of(&events)[0].to_string();
+    let warning = warn_log_text(&events);
     assert!(
-        warning.contains("failed its sha256 check"),
-        "the ensure kept its verification: {warning}"
+        warning.contains("failed its sha256 check") && !warning.contains("downloading classifier"),
+        "the ensure kept its verification, progress content is gone: {warning}"
     );
-    // The analysis answered anyway — rules-only, table and result intact.
+    let byte_progress = events.iter().any(|event| match event {
+        proto::event::Event::Progress(cmd, done, total, file, unit) => {
+            cmd == "analyze"
+                && *total > 0
+                && *done <= *total
+                && file.as_deref() == Some("config.json")
+                && unit.as_deref() == Some("bytes")
+        }
+        _ => false,
+    });
+    assert!(
+        byte_progress,
+        "the download streamed byte progress events: {events:?}"
+    );
+    // The analysis answered anyway — rules-only, table and result intact;
+    // the first event is the LIVE milestone log, then the byte progress,
+    // then the one warn, the tables phase and the result.
     assert!(
         kinds_of(&events)
             == [
                 "log".to_string(),
                 "progress".to_string(),
+                "log".to_string(),
+                "progress".to_string(),
                 "result".to_string()
             ]
-            .to_vec()
+            .to_vec(),
+        "live download events before the result: {:?}",
+        kinds_of(&events)
     );
     let payload = payload_of(&events);
     assert!(tables_of_payload(&payload).len() == 1);

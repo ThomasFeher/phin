@@ -45,7 +45,13 @@ pub enum Event {
     Hello(String, String, i64, Option<String>),
     /// `progress` — `cmd` of the command running, `done` of `total` items, and
     /// the `file` currently worked on when the command processes files.
-    Progress(String, i64, i64, Option<String>),
+    ///
+    /// The optional `unit` (issue #21, D3-A) says WHAT `done`/`total` COUNT:
+    /// `Some("bytes")` for a byte-counted phase (the model download streams
+    /// bytes, not items), `None` for the item-counted phases it has always
+    /// described. A phase of one command is independent of every other phase,
+    /// each with its own `total`; `unit` never changes the event kind.
+    Progress(String, i64, i64, Option<String>, Option<String>),
     /// `log` — `level` (`info`, `warn`, `error`, …) and the `text` shown to the
     /// user; may appear any number of times while a command runs.
     Log(String, String),
@@ -94,7 +100,7 @@ pub fn event_kind(event: &Event) -> String {
         Event::Hello(_, _, _, _) => {
             return "hello".to_string();
         }
-        Event::Progress(_, _, _, _) => {
+        Event::Progress(_, _, _, _, _) => {
             return "progress".to_string();
         }
         Event::Log(_, _) => {
@@ -158,12 +164,20 @@ pub fn event_fields(event: &Event) -> Map<String, Value> {
                 put_text(&mut fields, "store", token);
             }
         }
-        Event::Progress(cmd, done, total, file) => {
+        Event::Progress(cmd, done, total, file, unit) => {
             put_text(&mut fields, "cmd", cmd);
             put_number(&mut fields, "done", *done);
             put_number(&mut fields, "total", *total);
             if let Some(name) = file {
                 put_text(&mut fields, "file", name);
+            }
+            // The optional `unit` (issue #21, D3-A) is written only when it
+            // carries a value, exactly like the optional `file` above: an
+            // item-counted progress line is byte-for-byte what it was, and an
+            // interface that does not know the field ignores it (the doc's
+            // unknown-field rule) while one that does can say what it counts.
+            if let Some(kind) = unit {
+                put_text(&mut fields, "unit", kind);
             }
         }
         Event::Log(level, text) => {
@@ -221,6 +235,10 @@ pub fn event_from_fields(name: &str, fields: &mut Map<String, Value>) -> Result<
                 take_int(fields, "done")?,
                 take_int(fields, "total")?,
                 take_optional_text(fields, "file")?,
+                // The `unit` of a byte-counted phase (issue #21, D3-A) is
+                // OPTIONAL on the wire: absent ⇒ `None`, the item-counted
+                // shape every progress line had before the field existed.
+                take_optional_text(fields, "unit")?,
             ));
         }
         "log" => {

@@ -252,6 +252,21 @@ Progress:
 {"v":1,"event":"progress","done":12,"total":30,"file":"bank_a.pdf","cmd":"import"}
 ```
 
+One command's `progress` events may fall in INDEPENDENT phases (each phase
+has its own `total`; the counters of one phase never continue another's), and
+the optional `unit` field says what `done`/`total` count. `unit: "bytes"` is
+byte-counted — the model download of a classifier, `file` naming the model
+file being fetched:
+
+<!-- test-example id=core-event-progress-bytes -->
+```json
+{"v":1,"event":"progress","cmd":"analyze","done":221457152,"total":492837888,"file":"model.safetensors","unit":"bytes"}
+```
+
+An absent `unit` (the shape above) counts items, as before; an interface that
+does not know `unit` ignores the field (the unknown-field rule) and still
+sees the counters.
+
 Log:
 
 <!-- test-example id=core-event-log -->
