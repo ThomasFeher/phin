@@ -24,7 +24,7 @@ Plan: [03_plan.md](./03_plan.md)
 **Files:**
 - Modify: core/src/technical/transport.rs — `LatchSink::note_delivered_line` (:650-671): outbound `progress`/`log` decoded event while `in_flight` ⇒ `last_command = now` (D6-B, answered); update module doc :644-649.
 - Modify: doc/architecture/core-protocol.md — Transport idle/liveness row: "without commands" → "without commands or streamed events" (wording frozen by D12-A + D6-B).
-- Tests: new in-process twin (next to :6001/:6059/:6120) + a lifecycle test in core/tests/transport_lifecycle.rs (extend the :1453 fixture helper to optionally STREAM progress lines: sleep-with-progress variant of the fake plugin `core/tests/fixtures/fake_analysis.py`).
+- Tests: new in-process twin (next to :6001/:6059/:6120) + (WITHDRAWN, see brief step 5 amendment) ~~a lifecycle test in core/tests/transport_lifecycle.rs (extend the :1453 fixture helper to optionally STREAM progress lines: sleep-with-progress variant of the fake plugin `core/tests/fixtures/fake_analysis.py`)~~.
 
 **Interfaces:**
 - Consumes: decoded Outbound events at the sink (existing decode in note_delivered_line).
@@ -35,7 +35,7 @@ Plan: [03_plan.md](./03_plan.md)
 2. Update the doc comment block :644-649 to state the new rule.
 3. Update core-protocol.md Transport prose (idle row) to the amended rule; keep everything else.
 4. New in-process test: connection sends one command whose work writes progress lines across the idle boundary ⇒ session survives and terminal event arrives; AFTER completion with no further activity, daemon idles out within the window (mirrors :1538 but with streaming). Pin DERIVED values not wall clock (issue #11 rule).
-5. Lifecycle twin: child daemon, `--idle-timeout=2`, fixture emitting progress lines every ~0.5 s during a 5 s sleep: child must NOT exit mid-command; exits ≤ ~10 s after result. Reuse existing `free_port`/scratch conventions.
+5. ~~Lifecycle twin: child daemon, `--idle-timeout=2`, fixture emitting progress lines every ~0.5 s during a 5 s sleep: child must NOT exit mid-command; exits ≤ ~10 s after result. Reuse existing `free_port`/scratch conventions.~~ **WITHDRAWN at implementation (evidence, dev-t3):** (a) the analysis-plugin host (`analysis_host.rs` read loop) accepts ONLY `table`/`end`/`error` — a fake plugin "sleep-with-progress" line would be an invalid-line, breaking the premise; (b) the daemon-side clock's `in_flight` is NEVER set in production (only set via inbound-command decode which the daemon never writes) and the interface-side sink never writes progress/log — so no child-daemon lifecycle test can pin the new arm. Direct clock-level pin (in-process) + session twin are the exerciseable pins; mutation-verified. Optional future live-streaming pin: sleep-with-slow-files variant on fake_importer.py (import per-file progress crossing a 2 s window) — sized as its own task if ever wanted.
 6. Verify existing pins :1538 (no-progress fixture), :6429, :6496, :6607, :6679, :6748 still green unchanged.
 
 **Pinned decisions:** D6-B (answered: in-flight streaming re-arm only), D12-A (answered: doc amendment recorded at freeze).
@@ -48,7 +48,7 @@ Plan: [03_plan.md](./03_plan.md)
 
 **Tests / acceptance criteria:**
 - New in-process twin green (survives idle window via progress; idles out post-completion).
-- New lifecycle test green (exit code 0, lock removed after idle).
+- ~~New lifecycle test green (exit code 0, lock removed after idle).~~ (withdrawn — see step 5 amendment)
 - `cargo test -p core` serially: all existing idle pins green UNCHANGED.
 
 **Success check:** `cargo test -p core` (serially) green + `cargo fmt --all -- --check`.

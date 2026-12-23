@@ -13,7 +13,7 @@ Commands in, events out. Restates the accepted decisions of
 | Carrier | TCP stream on `127.0.0.1`, one connection per session. TCP, not a Unix domain socket, so Windows and macOS work without platform-specific code. | accepted |
 | Address | `core.address` and `core.port` in the TOML configuration, default `127.0.0.1:47623`. Both the host and the port are configuration keys; nothing else about the carrier is. | accepted |
 | Sharing | Several interface processes may share one daemon; the core serializes commands, so commands from different interfaces interleave **whole-command-by-whole-command**, never line by line. | accepted |
-| Shutdown | The core exits after an idle timeout — the `core.idle_timeout` key of the configuration, an integer number of **seconds**, default **900** (15 minutes) without commands — or on an explicit `shutdown` command. A **running** command is not idle time: the window restarts when a command starts and when its terminal event is written (see below). The lock file is removed on exit. | accepted |
+| Shutdown | The core exits after an idle timeout — the `core.idle_timeout` key of the configuration, an integer number of **seconds**, default **900** (15 minutes) without commands or streamed events — or on an explicit `shutdown` command. A **running** command is not idle time: the window restarts when a command starts, at every `progress` or `log` line streamed while it runs, and when its terminal event is written (see below). The lock file is removed on exit. | accepted |
 
 The daemon an interface starts for itself is configured by its command line as
 well as by the configuration file, so that the interface and the daemon cannot
