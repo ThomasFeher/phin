@@ -13,14 +13,15 @@ VCS: git | branch: main | base: 0260bf64fcfb68200aae681874dd4a81ccf7ea69 | plan 
 | T1 | DONE | 1 | 1fd8833 | dev:01MAHE528VM76VJBKVA7BADVKB/dev-t1; rev:01MAHH2Y1W1A302800FCQQF29N/rev-t1 |
 | T2 | DONE | 1 | ec3422a | dev:01MAHJAGAXRNHNGW47Q6TJSZR5/dev-t2; rev:01MAHN006D237FGD43VJZC8B4K/rev-t2 |
 | T3 | DONE | 1 | 9a3b62d | dev:01MAHQ7901Y2YV1AMFRHB88HQH/dev-t3; rev:01MAHTTY2CABKHRG3ENW8GQ4CH/rev-t3 |
-| T4 | USER_REVIEW | 1 | | dev:01MAHWAVR63NZPXEECAXRD8GV3/dev-t4; rev:01MAJ8EF0TCTF9DSFY5W54EMP3/rev-t4 |
-| T5 | TODO | 0 | | |
+| T4 | DONE | 1 | 78d4ef2 | dev:01MAHWAVR63NZPXEECAXRD8GV3/dev-t4; rev:01MAJ8EF0TCTF9DSFY5W54EMP3/rev-t4 |
+| T5 | REVIEW | 1 | | dev:01MAJGBZ1QGQR868T6DF549PE3/dev-t5 (session corrupted, handoff unusable); rev:01MAKVCYTFSX9PAAHH3QVH0JPR/rev-t5 |
 | T6 | TODO | 0 | | |
 | T7 | TODO | 0 | | |
 
 <!-- Checkpoint B1 (kind: review, ref T4, position after T4) is a user barrier on the T4 row; no separate row. -->
 
 ## Findings log (implementation)
+- T5 developer run (dev-t5) model-collapsed across two generations: final messages garbled multilingual output, no usable handoff (follow-up gen2 still corrupted). Tree diff coherent (gui/main.rs +346, gui/model.rs +77, model_headless.rs +109, view.rs untouched), cargo check -p gui --all-targets clean. Session declared irrecoverable; reviewer dispatched to judge diff against brief directly.
 - [reviewer] T4 APPROVE cycle 1: key handler never blocks, non-blocking try_recv drain, new pins prove progress + `working…` drawn BEFORE result frame; lost-mid-session ordering + render-shape pins preserved; persistent-worker deviation provably forced by Client's Rc clock (transport.rs:337) and preserves all D4-A invariants — source: rev-t4
 - [reviewer] minor notes (accepted unfixed): vestigial inner loop main.rs:209; Esc-leave-while-busy leaves queued fetches running (prompt busy-blocked until drained); `working…` row clipped when scrolled back (scrollback>0) — cosmetic — source: rev-t4 findings 2-4
 - [reviewer] note: 2ms pump sleep lives in model.rs (sleep, not thread/channel; purity gate app.rs-only unaffected) — source: rev-t4 finding 5
@@ -50,6 +51,9 @@ VCS: git | branch: main | base: 0260bf64fcfb68200aae681874dd4a81ccf7ea69 | plan 
 | 1 | Gate check passed: detailed-v3 plan accepted (frozen 00_spec.md, resolved 02_decisions.md, task index 1:1 with T1–T7 files, checkpoint B1 review after T4 references existing T4) | format gate per implement skill | orchestrator | JUSTIFIED |
 | 2 | Untracked legacy directory `.agents/plans/2026-12-22_progress-long-running/` (00_task.md + 01_research.md only, abandoned pre-v3 attempt at same issue) is dirty OUTSIDE the plan dir | VCS pre-flight rule 4: must not sweep foreign changes into task commits; staging is path-scoped so risk is nil, but user must decide commit/stash/leave | user | NEEDS_USER resolved: user said "Leave as-is, it is obsolete and can be ignored" — directory left untouched, never staged |
 | 3 | T1 dispatched to durable developer run (cycle 1) | task index order, T1 has no dependencies | orchestrator | JUSTIFIED |
+| 4 | T4 persistent-worker deviation (Client not Send) accepted; brief wording "one worker per command" superseded by committed code | reviewer proved forced deviation, all D4-A invariants held; user approved at B1 | reviewer + user (B1 approved) | JUSTIFIED |
+| 5 | B1 verdict: approved — T4 committed 78d4ef2, T5 unblocked (D7-A barrier consumed) | user manual inspection | user | JUSTIFIED |
+| 6 | T3 reviewer's minor doc-comment drift (transport.rs:232/:414/:2391, transport_cfg.rs:403 still quote "without commands") left unfixed | brief said "keep everything else"; optional note, row itself authoritative | orchestrator | JUSTIFIED |
 
 ## Plan amendments
 ### A1 - T2 (format ambiguity in brief)
@@ -65,4 +69,4 @@ Decider: developer (code-verified) + orchestrator (accepted). Source: dev-t3 han
 - Run: `cd /mnt/ssd/tom/src/phin && cargo build -p phin-tui -p phin-core -p phin-cli && rm -f /mnt/ssd/tom/src/phin_test/2025/state/core.lock && ./target/debug/phin-tui --data-dir=/mnt/ssd/tom/src/phin_test/2025`
 - Expect: inside the TUI type `analyze biggest-spendings` — status/log row shows `working…analyze` with rotating spinner immediately, live `progress …` lines stream per text DURING the run (never a silent hang), result tables after; keystrokes stay responsive (typing/scrolling works mid-command); submits while busy are ignored; `quit` exits cleanly (exit 0, daemon left running is fine). Optionally try `import` or arrow/scrollback mid-command.
 - Provisional after this: T5 (GUI — provisional until B1 per D7-A) then T6, T7; verdict: approved -> commit T4+B1, start T5; changes -> dev cycle with your feedback; rejected -> discard|keep|re-plan question
-- Verdict: <pending — please answer approved | changes | rejected | re-plan>
+- Verdict: approved — user approved after manual TUI inspection on warm store; committed as 78d4ef2, T4 DONE, T5 unblocked

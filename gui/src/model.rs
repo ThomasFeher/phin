@@ -280,8 +280,18 @@ pub struct UiModel {
     /// What happened around the last command, one line (`done`,
     /// `lost: <text>`, or the startup failure of the session open): the
     /// events log carries the events themselves, the status says where the
-    /// session stands.
+    /// session stands. While a command is live (T5) the line is the live
+    /// one: the `working: <verb>…` start and every `progress` line after it
+    /// (see [`UiModel::apply_event`] and [`UiModel::apply_outcome`]).
     pub status: String,
+    /// A command forwarded to the session worker is live (T5, D5-A): set
+    /// together WITH the working status line when the Gui forwards a
+    /// frame's commands, and cleared by [`UiModel::apply_outcome`] on the
+    /// outcome of the forwarded batch. While set,
+    /// [`UiModel::dispatch_requests`] IGNORES the frame's buttons (the
+    /// pinned T5 rule: commands while busy are ignored — no cancel
+    /// plumbing exists).
+    pub busy: bool,
     /// Every event rendered by [`cli::render::render_event`], oldest first
     /// (D4: the same renderer the CLI and the TUI use).
     pub events: Vec<String>,
@@ -308,6 +318,7 @@ impl UiModel {
     pub fn new() -> UiModel {
         return UiModel {
             status: String::new(),
+            busy: false,
             events: Vec::<String>::new(),
             pending: Vec::<String>::new(),
             affected: None,
@@ -324,7 +335,21 @@ impl UiModel {
     /// one — and needs nothing special: the rendered line IS what the user
     /// sees.
     pub fn apply_event(&mut self, event: &Event) {
-        self.events.push(cli::render::render_event(event));
+        let line = cli::render::render_event(event);
+        // The live status rule of T5 (pinned): every `progress` event
+        // REWRITES the status line with its own rendered line — the shared
+        // renderer is the line's ONE rendering, and the rules of issue #21
+        // mean the line says nothing a phase could wait for: a phase may
+        // end with done < total and a `progress` frame may arrive before an
+        // `error` terminal. A `log` event (and every other event) leaves
+        // the status alone and only appends to the log.
+        match event {
+            Event::Progress(_cmd, _done, _total, _file, _unit) => {
+                self.status = line.to_string();
+            }
+            _other => {}
+        }
+        self.events.push(line);
         match event {
             Event::Result(_cmd, payload) => {
                 // `affected` of a `set-category` result (the doc example
@@ -430,6 +455,39 @@ impl UiModel {
                 }
             }
             _other => {}
+        }
+    }
+
+    /// Fold the terminal outcome of a forwarded command into the live
+    /// state (T5): the command is over, `busy` clears, and the status line
+    /// says where the session stands — the SAME mapping the pre-T5 blocking
+    /// runner set at command end (`done`, `error`, the `ended:` line, the
+    /// `lost:` line). The drop-the-lost-session-and-re-open consequence of
+    /// `Lost`/`Ended` belongs to the session worker, never to the model
+    /// (the headless gate).
+    pub fn apply_outcome(&mut self, outcome: &cli::session::Outcome) {
+        self.busy = false;
+        match outcome {
+            // The terminal event was rendered into the log by
+            // `apply_event` already; the status only says where the
+            // session stands.
+            cli::session::Outcome::Done(_event) => {
+                self.status = "done".to_string();
+            }
+            cli::session::Outcome::Error(_event) => {
+                self.status = "error".to_string();
+            }
+            cli::session::Outcome::Ended => {
+                // Reachable only if this window ever sends `shutdown`,
+                // which it does NOT (D9): the worker drops the closed
+                // session either way, and the next submit re-opens one.
+                self.status = "ended: daemon shut down".to_string();
+            }
+            cli::session::Outcome::Lost(reason) => {
+                // The status shows the loss; the NEXT submit re-opens the
+                // session (the worker's side of the convention).
+                self.status = format!("lost: {reason}");
+            }
         }
     }
 
@@ -555,6 +613,21 @@ impl UiModel {
     /// name is no command at all (the same empty-field rule), and the
     /// close marker closes the window without clearing the data.
     pub fn dispatch_requests(&mut self, inputs: &mut Inputs) -> Vec<Command> {
+        if self.busy {
+            // T5 (pinned): commands while busy are IGNORED (no cancel
+            // plumbing exists). The frame's `assign` window markers are
+            // consumed EVEN while busy — the consumed-the-frame-it-was-
+            // clicked rule of the markers below means a click during a live
+            // command lands NOWHERE, it is never queued for a later frame.
+            // (The plain `*_requested` flags are re-assigned by the view
+            // every frame, so nothing else can stand over.)
+            inputs.assign_open = false;
+            inputs.assign_close = false;
+            inputs.assign_pick = None;
+            inputs.assign_choose = None;
+            inputs.assign_new_submit = false;
+            return Vec::<Command>::new();
+        }
         let mut commands = Vec::<Command>::new();
         if inputs.import_requested && inputs.import_path.len() > 0 {
             commands.push(Command::Import(inputs.import_path.to_string()));
