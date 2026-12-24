@@ -16,7 +16,7 @@ VCS: git | branch: main | base: 0260bf64fcfb68200aae681874dd4a81ccf7ea69 | plan 
 | T4 | DONE | 1 | 78d4ef2 | dev:01MAHWAVR63NZPXEECAXRD8GV3/dev-t4; rev:01MAJ8EF0TCTF9DSFY5W54EMP3/rev-t4 |
 | T5 | DONE | 1 | 8c8e65a | dev:01MAJGBZ1QGQR868T6DF549PE3/dev-t5 (session corrupted, handoff unusable); rev:01MAKVCYTFSX9PAAHH3QVH0JPR/rev-t5 |
 | T6 | DONE | 1 | 0461afd | dev:01MAKX2DTKGXY1FWY0BMAGVV08/dev-t6; rev:01MAM0P3P6Q4KW14FAQZ6NM8P1/rev-t6 (gen2 after timeout) |
-| T7 | DONE | 1 | (evidence-only; state commit below) | dev:01MAMAQ2ADF0AWZJNGN0TBTTZ3/dev-t7b; rev:01MAMQNVV11KSR3XY1BMQPAXAJ/rev-t7b (APPROVE) |
+| T7 | DONE | 1 | a33f6e1 (state) | dev:01MAMAQ2ADF0AWZJNGN0TBTTZ3/dev-t7b; rev:01MAMQNVV11KSR3XY1BMQPAXAJ/rev-t7b (APPROVE) |
 
 <!-- Checkpoint B1 (kind: review, ref T4, position after T4) is a user barrier on the T4 row; no separate row. -->
 
