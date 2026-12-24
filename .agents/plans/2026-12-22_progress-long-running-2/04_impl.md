@@ -14,8 +14,8 @@ VCS: git | branch: main | base: 0260bf64fcfb68200aae681874dd4a81ccf7ea69 | plan 
 | T2 | DONE | 1 | ec3422a | dev:01MAHJAGAXRNHNGW47Q6TJSZR5/dev-t2; rev:01MAHN006D237FGD43VJZC8B4K/rev-t2 |
 | T3 | DONE | 1 | 9a3b62d | dev:01MAHQ7901Y2YV1AMFRHB88HQH/dev-t3; rev:01MAHTTY2CABKHRG3ENW8GQ4CH/rev-t3 |
 | T4 | DONE | 1 | 78d4ef2 | dev:01MAHWAVR63NZPXEECAXRD8GV3/dev-t4; rev:01MAJ8EF0TCTF9DSFY5W54EMP3/rev-t4 |
-| T5 | REVIEW | 1 | | dev:01MAJGBZ1QGQR868T6DF549PE3/dev-t5 (session corrupted, handoff unusable); rev:01MAKVCYTFSX9PAAHH3QVH0JPR/rev-t5 |
-| T6 | TODO | 0 | | |
+| T5 | DONE | 1 | 8c8e65a | dev:01MAJGBZ1QGQR868T6DF549PE3/dev-t5 (session corrupted, handoff unusable); rev:01MAKVCYTFSX9PAAHH3QVH0JPR/rev-t5 |
+| T6 | REVIEW | 1 | | dev:01MAKX2DTKGXY1FWY0BMAGVV08/dev-t6; rev:01MAM0P3P6Q4KW14FAQZ6NM8P1/rev-t6 |
 | T7 | TODO | 0 | | |
 
 <!-- Checkpoint B1 (kind: review, ref T4, position after T4) is a user barrier on the T4 row; no separate row. -->
@@ -25,6 +25,7 @@ VCS: git | branch: main | base: 0260bf64fcfb68200aae681874dd4a81ccf7ea69 | plan 
 - [reviewer] T4 APPROVE cycle 1: key handler never blocks, non-blocking try_recv drain, new pins prove progress + `working…` drawn BEFORE result frame; lost-mid-session ordering + render-shape pins preserved; persistent-worker deviation provably forced by Client's Rc clock (transport.rs:337) and preserves all D4-A invariants — source: rev-t4
 - [reviewer] minor notes (accepted unfixed): vestigial inner loop main.rs:209; Esc-leave-while-busy leaves queued fetches running (prompt busy-blocked until drained); `working…` row clipped when scrolled back (scrollback>0) — cosmetic — source: rev-t4 findings 2-4
 - [reviewer] note: 2ms pump sleep lives in model.rs (sleep, not thread/channel; purity gate app.rs-only unaffected) — source: rev-t4 finding 5
+- [reviewer] T5 APPROVE cycle 1: worker never touches UiModel (channel-only captures), no busy-never-clears path (Client::run returns on every path; worker panic/disconnect -> synthesized Lost; outcomes_pending consistent), startup order unchanged (app.client=None pre-worker is necessary — daemon serves one connection to completion), pinned status strings byte-identical to old mapping, headless gates green, Unicode sweep clean — dev-session corruption left no trace in code; 4 informational notes (draw->drain->dispatch frame order safer than brief; take()-restore channel window; startup-progress status rewrite harmless; multi-command batch partial-send drops rest behind one Lost) — source: rev-t5
 - [developer] T4: `cli::session::Client` is NOT `Send` — holds `SharedClock = Rc<RefCell<CommandClock>>` from transport; per-command moved client cannot compile on a worker thread. Implemented ONE persistent worker thread that CREATES/owns the Client on itself (never crosses boundary; no Rc leaks by construction), commands via mpsc, connection reused (one hello, many commands). D4-A (worker thread + mpsc in main.rs) shape unchanged. — source: dev-t4
 - [developer] T4: worker copies non-Clone `&Event` frames into owned proto frames (`owned_event`/`owned_reason`) before channel send; `Client::run` untouched; worker panic -> synthesized `Outcome::Lost`; REPL fallback routed through same seam. — source: dev-t4
 - [reviewer] T3 APPROVE cycle 1: D6-B arm exactly as specified (last_command only, gated on in_flight, inert after terminal; no commands_read mutation; sole commands_read mutator is read side :581); doc edit confined to Shutdown row, proto doc-pin proves; developer's inertness finding verified true (single in_flight=true writer :676; analysis host table/end/error only); A3 evidence checked against code — source: rev-t3

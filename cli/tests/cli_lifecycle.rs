@@ -705,6 +705,188 @@ fn t10_a_piped_cli_stdout_drains_though_a_spawned_daemon_lives() {
 }
 
 #[test]
+fn t6_piped_cli_stdout_delivers_the_first_progress_line_while_the_import_runs() {
+    // T6 of the issue-#21 plan (D9-A): the LIVE progress lines reach a pipe
+    // reader PER EVENT, never batched to the process exit. The observable:
+    // the reader CONSUMES the FIRST rendered `progress` line while the CLI
+    // PROCESS IS STILL RUNNING (`try_wait` says NOT YET EXITED) — an output
+    // path that buffered stdout until the exit (the premise the plan's
+    // research REFUTED for `Stdout`'s `LineWriter`, pinned anyway per D9-A)
+    // would hand the first line over only once the process is gone, and the
+    // `try_wait` below would report an EXITED child.
+    //
+    // THE FIXTURE: an import of a directory of 400 one-line files NO wired
+    // importer accepts. Every file still counts in the walk, so the daemon
+    // streams 400 `progress` lines (one per file, `import_work`'s
+    // `process_files` loop) each followed by T16's nobody-claims-it `warn`
+    // `log` line, and THE WINDOW under test is the 399 files still to walk
+    // between the first progress event and the terminal `result`. Nothing
+    // lands in the store (`added=0`), which keeps the fixture cheap: the
+    // STREAMING of the events, not their payload, is what is pinned.
+    //
+    // NO HANG, as everywhere in this file: the first line is awaited with a
+    // `recv_timeout` (the SPAWN of the daemon plus the 400-file walk fit
+    // comfortably in 15 SECONDS, far inside the config's 30 s idle timeout),
+    // the process exit is polled BOUNDED, and the drain of the rest of the
+    // pipe is bounded by the EOF of the EXITED process — a pipe that EOFs at
+    // the CLI's exit and NOT at the daemon's idle timeout is pinned by the
+    // `t10_a_piped_cli_stdout_drains_...` test above, so the explicit flush
+    // of T6 must not EXTEND the pipe life; the `shutdown` at the end here
+    // ends the spawned daemon.
+    let dir = scratch("piped-progress");
+    let port = free_port();
+    write_data_config(&dir, port);
+    // THE IMPORT SOURCE: 400 files inside the scratch data directory (gone
+    // with it at cleanup), handed to the CLI as the ABSOLUTE path — the
+    // daemon child reads the import path through its OWN process (the
+    // pattern of `fixture_dir`). The content is read-only filler; no wired
+    // importer claims it.
+    let src = dir.join("piped-progress-src");
+    match std::fs::remove_dir_all(&src) {
+        Err(_reason) => {}
+        Ok(_) => {}
+    }
+    create_scratch_dir(&src);
+    for index in 0..400 {
+        let path = src.join(format!("pad-{index:03}.csv"));
+        match std::fs::write(path.to_path_buf(), b"not an importable file\n") {
+            Err(reason) => {
+                panic!("cannot write the import fixture at {path:?}: {reason}");
+            }
+            Ok(_) => {}
+        }
+    }
+    let mut words = global_flags(&dir);
+    words.push("import".to_string());
+    words.push(src.to_string_lossy().to_string());
+    let mut child = match Command::new(cli_executable())
+        .args(&words)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        Err(reason) => {
+            panic!("the cli executable could not be started: {reason}");
+        }
+        Ok(held) => held,
+    };
+    let pipe = match child.stdout.take() {
+        None => {
+            panic!("the cli of this test has no piped stdout to read");
+        }
+        Some(held) => held,
+    };
+    // THE READER THREAD: the pipe is read LINE BY LINE, and the FIRST line
+    // rendered as a `progress` line goes to the channel IMMEDIATELY (the
+    // observation below); the WHOLE stream goes to the second channel only
+    // at EOF (the shape checks, which wait for the process exit first).
+    let (first_sender, first_receiver) = std::sync::mpsc::channel();
+    let (all_sender, all_receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut reader = std::io::BufReader::new(pipe);
+        let mut text = String::new();
+        let mut first_sent = false;
+        loop {
+            let mut line = String::new();
+            let read = match std::io::BufRead::read_line(&mut reader, &mut line) {
+                Err(_reason) => 0,
+                Ok(held) => held,
+            };
+            if read == 0 {
+                break;
+            }
+            text.push_str(&line);
+            if !first_sent && line.starts_with("progress import ") {
+                first_sent = true;
+                match first_sender.send(line.clone()) {
+                    Err(_reason) => {}
+                    Ok(_) => {}
+                }
+            }
+        }
+        match all_sender.send(text) {
+            Err(_reason) => {}
+            Ok(_) => {}
+        }
+    });
+    let mut complaints = Vec::<String>::new();
+    // THE OBSERVATION, bounded: the first progress line, then the state of
+    // the PROCESS at that moment. An EXITED child at this point means the
+    // line was NOT delivered live — it was batched behind the exit.
+    match first_receiver.recv_timeout(std::time::Duration::from_secs(15)) {
+        Err(_reason) => {
+            complaints.push(
+                "no `progress import ...` line reached the pipe within 15 s of the import"
+                    .to_string(),
+            );
+        }
+        Ok(line) => match child.try_wait() {
+            Err(reason) => {
+                panic!("cannot poll the cli process at the first progress line: {reason}");
+            }
+            Ok(Some(status)) => {
+                complaints.push(format!(
+                    "the cli had ALREADY EXITED ({status}) when the first progress line became readable — the line reached the pipe batched at the exit, not live per event: [{line}]"
+                ));
+            }
+            Ok(None) => {}
+        },
+    }
+    // Bounded wait for the CLI PROCESS itself to leave (at most ~20 s).
+    let mut code: Option<i32> = None;
+    let mut polls: i64 = 0;
+    while polls < 400 {
+        match child.try_wait() {
+            Err(reason) => {
+                panic!("cannot wait for the cli process: {reason}");
+            }
+            Ok(Some(status)) => {
+                code = status.code();
+                break;
+            }
+            Ok(None) => {
+                polls += 1;
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        }
+    }
+    // The WHOLE stream, readable because the EXITED cli closed its write end
+    // (the daemon's streams are detached — `t10_a_piped_cli_stdout_drains_...`
+    // above; the 3 s bound only awaits a thread that is already at EOF).
+    let shown = match all_receiver.recv_timeout(std::time::Duration::from_secs(3)) {
+        Err(_reason) => {
+            complaints
+                .push("the cli's stdout pipe never reached EOF after the cli exited".to_string());
+            String::new()
+        }
+        Ok(held) => held,
+    };
+    if code != Some(0) {
+        complaints.push(format!(
+            "the import of 400 unclaimed files exits 0 with its `added=0` result, got {code:?}: [{shown}]"
+        ));
+    }
+    if !shown.contains("import:") {
+        complaints.push(format!(
+            "the terminal import result line is missing from the piped stream: [{shown}]"
+        ));
+    }
+    // The daemon the cli SPAWNED lives on (streams detached, lock written);
+    // end it through the documented verb and the lock goes with it.
+    let mut ended = shutdown_daemon(&dir);
+    complaints.append(&mut ended);
+    if lock_is_present(&dir) {
+        complaints
+            .push("the shutdown ended the daemon, and the lock file went with it".to_string());
+    }
+    cleanup(&dir);
+    if complaints.len() != 0 {
+        panic!("{}", complaints.join("\n"));
+    }
+}
+
+#[test]
 fn t2_error_exit_of_an_unknown_analysis() {
     // A DAEMON is spawned (the first CLI call is what starts it), and the
     // unknown analysis name comes back as an `error` EVENT, not as a crash:

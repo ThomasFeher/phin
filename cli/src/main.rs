@@ -91,6 +91,19 @@ fn main() {
         args::Verb::Command(command) => {
             let outcome = client.run(command, &mut |event| {
                 println!("{}", render::render_event(event));
+                // D9-A of the issue-#21 plan: the per-event flush is made
+                // EXPLICIT even though Rust's `Stdout` is a `LineWriter` and
+                // the pipe-buffering premise of the issue was REFUTED — the
+                // live delivery of progress lines to a pipe is pinned by the
+                // cli lifecycle test, and this is the statement of the spec
+                // line "flushed per event (also when stdout is a pipe)". A
+                // flush FAILURE is swallowed, NOT fatal: a closed pipe makes
+                // the NEXT `println!` panic exactly as today's failure path
+                // does, and the exit path below flushes once more.
+                match std::io::stdout().flush() {
+                    Err(_reason) => {}
+                    Ok(_) => {}
+                }
             });
             match &outcome {
                 session::Outcome::Lost(reason) => {
