@@ -6,6 +6,8 @@
 // leaves back to `Mode::Prompt` — NEVER ending the interface.
 // ============================================================================
 
+use std::collections::VecDeque;
+
 use cli::session::Outcome;
 use proto::command::Command;
 use proto::event::Event;
@@ -18,8 +20,10 @@ use tui::app::Mode;
 use tui::app::ScreenAction;
 use tui::app::TuiApp;
 use tui::app::UnclassifiedRow;
+use tui::model::Activity;
 use tui::model::CommandRunner;
 use tui::model::SessionModel;
+use tui::model::TuiError;
 
 /// The machine test is PURE: [`AssignScreen::handle`] answers the actions and
 /// runs NOTHING (the runner never even exists in this half).
@@ -88,19 +92,31 @@ fn assign_screen_state_machine() {
     assert!(screen.name_input.is_some());
 }
 
-/// A runner that answers EVERY fetch with an empty payload (no `tables` key):
-/// the screen opens EMPTY, which is the machine test's route into
-/// `Mode::Assign` without touching a fixture.
-struct EmptyRunner;
+/// A runner that answers EVERY fetch with an empty payload (no `tables`
+/// key): the screen opens EMPTY, which is the machine test's route into
+/// `Mode::Assign` without touching a fixture (T4's split seam: the outcome
+/// is queued at `start` and the app's pump drains it at once).
+struct EmptyRunner {
+    pending: VecDeque<Activity>,
+}
 
 impl CommandRunner for EmptyRunner {
-    fn run(&mut self, command: Command, _on_event: &mut dyn FnMut(&Event)) -> Outcome {
+    fn start(&mut self, command: Command) -> Result<(), TuiError> {
         let name = match &command {
             Command::ListUnclassified(_year) => "list-unclassified",
             Command::ListCategories => "list-categories",
             _other => "other",
         };
-        return Outcome::Done(Event::Result(name.to_string(), serde_json::Map::new()));
+        self.pending
+            .push_back(Activity::Outcome(Outcome::Done(Event::Result(
+                name.to_string(),
+                serde_json::Map::new(),
+            ))));
+        return Ok(());
+    }
+
+    fn poll(&mut self) -> Option<Activity> {
+        return self.pending.pop_front();
     }
 }
 
@@ -111,7 +127,9 @@ impl CommandRunner for EmptyRunner {
 fn assign_screen_esc_and_q_return_to_prompt_never_breaking() {
     let mut app = TuiApp::new();
     let mut model = SessionModel { out: Vec::new() };
-    let mut runner = EmptyRunner;
+    let mut runner = EmptyRunner {
+        pending: VecDeque::new(),
+    };
     let open = |app: &mut TuiApp, model: &mut SessionModel, runner: &mut EmptyRunner| {
         for ch in "assign-categories".chars() {
             assert_eq!(

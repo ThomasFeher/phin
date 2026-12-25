@@ -11,3 +11,7 @@
 * All Rust in this workspace is formatted with `rustfmt` (default settings, edition 2024). Run `cargo fmt --all` before committing; `cargo fmt --all -- --check` must be clean.
 * Keep reformatting in its own commit, separate from task changes.
 * Run `cargo test --workspace` **serially** — never two cargo-test invocations at once: daemon lifecycle and plugin-contract tests race on shared daemon/scratch fixtures (observed false `plugin_contract` failures).
+
+# Concurrency
+
+* `cli::session::Client` is not `Send` (its `transport::Connection` holds an `Rc` clock). Any thread that uses a client must create/own it on itself and communicate via channels — see the tui/gui worker pattern (issue #21).

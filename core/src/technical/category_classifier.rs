@@ -88,8 +88,23 @@ pub trait CategoryScorer: Send + Sync {
     /// answer is exactly what `score(&texts[i])` answers. The DEFAULT is
     /// one text at a time, so a scorer owes an implementor of the seam
     /// nothing; [`Self::score_batch`] of [`Classifier`] is the real batch.
-    fn score_batch(&self, texts: &[String]) -> Vec<Option<(String, f64)>> {
-        return texts.iter().map(|one| self.score(one)).collect();
+    ///
+    /// `report` (issue #21, D1-A) hears `(done, total)` once per text as it
+    /// RESOLVES — resolution, not success: a text answering `None` still
+    /// advances `done`, and `total` is the same `texts.len()` on every
+    /// report. The DEFAULT reports per position.
+    fn score_batch(
+        &self,
+        texts: &[String],
+        report: &mut dyn FnMut(usize, usize),
+    ) -> Vec<Option<(String, f64)>> {
+        let total = texts.len();
+        let mut answers = Vec::<Option<(String, f64)>>::new();
+        for one in texts.iter() {
+            answers.push(self.score(one));
+            report(answers.len(), total);
+        }
+        return answers;
     }
 
     /// Persist what the scorer regenerates (issue #20, decision 10): the
@@ -180,13 +195,24 @@ impl Classifier {
     /// of `state/classifier-cache.csv` (issue #20: the read of what earlier
     /// commands already encoded), then the embedding of every tree node,
     /// ONCE.
+    ///
+    /// `on_node` (issue #21, D10-B) hears `(done, total)` once per encoded
+    /// tree node — `total` is the WHOLE node count, known before the first
+    /// encode, so a refusing encode leaves the reported events partial.
     pub fn load(
         data_dir: &Path,
         model_id: &str,
         tree: &category::Tree,
+        on_node: &mut dyn FnMut(usize, usize),
     ) -> Result<Classifier, String> {
         let encoder = SentenceEncoder::load(&model_store::model_dir(data_dir, model_id))?;
-        return Classifier::with_encoder_cached(Arc::new(encoder), tree, data_dir, model_id);
+        return Classifier::with_encoder_cached(
+            Arc::new(encoder),
+            tree,
+            data_dir,
+            model_id,
+            on_node,
+        );
     }
 
     /// The load on the ENCODER SEAM: every tree node encoded exactly once,
@@ -199,8 +225,15 @@ impl Classifier {
     pub fn with_encoder(
         encoder: Arc<dyn EncoderLike>,
         tree: &category::Tree,
+        on_node: &mut dyn FnMut(usize, usize),
     ) -> Result<Classifier, String> {
-        return Classifier::assemble(encoder, tree, classifier_cache::Cache::empty(""), None);
+        return Classifier::assemble(
+            encoder,
+            tree,
+            classifier_cache::Cache::empty(""),
+            None,
+            on_node,
+        );
     }
 
     /// The load on the ENCODER SEAM WITH the sidecar: [`Self::with_encoder`]
@@ -214,6 +247,7 @@ impl Classifier {
         tree: &category::Tree,
         data_dir: &Path,
         model_id: &str,
+        on_node: &mut dyn FnMut(usize, usize),
     ) -> Result<Classifier, String> {
         let (cache, cache_path) = match classifier_cache::identity(model_id) {
             None => {
@@ -236,19 +270,25 @@ impl Classifier {
                 )
             }
         };
-        return Classifier::assemble(encoder, tree, cache, cache_path);
+        return Classifier::assemble(encoder, tree, cache, cache_path, on_node);
     }
 
     /// The shared body of both constructors: the tree embeddings, and the
-    /// width the FIRST of them fixes.
+    /// width the FIRST of them fixes. `on_node` (issue #21, D10-B) hears
+    /// `(done, total)` after each SUCCESSFUL node encode, `total` fixed at
+    /// [`every_path`]'s length BEFORE the first encode; a refusing encode
+    /// aborts the load as ever, the reported events staying partial.
     fn assemble(
         encoder: Arc<dyn EncoderLike>,
         tree: &category::Tree,
         cache: classifier_cache::Cache,
         cache_path: Option<PathBuf>,
+        on_node: &mut dyn FnMut(usize, usize),
     ) -> Result<Classifier, String> {
         let mut embeddings = Vec::<(String, Vec<f32>)>::new();
-        for path in every_path(tree) {
+        let paths = every_path(tree);
+        let node_total = paths.len();
+        for (index, path) in paths.into_iter().enumerate() {
             let text = path.split(":").collect::<Vec<&str>>().join(" ");
             match encoder.encode_text(&text) {
                 Err(reason) => {
@@ -258,6 +298,7 @@ impl Classifier {
                 }
                 Ok(vector) => {
                     embeddings.push((path, vector));
+                    on_node(index + 1, node_total);
                 }
             }
         }
@@ -315,8 +356,23 @@ impl CategoryScorer for Classifier {
     /// the encoder is deduped by text key within the run and lands in the
     /// sidecar — while a chunk the encoder refuses enters NOTHING, so a
     /// failing text stays the re-encodable miss it always was.
-    fn score_batch(&self, texts: &[String]) -> Vec<Option<(String, f64)>> {
+    ///
+    /// `report` (issue #21, D1-A) fires once per RESOLVED position — cache
+    /// hits and deduped duplicates alike, and the positions of a chunk the
+    /// encoder refused too (resolution, not success) — `total` being
+    /// `texts.len()` on every call. The early return on an empty tree reports
+    /// nothing.
+    fn score_batch(
+        &self,
+        texts: &[String],
+        report: &mut dyn FnMut(usize, usize),
+    ) -> Vec<Option<(String, f64)>> {
         let mut answers = vec![None; texts.len()];
+        let total = texts.len();
+        // Positions RESOLVED so far — cache hits, chunk answers and refused
+        // chunks alike all advance it (D1-A: the SCORING progress counts
+        // every text the batch answered, scored or not).
+        let mut resolved = 0usize;
         if self.embeddings.len() == 0 {
             return answers;
         }
@@ -352,6 +408,8 @@ impl CategoryScorer for Classifier {
                     // it is a miss that re-encodes (and replaces) the row.
                     Some(vector) if vector.len() == self.tree_dim => {
                         answers[position] = self.best(vector);
+                        resolved = resolved + 1;
+                        report(resolved, total);
                         continue;
                     }
                     _ => {}
@@ -376,6 +434,15 @@ impl CategoryScorer for Classifier {
                     // chunk enters the cache: a persistently failing text
                     // stays a miss the next command re-encodes (and can
                     // warn about), never a permanently poisoned entry.
+                    // The positions of the refused chunk are still RESOLVED
+                    // for the SCORING progress (D1-A): the batch answered
+                    // them, the answer is `None`.
+                    for one in chunk.iter() {
+                        for _position in one.2.iter() {
+                            resolved = resolved + 1;
+                            report(resolved, total);
+                        }
+                    }
                     continue;
                 }
                 Ok(vectors) => {
@@ -384,6 +451,8 @@ impl CategoryScorer for Classifier {
                         let answer = self.best(&vector);
                         for position in one.2.iter() {
                             answers[*position] = answer.to_owned();
+                            resolved = resolved + 1;
+                            report(resolved, total);
                         }
                         // Only the tree's OWN width belongs in the sidecar:
                         // a foreign width would be a poisoned entry.
@@ -847,7 +916,11 @@ fn classifier_load_scores_every_tree_node() {
     // name), and every node is a score candidate afterwards.
     let stub = std::sync::Arc::new(StubEncoder::new(Vec::<(String, Vec<f32>)>::new()));
     let tree = fixture_tree();
-    let stub_classifier = match Classifier::with_encoder(stub.clone(), &tree) {
+    let stub_classifier = match Classifier::with_encoder(
+        stub.clone(),
+        &tree,
+        &mut |_done: usize, _total: usize| {},
+    ) {
         Err(reason) => {
             panic!("the stub classifier should load: {reason}");
         }
@@ -864,12 +937,14 @@ fn classifier_load_scores_every_tree_node() {
         .map(|(index, text)| (text, unit(index)))
         .collect();
     let aimed = std::sync::Arc::new(StubEncoder::new(table.clone()));
-    let aimed_classifier = match Classifier::with_encoder(aimed.clone(), &tree) {
-        Err(reason) => {
-            panic!("the aimed stub classifier should load: {reason}");
-        }
-        Ok(held) => held,
-    };
+    let aimed_classifier =
+        match Classifier::with_encoder(aimed.clone(), &tree, &mut |_done: usize, _total: usize| {})
+        {
+            Err(reason) => {
+                panic!("the aimed stub classifier should load: {reason}");
+            }
+            Ok(held) => held,
+        };
     // (the walk covers every node; the candidate count is pinned at the end)
     // The node paths in the SAME walk order the embeddings sit in.
     let paths: Vec<String> = vec![
@@ -895,7 +970,11 @@ fn classifier_load_scores_every_tree_node() {
         let mut aimed_table = table.clone();
         aimed_table.push((query.clone(), unit(index)));
         let one_encoder = std::sync::Arc::new(StubEncoder::new(aimed_table));
-        let one_classifier = match Classifier::with_encoder(one_encoder, &tree) {
+        let one_classifier = match Classifier::with_encoder(
+            one_encoder,
+            &tree,
+            &mut |_done: usize, _total: usize| {},
+        ) {
             Err(reason) => {
                 panic!("the aimed stub classifier should load: {reason}");
             }
@@ -919,6 +998,218 @@ fn classifier_load_scores_every_tree_node() {
     assert!(aimed_classifier.embeddings.len() == 11);
 }
 
+/// The stub encoder that REFUSES one exact text's `encode_text` (a
+/// per-node encode failure of the TREE, not a refused batch) and records
+/// every other text it embedded through its inner [`StubEncoder`].
+#[cfg(test)]
+struct FailingNodeEncoder {
+    fail_on: String,
+    inner: std::sync::Arc<StubEncoder>,
+}
+
+#[cfg(test)]
+impl EncoderLike for FailingNodeEncoder {
+    fn encode_text(&self, text: &str) -> Result<Vec<f32>, String> {
+        if text == self.fail_on {
+            return Err("the stub refuses this node".to_string());
+        }
+        return self.inner.encode_text(text);
+    }
+}
+
+#[test]
+fn classifier_load_reports_every_tree_node_and_stays_partial_on_failure() {
+    // Issue #21 (D10-B): `on_node` hears `(done, total)` once per encoded
+    // tree node, `total` the WHOLE walk count fixed BEFORE the first encode,
+    // in the very walk order of `fixture_category_texts()`. A node whose
+    // encode REFUSES aborts the load as ever — the reported events stay
+    // PARTIAL, the last one being the last node that succeeded.
+    let tree = fixture_tree();
+    let stub = std::sync::Arc::new(StubEncoder::new(Vec::<(String, Vec<f32>)>::new()));
+    let mut reported = Vec::<(usize, usize)>::new();
+    let classifier = match Classifier::with_encoder(stub.clone(), &tree, &mut |done, total| {
+        reported.push((done, total));
+    }) {
+        Err(reason) => {
+            panic!("the stub classifier should load: {reason}");
+        }
+        Ok(held) => held,
+    };
+    assert!(classifier.embeddings.len() == 11);
+    let expected: Vec<(usize, usize)> = (1usize..=11).map(|one| (one, 11)).collect();
+    assert!(
+        reported == expected,
+        "the tree nodes report (1..=11, 11) in walk order: {reported:?}"
+    );
+    // The EMPTY tree: total 0, NO events at all.
+    let empty = match category::from_csv("") {
+        Err(reason) => {
+            panic!("the empty category text builds an empty tree: {reason:?}");
+        }
+        Ok(tree) => tree,
+    };
+    let stub_empty = std::sync::Arc::new(StubEncoder::new(Vec::<(String, Vec<f32>)>::new()));
+    let mut empty_reported = Vec::<(usize, usize)>::new();
+    match Classifier::with_encoder(stub_empty, &empty, &mut |done, total| {
+        empty_reported.push((done, total));
+    }) {
+        Err(reason) => {
+            panic!("the empty classifier should load: {reason}");
+        }
+        Ok(_held) => {}
+    }
+    assert!(empty_reported.is_empty(), "an empty tree reports nothing");
+    // The REFUSING node: the events stop AT the node before the refusing
+    // one, and the load's error text is unchanged.
+    let failing = std::sync::Arc::new(FailingNodeEncoder {
+        fail_on: "finance income".to_string(),
+        inner: std::sync::Arc::new(StubEncoder::new(Vec::<(String, Vec<f32>)>::new())),
+    });
+    let mut partial = Vec::<(usize, usize)>::new();
+    match Classifier::with_encoder(failing, &tree, &mut |done, total| {
+        partial.push((done, total));
+    }) {
+        Ok(_held) => {
+            panic!("the refusing node must abort the load");
+        }
+        Err(reason) => {
+            assert!(
+                reason.contains("finance:income"),
+                "the refusal names the node: [{reason}]"
+            );
+        }
+    }
+    // Walk order: "finance income" is the FIFTH node (1-based), so the four
+    // that succeeded reported (1..=4, 11) and the fifth never was.
+    let expected: Vec<(usize, usize)> = (1usize..=4).map(|one| (one, 11)).collect();
+    assert!(
+        partial == expected,
+        "the events stop at the refusing node: {partial:?}"
+    );
+}
+
+#[test]
+fn score_batch_reports_every_resolved_position_honour_by_honour() {
+    // Issue #21 (D1-A): the `report` callback hears `(done, total)` once per
+    // RESOLVED position — resolution, not success. CACHE HITS resolve without
+    // reaching the encoder and still report; a REFUSED chunk's positions are
+    // resolved (`None` answers) and still report; a DUPLICATE text shares one
+    // encode but reports per position. `total` is `texts.len()` throughout.
+    let tree = fixture_tree();
+    let scratch = scratch_dir("score_batch_reports_positions");
+    // (a) The CACHE-HIT-ONLY case: the sidecar answers every text, ZERO
+    // `encode_batch` asks, and the scoring phase still sees N events.
+    let first = std::sync::Arc::new(StubEncoder::new(aimed_table()));
+    let warmed = match Classifier::with_encoder_cached(
+        first.to_owned(),
+        &tree,
+        scratch.as_path(),
+        crate::technical::model_registry::DEFAULT_MODEL_ID,
+        &mut |_done: usize, _total: usize| {},
+    ) {
+        Err(reason) => {
+            panic!("the caching classifier should load: {reason}");
+        }
+        Ok(held) => held,
+    };
+    match warmed
+        .score_batch(
+            cache_query_texts().as_slice(),
+            &mut |_d: usize, _t: usize| {},
+        )
+        .len()
+    {
+        2 => {}
+        other => {
+            panic!("two texts, two answers: {other}");
+        }
+    }
+    match warmed.persist_cache() {
+        Err(reason) => {
+            panic!("the sidecar should be written: {reason}");
+        }
+        Ok(()) => {}
+    }
+    let second = std::sync::Arc::new(StubEncoder::new(aimed_table()));
+    let reread = match Classifier::with_encoder_cached(
+        second.to_owned(),
+        &tree,
+        scratch.as_path(),
+        crate::technical::model_registry::DEFAULT_MODEL_ID,
+        &mut |_done: usize, _total: usize| {},
+    ) {
+        Err(reason) => {
+            panic!("the second classifier should load: {reason}");
+        }
+        Ok(held) => held,
+    };
+    let mut hits = Vec::<(usize, usize)>::new();
+    let answers = reread.score_batch(cache_query_texts().as_slice(), &mut |done, total| {
+        hits.push((done, total));
+    });
+    assert!(
+        answers.iter().all(|one| one.is_some()),
+        "the cached texts are answered"
+    );
+    assert!(
+        second.batch_texts().is_empty(),
+        "the cache answered WITHOUT an encode_batch: {:?}",
+        second.batch_texts()
+    );
+    assert!(
+        hits == vec![(1, 2), (2, 2)],
+        "cache hits still report per position: {hits:?}"
+    );
+    // (b) The REFUSED CHUNK: a chunk the encoder refuses resolves every one
+    // of its positions at `None` — the positions still report, exactly once.
+    let failing = std::sync::Arc::new(StubEncoder::new_failing(aimed_table()));
+    let refusing =
+        match Classifier::with_encoder(failing, &tree, &mut |_done: usize, _total: usize| {}) {
+            Err(reason) => {
+                panic!("the refusing-batch classifier should load: {reason}");
+            }
+            Ok(held) => held,
+        };
+    let mut refused = Vec::<(usize, usize)>::new();
+    let answers = refusing.score_batch(cache_query_texts().as_slice(), &mut |done, total| {
+        refused.push((done, total));
+    });
+    assert!(
+        answers.iter().all(|one| one.is_none()),
+        "the refused chunk answers `None` at every position"
+    );
+    assert!(
+        refused == vec![(1, 2), (2, 2)],
+        "the refused positions resolve and report once each: {refused:?}"
+    );
+    // (c) The DUPLICATE text: ONE encode per key (dedup is cache-owned and
+    // the cache-free classifier dedups by position), but EVERY position
+    // reports.
+    let plain_tree = fixture_tree();
+    let dup_stub = std::sync::Arc::new(StubEncoder::new(aimed_table()));
+    let dup = match Classifier::with_encoder(
+        dup_stub,
+        &plain_tree,
+        &mut |_done: usize, _total: usize| {},
+    ) {
+        Err(reason) => {
+            panic!("the duplicate classifier should load: {reason}");
+        }
+        Ok(held) => held,
+    };
+    let twice = vec!["query-0".to_string(), "query-0".to_string()];
+    let mut doubled = Vec::<(usize, usize)>::new();
+    let answers = dup.score_batch(twice.as_slice(), &mut |done, total| {
+        doubled.push((done, total));
+    });
+    assert!(answers.len() == 2 && answers[0].is_some() && answers[1].is_some());
+    assert!(
+        doubled == vec![(1, 2), (2, 2)],
+        "a duplicate text reports every position it occupies: {doubled:?}"
+    );
+    remove_scratch(scratch);
+}
+
 #[test]
 fn empty_tree_and_empty_text_score_nothing() {
     // T5's edge cases: an empty tree scores NOTHING (no candidate), and so
@@ -930,16 +1221,22 @@ fn empty_tree_and_empty_text_score_nothing() {
         }
         Ok(tree) => tree,
     };
-    let classifier = match Classifier::with_encoder(stub.clone(), &empty) {
-        Err(reason) => {
-            panic!("the empty classifier should load: {reason}");
-        }
-        Ok(held) => held,
-    };
+    let classifier =
+        match Classifier::with_encoder(stub.clone(), &empty, &mut |_done: usize, _total: usize| {})
+        {
+            Err(reason) => {
+                panic!("the empty classifier should load: {reason}");
+            }
+            Ok(held) => held,
+        };
     assert!(classifier.score("REWE MARKT 12").is_none());
     // A tree WITH nodes, but a blank query.
     let fixture = fixture_tree();
-    let loaded = match Classifier::with_encoder(stub.clone(), &fixture) {
+    let loaded = match Classifier::with_encoder(
+        stub.clone(),
+        &fixture,
+        &mut |_done: usize, _total: usize| {},
+    ) {
         Err(reason) => {
             panic!("the fixture classifier should load: {reason}");
         }
@@ -956,7 +1253,12 @@ fn an_off_by_construction_model_id_stays_the_plain_text_refusal() {
     // continue text, never a download, never a panic.
     let scratch = scratch_dir("off_by_model_refusal");
     let tree = fixture_tree();
-    match Classifier::load(&scratch, "some/in-registry-but-never-cached", &tree) {
+    match Classifier::load(
+        &scratch,
+        "some/in-registry-but-never-cached",
+        &tree,
+        &mut |_done: usize, _total: usize| {},
+    ) {
         Ok(_) => {
             remove_scratch(scratch);
             panic!("a cache that is NOT there must not load");
@@ -1069,14 +1371,18 @@ fn score_batch_of_a_hundred_texts_asks_two_chunks() {
         "decision 6 fixes the batch chunk at 64"
     );
     let stub = std::sync::Arc::new(StubEncoder::new(table.clone()));
-    let classifier = match Classifier::with_encoder(stub.clone(), &tree) {
+    let classifier = match Classifier::with_encoder(
+        stub.clone(),
+        &tree,
+        &mut |_done: usize, _total: usize| {},
+    ) {
         Err(reason) => {
             panic!("the stub classifier should load: {reason}");
         }
         Ok(held) => held,
     };
     let texts: Vec<String> = (0..100).map(|number| format!("query-{number}")).collect();
-    let answers = classifier.score_batch(texts.as_slice());
+    let answers = classifier.score_batch(texts.as_slice(), &mut |_done: usize, _total: usize| {});
     assert!(
         stub.batch_sizes() == vec![64, 36],
         "one hundred texts are TWO encoder calls, 64 + 36: {:?}",
@@ -1100,14 +1406,18 @@ fn score_batch_of_a_hundred_texts_asks_two_chunks() {
     }
     // EXACTLY 64 texts are exactly ONE chunk call — the boundary.
     let boundary_stub = std::sync::Arc::new(StubEncoder::new(table.clone()));
-    let boundary = match Classifier::with_encoder(boundary_stub.clone(), &tree) {
+    let boundary = match Classifier::with_encoder(
+        boundary_stub.clone(),
+        &tree,
+        &mut |_done: usize, _total: usize| {},
+    ) {
         Err(reason) => {
             panic!("the boundary stub classifier should load: {reason}");
         }
         Ok(held) => held,
     };
     let sixty_four: Vec<String> = (0..64).map(|number| format!("query-{number}")).collect();
-    boundary.score_batch(sixty_four.as_slice());
+    boundary.score_batch(sixty_four.as_slice(), &mut |_done: usize, _total: usize| {});
     assert!(
         boundary_stub.batch_sizes() == vec![64],
         "sixty-four texts are ONE encoder call: {:?}",
@@ -1115,14 +1425,18 @@ fn score_batch_of_a_hundred_texts_asks_two_chunks() {
     );
     // A DUPLICATE text is encoded TWICE — no dedup before T3.
     let duplicate_stub = std::sync::Arc::new(StubEncoder::new(table.clone()));
-    let duplicate = match Classifier::with_encoder(duplicate_stub.clone(), &tree) {
+    let duplicate = match Classifier::with_encoder(
+        duplicate_stub.clone(),
+        &tree,
+        &mut |_done: usize, _total: usize| {},
+    ) {
         Err(reason) => {
             panic!("the duplicate stub classifier should load: {reason}");
         }
         Ok(held) => held,
     };
     let twice = vec!["query-0".to_string(), "query-0".to_string()];
-    let answers = duplicate.score_batch(twice.as_slice());
+    let answers = duplicate.score_batch(twice.as_slice(), &mut |_done: usize, _total: usize| {});
     assert!(
         duplicate_stub.batch_texts() == vec![vec!["query-0".to_string(), "query-0".to_string()]],
         "the duplicate text reaches the encoder twice: {:?}",
@@ -1150,7 +1464,11 @@ fn score_batch_keeps_empty_positions_and_refused_chunks_at_none() {
     table.push(("query-0".to_string(), unit(1))); // aimed at food:supermarket
     table.push(("query-1".to_string(), unit(4))); // aimed at finance:income
     let stub = std::sync::Arc::new(StubEncoder::new(table.clone()));
-    let classifier = match Classifier::with_encoder(stub.clone(), &tree) {
+    let classifier = match Classifier::with_encoder(
+        stub.clone(),
+        &tree,
+        &mut |_done: usize, _total: usize| {},
+    ) {
         Err(reason) => {
             panic!("the stub classifier should load: {reason}");
         }
@@ -1162,7 +1480,7 @@ fn score_batch_keeps_empty_positions_and_refused_chunks_at_none() {
         "   ".to_string(),
         "query-1".to_string(),
     ];
-    let answers = classifier.score_batch(texts.as_slice());
+    let answers = classifier.score_batch(texts.as_slice(), &mut |_done: usize, _total: usize| {});
     assert!(
         stub.batch_texts() == vec![vec!["query-0".to_string(), "query-1".to_string()]],
         "the encoder sees ONLY the two non-empty texts: {:?}",
@@ -1182,13 +1500,18 @@ fn score_batch_keeps_empty_positions_and_refused_chunks_at_none() {
     // A chunk the ENCODER refuses answers `None` for every one of its
     // texts — and only the batch side fails: `score` still answers.
     let failing = std::sync::Arc::new(StubEncoder::new_failing(table));
-    let failing_classifier = match Classifier::with_encoder(failing.clone(), &tree) {
+    let failing_classifier = match Classifier::with_encoder(
+        failing.clone(),
+        &tree,
+        &mut |_done: usize, _total: usize| {},
+    ) {
         Err(reason) => {
             panic!("the refusing-batch classifier should load: {reason}");
         }
         Ok(held) => held,
     };
-    let answers = failing_classifier.score_batch(texts.as_slice());
+    let answers =
+        failing_classifier.score_batch(texts.as_slice(), &mut |_done: usize, _total: usize| {});
     assert!(
         answers.len() == texts.len() && answers.iter().all(|one| one.is_none()),
         "the refused chunk leaves every one of its texts without a score"
@@ -1297,13 +1620,17 @@ fn the_default_batch_body_still_encodes_one_text_at_a_time() {
     let wrapper = std::sync::Arc::new(DefaultBatchEncoder {
         inner: inner.to_owned(),
     });
-    let classifier = match Classifier::with_encoder(wrapper, &tree) {
-        Err(reason) => {
-            panic!("the default-batch classifier should load: {reason}");
-        }
-        Ok(held) => held,
-    };
-    let answers = classifier.score_batch(cache_query_texts().as_slice());
+    let classifier =
+        match Classifier::with_encoder(wrapper, &tree, &mut |_done: usize, _total: usize| {}) {
+            Err(reason) => {
+                panic!("the default-batch classifier should load: {reason}");
+            }
+            Ok(held) => held,
+        };
+    let answers = classifier.score_batch(
+        cache_query_texts().as_slice(),
+        &mut |_done: usize, _total: usize| {},
+    );
     assert!(
         inner.batch_texts().is_empty(),
         "the DEFAULT body never asks for a batch: {:?}",
@@ -1348,13 +1675,17 @@ fn a_second_load_encodes_nothing_the_store_already_encoded() {
         &tree,
         scratch.as_path(),
         crate::technical::model_registry::DEFAULT_MODEL_ID,
+        &mut |_done: usize, _total: usize| {},
     ) {
         Err(reason) => {
             panic!("the caching classifier should load: {reason}");
         }
         Ok(held) => held,
     };
-    let before = classifier.score_batch(cache_query_texts().as_slice());
+    let before = classifier.score_batch(
+        cache_query_texts().as_slice(),
+        &mut |_done: usize, _total: usize| {},
+    );
     assert!(
         first.batch_sizes() == vec![2],
         "the misses of the first run go to the encoder in ONE batch: {:?}",
@@ -1380,6 +1711,7 @@ fn a_second_load_encodes_nothing_the_store_already_encoded() {
         &tree,
         scratch.as_path(),
         crate::technical::model_registry::DEFAULT_MODEL_ID,
+        &mut |_done: usize, _total: usize| {},
     ) {
         Err(reason) => {
             panic!("the second caching classifier should load: {reason}");
@@ -1391,7 +1723,10 @@ fn a_second_load_encodes_nothing_the_store_already_encoded() {
         "the second load asked ONLY the tree nodes: {:?}",
         second.asked_texts()
     );
-    let after = reread.score_batch(cache_query_texts().as_slice());
+    let after = reread.score_batch(
+        cache_query_texts().as_slice(),
+        &mut |_done: usize, _total: usize| {},
+    );
     assert!(
         second.asked_texts() == fixture_category_texts() && second.batch_texts().is_empty(),
         "the cached texts reach neither the encoder nor a batch: {:?} / {:?}",
@@ -1421,13 +1756,17 @@ fn a_changed_threshold_needs_not_one_encoding() {
         &tree,
         scratch.as_path(),
         crate::technical::model_registry::DEFAULT_MODEL_ID,
+        &mut |_done: usize, _total: usize| {},
     ) {
         Err(reason) => {
             panic!("the caching classifier should load: {reason}");
         }
         Ok(held) => held,
     };
-    let first_scores = classifier.score_batch(cache_query_texts().as_slice());
+    let first_scores = classifier.score_batch(
+        cache_query_texts().as_slice(),
+        &mut |_done: usize, _total: usize| {},
+    );
     match classifier.persist_cache() {
         Err(reason) => {
             panic!("the sidecar should be written: {reason}");
@@ -1440,6 +1779,7 @@ fn a_changed_threshold_needs_not_one_encoding() {
         &tree,
         scratch.as_path(),
         crate::technical::model_registry::DEFAULT_MODEL_ID,
+        &mut |_done: usize, _total: usize| {},
     ) {
         Err(reason) => {
             panic!("the second caching classifier should load: {reason}");
@@ -1450,7 +1790,10 @@ fn a_changed_threshold_needs_not_one_encoding() {
     // classifier answers, so the SAME answers are what a different threshold
     // gates, and zero encodes is what tuning costs.
     for threshold in [0.0f64, 0.4f64, 0.95f64].into_iter() {
-        let answers = reread.score_batch(cache_query_texts().as_slice());
+        let answers = reread.score_batch(
+            cache_query_texts().as_slice(),
+            &mut |_done: usize, _total: usize| {},
+        );
         assert!(
             answers == first_scores,
             "the gate at [{threshold}] dots the SAME cached vectors: {answers:?}"
@@ -1478,13 +1821,20 @@ fn a_changed_tree_encodes_only_its_own_new_node() {
         &tree,
         scratch.as_path(),
         crate::technical::model_registry::DEFAULT_MODEL_ID,
+        &mut |_done: usize, _total: usize| {},
     ) {
         Err(reason) => {
             panic!("the caching classifier should load: {reason}");
         }
         Ok(held) => held,
     };
-    match classifier.score_batch(cache_query_texts().as_slice()).len() {
+    match classifier
+        .score_batch(
+            cache_query_texts().as_slice(),
+            &mut |_done: usize, _total: usize| {},
+        )
+        .len()
+    {
         2 => {}
         other => {
             panic!("two texts, two answers: {other}");
@@ -1523,6 +1873,7 @@ fn a_changed_tree_encodes_only_its_own_new_node() {
         &grown,
         scratch.as_path(),
         crate::technical::model_registry::DEFAULT_MODEL_ID,
+        &mut |_done: usize, _total: usize| {},
     ) {
         Err(reason) => {
             panic!("the grown-tree classifier should load: {reason}");
@@ -1536,7 +1887,10 @@ fn a_changed_tree_encodes_only_its_own_new_node() {
         "the grown load encoded its twelve tree nodes, the NEW one exactly ONCE: {:?}",
         second.asked_texts()
     );
-    let answers = reread.score_batch(cache_query_texts().as_slice());
+    let answers = reread.score_batch(
+        cache_query_texts().as_slice(),
+        &mut |_done: usize, _total: usize| {},
+    );
     assert!(
         second.asked_texts() == asked && second.batch_texts().is_empty(),
         "the grown tree re-dots the cached texts and encodes NOTHING of them: {:?}",
@@ -1571,13 +1925,20 @@ fn an_edited_identity_stamp_re_encodes_everything() {
         &tree,
         scratch.as_path(),
         crate::technical::model_registry::DEFAULT_MODEL_ID,
+        &mut |_done: usize, _total: usize| {},
     ) {
         Err(reason) => {
             panic!("the caching classifier should load: {reason}");
         }
         Ok(held) => held,
     };
-    match classifier.score_batch(cache_query_texts().as_slice()).len() {
+    match classifier
+        .score_batch(
+            cache_query_texts().as_slice(),
+            &mut |_done: usize, _total: usize| {},
+        )
+        .len()
+    {
         2 => {}
         other => {
             panic!("two texts, two answers: {other}");
@@ -1604,13 +1965,17 @@ fn an_edited_identity_stamp_re_encodes_everything() {
         &tree,
         scratch.as_path(),
         crate::technical::model_registry::DEFAULT_MODEL_ID,
+        &mut |_done: usize, _total: usize| {},
     ) {
         Err(reason) => {
             panic!("the re-stamped classifier should load: {reason}");
         }
         Ok(held) => held,
     };
-    let answers = reread.score_batch(cache_query_texts().as_slice());
+    let answers = reread.score_batch(
+        cache_query_texts().as_slice(),
+        &mut |_done: usize, _total: usize| {},
+    );
     assert!(
         second.batch_sizes() == vec![2],
         "a foreign stamp is the WHOLE cache re-encoded: {:?}",
@@ -1643,13 +2008,20 @@ fn an_edited_identity_stamp_re_encodes_everything() {
         &tree,
         scratch.as_path(),
         crate::technical::model_registry::DEFAULT_MODEL_ID,
+        &mut |_done: usize, _total: usize| {},
     ) {
         Err(reason) => {
             panic!("the third classifier should load: {reason}");
         }
         Ok(held) => held,
     };
-    match reread.score_batch(cache_query_texts().as_slice()).len() {
+    match reread
+        .score_batch(
+            cache_query_texts().as_slice(),
+            &mut |_done: usize, _total: usize| {},
+        )
+        .len()
+    {
         2 => {}
         other => {
             panic!("two texts, two answers: {other}");
@@ -1676,13 +2048,20 @@ fn one_corrupt_row_costs_one_row_and_not_the_sidecar() {
         &tree,
         scratch.as_path(),
         crate::technical::model_registry::DEFAULT_MODEL_ID,
+        &mut |_done: usize, _total: usize| {},
     ) {
         Err(reason) => {
             panic!("the caching classifier should load: {reason}");
         }
         Ok(held) => held,
     };
-    match classifier.score_batch(cache_query_texts().as_slice()).len() {
+    match classifier
+        .score_batch(
+            cache_query_texts().as_slice(),
+            &mut |_done: usize, _total: usize| {},
+        )
+        .len()
+    {
         2 => {}
         other => {
             panic!("two texts, two answers: {other}");
@@ -1709,13 +2088,17 @@ fn one_corrupt_row_costs_one_row_and_not_the_sidecar() {
         &tree,
         scratch.as_path(),
         crate::technical::model_registry::DEFAULT_MODEL_ID,
+        &mut |_done: usize, _total: usize| {},
     ) {
         Err(reason) => {
             panic!("the classifier reading a corrupt sidecar should load: {reason}");
         }
         Ok(held) => held,
     };
-    let answers = reread.score_batch(cache_query_texts().as_slice());
+    let answers = reread.score_batch(
+        cache_query_texts().as_slice(),
+        &mut |_done: usize, _total: usize| {},
+    );
     assert!(
         second.batch_texts().is_empty() && second.asked_texts() == fixture_category_texts(),
         "the two good rows survive a corrupt one: {:?}",
@@ -1755,6 +2138,7 @@ fn the_sidecar_is_rewritten_atomically_and_only_after_a_miss() {
         &tree,
         scratch.as_path(),
         crate::technical::model_registry::DEFAULT_MODEL_ID,
+        &mut |_done: usize, _total: usize| {},
     ) {
         Err(reason) => {
             panic!("the caching classifier should load: {reason}");
@@ -1762,7 +2146,10 @@ fn the_sidecar_is_rewritten_atomically_and_only_after_a_miss() {
         Ok(held) => held,
     };
     match classifier
-        .score_batch(vec!["query-0".to_string()].as_slice())
+        .score_batch(
+            vec!["query-0".to_string()].as_slice(),
+            &mut |_done: usize, _total: usize| {},
+        )
         .len()
     {
         1 => {}
@@ -1794,13 +2181,20 @@ fn the_sidecar_is_rewritten_atomically_and_only_after_a_miss() {
         &tree,
         scratch.as_path(),
         crate::technical::model_registry::DEFAULT_MODEL_ID,
+        &mut |_done: usize, _total: usize| {},
     ) {
         Err(reason) => {
             panic!("the second classifier should load: {reason}");
         }
         Ok(held) => held,
     };
-    match reread.score_batch(cache_query_texts().as_slice()).len() {
+    match reread
+        .score_batch(
+            cache_query_texts().as_slice(),
+            &mut |_done: usize, _total: usize| {},
+        )
+        .len()
+    {
         2 => {}
         other => {
             panic!("two texts, two answers: {other}");
@@ -1846,13 +2240,20 @@ fn the_sidecar_is_rewritten_atomically_and_only_after_a_miss() {
         &tree,
         scratch.as_path(),
         crate::technical::model_registry::DEFAULT_MODEL_ID,
+        &mut |_done: usize, _total: usize| {},
     ) {
         Err(reason) => {
             panic!("the third classifier should load: {reason}");
         }
         Ok(held) => held,
     };
-    match reread.score_batch(cache_query_texts().as_slice()).len() {
+    match reread
+        .score_batch(
+            cache_query_texts().as_slice(),
+            &mut |_done: usize, _total: usize| {},
+        )
+        .len()
+    {
         2 => {}
         other => {
             panic!("two texts, two answers: {other}");
@@ -1900,13 +2301,17 @@ fn an_unlistable_model_id_scores_on_and_writes_no_sidecar() {
         &tree,
         scratch.as_path(),
         "some/in-registry-but-never-listed",
+        &mut |_done: usize, _total: usize| {},
     ) {
         Err(reason) => {
             panic!("an unlistable id still loads: {reason}");
         }
         Ok(held) => held,
     };
-    let answers = classifier.score_batch(cache_query_texts().as_slice());
+    let answers = classifier.score_batch(
+        cache_query_texts().as_slice(),
+        &mut |_done: usize, _total: usize| {},
+    );
     for (index, answer) in answers.iter().enumerate() {
         match answer {
             None => {
@@ -1954,13 +2359,17 @@ fn a_refused_chunk_leaves_no_poisoned_entry_behind() {
         &tree,
         scratch.as_path(),
         crate::technical::model_registry::DEFAULT_MODEL_ID,
+        &mut |_done: usize, _total: usize| {},
     ) {
         Err(reason) => {
             panic!("the refusing-batch classifier should load: {reason}");
         }
         Ok(held) => held,
     };
-    let answers = classifier.score_batch(cache_query_texts().as_slice());
+    let answers = classifier.score_batch(
+        cache_query_texts().as_slice(),
+        &mut |_done: usize, _total: usize| {},
+    );
     assert!(
         failing.batch_sizes() == vec![2],
         "the two misses still reached the batch: {:?}",
@@ -2014,13 +2423,20 @@ fn a_sidecar_that_cannot_be_written_is_a_plain_text_complaint() {
         &tree,
         scratch.as_path(),
         crate::technical::model_registry::DEFAULT_MODEL_ID,
+        &mut |_done: usize, _total: usize| {},
     ) {
         Err(reason) => {
             panic!("an unreadable sidecar is the empty cache, not a load failure: {reason}");
         }
         Ok(held) => held,
     };
-    match classifier.score_batch(cache_query_texts().as_slice()).len() {
+    match classifier
+        .score_batch(
+            cache_query_texts().as_slice(),
+            &mut |_done: usize, _total: usize| {},
+        )
+        .len()
+    {
         2 => {}
         other => {
             panic!("the scoring is untouched by the broken sidecar: {other}");
@@ -2103,7 +2519,12 @@ fn measures_multilingual_model_on_fixture_text() {
         Ok(held) => held,
     };
     let loaded_at = std::time::Instant::now();
-    let classifier = match Classifier::load(&scratch, spec.id, &tree) {
+    let classifier = match Classifier::load(
+        &scratch,
+        spec.id,
+        &tree,
+        &mut |_done: usize, _total: usize| {},
+    ) {
         Err(reason) => {
             remove_scratch(scratch);
             panic!("the REAL classifier refused to load: {reason}");
@@ -2178,7 +2599,12 @@ fn the_persisted_sidecar_answers_the_second_real_model_load() {
         Ok(held) => held,
     };
     let texts = fixture_texts();
-    let first = match Classifier::load(&scratch, spec.id, &tree) {
+    let first = match Classifier::load(
+        &scratch,
+        spec.id,
+        &tree,
+        &mut |_done: usize, _total: usize| {},
+    ) {
         Err(reason) => {
             remove_scratch(scratch);
             panic!("the REAL classifier refused to load: {reason}");
@@ -2186,7 +2612,7 @@ fn the_persisted_sidecar_answers_the_second_real_model_load() {
         Ok(held) => held,
     };
     let encoded_at = std::time::Instant::now();
-    let first_answers = first.score_batch(texts.as_slice());
+    let first_answers = first.score_batch(texts.as_slice(), &mut |_done: usize, _total: usize| {});
     let encoded = encoded_at.elapsed();
     println!(
         "REAL encoding pass over {} texts, tree of {} nodes: {encoded:?}",
@@ -2226,7 +2652,12 @@ fn the_persisted_sidecar_answers_the_second_real_model_load() {
     // prints the dot-product pass alone — the line the plan reads as
     // "seconds, not 32 minutes".
     let loaded_at = std::time::Instant::now();
-    let second = match Classifier::load(&scratch, spec.id, &tree) {
+    let second = match Classifier::load(
+        &scratch,
+        spec.id,
+        &tree,
+        &mut |_done: usize, _total: usize| {},
+    ) {
         Err(reason) => {
             remove_scratch(scratch);
             panic!("the REAL classifier refused to load the second time: {reason}");
@@ -2235,7 +2666,8 @@ fn the_persisted_sidecar_answers_the_second_real_model_load() {
     };
     let reloaded = loaded_at.elapsed();
     let dotted_at = std::time::Instant::now();
-    let second_answers = second.score_batch(texts.as_slice());
+    let second_answers =
+        second.score_batch(texts.as_slice(), &mut |_done: usize, _total: usize| {});
     let dotted = dotted_at.elapsed();
     println!(
         "second load {reloaded:?} (the tree of {} nodes aside), then {} cached \

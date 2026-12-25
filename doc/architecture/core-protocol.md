@@ -13,7 +13,7 @@ Commands in, events out. Restates the accepted decisions of
 | Carrier | TCP stream on `127.0.0.1`, one connection per session. TCP, not a Unix domain socket, so Windows and macOS work without platform-specific code. | accepted |
 | Address | `core.address` and `core.port` in the TOML configuration, default `127.0.0.1:47623`. Both the host and the port are configuration keys; nothing else about the carrier is. | accepted |
 | Sharing | Several interface processes may share one daemon; the core serializes commands, so commands from different interfaces interleave **whole-command-by-whole-command**, never line by line. | accepted |
-| Shutdown | The core exits after an idle timeout — the `core.idle_timeout` key of the configuration, an integer number of **seconds**, default **900** (15 minutes) without commands — or on an explicit `shutdown` command. A **running** command is not idle time: the window restarts when a command starts and when its terminal event is written (see below). The lock file is removed on exit. | accepted |
+| Shutdown | The core exits after an idle timeout — the `core.idle_timeout` key of the configuration, an integer number of **seconds**, default **900** (15 minutes) without commands or streamed events — or on an explicit `shutdown` command. A **running** command is not idle time: the window restarts when a command starts, at every `progress` or `log` line streamed while it runs, and when its terminal event is written (see below). The lock file is removed on exit. | accepted |
 
 The daemon an interface starts for itself is configured by its command line as
 well as by the configuration file, so that the interface and the daemon cannot
@@ -251,6 +251,21 @@ Progress:
 ```json
 {"v":1,"event":"progress","done":12,"total":30,"file":"bank_a.pdf","cmd":"import"}
 ```
+
+One command's `progress` events may fall in INDEPENDENT phases (each phase
+has its own `total`; the counters of one phase never continue another's), and
+the optional `unit` field says what `done`/`total` count. `unit: "bytes"` is
+byte-counted — the model download of a classifier, `file` naming the model
+file being fetched:
+
+<!-- test-example id=core-event-progress-bytes -->
+```json
+{"v":1,"event":"progress","cmd":"analyze","done":221457152,"total":492837888,"file":"model.safetensors","unit":"bytes"}
+```
+
+An absent `unit` (the shape above) counts items, as before; an interface that
+does not know `unit` ignores the field (the unknown-field rule) and still
+sees the counters.
 
 Log:
 

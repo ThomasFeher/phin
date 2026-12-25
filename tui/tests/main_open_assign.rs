@@ -11,6 +11,8 @@
 // pick onto the row that took the placed entry's place.
 // ============================================================================
 
+use std::collections::VecDeque;
+
 use cli::session::Outcome;
 use proto::command::Command;
 use proto::event::Event;
@@ -24,9 +26,11 @@ use tui::app::KeyInfo;
 use tui::app::Mode;
 use tui::app::TuiApp;
 use tui::app::UnclassifiedRow;
+use tui::model::Activity;
 use tui::model::CommandRunner;
 use tui::model::ScreenCommand;
 use tui::model::SessionModel;
+use tui::model::TuiError;
 use tui::model::local_screen_command;
 
 /// The doc's `core-event-result-list-unclassified` payload (`both` answers
@@ -73,44 +77,57 @@ fn categories_payload() -> Map<String, Value> {
     return payload;
 }
 
-/// The scripted daemon of this test: the two listings answer the fixture
-/// payloads (the unclassified one ONCE with both rows, on every later fetch
-/// with the placed entry gone), the mutations answer a plain `affected: 1`
-/// `result`, and every command is recorded as its debug text.
+/// The scripted daemon of this test (T4's split seam: `start` queues the
+/// step's activity, `poll` releases it at once, and the app's pump drains a
+/// whole command per key): the two listings answer the fixture payloads (the
+/// unclassified one ONCE with both rows, on every later fetch with the
+/// placed entry gone), the mutations answer a plain `affected: 1` `result`,
+/// and every command is recorded as its debug text.
 struct Scripted {
     commands: Vec<String>,
     unclassified_calls: usize,
+    pending: VecDeque<Activity>,
+}
+
+impl Scripted {
+    /// Queue ONE scripted answer: the terminal `result` event as an
+    /// [`Activity::Event`] (the real client renders the terminal event too)
+    /// and the [`Activity::Outcome`] carrying it again.
+    fn answer(&mut self, name: &str, payload: Map<String, Value>) {
+        self.pending.push_back(Activity::Event(Event::Result(
+            name.to_string(),
+            payload.clone(),
+        )));
+        self.pending
+            .push_back(Activity::Outcome(Outcome::Done(Event::Result(
+                name.to_string(),
+                payload,
+            ))));
+    }
 }
 
 impl CommandRunner for Scripted {
-    fn run(&mut self, command: Command, on_event: &mut dyn FnMut(&Event)) -> Outcome {
+    fn start(&mut self, command: Command) -> Result<(), TuiError> {
         self.commands.push(format!("{command:?}"));
         match &command {
             Command::ListUnclassified(_year) => {
                 self.unclassified_calls += 1;
-                let payload = unclassified_payload(self.unclassified_calls == 1);
-                on_event(&Event::Result(
-                    String::from("list-unclassified"),
-                    unclassified_payload(self.unclassified_calls == 1),
-                ));
-                return Outcome::Done(Event::Result(String::from("list-unclassified"), payload));
+                let both = self.unclassified_calls == 1;
+                self.answer("list-unclassified", unclassified_payload(both));
             }
             Command::ListCategories => {
-                on_event(&Event::Result(
-                    String::from("list-categories"),
-                    categories_payload(),
-                ));
-                return Outcome::Done(Event::Result(
-                    String::from("list-categories"),
-                    categories_payload(),
-                ));
+                self.answer("list-categories", categories_payload());
             }
             _other => {
                 // `set-category` / `add-category`: one empty `result`.
-                on_event(&Event::Result(String::from("mutation"), Map::new()));
-                return Outcome::Done(Event::Result(String::from("mutation"), Map::new()));
+                self.answer("mutation", Map::new());
             }
         }
+        return Ok(());
+    }
+
+    fn poll(&mut self) -> Option<Activity> {
+        return self.pending.pop_front();
     }
 }
 
@@ -136,6 +153,7 @@ fn main_open_assign() {
     let mut runner = Scripted {
         commands: Vec::new(),
         unclassified_calls: 0,
+        pending: VecDeque::new(),
     };
     let type_open = |app: &mut TuiApp, model: &mut SessionModel, runner: &mut Scripted| {
         for ch in "assign-categories".chars() {

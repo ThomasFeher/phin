@@ -951,7 +951,7 @@ fn scenario_import_directory(dir: &PathBuf, daemon: &mut DaemonChild) -> Option<
     let mut progress_lines = 0;
     for event in events.iter() {
         match event {
-            Event::Progress(_, done, total, file) => {
+            Event::Progress(_, done, total, file, _) => {
                 if *total < 13 || *done > *total || file.is_none() {
                     return Some(format!(
                         "a progress event of the walk is wrong: {done} of {total} files, file {file:?}"

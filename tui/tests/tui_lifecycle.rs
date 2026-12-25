@@ -26,6 +26,7 @@
 // an interface does removes a lock).
 // ============================================================================
 
+use std::collections::VecDeque;
 use std::path::PathBuf;
 
 use cli::session::Outcome;
@@ -33,8 +34,13 @@ use proto::codec::Message;
 use proto::codec::decode_line;
 use proto::command::Command;
 use proto::event::Event;
+use tui::app::Control;
+use tui::app::KeyInfo;
+use tui::app::TuiApp;
+use tui::model::Activity;
 use tui::model::CommandRunner;
 use tui::model::SessionModel;
+use tui::model::TuiError;
 use tui::model::split_words;
 
 // ----------------------------------------------------------------------------
@@ -56,11 +62,16 @@ enum Step {
     Ended,
 }
 
-/// The scripted `CommandRunner`: hands every scripted event to `on_event`
-/// exactly as `cli::session::Client::run` does (the terminal event included),
-/// then answers the scripted outcome, one script entry per call.
+/// The scripted `CommandRunner` (T4's SPLIT seam): `start` expands one
+/// scripted step into the very activity `cli::session::Client::run` would
+/// hand out — every event one [`Activity::Event`], the terminal event
+/// INCLUDED (the real client renders the terminal event too), followed by
+/// the scripted [`Activity::Outcome`] — and `poll` releases it ONE piece at
+/// a time. `SessionModel::handle_line` pumps to the outcome, exactly like
+/// the blocking REPL; the live frames pin below drives the pieces by hand.
 struct FakeRunner {
     script: Vec<Step>,
+    pending: VecDeque<Activity>,
     /// How many commands the model sent; the counters of every "nothing ran"
     /// assertion.
     calls: usize,
@@ -70,51 +81,72 @@ impl FakeRunner {
     fn new(script: Vec<Step>) -> FakeRunner {
         return FakeRunner {
             script: script,
+            pending: VecDeque::new(),
             calls: 0,
         };
     }
 }
 
 impl CommandRunner for FakeRunner {
-    fn run(&mut self, _command: Command, on_event: &mut dyn FnMut(&Event)) -> Outcome {
-        if self.calls >= self.script.len() {
-            return Outcome::Lost("the fake runner's script ran out".to_string());
-        }
-        let step = &self.script[self.calls];
+    fn start(&mut self, _command: Command) -> Result<(), TuiError> {
+        let index = self.calls;
         self.calls += 1;
-        match step {
+        if index >= self.script.len() {
+            self.pending.push_back(Activity::Outcome(Outcome::Lost(
+                "the fake runner's script ran out".to_string(),
+            )));
+            return Ok(());
+        }
+        let pieces: Vec<Activity> = match &self.script[index] {
             Step::Done(lines) => {
-                let terminal = feed(lines, on_event)
-                    .expect("a scripted Done step needs at least the terminal event");
-                return Outcome::Done(terminal);
+                let mut pieces = events_of(lines);
+                let terminal = last_event(lines);
+                pieces.push(Activity::Outcome(Outcome::Done(terminal)));
+                pieces
             }
             Step::Error(lines) => {
-                let terminal = feed(lines, on_event)
-                    .expect("a scripted Error step needs at least the terminal event");
-                return Outcome::Error(terminal);
+                let mut pieces = events_of(lines);
+                let terminal = last_event(lines);
+                pieces.push(Activity::Outcome(Outcome::Error(terminal)));
+                pieces
             }
             Step::Lost(text, lines) => {
-                feed(lines, on_event);
-                return Outcome::Lost(text.to_string());
+                let mut pieces = events_of(lines);
+                pieces.push(Activity::Outcome(Outcome::Lost(text.to_string())));
+                pieces
             }
             Step::Ended => {
-                return Outcome::Ended;
+                vec![Activity::Outcome(Outcome::Ended)]
             }
-        }
+        };
+        self.pending.extend(pieces);
+        return Ok(());
+    }
+
+    fn poll(&mut self) -> Option<Activity> {
+        return self.pending.pop_front();
     }
 }
 
-/// Decode every scripted line and hand it to `on_event` (all of them, the
-/// terminal one included — the real client renders the terminal event too);
-/// the last decoded event is returned as the `Some` for the outcome.
-fn feed(lines: &[String], on_event: &mut dyn FnMut(&Event)) -> Option<Event> {
-    let mut terminal: Option<Event> = None;
+/// Decode every scripted line into an [`Activity::Event`] (all of them, the
+/// terminal one included — the real client renders it too).
+fn events_of(lines: &[String]) -> Vec<Activity> {
+    let mut pieces = Vec::<Activity>::new();
     for line in lines.iter() {
         let event = decode_event(line);
-        on_event(&event);
-        terminal = Some(event);
+        pieces.push(Activity::Event(event));
     }
-    return terminal;
+    return pieces;
+}
+
+/// Decode the LAST scripted line again as the terminal event the outcome
+/// carries (the events are not `Clone`, so the copy is a second decode).
+fn last_event(lines: &[String]) -> Event {
+    let line = match lines.last() {
+        None => panic!("a scripted step needs at least the terminal event"),
+        Some(held) => held,
+    };
+    return decode_event(line);
 }
 
 /// Decode one wire line into its OUTBOUND event: the doc examples are the
@@ -469,6 +501,203 @@ fn lost_outcome_restarts_transparently() {
             "the lost line sits between the old session and the new one: {:?}",
             model.out
         );
+    }
+}
+
+// ----------------------------------------------------------------------------
+// T4 — the LIVE screen: `start` answers at once, the key handler never
+// blocks, and the busy `working…` state plus the progress entries draw in
+// frames BEFORE the result frame. The gated fake below releases its
+// activity one poll at a time — the `None` pieces are the "the worker is
+// still reading" polls of the real binary's loop.
+// ----------------------------------------------------------------------------
+
+/// The gated scripted runner of the live-screen pins: `start` records the
+/// command and answers at once, `poll` releases the pre-decoded pieces in
+/// order ([`None`] = nothing ready yet).
+struct GatedRunner {
+    starts: Vec<String>,
+    releases: std::collections::VecDeque<Option<Activity>>,
+}
+
+impl GatedRunner {
+    fn new(releases: Vec<Option<Activity>>) -> GatedRunner {
+        return GatedRunner {
+            starts: Vec::new(),
+            releases: releases.into(),
+        };
+    }
+}
+
+impl CommandRunner for GatedRunner {
+    fn start(&mut self, command: Command) -> Result<(), TuiError> {
+        self.starts.push(format!("{command:?}"));
+        return Ok(());
+    }
+
+    fn poll(&mut self) -> Option<Activity> {
+        return match self.releases.pop_front() {
+            None => None,
+            Some(held) => held,
+        };
+    }
+}
+
+/// Draw the app on a 60x12 `TestBackend`, the whole shown text.
+fn drawn_screen(app: &TuiApp) -> String {
+    let backend = ratatui::backend::TestBackend::new(60, 12);
+    let mut terminal = ratatui::Terminal::new(backend).expect("a TestBackend terminal");
+    terminal
+        .draw(|frame| app.draw(frame))
+        .expect("the draw of the app");
+    let buffer = terminal.backend().buffer();
+    let rows: Vec<String> = (0..12)
+        .map(|y| {
+            (0..60)
+                .map(|x| String::from(buffer.cell((x, y)).expect("a cell").symbol()))
+                .collect()
+        })
+        .collect();
+    return rows.join("\n");
+}
+
+/// Type one line's characters, Enter excluded.
+fn type_line(app: &mut TuiApp, text: &str, model: &mut SessionModel, runner: &mut GatedRunner) {
+    for ch in text.chars() {
+        if app.handle_key(KeyInfo::Char(ch), model, runner) != Control::Continue {
+            panic!("a printable character never ends the app");
+        }
+    }
+}
+
+#[test]
+fn t4_live_ui_draws_progress_and_working_before_the_result_frame() {
+    // The Enter key STARTS the command and returns at once; the poll that
+    // finds nothing yet keeps the busy state, and every later piece of
+    // activity lands in a frame of its own: the progress entry (the pinned
+    // render shape of the session pins above) shows in a frame that also
+    // carries `working…`, and the result line only shows after the busy
+    // state is gone.
+    let progress_line = doc_example("core-event-progress");
+    let result_line = doc_example("core-event-result-import");
+    let mut runner = GatedRunner::new(vec![
+        None,
+        Some(Activity::Event(decode_event(progress_line.as_str()))),
+        None,
+        // The real stream sends the terminal `result` as an EVENT (rendered
+        // like every other), and only then the outcome carrying it.
+        Some(Activity::Event(decode_event(result_line.as_str()))),
+        Some(Activity::Outcome(Outcome::Done(decode_event(
+            result_line.as_str(),
+        )))),
+    ]);
+    let mut app = TuiApp::new();
+    let mut model = SessionModel { out: Vec::new() };
+    type_line(
+        &mut app,
+        "import /data/statements/2024/bank_a.pdf",
+        &mut model,
+        &mut runner,
+    );
+    if app.handle_key(KeyInfo::Enter, &mut model, &mut runner) != Control::Continue {
+        panic!("a running command never ends the interface");
+    }
+    if runner.starts.len() != 1 || !runner.starts[0].contains("Import") {
+        panic!("the Enter started exactly one command: {:?}", runner.starts);
+    }
+    if !app.busy {
+        panic!("the start leaves the busy state until the outcome");
+    }
+    // FRAME 1: working… and NOTHING of the session yet.
+    let frame1 = drawn_screen(&app);
+    if !frame1.contains("working…") {
+        panic!("the busy state draws working…: {frame1:?}");
+    }
+    if frame1.contains("progress import") || frame1.contains("import: added") {
+        panic!("no session output before the first progress: {frame1:?}");
+    }
+    // The progress piece: one log entry (the pinned shape) AND still
+    // working — the frame before the result frame.
+    app.pump(&mut runner, &mut model);
+    if !app
+        .log
+        .iter()
+        .any(|entry| entry == "progress import 12/30 bank_a.pdf")
+    {
+        panic!(
+            "the progress event is one log entry of the pinned shape: {:?}",
+            app.log
+        );
+    }
+    if !app.busy {
+        panic!("a progress event does not end the command");
+    }
+    let frame2 = drawn_screen(&app);
+    if !frame2.contains("progress import 12/30 bank_a.pdf") || !frame2.contains("working…") {
+        panic!("progress AND working… in the frame before the result frame: {frame2:?}");
+    }
+    // The outcome piece: busy gone, the result line in a LATER frame.
+    app.pump(&mut runner, &mut model);
+    if app.busy {
+        panic!("the outcome clears the busy state");
+    }
+    let frame3 = drawn_screen(&app);
+    if !frame3.contains("import: added=12; annotations=3; linked=2") {
+        panic!("the result line shows after the outcome: {frame3:?}");
+    }
+    if frame3.contains("working…") {
+        panic!("the working… state is gone with the outcome: {frame3:?}");
+    }
+}
+
+#[test]
+fn t4_submits_while_busy_are_ignored_until_the_outcome() {
+    // The pinned choice of T4: no cancel exists — while a command runs,
+    // new submits are IGNORED (the status shows `working…`), and the local
+    // ends still end the interface.
+    let mut runner = GatedRunner::new(vec![None]);
+    let mut app = TuiApp::new();
+    let mut model = SessionModel { out: Vec::new() };
+    type_line(
+        &mut app,
+        "analyze biggest-spendings",
+        &mut model,
+        &mut runner,
+    );
+    if app.handle_key(KeyInfo::Enter, &mut model, &mut runner) != Control::Continue {
+        panic!("a running command never ends the interface");
+    }
+    if runner.starts.len() != 1 || !app.busy {
+        panic!("the first Enter started the command: {:?}", runner.starts);
+    }
+    // A second submit while busy: nothing starts, nothing shows but the
+    // busy state.
+    type_line(&mut app, "import /elsewhere", &mut model, &mut runner);
+    if app.handle_key(KeyInfo::Enter, &mut model, &mut runner) != Control::Continue {
+        panic!("an ignored submit keeps the interface running");
+    }
+    if runner.starts.len() != 1 || !app.busy {
+        panic!("submits while busy are ignored: {:?}", runner.starts);
+    }
+    let busy_frame = drawn_screen(&app);
+    if !busy_frame.contains("working…") || busy_frame.contains("import /elsewhere") {
+        panic!("the busy frame names the running verb only: {busy_frame:?}");
+    }
+    // The outcome releases the screen; the queued-away line is no
+    // command, the LOCAL end ends the interface.
+    runner
+        .releases
+        .push_back(Some(Activity::Outcome(Outcome::Ended)));
+    app.pump(&mut runner, &mut model);
+    if app.busy {
+        panic!("the outcome clears the busy state");
+    }
+    type_line(&mut app, "quit", &mut model, &mut runner);
+    if app.handle_key(KeyInfo::Enter, &mut model, &mut runner) != Control::Break {
+        panic!("`quit` ends the interface after the command");
+    }
+    if runner.starts.len() != 1 {
+        panic!("the ignored submit ran no command: {:?}", runner.starts);
     }
 }
 

@@ -17,6 +17,10 @@
 //! * `progress [<cmd> ]<done>/<total>[ <file>]` — the `file` only when the
 //!   command processes files and only when it says one: an absent OR an empty
 //!   name adds no separator, so the line never ends in a space.
+//! * `progress <cmd> <done>/<total> MiB <file>` — the shape of a byte-counted
+//!   phase (`unit == Some("bytes")`, issue #21, D3-A): the two counters are
+//!   divided by 1,048,576 and ROUNDED DOWN, and the unit `MiB` appears once
+//!   after them — `progress analyze 211/470 MiB model.safetensors`.
 //! * `log [<level>] <text>`
 //! * `error [<code>] <text>` — the code in brackets; the `cmd` the event names
 //!   is NOT shown, because the pinned example is `error [unknown-command]
@@ -63,8 +67,8 @@ pub fn render_event(event: &Event) -> String {
             // text (`session.rs`), never a rendered `hello` line.
             return format!("hello {session} protocol {version}");
         }
-        Event::Progress(cmd, done, total, file) => {
-            return render_progress(cmd, *done, *total, file);
+        Event::Progress(cmd, done, total, file, unit) => {
+            return render_progress(cmd, *done, *total, file, unit);
         }
         Event::Log(level, text) => {
             return render_log(level, text);
@@ -83,13 +87,34 @@ pub fn render_event(event: &Event) -> String {
 
 /// `progress [<cmd> ]<done>/<total>[ <file>]`: the command running, how many
 /// items are done of the promised total, and the file in hand when there is one.
-fn render_progress(cmd: &str, done: i64, total: i64, file: &Option<String>) -> String {
+///
+/// The one unit the doc names (issue #21, D3-A) changes the counters, nothing
+/// else: `unit == Some("bytes")` renders the byte pairs as INTEGER MiB (the
+/// division by 1,048,576 rounds DOWN), the `MiB` once after the pair —
+/// `progress analyze 211/470 MiB model.safetensors`. Any other `unit` — or no
+/// unit at all — renders exactly as the item-counted shape always did, because
+/// an unknown unit must still reach the user as numbers, never as a guess.
+fn render_progress(
+    cmd: &str,
+    done: i64,
+    total: i64,
+    file: &Option<String>,
+    unit: &Option<String>,
+) -> String {
     let mut line = String::from("progress ");
     if cmd.len() != 0 {
         line.push_str(cmd);
         line.push(' ');
     }
-    line.push_str(&format!("{done}/{total}"));
+    match unit {
+        Some(kind) if kind == "bytes" => {
+            const MIB: i64 = 1_048_576;
+            line.push_str(&format!("{}/{} MiB", done / MIB, total / MIB));
+        }
+        _other => {
+            line.push_str(&format!("{done}/{total}"));
+        }
+    }
     if let Some(name) = file {
         // An empty name carries nothing to show, so it adds no separator either:
         // the line never ends in a space the user cannot see.
@@ -333,6 +358,17 @@ mod tests {
     }
 
     #[test]
+    fn t1_render_progress_bytes_is_the_doc_shape() {
+        // Issue #21 (D3-A): the byte-counted phase renders INTEGER MiB (the
+        // division rounds DOWN), the unit once after the pair — the pinned
+        // example is `progress analyze 211/470 MiB model.safetensors`.
+        assert_eq!(
+            render_doc_example("core-event-progress-bytes"),
+            "progress analyze 211/470 MiB model.safetensors"
+        );
+    }
+
+    #[test]
     fn t1_render_log_is_the_doc_shape() {
         assert_eq!(
             render_doc_example("core-event-log"),
@@ -404,7 +440,7 @@ mod tests {
     fn t1_render_optional_parts_stay_optional() {
         // A progress event with no file at all, and an error with no `cmd`.
         assert_eq!(
-            render_event(&Event::Progress("import".to_string(), 3, 10, None)),
+            render_event(&Event::Progress("import".to_string(), 3, 10, None, None)),
             "progress import 3/10"
         );
         assert_eq!(
@@ -527,12 +563,19 @@ mod tests {
                 "import".to_string(),
                 0,
                 0,
-                Some(String::new())
+                Some(String::new()),
+                None
             )),
             "progress import 0/0"
         );
         assert_eq!(
-            render_event(&Event::Progress("".to_string(), 1, 2, Some(String::new()))),
+            render_event(&Event::Progress(
+                "".to_string(),
+                1,
+                2,
+                Some(String::new()),
+                None
+            )),
             "progress 1/2"
         );
         // A non-empty name still shows, and the absent name stays absent.
@@ -541,9 +584,62 @@ mod tests {
                 "import".to_string(),
                 1,
                 2,
-                Some("a.pdf".to_string())
+                Some("a.pdf".to_string()),
+                None
             )),
             "progress import 1/2 a.pdf"
+        );
+    }
+
+    #[test]
+    fn t1_render_progress_units_stay_told_not_guessed() {
+        // Issue #21 (D3-A): the `bytes` unit renders integer MiB, rounding
+        // DOWN, with the unit once after the pair and the same optional
+        // `file` rule; NO unit renders exactly the old shape; an unknown
+        // unit is shown as the plain counters rather than invented.
+        assert_eq!(
+            render_event(&Event::Progress(
+                "analyze".to_string(),
+                221457152,
+                492837888,
+                Some("model.safetensors".to_string()),
+                Some("bytes".to_string()),
+            )),
+            "progress analyze 211/470 MiB model.safetensors"
+        );
+        // Below one whole MiB both counters round to 0 — never a hidden
+        // "nothing shown is nothing done".
+        assert_eq!(
+            render_event(&Event::Progress(
+                "analyze".to_string(),
+                1048575,
+                1048576,
+                None,
+                Some("bytes".to_string()),
+            )),
+            "progress analyze 0/1 MiB"
+        );
+        // The item-counted shape is UNTOUCHED by the field's existence…
+        assert_eq!(
+            render_event(&Event::Progress(
+                "analyze".to_string(),
+                221457152,
+                492837888,
+                None,
+                None,
+            )),
+            "progress analyze 221457152/492837888"
+        );
+        // …and so is a unit this renderer does not know.
+        assert_eq!(
+            render_event(&Event::Progress(
+                "analyze".to_string(),
+                3,
+                10,
+                None,
+                Some("furlongs".to_string()),
+            )),
+            "progress analyze 3/10"
         );
     }
 
@@ -588,6 +684,7 @@ mod tests {
         for id in [
             "core-handshake-response",
             "core-event-progress",
+            "core-event-progress-bytes",
             "core-event-log",
             "core-event-error",
             "core-event-cancelled",

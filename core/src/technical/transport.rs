@@ -73,8 +73,11 @@
 //!   of "Transport"): the `shutdown` command exits the daemon and removes the
 //!   lock; the idle timeout does the same. A RUNNING command is not idle time:
 //!   the window re-arms when a command starts AND when its terminal event is
-//!   read or written, and the interface's read carries NO deadline while its
-//!   command is in flight (`CommandClock`, user decision 8c and 14).
+//!   read or written AND — while a command is IN FLIGHT — at every `progress`
+//!   or `log` line the sink DELIVERS (streaming progress doubles as liveness,
+//!   the amended idle row of `core-protocol.md` ("Transport")); the
+//!   interface's read carries NO deadline while its command is in flight
+//!   (`CommandClock`, user decision 8c and 14).
 //! * **Unknown input** (`core-protocol.md`, "Unknown input"): an unparseable line is
 //!   answered by the interpreter and the daemon stays alive; a partial line is
 //!   never resynchronized — which is also why the pending text of a peer is kept
@@ -311,7 +314,10 @@ pub const HANDSHAKE_REQUIRED_TEXT: &str =
 pub struct CommandClock {
     /// WHEN the last COMMAND EVENT of this connection was observed — a command
     /// line read, a command line written, or a command's TERMINAL event read
-    /// or written — and the ONLY moment the read deadline is measured from:
+    /// or written — or, WHILE a command is IN FLIGHT, the last STREAMED
+    /// `progress` or `log` line DELIVERED (the amended idle row of
+    /// `core-protocol.md` ("Transport": streaming progress doubles as
+    /// liveness) — and the ONLY moment the read deadline is measured from:
     /// the window RESTARTS at THAT moment.
     pub last_command: Instant,
 
@@ -641,12 +647,17 @@ impl LatchSink {
     /// INBOUND command line (ONLY the interface writes one) RE-ARMS the window
     /// at command START and puts the command IN FLIGHT; a TERMINAL OUTBOUND
     /// event (ONLY the daemon writes one) RE-ARMS the window at command
-    /// COMPLETION and ends the flight. Every other line — `hello`, `progress`,
-    /// `log`, the handshake answer, a line the codec cannot read — touches
-    /// NOTHING: the window NEVER re-arms at the handshake, and a command's
-    /// progress events are NOT completions. An UNDECODABLE line is simply not a
-    /// command event (the interpreter still RECEIVED or WROTE it, and the typed
-    /// refusal for it is the interpreter's, not the clock's).
+    /// COMPLETION and ends the flight. A `progress` or `log` OUTBOUND line
+    /// DELIVERED WHILE a command is IN FLIGHT RE-ARMS the window TOO —
+    /// streaming progress doubles as liveness (`core-protocol.md`
+    /// ("Transport"), the amended idle row) — but it ENDS NOTHING: the flight
+    /// stays, and a streamed line is NEVER a command and NEVER a completion.
+    /// Once the flight is OVER, a streamed line touches NOTHING: the window
+    /// NEVER re-arms after the terminal event, and NEVER at the handshake
+    /// either — `hello`, the handshake answer and a line the codec cannot read
+    /// change no clock. An UNDECODABLE line is simply not a command event (the
+    /// interpreter still RECEIVED or WROTE it, and the typed refusal for it is
+    /// the interpreter's, not the clock's).
     fn note_delivered_line(&mut self, line: String) {
         let text = match line.strip_suffix("\n") {
             None => line.to_string(),
@@ -668,6 +679,28 @@ impl LatchSink {
                         if is_terminal_event(&event) {
                             clock.last_command = Instant::now();
                             clock.in_flight = false;
+                        } else {
+                            // A STREAMED `progress` or `log` line DELIVERED
+                            // WHILE the command is IN FLIGHT is activity for
+                            // the window (the amended idle row of
+                            // `core-protocol.md` ("Transport")): streaming
+                            // progress doubles as liveness, so the window
+                            // RE-ARMS at it. The flight is NOT ended — this is
+                            // no completion — and NOTHING here counts as a
+                            // COMMAND LINE: the session-silence accounting of
+                            // the accept loop (a session's Restarted versus
+                            // Silent length) stays exactly what it was. After
+                            // the terminal event the flight is OVER, and the
+                            // flag REFUSES the arm: a streamed line can NEVER
+                            // restart a finished command's window.
+                            let streamed = match &event {
+                                proto::event::Event::Progress(_, _, _, _, _) => true,
+                                proto::event::Event::Log(_, _) => true,
+                                _other => false,
+                            };
+                            if streamed && clock.in_flight {
+                                clock.last_command = Instant::now();
+                            }
                         }
                     }
                 };
@@ -6218,6 +6251,225 @@ fn a_quiet_connection_ends_the_daemon_through_the_idle_timeout_arm_of_the_accept
 }
 
 // ---------------------------------------------------------------------------
+// Issue #21: a command STREAMING progress across the window boundary
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+struct SlowStreamingWork {
+    pub tick_millis: i64,
+}
+
+#[cfg(test)]
+impl interpret::Work for SlowStreamingWork {
+    // THE STREAMING WORK of the test below: FIVE `progress` lines, ONE per
+    // `tick_millis` PAUSE, then the terminal `result` — the shape a long
+    // T1/T2 command puts on the wire. The command's RUN TIME (five ticks)
+    // OUTLASTS the window of its OWN connection, and its events CROSS the
+    // boundary a shorter command would have drawn.
+    fn do_command(
+        &mut self,
+        command: proto::command::Command,
+        sink: &mut dyn EventSink,
+    ) -> interpret::Answered {
+        let name = proto::command::command_name(&command);
+        let mut stream = crate::protocol::writer::start(name.to_string(), 5);
+        let mut written: i64 = 0;
+        while written < 5 {
+            match crate::protocol::writer::progress(&mut stream, sink, None) {
+                Err(_reason) => {
+                    println!("the streaming work could not write a progress line");
+                    assert!(false);
+                }
+                Ok(_done) => {}
+            }
+            written += 1;
+            std::thread::sleep(millis_pause(self.tick_millis));
+        }
+        match crate::protocol::writer::succeed(
+            &mut stream,
+            sink,
+            &serde_json::Map::<String, Value>::new(),
+        ) {
+            Err(_reason) => {
+                println!("the streaming work could not write its result line");
+                assert!(false);
+            }
+            Ok(()) => {}
+        }
+        return interpret::Answered::EndedWith;
+    }
+}
+
+#[test]
+fn a_command_streaming_progress_across_the_idle_window_still_answers_and_the_daemon_idles_out_after_it()
+ {
+    // THE IN-PROCESS TWIN OF THE RUNNING-COMMAND LIFECYCLE TEST, WITH
+    // STREAMING (issue #21): ONE connection sends ONE `analyze` whose work
+    // STREAMS FIVE `progress` lines, crossing the WHOLE length of the
+    // window; the command SURVIVES its own window (the running command is
+    // NOT idle time, decisions 8c and 14), ANSWERS, and the daemon STILL
+    // idles out on the window's REMAINDER after the terminal event, the
+    // lock REMOVED. The stream the peer COLLECTS proves the events really
+    // FLOWED mid-command — FIVE `progress` lines and the `result`, one
+    // CONTIGUOUS block — and a session killed mid-command by its own
+    // window would END that stream BEFORE the `result`, which the shape
+    // REFUSES. ALL bounds are DERIVED from the two PARAMETERS of the test,
+    // the work's length and the window, never from the wall clock of THIS
+    // run (the issue #11 rule of the remainder pins).
+    let dir = scratch_dir(
+        "a_command_streaming_progress_across_the_idle_window_still_answers_and_the_daemon_idles_out_after_it"
+            .to_string(),
+    );
+    let port = free_port(59001);
+    let nonce = "6f2c1a48e0b7d9c3".to_string();
+    match write_lock(
+        &dir,
+        &LockRecord {
+            address: endpoint_text("127.0.0.1".to_string(), port),
+            nonce: nonce.to_string(),
+        },
+    ) {
+        Err(_) => {
+            println!(
+                "the streaming-command test could not write its lock file at port [{at}]",
+                at = port.to_string()
+            );
+            cleanup_scratch(&dir);
+            assert!(false);
+        }
+        Ok(_) => {}
+    }
+    let idle_seconds: i64 = 2;
+    let ticks: i64 = 5;
+    let tick_millis: i64 = 500;
+    let work_millis = ticks * tick_millis;
+    match TcpListener::bind(("127.0.0.1", port.try_into().unwrap_or(0))) {
+        Err(_) => {
+            println!(
+                "the streaming-command daemon could not bind its listener at port [{at}]",
+                at = port.to_string()
+            );
+            cleanup_scratch(&dir);
+            assert!(false);
+        }
+        Ok(listener) => {
+            // THE INTERFACE, CONNECTED AND WRITING BY THE CALLER (the
+            // backlog pattern of [`QuietPeerJob`]): the handshake and the
+            // ONE command line are in the backlog BEFORE the accept loop
+            // moves, and the socket STAYS OPEN to the END — the session
+            // ends on its READ DEADLINE, the route of 6c, NOT at an EOF.
+            let short: u16 = port.try_into().unwrap_or(0);
+            let peer_attempt = TcpStream::connect(("127.0.0.1".to_string(), short));
+            let peer = match peer_attempt {
+                Err(_) => {
+                    println!("the streaming-command peer could not connect to its daemon");
+                    cleanup_scratch(&dir);
+                    assert!(false);
+                    return;
+                }
+                Ok(socket) => socket,
+            };
+            match peer.try_clone() {
+                Err(_) => {
+                    println!("the streaming-command peer socket could not be cloned");
+                    cleanup_scratch(&dir);
+                    assert!(false);
+                }
+                Ok(mut peer_writer) => {
+                    for frame in [
+                        version_request_frame(&nonce.to_string()),
+                        test_analyze_frame("sleeping-analysis".to_string()),
+                    ]
+                    .to_vec()
+                    {
+                        match peer_writer.write_all(frame.as_bytes()) {
+                            Err(_) => {}
+                            Ok(_) => {}
+                        }
+                    }
+                    match peer_writer.flush() {
+                        Err(_) => {}
+                        Ok(_) => {}
+                    }
+                    // The CLONE's own write end DIES with it; the PEER's
+                    // socket keeps its write end OPEN, so ONLY the read
+                    // deadline can end this session.
+                    drop(peer_writer);
+                    let mut work = SlowStreamingWork {
+                        tick_millis: tick_millis,
+                    };
+                    let started = Instant::now();
+                    let exit = serve_daemon(
+                        &listener,
+                        &dir,
+                        idle_seconds,
+                        &mut work,
+                        "core-6f2c".to_string(),
+                        TEST_STORE.to_string(),
+                    );
+                    let spent = millis_between(started, Instant::now());
+                    match exit {
+                        DaemonExit::IdleExit(removal) => match removal {
+                            Removal::Removed => {}
+                            _ => {
+                                println!("the streaming idle exit did not report the removal");
+                                assert!(false);
+                            }
+                        },
+                        _ => {
+                            println!(
+                                "the streaming command ended the daemon otherwise than IdleExit"
+                            );
+                            assert!(false);
+                        }
+                    }
+                    // THE STREAM THE PEER COLLECTS: hello, then the WHOLE
+                    // streaming block — FIVE `progress` lines and the
+                    // `result`, CONTIGUOUS and in order.
+                    let lines = read_stream_lines(&peer);
+                    let seen = kinds_of(&lines);
+                    if seen
+                        != "hello|progress|progress|progress|progress|progress|result".to_string()
+                    {
+                        println!("the streaming command's stream was [{seen}]");
+                        cleanup_scratch(&dir);
+                        assert!(false);
+                    }
+                    // DERIVED bounds: the session's LAST read carries the
+                    // window's REMAINDER measured from the TERMINAL event,
+                    // so the daemon dies one window AFTER the work's END —
+                    // which is `work_millis` after the START; the idle exit
+                    // lands AT EARLIEST that plus the window minus the
+                    // scheduler's slack, and AT LATEST it plus the window
+                    // plus the accept poll's slack DOUBLED (250 ms polls,
+                    // the same kind of margin the shared-window tests use).
+                    let around_ms = work_millis + idle_seconds * 1000;
+                    if spent < around_ms - 700 || spent > around_ms + 5000 {
+                        println!(
+                            "the streaming daemon lived {ms} ms, not within [WORK + WINDOW] plus slack of [{low}, {high}]",
+                            ms = spent.to_string(),
+                            low = (around_ms - 700).to_string(),
+                            high = (around_ms + 5000).to_string()
+                        );
+                        cleanup_scratch(&dir);
+                        assert!(false);
+                    }
+                    match read_lock(&dir) {
+                        LockReading::Absent => {}
+                        _ => {
+                            println!("the lock file survived the streaming idle exit");
+                            cleanup_scratch(&dir);
+                            assert!(false);
+                        }
+                    }
+                    cleanup_scratch(&dir);
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // 3.6d: the ONE shared idle window of user decision 39
 // ---------------------------------------------------------------------------
 
@@ -6914,6 +7166,190 @@ fn once_a_command_completes_the_full_window_is_available_again_on_the_shared_clo
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+fn test_analyze_frame(name: String) -> String {
+    // The frames these tests WRITE through a sink, codec refusals ASSERTED
+    // away: the events below are built for the codec to read.
+    return match proto::codec::encode_frame(&proto::codec::Message::Inbound(
+        proto::command::Command::Analyze(name, None),
+    )) {
+        Err(_reason) => {
+            println!("the codec refused the analyze frame");
+            assert!(false);
+            String::new()
+        }
+        Ok(frame) => frame,
+    };
+}
+
+#[cfg(test)]
+fn test_progress_frame(cmd: String, done: i64, total: i64) -> String {
+    return match proto::codec::encode_frame(&proto::codec::Message::Outbound(
+        proto::event::Event::Progress(cmd, done, total, None, None),
+    )) {
+        Err(_reason) => {
+            println!("the codec refused the progress frame");
+            assert!(false);
+            String::new()
+        }
+        Ok(frame) => frame,
+    };
+}
+
+#[cfg(test)]
+fn test_log_frame(level: String, text: String) -> String {
+    return match proto::codec::encode_frame(&proto::codec::Message::Outbound(
+        proto::event::Event::Log(level, text),
+    )) {
+        Err(_reason) => {
+            println!("the codec refused the log frame");
+            assert!(false);
+            String::new()
+        }
+        Ok(frame) => frame,
+    };
+}
+
+#[cfg(test)]
+fn test_result_frame(cmd: String) -> String {
+    return match proto::codec::encode_frame(&proto::codec::Message::Outbound(
+        proto::event::Event::Result(cmd, serde_json::Map::new()),
+    )) {
+        Err(_reason) => {
+            println!("the codec refused the result frame");
+            assert!(false);
+            String::new()
+        }
+        Ok(frame) => frame,
+    };
+}
+
+#[test]
+fn a_streamed_progress_or_log_line_delivered_mid_flight_re_arms_the_clock_and_never_after_the_terminal_event()
+ {
+    // THE SINK-HALF RULE of the amended idle row of `core-protocol.md`
+    // ("Transport"), spelled AT THE SHARED CLOCK itself: a `progress` or
+    // `log` line the sink DELIVERS WHILE the command is IN FLIGHT RE-ARMS
+    // the window — streaming progress doubles as liveness — WITHOUT ending
+    // the flight and WITHOUT being a command or a completion; AFTER the
+    // terminal event the SAME line touches NOTHING, the flight's own flag
+    // making the streamed-after-completion shape (illegal for the writer,
+    // inert for the clock) change nothing. ONE socket pair, ONE thread:
+    // this thread is the INTERFACE (its [`LatchSink`] on the connection's
+    // OWN clock — the harness of `once_a_command_completes_the_full_window_
+    // is_available_again_on_the_shared_clock`). What is PINNED is the
+    // MOVEMENT of the clock between two of ITS OWN events (`millis_between`
+    // of two instants), never a wall-clock LENGTH (the issue #11 rule).
+    let port = free_port(59101);
+    let short: u16 = port.try_into().unwrap_or(0);
+    let listener = match TcpListener::bind(("127.0.0.1".to_string(), short)) {
+        Err(_reason) => {
+            println!(
+                "the streamed-liveness test could not bind its listener at port [{at}]",
+                at = port.to_string()
+            );
+            assert!(false);
+            return;
+        }
+        Ok(held) => held,
+    };
+    match TcpStream::connect(("127.0.0.1".to_string(), short)) {
+        Err(_reason) => {
+            println!("the streamed-liveness test could not connect to its own listener");
+            assert!(false);
+        }
+        Ok(interface_side) => match listener.accept() {
+            Err(_reason) => {
+                println!("the streamed-liveness test could not accept its own connect");
+                assert!(false);
+            }
+            Ok(daemon_pair) => {
+                // THE PEER STANDS FOR THE OTHER SIDE: it holds its half of
+                // the connection, NOTHING is read there.
+                let _peer_side = daemon_pair.0;
+                let clock = new_command_clock(Instant::now());
+                match interface_side.try_clone() {
+                    Err(_reason) => {
+                        println!("the streamed-liveness socket could not be cloned");
+                        assert!(false);
+                    }
+                    Ok(sink_writer) => {
+                        let mut sink = LatchSink {
+                            writer: sink_writer,
+                            broken: false,
+                            clock: clock.clone(),
+                        };
+                        // STEP 1 — the command goes OUT: the flight is ON and
+                        // the clock RE-ARMS at command START.
+                        sink.write_line(test_analyze_frame("expense-count".to_string()));
+                        if sink.broken || !clock.borrow().in_flight {
+                            println!(
+                                "writing a command line set nothing in flight on the shared clock"
+                            );
+                            assert!(false);
+                        }
+                        let after_command = clock.borrow().last_command;
+                        // STEP 2 — a `progress` line STREAMED mid-flight
+                        // RE-ARMS the clock at the MOMENT it LEFT the sink,
+                        // and LEAVES THE FLIGHT ALONE: the pause between the
+                        // command and the line is VISIBLE in the clock now,
+                        // where the rule of the amended row says a quiet
+                        // session's NON-streamed lines would touch NOTHING.
+                        std::thread::sleep(millis_pause(120));
+                        sink.write_line(test_progress_frame("analyze".to_string(), 1, 5));
+                        let after_progress = clock.borrow().last_command;
+                        if millis_between(after_command, after_progress) < 100 {
+                            println!("the streamed progress line did not re-arm the shared clock");
+                            assert!(false);
+                        }
+                        if !clock.borrow().in_flight {
+                            println!("the streamed progress line ended the command's flight");
+                            assert!(false);
+                        }
+                        // STEP 3 — the `log` line RE-ARMS the SAME way.
+                        std::thread::sleep(millis_pause(120));
+                        sink.write_line(test_log_frame(
+                            "info".to_string(),
+                            "still working".to_string(),
+                        ));
+                        if millis_between(after_progress, clock.borrow().last_command) < 100 {
+                            println!("the streamed log line did not re-arm the shared clock");
+                            assert!(false);
+                        }
+                        if !clock.borrow().in_flight {
+                            println!("the streamed log line ended the command's flight");
+                            assert!(false);
+                        }
+                        // STEP 4 — the TERMINAL event ends the flight and
+                        // RE-ARMS at COMPLETION, exactly as before: the
+                        // amended row changes what STREAMED lines do, not
+                        // what the terminal event does.
+                        std::thread::sleep(millis_pause(120));
+                        sink.write_line(test_result_frame("analyze".to_string()));
+                        if clock.borrow().in_flight {
+                            println!("the terminal event left the command in flight");
+                            assert!(false);
+                        }
+                        let after_terminal = clock.borrow().last_command;
+                        // STEP 5 — THE INERT EDGE: the writer refuses to
+                        // stream AFTER the terminal event; a line the test
+                        // injects anyway MUST touch NOTHING — the window
+                        // NEVER restarts a second time after a completion.
+                        std::thread::sleep(millis_pause(120));
+                        sink.write_line(test_progress_frame("analyze".to_string(), 2, 5));
+                        if millis_between(after_terminal, clock.borrow().last_command) != 0 {
+                            println!(
+                                "a progress line delivered AFTER the terminal event re-armed the clock"
+                            );
+                            assert!(false);
+                        }
+                    }
+                }
+            }
+        },
     }
 }
 

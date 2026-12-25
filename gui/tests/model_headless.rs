@@ -135,6 +135,115 @@ fn events_render_into_log() {
     assert_eq!(model.last_tables, None);
 }
 
+// ----------------------------------------------------------------------------
+// T5 (issue #21): the LIVE status/busy fields, pinned headless — the exact
+// strings of the working/progress/outcome lines, and the pinned IGNORE of
+// submits while a command runs.
+// ----------------------------------------------------------------------------
+
+#[test]
+fn live_status_and_busy_track_a_running_command() {
+    // The pinned START of a live command is the Gui's forward: the working
+    // line and `busy` travel together (pinned here by construction, exactly
+    // as `forward_commands` sets them).
+    let mut model = UiModel::new();
+    model.busy = true;
+    model.status = "working: analyze…".to_string();
+    // Every `progress` event REWRITES the status with its rendered line and
+    // `busy` STAYS set: the command is still running, and a phase may end
+    // with done < total — nothing here waits for done == total (the
+    // reviewer note of issue #21).
+    let progress = decode_event(doc_example("core-event-progress").as_str());
+    model.apply_event(&progress);
+    assert_eq!(model.status, "progress import 12/30 bank_a.pdf");
+    assert_eq!(model.busy, true);
+    // A `log` event appends to the log ONLY — the status line stands.
+    let log = decode_event(doc_example("core-event-log").as_str());
+    model.apply_event(&log);
+    assert_eq!(model.status, "progress import 12/30 bank_a.pdf");
+    assert_eq!(model.busy, true);
+    // The outcome clears `busy` and sets the pinned done line — the SAME
+    // strings the pre-T5 blocking runner set at command end.
+    let result = decode_event(doc_example("core-event-result-import").as_str());
+    model.apply_outcome(&cli::session::Outcome::Done(result));
+    assert_eq!(model.status, "done");
+    assert_eq!(model.busy, false);
+    // An `error`-terminated command, and the lost line keeps the shape the
+    // startup failure already used.
+    model.busy = true;
+    model.apply_outcome(&cli::session::Outcome::Error(decode_event(
+        doc_example("core-event-error").as_str(),
+    )));
+    assert_eq!(model.status, "error");
+    assert_eq!(model.busy, false);
+    model.busy = true;
+    model.apply_outcome(&cli::session::Outcome::Lost(
+        "the connection broke".to_string(),
+    ));
+    assert_eq!(model.status, "lost: the connection broke");
+    assert_eq!(model.busy, false);
+}
+
+#[test]
+fn dispatches_while_busy_are_ignored_and_their_markers_consumed() {
+    // The pinned T5 edge: buttons while a command runs ask for NOTHING (no
+    // cancel plumbing exists), and the `assign` window's frame markers are
+    // consumed even while busy — a click during a live command lands
+    // NOWHERE, it is never queued for a later frame.
+    let mut model = UiModel::new();
+    model.busy = true;
+    let mut inputs = Inputs {
+        import_requested: true,
+        import_path: "bank_a.pdf".to_string(),
+        analyze_requested: true,
+        analyze_name: "annual".to_string(),
+        report_markdown_requested: true,
+        list_requested: true,
+        set_category_requested: true,
+        set_category_id: "tX-1".to_string(),
+        set_category_category: "cat".to_string(),
+        confirm_requested: true,
+        confirm_annotation: "a-1".to_string(),
+        confirm_ref: "l-1".to_string(),
+        assign_open: true,
+        assign_pick: Some(0),
+        assign_choose: Some("cat".to_string()),
+        assign_new_submit: true,
+        assign_new_name: "new".to_string(),
+        assign_close: true,
+        ..Inputs::default()
+    };
+    assert_eq!(model.dispatch_requests(&mut inputs), Vec::<Command>::new());
+    // The markers stand over NO frame: every one is consumed as if clicked
+    // into the void.
+    assert_eq!(inputs.assign_open, false);
+    assert_eq!(inputs.assign_close, false);
+    assert_eq!(inputs.assign_pick, None);
+    assert_eq!(inputs.assign_choose, None);
+    assert_eq!(inputs.assign_new_submit, false);
+    // The model's assign state stayed untouched too (the window never
+    // opened on the strength of a click during a live command).
+    assert_eq!(model.assign.open, false);
+    // Idle again, the SAME inputs would dispatch — the short-circuit is the
+    // `busy` flag alone, proven by flipping it (the fields the view
+    // re-assigns every frame excepted, hence fresh markers).
+    model.busy = false;
+    inputs.assign_open = true;
+    assert_eq!(
+        model.dispatch_requests(&mut inputs),
+        [
+            Command::Import("bank_a.pdf".to_string()),
+            Command::Analyze("annual".to_string(), None),
+            Command::Report("markdown".to_string(), None),
+            Command::ListPending,
+            Command::SetCategory("tX-1".to_string(), "cat".to_string(), "user".to_string()),
+            Command::ConfirmAnnotation("a-1".to_string(), ConfirmTarget::Id("l-1".to_string())),
+            Command::ListUnclassified(None),
+            Command::ListCategories
+        ]
+    );
+}
+
 #[test]
 fn pending_list_extracted_from_result_payload() {
     // The doc's own `list-pending` result: the ids ARE the `annotation` keys,
