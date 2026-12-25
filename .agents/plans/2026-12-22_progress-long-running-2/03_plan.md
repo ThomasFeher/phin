@@ -79,6 +79,7 @@ Plan status: ready
 | T5 | [T5 - GUI non-blocking command execution + working status](./03_plan_T5_gui-live-ui.md) | - (provisional: B1) | gui/src/main.rs, gui/src/model.rs, gui/src/view.rs(minor), gui/tests/* | model_headless live-event pins green | 3-5 files / ~150-350 LOC |
 | T6 | [T6 - CLI explicit per-event stdout flush](./03_plan_T6_cli-flush.md) | - | cli/src/main.rs | piped live-line test green | 1 file / ~5-20 LOC |
 | T7 | [T7 - Manual product acceptance: cold run in CLI/TUI/GUI](./03_plan_T7_manual-acceptance.md) | T1..T6 | none (store copy + observation log) | product run shows continuous activity at every stage | 0 LOC (manual) |
+| T8 | [T8 - AGENTS.md: pin the Client-not-Send fact](./03_plan_T8_agentsmd-client-not-send.md) | T4, T5 | AGENTS.md | fmt clean + workspace tests green (docs-only) | 1 file / ~3 LOC |
 
 ## Checkpoints
 | id | kind | ref | position | user test | affects | decision |
