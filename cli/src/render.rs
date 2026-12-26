@@ -94,7 +94,10 @@ pub fn render_event(event: &Event) -> String {
 /// `progress analyze 211/470 MiB model.safetensors`. Any other `unit` — or no
 /// unit at all — renders exactly as the item-counted shape always did, because
 /// an unknown unit must still reach the user as numbers, never as a guess.
-fn render_progress(
+///
+/// `pub` (T2) because the GUI's progress bar labels its fill with this exact
+/// line — the second caller of the pinned shape, never a re-implementation.
+pub fn render_progress(
     cmd: &str,
     done: i64,
     total: i64,

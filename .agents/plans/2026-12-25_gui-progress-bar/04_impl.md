@@ -10,8 +10,8 @@ VCS: git | branch: gui_progress_bar | base: 9e90450adfe2d1556f42e433499e05d78cac
 ## Item state
 | id | status (TODO | DOING | REVIEW | USER_REVIEW | DONE | BLOCKED(user-decision)) | cycles | commit (sha) | dsa (optional) |
 |----|-------------------------------|--------|--------------|----------------|
-| T1 | REVIEW | 1 | | | dev:01MAS99W102CX5BGJWFEA1D821/tasks:0; rev:01MASA9Q073J28KJ602MPN9VJ1/tasks:0 |
-| T2 | TODO | 0 | | | |
+| T1 | DONE | 1 | f99379c | dev:01MAS99W102CX5BGJWFEA1D821/tasks:0; rev:01MASA9Q073J28KJ602MPN9VJ1/tasks:0 |
+| T2 | USER_REVIEW | 1 | | | dev:01MASAM1XJB4500N1C6654TZ3J/tasks:0; rev:01MASB2E4FDJSS2HWFCZMNFVV9/tasks:0 |
 | T3 | TODO | 0 | | | |
 | T4 | TODO | 0 | | | |
 | T5 | TODO | 0 | | | |
@@ -21,6 +21,11 @@ VCS: git | branch: gui_progress_bar | base: 9e90450adfe2d1556f42e433499e05d78cac
 - [orchestrator] Plan dir was uncommitted at run start; committed as first task of the run per implement protocol — e8ed2a4
 - [developer T1 c1] Status OK; gui/src/model.rs + gui/tests/model_headless.rs only; `cargo fmt --all -- --check` clean; `cargo test -p gui` 27 passed / 0 failed (incl. gate test + unchanged live_status pin); no plan-vs-code contradictions; matches! trim guard (workspace convention tui/src/app.rs:737); nothing staged/committed
 - [reviewer T1 c1] Verdict APPROVE, empty findings table; re-ran `cargo fmt --all -- --check` (clean) + `cargo test -p gui` (27 passed / 0 failed) itself; diff touches exactly the two brief files; ProgressSnapshot shape exact; brief items 1-7 all satisfied; 0 forbidden substrings (all 8 gate tokens grepped); status rewrite byte-identical; trim guard skips only Progress; all five named tests assert the brief's exact scenarios; out-of-scope list respected
+- [developer T2 c1] Status OK; cli/src/render.rs (`pub` + 2-line doc note, brief-permitted) + gui/src/view.rs three-branch bar (determinate/busy-indeterminate/nothing), inserted after status label; no show_percentage/desired_width/corner_radius; model.rs+main.rs untouched. `cargo fmt --all -- --check` clean; `cargo build --workspace` ok; `cargo test -p gui -p cli` serial -> cli 65/65 + gui 36/36, 0 failed. Manual-script scope: launched phin-gui --data-dir=/mnt/ssd/tom/src/phin_test/2025 on DISPLAY=:1, alive 16+s, 0 bytes stdout/stderr, spawned phin-core child, clean SIGTERM exit, no leftover processes. Click-driven observations NOT performed (no UI automation) — deferred to B1 user barrier per D6=A; nothing fabricated
+- [orchestrator T2] Smoke-test outcome recorded here in lieu of brief item 6's "record in 04_impl.md" (developer left 04_impl.md to the orchestrator per working rules); full click-driven observation is B1's user test
+- [reviewer T2 c1] Verdict APPROVE, empty findings table; re-ran `cargo fmt --all -- --check` (clean) + `cargo test -p gui -p cli` serial (cli 74 total, gui 27 total, 0 failures, 0 compile warnings in touched crates); verified scope (only render.rs+view.rs), render.rs body byte-identical except `pub` + permitted doc note, placement after status label, total>0 guard before division, pct floor+clamp, busy branch only on None/total<=0 fall-through, label examples traced (12/30->40%, 211/470 MiB->44%), no show_percentage/size/corner_radius overrides, model.rs+main.rs untouched; count difference vs developer handoff is counting-only, all suites green
+- [orchestrator T2] B1 review row follows T2 -> per protocol T2 set USER_REVIEW, NOT committed; pending review packet appended to ## User review log; T3/T4/T5 remain provisional until B1 verdict
+- [user B1] Verdict: approved — manual GUI run observed per expectation; T2 cleared for commit; T3/T4/T5 no longer provisional
 
 ## Decision log (implementation)
 | # | decision | rationale | decider (agent|user) | status (JUSTIFIED | NEEDS_USER resolved) |
@@ -31,3 +36,9 @@ VCS: git | branch: gui_progress_bar | base: 9e90450adfe2d1556f42e433499e05d78cac
 
 ## User review log (implementation)
 <!-- append-only. The newest `pending` entry is the review packet shown on resume. -->
+### T2 - pending
+- Change: uncommitted working-tree change — `gui/src/view.rs` (three-branch progress bar after status label: determinate `{pct}% {render_progress}` label / busy animated-0.0 `working…` / nothing) + `cli/src/render.rs` (`render_progress` made `pub` + permitted doc note; body byte-identical). T1 already committed (`f99379c`). Reviewer APPROVE cycle 1: `cargo fmt --all -- --check` clean; `cargo test -p gui -p cli` all green (cli 74, gui 27, 0 failures).
+- Run: manual GUI script (T2 brief item 6, B1 user test): `cargo build --workspace`, then `cargo run -p gui -- --data-dir=/mnt/ssd/tom/src/phin_test/2025` (warm store; `--flag=value` form only). Trigger a long progress-emitting command: select `categories` in the analyze combo and click analyze, or import a folder via the import field (`testdata/`; cold-copy procedure for a fresh store: `.agents/plans/2026-12-22_progress-long-running-2/03_plan_T7_manual-acceptance.md:14-32`). Optionally exercise a failing path for progress-then-clear-on-error.
+- Expect: (1) before the first progress frame: indeterminate animated bar + `working…` label; (2) determinate bar follows phases (download bytes with MiB label -> tree -> scoring -> tables), resetting honestly between phases, label `42% progress import 12/30 bank_a.pdf`-shape (percentage + rendered fraction, floor-truncated); (3) status line keeps rewriting as today; (4) event log shows log/result lines but NO progress-line flood; (5) bar clears on completion (done/error); (6) bar sits directly under the `status:` line, above the event log.
+- Provisional after this: T3, T4, T5 (Timeline notes "Provisional until: B1"); on approval T2 commits (view.rs + render.rs + plan dir) and T3 proceeds next.
+- Verdict: approved (2026-12-25, verbatim "approved")

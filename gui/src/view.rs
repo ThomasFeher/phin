@@ -20,6 +20,29 @@ use crate::model::UiModel;
 pub fn draw(ui: &mut Ui, model: &UiModel, inputs: &mut Inputs, data_dir: &str) {
     egui::CentralPanel::default().show(ui, |ui| {
         ui.label(format!("status: {}", model.status));
+        // The progress bar (T2, D3-A), directly under the status line: the
+        // latest-phase fraction of the model's retained snapshot, labeled with
+        // the shared CLI renderer (`render_progress` — the GUI re-implements no
+        // line shape). Busy WITHOUT a fraction is the animated indeterminate
+        // `working…` bar; idle with no snapshot draws NOTHING. A snapshot with
+        // `total <= 0` cannot occur (T1 stores `None` for it) and would fall
+        // through to the busy branch — the division below never runs on it.
+        match &model.progress {
+            Some(p) if p.total > 0 => {
+                let frac = (p.done as f32 / p.total as f32).clamp(0.0, 1.0);
+                let pct = (((p.done as f64 / p.total as f64) * 100.0) as i64).clamp(0, 100);
+                let label = format!(
+                    "{pct}% {}",
+                    cli::render::render_progress(&p.cmd, p.done, p.total, &p.file, &p.unit)
+                );
+                ui.add(egui::ProgressBar::new(frac).text(label));
+            }
+            _ => {
+                if model.busy {
+                    ui.add(egui::ProgressBar::new(0.0).animate(true).text("working…"));
+                }
+            }
+        }
         if model.pending.len() > 0 {
             ui.label(format!("pending: {}", model.pending.join(", ")));
         }
