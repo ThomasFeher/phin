@@ -13,3 +13,4 @@ path = "src/main.rs"
 proto = { path = "../proto" }
 core = { path = "../core" }
 serde_json = "1.0"
+indicatif = "0.18"

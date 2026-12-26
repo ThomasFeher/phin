@@ -12,8 +12,8 @@ VCS: git | branch: gui_progress_bar | base: 9e90450adfe2d1556f42e433499e05d78cac
 |----|-------------------------------|--------|--------------|----------------|
 | T1 | DONE | 1 | f99379c | dev:01MAS99W102CX5BGJWFEA1D821/tasks:0; rev:01MASA9Q073J28KJ602MPN9VJ1/tasks:0 |
 | T2 | DONE | 1 | c1b8d4d | dev:01MASAM1XJB4500N1C6654TZ3J/tasks:0; rev:01MASB2E4FDJSS2HWFCZMNFVV9/tasks:0 |
-| T3 | REVIEW | 1 | | | dev:01MASBKBDQH2SSEYAA4KYTN7Q1/tasks:0; rev:01MASCJ174RZT3YE6AA91EAQ0N/tasks:0 |
-| T4 | TODO | 0 | | | |
+| T3 | DONE | 1 | c6284a8 | dev:01MASBKBDQH2SSEYAA4KYTN7Q1/tasks:0; rev:01MASCJ174RZT3YE6AA91EAQ0N/tasks:0 |
+| T4 | REVIEW | 1 | | | dev:01MASD0TSPBEYHYZ7XTVGCCNQM/tasks:0; rev:01MASE1ZZ81KDKT5QQF1ZK5F3Q/tasks:0 |
 | T5 | TODO | 0 | | | |
 
 ## Findings log (implementation)
@@ -29,6 +29,10 @@ VCS: git | branch: gui_progress_bar | base: 9e90450adfe2d1556f42e433499e05d78cac
 - [user B1] Verdict: approved — manual GUI run observed per expectation; T2 cleared for commit; T3/T4/T5 no longer provisional
 - [orchestrator T2] B1 approved: T2 committed c1b8d4d (view.rs + render.rs + plan dir), marked DONE
 - [reviewer T3 c1] Verdict APPROVE, empty findings table; re-ran `cargo fmt --all -- --check` (clean) + `cargo test -p tui` serial (lib 14, app_purity 1, assign_sm 2, main_open_assign 1, tui_lifecycle 12 incl. unchanged t5; 0 warnings); scope exactly app.rs+tui_lifecycle.rs; ProgressState exact; Progress arm before _other, no model.out push, outcome clears; gauge label identical wording to committed GUI bar; gauge_percent clamp 0..=100 at both call sites, ratio never used, panic-safety pinned by clamp test; spinner/idle parity (idle test unchanged, passes); purity grep 0 hits; t5 region byte-identical. Cosmetic caveat (not a finding): saturating divide could under-report pct for absurd counters >i64::MAX/100 — unreachable, never panics, brief mandates floor+clamp only
+- [orchestrator T3] T3 committed c6284a8, marked DONE
+- [developer T4 c1] Status OK; indicatif 0.18.6 fetched (step-1 gate PASS); cli/Cargo.toml + Cargo.lock (+indicatif/console/encode_unicode/unit-prefix; portable-atomic/once_cell/web-time pre-existing — encode_unicode one beyond brief's expected list, legitimate console 0.16 transitive) + cli/src/main.rs (both-TTY+TERM gate, lazy bar, closure branching per brief, post-run clear before Lost eprintln, 3 unit tests). `cargo test -p cli` 77/0 incl. unedited t6/t2 piped pins; fmt clean; gui 27/0 + tui 30/0 context re-runs; build clean. PTY evidence /tmp/t4_pty_transcript.log: 27 redraws `{pct}% progress import N/13 …` (0..100%), 0 standalone `progress ` lines, bar erased before plain result line (grep -ac 1), 18 suspend-wrapped log lines. Piped control /tmp/t4_piped_stdout.log+/tmp/t4_piped_stderr.log: 13 standalone progress lines on stdout, stderr 0 bytes, no bar text. Progress-then-error clear NOT observed (no fixture; arm shared with Result). Edition-2024 capture detail: `*cli_bar = Some(..)` E0614 in precise-capture closure -> bare `cli_bar = Some(bar)` (same semantics). Warm-store side effect (brief-prescribed): PTY run imported testdata into /mnt/ssd/tom/src/phin_test/2025 (added=29); pre-existing daemon PID 204495 served both runs, none spawned/killed by developer
+- [reviewer T4 c1] Verdict APPROVE, empty findings table; re-ran `cargo fmt --all -- --check` (clean) + `cargo test -p cli` serial (77/0 incl. unedited t6/t2 pins); lockfile diff pure additions, +4 packages verified against `git show HEAD:Cargo.lock`; all brief items + review-focus verified (Lines arm verbatim old path, lazy creation only total>0, no Bar-mode progress println, clear-before-println, suspend for others, post-run clear before Lost eprintln, stderr-only draw target, expect guards constant only); E0614 claim independently reproduced (rustc --edition 2024 repro: bare assign compiles, outer take() sees closure write — post-run clear live); transcripts re-verified (46 CR-delimited draw segments — developer's "27" understated: initial empty draw + 2 transient mid-update draws from indicatif throttling between set_message/set_position, cosmetic self-correcting; all substantive claims exact: honest pct labels, 0 standalone progress lines, erase-before-result, 18 suspend lines; piped stdout 13 lines, stderr 0 bytes, no bar text). Notes: plan gap — brief's expected lockfile list (portable-atomic/once_cell) vs actual indicatif 0.18.6 tree (amendment C1); developer's E0614 attribution wording loose but fix correct; warm-store added=29 vs piped added=0 consistent (same now-warm store)
+- [orchestrator T4] Amendment C1 logged + T4 brief amended with verified lockfile facts (evidence-based record correction, no scope change)
 
 ## Decision log (implementation)
 | # | decision | rationale | decider (agent|user) | status (JUSTIFIED | NEEDS_USER resolved) |
@@ -36,6 +40,12 @@ VCS: git | branch: gui_progress_bar | base: 9e90450adfe2d1556f42e433499e05d78cac
 | I1 | Stopped stale foreign durable run 01MAMZYRNNGN786ZVPSY6QXYAD/dev-t8 (issue #21 T8 dev, hibernated asking ~40h) to release the repo writer lock | Its deliverable (AGENTS.md Client-not-Send pin) was already committed as 55d41af and merged via 9e90450; hibernated call never ends on its own, deadlocking the T1 developer queue | user | JUSTIFIED |
 
 ## Plan amendments
+
+### C1 - T4 (lockfile expectation corrected)
+- What: the T4 brief's expected indicatif transitive-dep list ("console/portable-atomic/once_cell/unit-prefix") annotated with the verified actual result: new packages indicatif 0.18.6, console 0.16.8, encode_unicode 1.0.0, unit-prefix 0.5.2; portable-atomic/once_cell/web-time/unicode-width/libc were already in Cargo.lock (reused); once_cell is not an indicatif 0.18.x dep.
+- Reason: plan-vs-reality fact — the brief's expectation contradicted the actual lockfile result; developer flagged it per step-1 instruction, reviewer verified the diff against `git show HEAD:Cargo.lock`.
+- Source: developer T4 c1 handoff Notes; reviewer T4 c1 lockfile checks.
+- Decider: agent (evidence-based record correction; no scope change, no user decision needed)
 
 ## User review log (implementation)
 <!-- append-only. The newest `pending` entry is the review packet shown on resume. -->
