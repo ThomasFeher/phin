@@ -3,9 +3,11 @@
 //!
 //! [`UiModel`] is the structured state the window shows,
 //! [`UiModel::apply_event`] the one way it grows: every event the daemon sent
-//! is rendered for the log by [`cli::render::render_event`] (D4 — the GUI does
-//! NOT re-implement the line renderer) AND folded into the structured fields
-//! the view reads: a `list-pending` result's `pending` entries give their
+//! is rendered by [`cli::render::render_event`] (D4 — the GUI does NOT
+//! re-implement the line renderer) AND folded into the structured fields the
+//! view reads: a `progress` frame keeps its raw tuple in [`UiModel::progress`]
+//! while its line stays OUT of the log (the D2-A trim); a `list-pending`
+//! result's `pending` entries give their
 //! `annotation` ids in order (`doc/architecture/core-protocol.md`, the
 //! `list-pending` result is
 //! exactly "the fields a UI needs"), a `set-category` result's `affected` is
@@ -271,6 +273,30 @@ pub struct BrowseState {
     pub listing_error: bool,
 }
 
+/// The latest `progress` frame the daemon sent, retained as structured state
+/// for the view's progress display (T1): the command running, how many of its
+/// promised items are done, the file in hand, and the unit the frame counts —
+/// every field RAW, exactly as the wire carried it. NO percentage is computed
+/// here: the view clamps and labels, the model never guesses a whole-command
+/// fraction (honesty over smoothness). Built by [`UiModel::apply_event`],
+/// never by anything else.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProgressSnapshot {
+    /// The command the frame names, as the wire's `cmd` carried it.
+    pub cmd: String,
+    /// Items done, raw — may exceed `total` or be negative (the view clamps;
+    /// the model stores and never panics).
+    pub done: i64,
+    /// Items promised, raw; a frame with `total <= 0` is indeterminate and
+    /// leaves [`UiModel::progress`] `None` instead.
+    pub total: i64,
+    /// The file currently worked on, when the frame carries one.
+    pub file: Option<String>,
+    /// What `done`/`total` count (`Some("bytes")` for a byte-counted phase),
+    /// exactly as the wire delivered it.
+    pub unit: Option<String>,
+}
+
 /// The structured state of the GUI window, as the tests below pin it: the
 /// status line, the events log, the pending annotation ids the last
 /// `list-pending` listed, the last `affected` count, and the tables of the
@@ -292,8 +318,16 @@ pub struct UiModel {
     /// pinned T5 rule: commands while busy are ignored — no cancel
     /// plumbing exists).
     pub busy: bool,
+    /// The latest wire `progress` frame, retained raw (T1): `None` means no
+    /// fraction is available — the command never started, the last frame
+    /// carried `total <= 0` (indeterminate), or a terminal outcome was
+    /// reached. The snapshot's fields are raw wire values; NO percentage is
+    /// computed in the model.
+    pub progress: Option<ProgressSnapshot>,
     /// Every event rendered by [`cli::render::render_event`], oldest first
-    /// (D4: the same renderer the CLI and the TUI use).
+    /// (D4: the same renderer the CLI and the TUI use) — a `progress` frame
+    /// is the ONE exception (the D2-A trim): the log carries no progress
+    /// line, the snapshot above is the fraction's carrier.
     pub events: Vec<String>,
     /// The annotation ids of the LAST `list-pending` result, in the order the
     /// daemon listed them.
@@ -319,6 +353,7 @@ impl UiModel {
         return UiModel {
             status: String::new(),
             busy: false,
+            progress: None,
             events: Vec::<String>::new(),
             pending: Vec::<String>::new(),
             affected: None,
@@ -329,11 +364,12 @@ impl UiModel {
     }
 
     /// Fold ONE daemon event into the model: the rendered line goes to the
-    /// log, and a `result` payload additionally grows the structured fields.
-    /// The terminal event of a command arrives here too — the caller's
-    /// `cli::session::Client::run` hands it to the closure like every other
-    /// one — and needs nothing special: the rendered line IS what the user
-    /// sees.
+    /// log (a `progress` line is the exception — the D2-A trim, T1: the
+    /// structured snapshot carries it instead), and a `result` payload
+    /// additionally grows the structured fields. The terminal event of a
+    /// command arrives here too — the caller's `cli::session::Client::run`
+    /// hands it to the closure like every other one — and needs nothing
+    /// special: the rendered line IS what the user sees.
     pub fn apply_event(&mut self, event: &Event) {
         let line = cli::render::render_event(event);
         // The live status rule of T5 (pinned): every `progress` event
@@ -344,12 +380,34 @@ impl UiModel {
         // `error` terminal. A `log` event (and every other event) leaves
         // the status alone and only appends to the log.
         match event {
-            Event::Progress(_cmd, _done, _total, _file, _unit) => {
+            Event::Progress(cmd, done, total, file, unit) => {
                 self.status = line.to_string();
+                // The structured snapshot (T1): the latest frame ALWAYS
+                // replaces — even across a cmd/phase change and a `done`
+                // reset (no monotonicity check in the model: honesty over
+                // smoothness). A `total <= 0` frame is indeterminate and
+                // clears the snapshot — defensive: the wire normally emits
+                // NOTHING for an indeterminate phase.
+                if *total > 0 {
+                    self.progress = Some(ProgressSnapshot {
+                        cmd: cmd.clone(),
+                        done: *done,
+                        total: *total,
+                        file: file.clone(),
+                        unit: unit.clone(),
+                    });
+                } else {
+                    self.progress = None;
+                }
             }
             _other => {}
         }
-        self.events.push(line);
+        // The D2-A trim (T1): a `progress` line is NOT pushed to the log —
+        // the view has the structured snapshot, the log does not repeat the
+        // fraction. Every other variant pushes exactly as before.
+        if !matches!(event, Event::Progress(..)) {
+            self.events.push(line);
+        }
         match event {
             Event::Result(_cmd, payload) => {
                 // `affected` of a `set-category` result (the doc example
@@ -467,6 +525,9 @@ impl UiModel {
     /// (the headless gate).
     pub fn apply_outcome(&mut self, outcome: &cli::session::Outcome) {
         self.busy = false;
+        // EVERY outcome kind clears the snapshot (Done incl. a folded
+        // Cancelled, Error, Ended, Lost): no fraction survives the command.
+        self.progress = None;
         match outcome {
             // The terminal event was rendered into the log by
             // `apply_event` already; the status only says where the

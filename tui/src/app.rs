@@ -46,6 +46,16 @@
 //! [`TuiApp::draw`] shows its three regions (entry list, entry detail,
 //! category list plus the optional new-name input) instead of the prompt
 //! panes.
+//!
+//! T3 (issue #22) adds the progress gauge: the live path of
+//! [`TuiApp::apply_activity`] keeps the latest `progress` frame as
+//! [`TuiApp::progress`] INSTEAD of rendering it into the log (the D2-A
+//! trim), [`TuiApp::draw`] shows it as ONE gauge row between the log and
+//! the input line labeled with the shared CLI renderer
+//! (`cli::render::render_progress` — no line shape re-implemented here,
+//! D3-A), and the assign screen's busy status row appends the same
+//! fraction (D4-A). The REPL fallback ([`crate::model::SessionModel`])
+//! keeps rendering progress lines: the trim is the live path's only.
 
 use crate::model::Activity;
 use crate::model::CommandRunner;
@@ -63,6 +73,7 @@ use ratatui::Frame;
 use ratatui::layout::Constraint;
 use ratatui::layout::Layout;
 use ratatui::text::Text;
+use ratatui::widgets::Gauge;
 use ratatui::widgets::Paragraph;
 
 /// What a key press left the event loop with to do: keep running, or end the
@@ -133,6 +144,30 @@ pub enum Mode {
     Assign(AssignScreen),
 }
 
+/// The latest-phase fraction of the in-flight command (T3, issue #22): the
+/// most recent `progress` frame AS THE WIRE CARRIED IT — the wire carries no
+/// phase identity, so "latest phase" IS the most recent frame. The shape
+/// mirrors the GUI's `ProgressSnapshot` (a separate crate-local type: `gui`
+/// is not a `tui` dependency); the view clamps `done` when it draws (the raw
+/// counters may exceed `total` or be negative — the model stores and never
+/// panics).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProgressState {
+    /// The command the frame names, as the wire's `cmd` carried it.
+    pub cmd: String,
+    /// Items done, raw — may exceed `total` or be negative (the view clamps;
+    /// the model stores and never panics).
+    pub done: i64,
+    /// Items promised, raw; a frame with `total <= 0` is indeterminate and
+    /// leaves [`TuiApp::progress`] `None` instead.
+    pub total: i64,
+    /// The file currently worked on, when the frame carries one.
+    pub file: Option<String>,
+    /// What `done`/`total` count (`Some("bytes")` for a byte-counted phase),
+    /// exactly as the wire delivered it.
+    pub unit: Option<String>,
+}
+
 /// The state of the TUI: the log shown, the input line with its cursor, and
 /// the mode. No streams, no terminal crate, no sockets — see the module's
 /// purity gate.
@@ -173,6 +208,14 @@ pub struct TuiApp {
     /// The step of the [`SPINNER_GLYPHS`] rotation: every activity and every
     /// poll timeout of the binary turns it (event-driven, no timer).
     spinner: usize,
+    /// The latest-phase fraction of the in-flight command (T3, issue #22):
+    /// the most recent `progress` frame, [`None`] until one arrives and
+    /// cleared on EVERY outcome. The prompt draws its gauge row from this
+    /// snapshot (one row between the log and the input), the assign screen's
+    /// busy status row appends the fraction; progress frames NEVER reach the
+    /// log on the live path (the D2-A trim — this snapshot is the fraction's
+    /// carrier).
+    pub progress: Option<ProgressState>,
     /// The commands the assign screen asked for and that have not run yet
     /// (T4): started ONE AT A TIME in order, never two at once.
     pending: std::collections::VecDeque<QueuedCommand>,
@@ -466,8 +509,11 @@ impl AssignScreen {
     /// marked `>`, the picked entry's details on one row, the category list
     /// (plus the optional name-input row below it), and the status row of
     /// key hints. An EMPTY entry list is the screen's `nothing unclassified`
-    /// row — the list Enter/Esc leaves from.
-    fn draw(&self, frame: &mut Frame) {
+    /// row — the list Enter/Esc leaves from. `progress` is the app's
+    /// latest-phase fraction (T3): while a screen command runs, the busy
+    /// status row APPENDS the fraction text when it is set (D4-A — no new
+    /// row, no layout change here).
+    fn draw(&self, frame: &mut Frame, progress: Option<&ProgressState>) {
         let area = frame.area();
         let layout = Layout::vertical([
             Constraint::Min(3),
@@ -535,7 +581,18 @@ impl AssignScreen {
         // half first — while a screen command runs (T4), the row says so and
         // the keys answer nothing anyway.
         let status = if self.busy {
-            String::from("working… · the screen answers when the command ends")
+            let mut status = String::from("working… · the screen answers when the command ends");
+            // The fraction of the in-flight fetch (T3, D4-A): appended to
+            // the busy text, never a row of its own; with no frame held the
+            // text stays byte-identical to the busy row alone.
+            if let Some(p) = progress {
+                let pct = gauge_percent(p.done, p.total);
+                status.push_str(&format!(
+                    " · {pct}% {}",
+                    cli::render::render_progress(&p.cmd, p.done, p.total, &p.file, &p.unit)
+                ));
+            }
+            status
         } else {
             match self.focus {
                 Focus::NameInput => String::from(
@@ -691,6 +748,7 @@ impl TuiApp {
             in_flight: None,
             busy_verb: String::new(),
             spinner: 0,
+            progress: None,
             pending: std::collections::VecDeque::new(),
             staged_entries: None,
             staged_categories: None,
@@ -1000,6 +1058,25 @@ impl TuiApp {
                             }
                         }
                     }
+                    // The progress frame is the ONE event that renders NO
+                    // log line on the live path (the D2-A trim, issue #22):
+                    // it becomes the gauge's fraction — the most recent frame
+                    // wins, and a frame with `total <= 0` is indeterminate
+                    // (the spinner row IS the TUI's indeterminate state), so
+                    // it clears the gauge. Every other event keeps the push.
+                    (_, Event::Progress(cmd, done, total, file, unit)) => {
+                        self.progress = if *total > 0 {
+                            Some(ProgressState {
+                                cmd: cmd.clone(),
+                                done: *done,
+                                total: *total,
+                                file: file.clone(),
+                                unit: unit.clone(),
+                            })
+                        } else {
+                            None
+                        };
+                    }
                     _other => {
                         model.out.push(cli::render::render_event(&event));
                     }
@@ -1009,6 +1086,9 @@ impl TuiApp {
                 self.in_flight.take();
                 self.busy = false;
                 self.busy_verb.clear();
+                // EVERY outcome clears the gauge (T3): Done/Error/Ended/Lost
+                // all end the command whose fraction the gauge showed.
+                self.progress = None;
                 if let Mode::Assign(screen) = &mut self.mode {
                     screen.busy = false;
                 }
@@ -1051,18 +1131,30 @@ impl TuiApp {
                 self.draw_prompt(frame);
             }
             Mode::Assign(screen) => {
-                screen.draw(frame);
+                screen.draw(frame, self.progress.as_ref());
             }
         }
     }
 
     /// The prompt panes (T9): the log over the input row — while a command
     /// runs (T4) the log's LAST row is the transient `working…` state (it is
-    /// no log entry and never reaches [`TuiApp::log`]).
+    /// no log entry and never reaches [`TuiApp::log`]) — and, while the
+    /// latest progress frame gives it a fraction (T3), ONE gauge row between
+    /// the two (D4-A; busy WITHOUT a fraction keeps the transient spinner
+    /// row exactly as the TUI's indeterminate state).
     fn draw_prompt(&self, frame: &mut Frame) {
         let area = frame.area();
-        let layout = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]);
-        let [log_area, input_area] = layout.areas(area);
+        // The gauge row costs exactly ONE visible row and appears only while
+        // a progress frame is held (`total > 0` is guaranteed by the
+        // apply_activity arm that stores it); `Length(0)` keeps the idle
+        // layout byte-identical to the two-pane shape.
+        let gauge_rows = if self.progress.is_some() { 1 } else { 0 };
+        let layout = Layout::vertical([
+            Constraint::Min(1),
+            Constraint::Length(gauge_rows as u16),
+            Constraint::Length(1),
+        ]);
+        let [log_area, gauge_area, input_area] = layout.areas(area);
 
         // The log pane: the display rows of the entries (a multi-line entry
         // splits into rows here), the visible window of `scrollback` rows
@@ -1094,6 +1186,20 @@ impl TuiApp {
                 .chain(window.iter().map(|one| String::from(*one))),
         );
         frame.render_widget(Paragraph::new(text), log_area);
+
+        // The gauge row (T3): the latest-phase fraction, labeled with the
+        // SHARED CLI renderer (`render_progress` — D3-A, no line shape
+        // re-implemented here) and the same `{pct}% {line}` wording as the
+        // GUI's bar. The percent is clamped into the widget's 0..=100 range
+        // (the `Gauge` PANICS outside it).
+        if let Some(p) = self.progress.as_ref() {
+            let pct = gauge_percent(p.done, p.total);
+            let label = format!(
+                "{pct}% {}",
+                cli::render::render_progress(&p.cmd, p.done, p.total, &p.file, &p.unit)
+            );
+            frame.render_widget(Gauge::default().percent(pct).label(label), gauge_area);
+        }
 
         // The input row: the prompt plus a window of the typed line that
         // keeps the cursor visible even when the line is wider than the
@@ -1136,6 +1242,20 @@ impl TuiApp {
             .flat_map(|entry| entry.split('\n'))
             .collect();
     }
+}
+
+/// The gauge's percentage of one progress frame (T3): `floor(done*100/total)`
+/// clamped to 0..=100 — the ratatui `Gauge` PANICS outside that range, so the
+/// clamp is the only defence against a `done < 0` or `done > total` frame
+/// (`done <= 0` reads 0%, `done >= total` reads 100%). A `total <= 0` frame
+/// never reaches the gauge (the apply_activity arm stores `None` for it);
+/// the guard keeps the division safe even so.
+fn gauge_percent(done: i64, total: i64) -> u16 {
+    if done <= 0 || total <= 0 {
+        return 0;
+    }
+    let pct = done.saturating_mul(100) / total;
+    return pct.min(100) as u16;
 }
 
 // ----------------------------------------------------------------------------
@@ -1416,6 +1536,94 @@ mod tests {
         }
     }
 
+    #[test]
+    fn draw_renders_the_gauge_row_between_the_log_and_the_input() {
+        // The T3 pin: with a progress frame held, the prompt layout is log /
+        // gauge / input on the 60x12 screen — the gauge row (row 10) shows
+        // the latest-phase fraction labeled with the shared CLI renderer,
+        // the input row is STILL the last row, and the log bottom-aligns
+        // above the gauge (the two entries on the 10-row log pane's last
+        // two rows).
+        let mut app = TuiApp::new();
+        app.log.clear();
+        app.log.push(String::from("first"));
+        app.log.push(String::from("second"));
+        app.progress = Some(ProgressState {
+            cmd: String::from("import"),
+            done: 12,
+            total: 30,
+            file: Some(String::from("bank_a.pdf")),
+            unit: None,
+        });
+        for ch in "type".chars() {
+            app.input.push(ch);
+        }
+        app.cursor = 4;
+        let backend = ratatui::backend::TestBackend::new(60, 12);
+        let mut terminal = ratatui::Terminal::new(backend).expect("a TestBackend terminal");
+        terminal
+            .draw(|frame| app.draw(frame))
+            .expect("the draw of the app");
+        let buffer = terminal.backend().buffer();
+        let row = |y: u16| -> String {
+            (0..60)
+                .map(|x| String::from(buffer.cell((x, y)).expect("a cell").symbol()))
+                .collect()
+        };
+        if !row(11).starts_with("phin> type") {
+            panic!("the input row is STILL the last row: {:?}", row(11));
+        }
+        if !row(10).contains("40% progress import 12/30 bank_a.pdf") {
+            panic!("the gauge row shows the fraction: {:?}", row(10));
+        }
+        if !row(8).starts_with("first") || !row(9).starts_with("second") {
+            panic!(
+                "the log bottom-aligns above the gauge: {:?} / {:?}",
+                row(8),
+                row(9)
+            );
+        }
+        if row(0).trim() != "" || row(1).trim() != "" {
+            panic!("the log pane still bottom-aligns: {:?}", row(0));
+        }
+    }
+
+    #[test]
+    fn draw_clamps_the_gauge_percent_into_the_widget_range() {
+        // The `Gauge` widget PANICS outside 0..=100, so the clamp is
+        // mandatory: done == total reads 100%, done > total clamps to 100%
+        // (no panic), done < 0 clamps to 0% (no panic). The draw itself is
+        // the pin — a panic here fails the test.
+        let frames = [
+            (30, "100% progress import 30/30"),
+            (45, "100% progress import 45/30"),
+            (-5, "0% progress import -5/30"),
+        ];
+        for (done, expected) in frames {
+            let mut app = TuiApp::new();
+            app.log.clear();
+            app.progress = Some(ProgressState {
+                cmd: String::from("import"),
+                done: done,
+                total: 30,
+                file: None,
+                unit: None,
+            });
+            let backend = ratatui::backend::TestBackend::new(60, 12);
+            let mut terminal = ratatui::Terminal::new(backend).expect("a TestBackend terminal");
+            terminal
+                .draw(|frame| app.draw(frame))
+                .expect("the draw of the app");
+            let buffer = terminal.backend().buffer();
+            let gauge_row: String = (0..60)
+                .map(|x| String::from(buffer.cell((x, 10)).expect("a cell").symbol()))
+                .collect();
+            if !gauge_row.contains(expected) {
+                panic!("done={done} reads {expected:?}: {gauge_row:?}");
+            }
+        }
+    }
+
     /// The row fixture of the assign tests.
     fn t10_entry(id: &str, amount: i64, counterparty: &str) -> UnclassifiedRow {
         return UnclassifiedRow {
@@ -1619,6 +1827,64 @@ mod tests {
             .any(|row| row.contains("enter creates") && row.contains("esc cancels"))
         {
             panic!("the name-input hints of the status row: {rows:?}");
+        }
+    }
+
+    /// The whole shown text of the app on a 120x16 `TestBackend` (the wide
+    /// screen keeps the busy status row — the one row the assign draw's
+    /// status pane has — on ONE row, the text never wrapping).
+    fn assign_shown(app: &TuiApp) -> String {
+        let backend = ratatui::backend::TestBackend::new(120, 16);
+        let mut terminal = ratatui::Terminal::new(backend).expect("a TestBackend terminal");
+        terminal
+            .draw(|frame| app.draw(frame))
+            .expect("the assign draw of the app");
+        let buffer = terminal.backend().buffer();
+        return (0..16)
+            .map(|y| {
+                (0..120)
+                    .map(|x| String::from(buffer.cell((x, y)).expect("a cell").symbol()))
+                    .collect::<String>()
+            })
+            .collect::<Vec<String>>()
+            .join("\n");
+    }
+
+    #[test]
+    fn t10_assign_draw_busy_status_appends_the_progress_fraction() {
+        // D4-A (T3): while a screen command runs AND a progress frame is
+        // held, the busy status row APPENDS the fraction text — no new row,
+        // no layout change there; with no frame held the busy text is
+        // byte-identical to today's.
+        let mut app = TuiApp::new();
+        let mut screen = AssignScreen::new(
+            vec![t10_entry("id1", -123456, "MEGA MART")],
+            vec![CategoryRow {
+                path: String::from("food"),
+            }],
+        );
+        screen.busy = true;
+        app.mode = Mode::Assign(screen);
+        app.progress = Some(ProgressState {
+            cmd: String::from("add-category"),
+            done: 1,
+            total: 2,
+            file: None,
+            unit: None,
+        });
+        let shown = assign_shown(&app);
+        if !shown.contains(
+            "working… · the screen answers when the command ends · 50% progress add-category 1/2",
+        ) {
+            panic!("the busy status appends the fraction: {shown:?}");
+        }
+        // With no frame held: the busy text alone, byte-identical to today's.
+        app.progress = None;
+        let shown = assign_shown(&app);
+        if !shown.contains("working… · the screen answers when the command ends")
+            || shown.contains('%')
+        {
+            panic!("no frame held: the busy text is unchanged: {shown:?}");
         }
     }
 
