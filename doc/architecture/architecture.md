@@ -251,7 +251,7 @@ CFG -> ANA
 - The Command Interpreter asks the Import & Extraction block to `probe` the file against every configured importer; the PDF importer of the matching bank answers `supported`.
 - The importer is started as a process, `extract` returns candidate transactions as JSON-Lines.
 - The Data Store computes the content-hash id for every candidate and appends only the ones whose id is not yet known (idempotence).
-- For every file the core emits `{"event":"progress","done":12,"total":30,…}`; the UI renders it.
+- For every file the core emits `{"event":"progress","done":12,"total":30,…}`; the UI renders the latest-phase fraction — the `done/total` of the most recent frame, never a whole-command percentage — as a progress bar. The GUI draws the bar below the status line (percentage + fraction + context label, MiB for `unit:"bytes"`; an animated `working…` while busy with no fraction yet) and clears it on the command terminal, keeping progress events out of its event log — the live status line still carries them. The TUI Prompt screen shows the same fraction as a gauge row (its Assign screen appends it as text) and likewise trims progress lines from its live log; the CLI draws it as a bar on stderr only when stdout and stderr are both terminals (`TERM` usable), trimming stdout progress lines in that case only — piped CLI output keeps its text progress lines byte-for-byte.
 - Classification is *not* stored; it is derived on every read from `rules/` plus `overrides.csv` plus, when a model is configured, the optional Decision Model (see "Classification is Derived, never Stored").
 
 ## Interface start-up (connect or spawn)
