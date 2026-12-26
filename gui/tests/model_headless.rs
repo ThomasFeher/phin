@@ -14,6 +14,7 @@
 use gui::model::AnalysisChoice;
 use gui::model::CategoryRow;
 use gui::model::Inputs;
+use gui::model::ProgressSnapshot;
 use gui::model::UiModel;
 use gui::model::UnclassifiedRow;
 use proto::codec::Message;
@@ -103,9 +104,11 @@ fn decode_event(line: &str) -> Event {
 #[test]
 fn events_render_into_log() {
     // Every event the daemon sent is ONE rendered line, in order, by the
-    // shared `cli::render::render_event` (D4): the model does NOT re-render
-    // anything, and the assertion compares against the very same renderer on
-    // the very same doc lines.
+    // shared `cli::render::render_event` (D4) — EXCEPT a `progress` frame,
+    // whose line is trimmed from the log (D2-A, T1): the view has the
+    // structured snapshot, the log does not repeat the fraction. The
+    // assertion compares against the very same renderer on the very same doc
+    // lines.
     let ids = [
         "core-handshake-response",
         "core-event-progress",
@@ -118,17 +121,18 @@ fn events_render_into_log() {
     let mut expected = Vec::<String>::new();
     for id in ids {
         let event = decode_event(doc_example(id).as_str());
-        expected.push(cli::render::render_event(&event));
+        if !matches!(event, Event::Progress(..)) {
+            expected.push(cli::render::render_event(&event));
+        }
         model.apply_event(&event);
     }
     assert_eq!(model.events, expected);
-    assert_eq!(model.events.len(), ids.len());
+    assert_eq!(model.events.len(), ids.len() - 1);
     // A couple of exact lines pinned by hand too, so a drift in the shared
     // renderer is caught here and not only in the `cli` suite.
     assert_eq!(model.events[0], "hello core-1 protocol 1");
-    assert_eq!(model.events[1], "progress import 12/30 bank_a.pdf");
-    assert_eq!(model.events[2], "log info probe: bank_a importer supported");
-    assert_eq!(model.events[3], "import: added=12; annotations=3; linked=2");
+    assert_eq!(model.events[1], "log info probe: bank_a importer supported");
+    assert_eq!(model.events[2], "import: added=12; annotations=3; linked=2");
     // Events that are no `result` grow NO structured field.
     assert_eq!(model.pending, Vec::<String>::new());
     assert_eq!(model.affected, None);
@@ -182,6 +186,194 @@ fn live_status_and_busy_track_a_running_command() {
     ));
     assert_eq!(model.status, "lost: the connection broke");
     assert_eq!(model.busy, false);
+}
+
+// ----------------------------------------------------------------------------
+// T1 (GUI progress bar): the structured progress snapshot — the latest wire
+// frame retained raw, the D2-A log trim, and the outcome clear. The view (T2)
+// reads `UiModel::progress`; nothing here computes a percentage.
+// ----------------------------------------------------------------------------
+
+#[test]
+fn progress_snapshot_tracks_latest_frame_across_phase_reset() {
+    let mut model = UiModel::new();
+    // Frame 1: import 25/30 with a file in hand.
+    model.apply_event(&Event::Progress(
+        "import".to_string(),
+        25,
+        30,
+        Some("bank_a.pdf".to_string()),
+        None,
+    ));
+    assert_eq!(
+        model.progress,
+        Some(ProgressSnapshot {
+            cmd: "import".to_string(),
+            done: 25,
+            total: 30,
+            file: Some("bank_a.pdf".to_string()),
+            unit: None,
+        })
+    );
+    // The status rewrite stands unchanged: the rendered line, byte-identical.
+    assert_eq!(model.status, "progress import 25/30 bank_a.pdf");
+    // Frame 2: a NEW phase — the cmd changes and `done` resets. The latest
+    // frame replaces unconditionally (no monotonicity check in the model).
+    model.apply_event(&Event::Progress("analyze".to_string(), 1, 40, None, None));
+    assert_eq!(
+        model.progress,
+        Some(ProgressSnapshot {
+            cmd: "analyze".to_string(),
+            done: 1,
+            total: 40,
+            file: None,
+            unit: None,
+        })
+    );
+    assert_eq!(model.status, "progress analyze 1/40");
+}
+
+#[test]
+fn progress_then_error_clears_snapshot_and_busy() {
+    // A progress frame on a busy model snapshots; the `error` outcome clears
+    // the snapshot AND `busy`, and the status says "error".
+    let mut model = UiModel::new();
+    model.busy = true;
+    model.apply_event(&Event::Progress(
+        "import".to_string(),
+        12,
+        30,
+        Some("bank_a.pdf".to_string()),
+        None,
+    ));
+    assert_eq!(
+        model.progress,
+        Some(ProgressSnapshot {
+            cmd: "import".to_string(),
+            done: 12,
+            total: 30,
+            file: Some("bank_a.pdf".to_string()),
+            unit: None,
+        })
+    );
+    model.apply_outcome(&cli::session::Outcome::Error(decode_event(
+        doc_example("core-event-error").as_str(),
+    )));
+    assert_eq!(model.progress, None);
+    assert_eq!(model.busy, false);
+    assert_eq!(model.status, "error");
+
+    // Every OTHER outcome kind clears the snapshot the same way (fresh model
+    // per kind): Done (incl. a folded Cancelled), Ended, Lost.
+    let cases = [
+        (
+            cli::session::Outcome::Done(decode_event(
+                doc_example("core-event-result-import").as_str(),
+            )),
+            "done",
+        ),
+        (cli::session::Outcome::Ended, "ended: daemon shut down"),
+        (
+            cli::session::Outcome::Lost("the connection broke".to_string()),
+            "lost: the connection broke",
+        ),
+    ];
+    for (outcome, status) in cases {
+        let mut model = UiModel::new();
+        model.busy = true;
+        model.apply_event(&Event::Progress(
+            "import".to_string(),
+            12,
+            30,
+            Some("bank_a.pdf".to_string()),
+            None,
+        ));
+        assert!(model.progress.is_some());
+        model.apply_outcome(&outcome);
+        assert_eq!(model.progress, None);
+        assert_eq!(model.busy, false);
+        assert_eq!(model.status, status);
+    }
+}
+
+#[test]
+fn scoring_phase_ending_below_total_keeps_snapshot() {
+    let mut model = UiModel::new();
+    // A scoring phase can end with done < total: the snapshot stands at the
+    // last frame (nothing waits for done == total — issue #21).
+    model.apply_event(&Event::Progress("analyze".to_string(), 3, 10, None, None));
+    assert_eq!(
+        model.progress,
+        Some(ProgressSnapshot {
+            cmd: "analyze".to_string(),
+            done: 3,
+            total: 10,
+            file: None,
+            unit: None,
+        })
+    );
+    // A milestone `log` line leaves the snapshot standing (the log is no
+    // longer the fraction's carrier).
+    model.apply_event(&Event::Log(
+        "info".to_string(),
+        "analyze: 3 of 10 rows scored".to_string(),
+    ));
+    assert_eq!(
+        model.progress,
+        Some(ProgressSnapshot {
+            cmd: "analyze".to_string(),
+            done: 3,
+            total: 10,
+            file: None,
+            unit: None,
+        })
+    );
+}
+
+#[test]
+fn progress_with_zero_total_is_indeterminate() {
+    // A `total <= 0` frame is indeterminate: no snapshot (defensive — the
+    // wire normally emits NOTHING for an indeterminate phase).
+    let mut model = UiModel::new();
+    model.apply_event(&Event::Progress("import".to_string(), 0, 0, None, None));
+    assert_eq!(model.progress, None);
+    // A real frame then a total=0 frame: the snapshot is CLEARED, not kept.
+    model.apply_event(&Event::Progress("import".to_string(), 5, 10, None, None));
+    assert!(model.progress.is_some());
+    model.apply_event(&Event::Progress("import".to_string(), 0, 0, None, None));
+    assert_eq!(model.progress, None);
+    // A negative total is indeterminate too (the model stores raw, never
+    // panics, never computes a fraction).
+    model.apply_event(&Event::Progress("import".to_string(), 5, 10, None, None));
+    model.apply_event(&Event::Progress("import".to_string(), 2, -1, None, None));
+    assert_eq!(model.progress, None);
+}
+
+#[test]
+fn progress_lines_are_not_logged_but_status_rewrites() {
+    // The D2-A trim: the progress line NEVER reaches the log — the view has
+    // the structured snapshot — while the status rewrite stands unchanged.
+    let mut model = UiModel::new();
+    model.apply_event(&Event::Progress(
+        "import".to_string(),
+        12,
+        30,
+        Some("bank_a.pdf".to_string()),
+        None,
+    ));
+    assert!(model.events.is_empty());
+    assert_eq!(model.status, "progress import 12/30 bank_a.pdf");
+    // Every other variant still pushes its rendered line.
+    model.apply_event(&Event::Log(
+        "info".to_string(),
+        "probe: bank_a importer supported".to_string(),
+    ));
+    model.apply_event(&decode_event(
+        doc_example("core-event-result-import").as_str(),
+    ));
+    assert_eq!(model.events.len(), 2);
+    assert_eq!(model.events[0], "log info probe: bank_a importer supported");
+    assert_eq!(model.events[1], "import: added=12; annotations=3; linked=2");
 }
 
 #[test]
