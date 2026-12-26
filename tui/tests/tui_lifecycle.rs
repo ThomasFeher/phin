@@ -574,10 +574,10 @@ fn type_line(app: &mut TuiApp, text: &str, model: &mut SessionModel, runner: &mu
 fn t4_live_ui_draws_progress_and_working_before_the_result_frame() {
     // The Enter key STARTS the command and returns at once; the poll that
     // finds nothing yet keeps the busy state, and every later piece of
-    // activity lands in a frame of its own: the progress entry (the pinned
-    // render shape of the session pins above) shows in a frame that also
-    // carries `working…`, and the result line only shows after the busy
-    // state is gone.
+    // activity lands in a frame of its own: the progress frame shows as the
+    // gauge's fraction (the D2-A trim keeps it OUT of the log) in a frame
+    // that also carries `working…`, and the result line only shows after the
+    // busy state is gone — with the gauge gone with it.
     let progress_line = doc_example("core-event-progress");
     let result_line = doc_example("core-event-result-import");
     let mut runner = GatedRunner::new(vec![
@@ -616,16 +616,16 @@ fn t4_live_ui_draws_progress_and_working_before_the_result_frame() {
     if frame1.contains("progress import") || frame1.contains("import: added") {
         panic!("no session output before the first progress: {frame1:?}");
     }
-    // The progress piece: one log entry (the pinned shape) AND still
-    // working — the frame before the result frame.
+    // The progress piece: the D2-A trim keeps it OUT of the log, and the
+    // gauge row carries the fraction (12/30 = 40%) — still working.
     app.pump(&mut runner, &mut model);
-    if !app
+    if app
         .log
         .iter()
-        .any(|entry| entry == "progress import 12/30 bank_a.pdf")
+        .any(|entry| entry.contains("progress import"))
     {
         panic!(
-            "the progress event is one log entry of the pinned shape: {:?}",
+            "the progress frame trims from the log (D2-A): {:?}",
             app.log
         );
     }
@@ -633,10 +633,11 @@ fn t4_live_ui_draws_progress_and_working_before_the_result_frame() {
         panic!("a progress event does not end the command");
     }
     let frame2 = drawn_screen(&app);
-    if !frame2.contains("progress import 12/30 bank_a.pdf") || !frame2.contains("working…") {
-        panic!("progress AND working… in the frame before the result frame: {frame2:?}");
+    if !frame2.contains("40% progress import 12/30 bank_a.pdf") || !frame2.contains("working…") {
+        panic!("the gauge fraction AND working… in the frame before the result frame: {frame2:?}");
     }
-    // The outcome piece: busy gone, the result line in a LATER frame.
+    // The outcome piece: busy gone, the gauge gone, the result line in a
+    // LATER frame.
     app.pump(&mut runner, &mut model);
     if app.busy {
         panic!("the outcome clears the busy state");
@@ -647,6 +648,75 @@ fn t4_live_ui_draws_progress_and_working_before_the_result_frame() {
     }
     if frame3.contains("working…") {
         panic!("the working… state is gone with the outcome: {frame3:?}");
+    }
+    if frame3.contains("progress import") {
+        panic!("the gauge is gone with the outcome: {frame3:?}");
+    }
+}
+
+#[test]
+fn progress_then_error_clears_gauge_on_live_screen() {
+    // The T3 pin: the gauge rides the live screen — busy draws the spinner,
+    // the progress frame shows its fraction, and the Error outcome clears
+    // BOTH the gauge and the busy state while the error event's line stays
+    // in the log.
+    let progress_line = doc_example("core-event-progress");
+    let error_line = doc_example("core-event-error");
+    let mut runner = GatedRunner::new(vec![
+        None,
+        Some(Activity::Event(decode_event(progress_line.as_str()))),
+        None,
+        // The terminal `error` EVENT rides as an activity (rendered like
+        // every other), then the outcome carrying it.
+        Some(Activity::Event(decode_event(error_line.as_str()))),
+        Some(Activity::Outcome(Outcome::Error(decode_event(
+            error_line.as_str(),
+        )))),
+    ]);
+    let mut app = TuiApp::new();
+    let mut model = SessionModel { out: Vec::new() };
+    type_line(
+        &mut app,
+        "import /data/statements/2024/bank_a.pdf",
+        &mut model,
+        &mut runner,
+    );
+    if app.handle_key(KeyInfo::Enter, &mut model, &mut runner) != Control::Continue {
+        panic!("a running command never ends the interface");
+    }
+    // FRAME 1: busy with the spinner, NO gauge (no progress frame yet).
+    let frame1 = drawn_screen(&app);
+    if !frame1.contains("working…") || frame1.contains("40% progress") {
+        panic!("the busy frame before any progress frame has no gauge: {frame1:?}");
+    }
+    // FRAME 2: the progress frame -> the gauge shows the fraction, still busy.
+    app.pump(&mut runner, &mut model);
+    if !app.busy {
+        panic!("a progress event does not end the command");
+    }
+    let frame2 = drawn_screen(&app);
+    if !frame2.contains("40% progress import 12/30 bank_a.pdf") || !frame2.contains("working…") {
+        panic!("the gauge shows the fraction while busy: {frame2:?}");
+    }
+    // FRAME 3: the error event AND its outcome -> gauge gone, busy gone,
+    // the error line in the log.
+    app.pump(&mut runner, &mut model);
+    if app.busy {
+        panic!("the outcome clears the busy state");
+    }
+    let frame3 = drawn_screen(&app);
+    if frame3.contains("40% progress") {
+        panic!("the Error outcome clears the gauge: {frame3:?}");
+    }
+    if frame3.contains("working…") {
+        panic!("the Error outcome clears the working… state: {frame3:?}");
+    }
+    if !app
+        .log
+        .iter()
+        .any(|entry| entry == "error [unknown-command] unknown command: frob")
+    {
+        panic!("the error event is one log entry: {:?}", app.log);
     }
 }
 
