@@ -5,5 +5,6 @@
 //! entry that owns the ONE [`cli::session::Client`] of the process.
 
 pub mod browser;
+pub mod graph;
 pub mod model;
 pub mod view;

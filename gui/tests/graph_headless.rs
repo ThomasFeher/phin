@@ -1,0 +1,344 @@
+// ============================================================================
+// Plan 2026-12-26 T1 — THE GRAPH FOUNDATION, HEADLESS (no window toolkit, no
+// I/O): gui/src/graph.rs is the wire-table → graph data layer T2/T3 consume.
+//
+// The five fixtures below are the contract-pinned catalogs (01_research.md G;
+// the column names/types of core/src/technical/analyse_*.rs and
+// plugins/analysis-rust/src/main.rs), incl. the exact
+// `"average expense (truncated)"` column name and the plugin's
+// `["month","count"]`. The tests pin: exact-shape matching (and "unknown →
+// no graph"), the per-cell money-only overflow skip, count cells never
+// skipped, row-order preservation, the grouped-bar argument math, the
+// dual-axis scale round trip (D3=A), and the money-text delegation to the
+// canonical printer (D2=C).
+// ============================================================================
+
+use gui::graph::AxisKind;
+use gui::graph::GraphKind;
+use gui::graph::dual_axis_scale;
+use gui::graph::graph_spec_for;
+use gui::graph::grouped_bar_argument;
+use gui::graph::money_text;
+use gui::graph::scale_count;
+use gui::graph::unscale_count;
+use serde_json::Value;
+use serde_json::json;
+
+// ----------------------------------------------------------------------------
+// The five wire-table fixtures — the exact catalogs, with the doc's own
+// example rows where they exist (biggest-spendings: the pinned
+// `core-event-result-analyze` example; cashflow/monthly-stats/categories:
+// the analyses' fixture rows).
+// ----------------------------------------------------------------------------
+
+fn categories_table() -> Value {
+    return json!({
+        "name": "income and expenses by category 2024",
+        "columns": ["category", "income", "expense", "net"],
+        "column_types": ["text", "money", "money", "money"],
+        "rows": [
+            ["food", 0, -40015, -40015],
+            ["finance", 139000, -5499, 133501]
+        ]
+    });
+}
+
+fn cashflow_table() -> Value {
+    return json!({
+        "name": "cash flow 2024",
+        "columns": ["month", "income", "expense", "net", "balance"],
+        "column_types": ["text", "money", "money", "money", "money"],
+        "rows": [["2024-01", 2500, 0, 2500, 2500]]
+    });
+}
+
+fn monthly_stats_table() -> Value {
+    return json!({
+        "name": "monthly statistics 2024",
+        "columns": ["month", "transactions", "income", "expense", "average expense (truncated)"],
+        "column_types": ["text", "count", "money", "money", "money"],
+        "rows": [["2024-01", 6, 42000, -148282, -29656]]
+    });
+}
+
+fn biggest_spendings_table() -> Value {
+    return json!({
+        "name": "biggest spendings 2024",
+        "columns": ["date", "description", "amount"],
+        "column_types": ["date", "text", "money"],
+        "rows": [
+            ["2024-01-24", "MEGA MART 04", -123456],
+            ["2024-02-01", "OTHER MARKET", -5000]
+        ]
+    });
+}
+
+fn expense_count_table() -> Value {
+    return json!({
+        "name": "expense count 2024",
+        "columns": ["month", "count"],
+        "column_types": ["text", "count"],
+        "rows": [["2024-01", 2], ["2024-02", 1]]
+    });
+}
+
+// ----------------------------------------------------------------------------
+// (a) Shape matching — each of the five exact catalogs yields the right
+// GraphKind + series count + correct axes.
+// ----------------------------------------------------------------------------
+
+#[test]
+fn the_five_exact_catalogs_match() {
+    let spec = graph_spec_for(&categories_table()).expect("the categories shape must match");
+    assert_eq!(spec.kind, GraphKind::Categories);
+    assert_eq!(spec.x_label, "category");
+    assert_eq!(
+        spec.x_labels,
+        vec!["food".to_string(), "finance".to_string()]
+    );
+    assert_eq!(spec.axes, vec![AxisKind::Money]);
+    assert_eq!(spec.series.len(), 3);
+    assert_eq!(spec.series[0].name, "income");
+    assert_eq!(spec.series[1].name, "expense");
+    assert_eq!(spec.series[2].name, "net");
+    assert_eq!(spec.series[0].values, vec![Some(0.0), Some(139000.0)]);
+    assert_eq!(spec.series[1].values, vec![Some(-40015.0), Some(-5499.0)]);
+    assert_eq!(spec.series[2].values, vec![Some(-40015.0), Some(133501.0)]);
+
+    let spec = graph_spec_for(&cashflow_table()).expect("the cashflow shape must match");
+    assert_eq!(spec.kind, GraphKind::Cashflow);
+    assert_eq!(spec.x_label, "month");
+    assert_eq!(spec.x_labels, vec!["2024-01".to_string()]);
+    assert_eq!(spec.axes, vec![AxisKind::Money]);
+    assert_eq!(spec.series.len(), 4);
+    assert_eq!(spec.series[0].name, "income");
+    assert_eq!(spec.series[1].name, "expense");
+    assert_eq!(spec.series[2].name, "net");
+    assert_eq!(spec.series[3].name, "balance");
+    assert_eq!(spec.series[0].values, vec![Some(2500.0)]);
+    assert_eq!(spec.series[1].values, vec![Some(0.0)]);
+    assert_eq!(spec.series[2].values, vec![Some(2500.0)]);
+    assert_eq!(spec.series[3].values, vec![Some(2500.0)]);
+
+    let spec = graph_spec_for(&monthly_stats_table()).expect("the monthly-stats shape must match");
+    assert_eq!(spec.kind, GraphKind::MonthlyStats);
+    assert_eq!(spec.x_label, "month");
+    assert_eq!(spec.axes, vec![AxisKind::Money, AxisKind::Count]);
+    assert_eq!(spec.series.len(), 4);
+    assert_eq!(spec.series[0].name, "transactions");
+    assert_eq!(spec.series[1].name, "income");
+    assert_eq!(spec.series[2].name, "expense");
+    assert_eq!(spec.series[3].name, "average expense (truncated)");
+    assert_eq!(spec.series[0].values, vec![Some(6.0)]);
+    assert_eq!(spec.series[1].values, vec![Some(42000.0)]);
+    assert_eq!(spec.series[2].values, vec![Some(-148282.0)]);
+    assert_eq!(spec.series[3].values, vec![Some(-29656.0)]);
+
+    let spec =
+        graph_spec_for(&biggest_spendings_table()).expect("the biggest-spendings shape must match");
+    assert_eq!(spec.kind, GraphKind::BiggestSpendings);
+    assert_eq!(spec.x_label, "description");
+    assert_eq!(spec.axes, vec![AxisKind::Money]);
+    assert_eq!(spec.series.len(), 1);
+    assert_eq!(spec.series[0].name, "amount");
+    assert_eq!(spec.series[0].values, vec![Some(-123456.0), Some(-5000.0)]);
+
+    let spec = graph_spec_for(&expense_count_table()).expect("the expense-count shape must match");
+    assert_eq!(spec.kind, GraphKind::ExpenseCount);
+    assert_eq!(spec.x_label, "month");
+    assert_eq!(spec.axes, vec![AxisKind::Count]);
+    assert_eq!(spec.series.len(), 1);
+    assert_eq!(spec.series[0].name, "count");
+    assert_eq!(spec.series[0].values, vec![Some(2.0), Some(1.0)]);
+}
+
+// ----------------------------------------------------------------------------
+// (b) Unknown shapes get no graph.
+// ----------------------------------------------------------------------------
+
+#[test]
+fn unknown_shapes_get_no_graph() {
+    let unknown = json!({
+        "name": "something else",
+        "columns": ["foo", "bar"],
+        "column_types": ["text", "text"],
+        "rows": [["a", 1]]
+    });
+    assert!(graph_spec_for(&unknown).is_none());
+
+    // A missing `column_types` key: no graph.
+    let no_types = json!({
+        "name": "cash flow 2024",
+        "columns": ["month", "income", "expense", "net", "balance"],
+        "rows": [["2024-01", 2500, 0, 2500, 2500]]
+    });
+    assert!(graph_spec_for(&no_types).is_none());
+
+    // A wrong array length (one type short of the cashflow catalog): no graph.
+    let short_types = json!({
+        "columns": ["month", "income", "expense", "net", "balance"],
+        "column_types": ["text", "money", "money", "money"],
+        "rows": []
+    });
+    assert!(graph_spec_for(&short_types).is_none());
+
+    // One differing type (the cashflow `month` typed date): no graph.
+    let wrong_type = json!({
+        "columns": ["month", "income", "expense", "net", "balance"],
+        "column_types": ["date", "money", "money", "money", "money"],
+        "rows": []
+    });
+    assert!(graph_spec_for(&wrong_type).is_none());
+
+    // Duplicate column names never match a known catalog (the match requires
+    // the EXACT column list).
+    let duplicated = json!({
+        "columns": ["month", "month"],
+        "column_types": ["text", "count"],
+        "rows": [["2024-01", 2]]
+    });
+    assert!(graph_spec_for(&duplicated).is_none());
+}
+
+// ----------------------------------------------------------------------------
+// (c) The overflow skip is per-cell and money-only.
+// ----------------------------------------------------------------------------
+
+#[test]
+fn overflow_cells_are_skipped_per_cell() {
+    let table = json!({
+        "columns": ["month", "income", "expense", "net", "balance"],
+        "column_types": ["text", "money", "money", "money", "money"],
+        "rows": [["2024-01", "overflow", -150000, 50000, 50000]]
+    });
+    let spec = graph_spec_for(&table).expect("the cashflow shape must match");
+    assert_eq!(spec.series[0].name, "income");
+    assert_eq!(spec.series[0].values, vec![None]);
+    assert_eq!(spec.series[1].values, vec![Some(-150000.0)]);
+    assert_eq!(spec.series[2].values, vec![Some(50000.0)]);
+    assert_eq!(spec.series[3].values, vec![Some(50000.0)]);
+    // The row itself is kept — its label and its other cells still plot.
+    assert_eq!(spec.x_labels, vec!["2024-01".to_string()]);
+}
+
+// ----------------------------------------------------------------------------
+// (d) Count cells are never skipped.
+// ----------------------------------------------------------------------------
+
+#[test]
+fn count_cells_are_never_skipped() {
+    let spec = graph_spec_for(&monthly_stats_table()).expect("the monthly-stats shape must match");
+    let transactions = &spec.series[0];
+    assert_eq!(transactions.name, "transactions");
+    assert_eq!(transactions.values, vec![Some(6.0)]);
+}
+
+// ----------------------------------------------------------------------------
+// (e) Row-order preservation — biggest-spendings x_labels follow the rows
+// array order verbatim (the table is already sorted largest |amount| first;
+// the graph must NOT re-sort).
+// ----------------------------------------------------------------------------
+
+#[test]
+fn x_labels_follow_the_row_order() {
+    let spec =
+        graph_spec_for(&biggest_spendings_table()).expect("the biggest-spendings shape must match");
+    assert_eq!(
+        spec.x_labels,
+        vec!["MEGA MART 04".to_string(), "OTHER MARKET".to_string()]
+    );
+    assert_eq!(spec.series[0].values, vec![Some(-123456.0), Some(-5000.0)]);
+}
+
+// ----------------------------------------------------------------------------
+// (f) grouped_bar_argument — count=3, width=0.2, gap=0.0, slot=5.0 centers
+// the three bars on 4.8, 5.0, 5.2.
+// ----------------------------------------------------------------------------
+
+#[test]
+fn grouped_bars_center_on_their_slot() {
+    let first = grouped_bar_argument(5.0, 0, 3, 0.2, 0.0);
+    let middle = grouped_bar_argument(5.0, 1, 3, 0.2, 0.0);
+    let last = grouped_bar_argument(5.0, 2, 3, 0.2, 0.0);
+    assert!((first - 4.8).abs() < 1e-9, "first bar: {first}");
+    assert!((middle - 5.0).abs() < 1e-9, "middle bar: {middle}");
+    assert!((last - 5.2).abs() < 1e-9, "last bar: {last}");
+}
+
+// ----------------------------------------------------------------------------
+// (g) The dual-axis scale (D3=A) — factor = money_max_abs / max(count_max,
+// 1.0); scale/unscale round-trip; a zero money range plots counts unscaled.
+// ----------------------------------------------------------------------------
+
+#[test]
+fn dual_axis_scale_round_trips_counts() {
+    let scale = dual_axis_scale(1_000_000.0, 10.0);
+    assert_eq!(scale.factor, 100_000.0);
+    let scaled = scale_count(7.0, &scale);
+    assert!((scaled - 700_000.0).abs() < 1e-9, "scaled: {scaled}");
+    let back = unscale_count(scaled, &scale);
+    assert!((back - 7.0).abs() < 1e-9, "round trip: {back}");
+
+    // A table whose money values are all zero: factor 0.0, counts plot
+    // unscaled (the helpers are then the identity).
+    let zero = dual_axis_scale(0.0, 10.0);
+    assert_eq!(zero.factor, 0.0);
+    assert_eq!(scale_count(7.0, &zero), 7.0);
+    assert_eq!(unscale_count(7.0, &zero), 7.0);
+}
+
+// ----------------------------------------------------------------------------
+// (h) money_text — the delegation identity with the canonical printer, and
+// the research-verified golden (core/src/domain/money.rs:279-283).
+// ----------------------------------------------------------------------------
+
+#[test]
+fn money_text_delegates_to_the_canonical_printer() {
+    for amount in [-123456i64, -1, 0, 5, 123456, 100_000_000] {
+        assert_eq!(money_text(amount), core::domain::money::print(amount));
+    }
+    assert_eq!(money_text(-123456), "-1.234,56 €");
+}
+
+// ----------------------------------------------------------------------------
+// The defensive edge cases of the brief: rows with the wrong cell count are
+// skipped entirely (labels and values stay aligned), empty rows yield empty
+// labels/values, and non-integer numbers in money cells are skipped.
+// ----------------------------------------------------------------------------
+
+#[test]
+fn defensive_row_and_cell_rules() {
+    let table = json!({
+        "columns": ["month", "count"],
+        "column_types": ["text", "count"],
+        "rows": [
+            ["2024-01", 2],
+            ["2024-02"],
+            ["2024-03", 1]
+        ]
+    });
+    let spec = graph_spec_for(&table).expect("the expense-count shape must match");
+    assert_eq!(
+        spec.x_labels,
+        vec!["2024-01".to_string(), "2024-03".to_string()]
+    );
+    assert_eq!(spec.series[0].values, vec![Some(2.0), Some(1.0)]);
+
+    let empty = json!({
+        "columns": ["month", "count"],
+        "column_types": ["text", "count"],
+        "rows": []
+    });
+    let spec = graph_spec_for(&empty).expect("the expense-count shape must match");
+    assert!(spec.x_labels.is_empty());
+    assert!(spec.series[0].values.is_empty());
+
+    let fractional = json!({
+        "columns": ["month", "income", "expense", "net", "balance"],
+        "column_types": ["text", "money", "money", "money", "money"],
+        "rows": [["2024-01", 1.5, -100, 50, 50]]
+    });
+    let spec = graph_spec_for(&fractional).expect("the cashflow shape must match");
+    assert_eq!(spec.series[0].values, vec![None]);
+    assert_eq!(spec.series[1].values, vec![Some(-100.0)]);
+}
