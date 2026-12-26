@@ -14,7 +14,7 @@ VCS: git | branch: gui_progress_bar | base: 9e90450adfe2d1556f42e433499e05d78cac
 | T2 | DONE | 1 | c1b8d4d | dev:01MASAM1XJB4500N1C6654TZ3J/tasks:0; rev:01MASB2E4FDJSS2HWFCZMNFVV9/tasks:0 |
 | T3 | DONE | 1 | c6284a8 | dev:01MASBKBDQH2SSEYAA4KYTN7Q1/tasks:0; rev:01MASCJ174RZT3YE6AA91EAQ0N/tasks:0 |
 | T4 | DONE | 1 | b1175bd | dev:01MASD0TSPBEYHYZ7XTVGCCNQM/tasks:0; rev:01MASE1ZZ81KDKT5QQF1ZK5F3Q/tasks:0 |
-| T5 | REVIEW | 1 | | | dev:01MASEQ9F1E6QM08QY5VK26HF2/tasks:0; rev:01MASF68C8TEXF9ZVZDGDQ5CZD/tasks:0 |
+| T5 | DONE | 1 | e7cbeae | dev:01MASEQ9F1E6QM08QY5VK26HF2/tasks:0; rev:01MASF68C8TEXF9ZVZDGDQ5CZD/tasks:0 |
 
 ## Findings log (implementation)
 - [orchestrator] Plan gate passed: detailed-v4, frozen 00_spec.md, resolved 02_decisions.md, Timeline T1→T2→B1(review)→T3→T4→T5, task files 1:1 with matching ids and Plan: pointers — 03_plan.md + task briefs (2026-12-25 run)
@@ -37,11 +37,13 @@ VCS: git | branch: gui_progress_bar | base: 9e90450adfe2d1556f42e433499e05d78cac
 - [developer T5 c1] Status OK; doc/architecture/architecture.md single progress bullet at :254 replaced with 3-sentence passage naming exactly the shipped surfaces (GUI bar/label/trim/clear; TUI gauge + Assign text + live-log trim; CLI both-TTY+TERM stderr bar, piped byte-identical); 1 line changed, no new section, protocol docs untouched. `cargo fmt --all -- --check` exit 0 (no reformat commit needed); `cargo test --workspace` exit 0, ONE serial run (log /tmp/t5_workspace_test.log): 34 test binaries all ok, aggregate 773 passed / 0 failed / 4 ignored (core lib 548/0/4; plugin_contract 20/0 no flake). base..HEAD reconciliation (9e90450..HEAD, 19 files): all 10 Timeline code files present exactly; extras only 10 plan-dir files (plan commit e8ed2a4) + Cargo.lock +38 (indicatif subtree, amendment C1) — no scope creep. Doc fidelity verified against shipped code (view.rs:23-42, model.rs:383-408, app.rs:589-592,1063-1090,1191-1201, main.rs:95-150,:71); no surface descoped (D1=C held); manual evidence cited not redone
 - [reviewer T5 c1] Verdict APPROVE, empty findings table; diff exactly architecture.md (1 ins/1 del at :254) + orchestrator 04_impl.md; protocol docs (core-protocol/plugin-protocol/data-files) diffs EMPTY (D5-A held); doc fidelity spot-checked against committed code on all three surfaces (bar/label/indeterminate/clear/trim per D1/D2/D7/D8; both-TTY+piped qualifier present; no whole-command % invented; 3 sentences, no new section); base..HEAD 19-file reconciliation independently reproduced (10 Timeline files + 10 plan-dir + C1 lockfile subtree); `cargo fmt --all -- --check` exit 0; `cargo test --workspace` ONE serial run exit 0: 34/34 binaries ok, aggregate 773 passed / 0 failed / 4 ignored, plugin_contract clean (log /tmp/t5_review_workspace_test.log) — matches developer summary exactly
 - [orchestrator T5] All tasks approved; B1 provisional-until-B1 resolved (approved); plan complete
+- [orchestrator final] T5 committed e7cbeae, marked DONE; final state-only commit follows for this sha write; user then explicitly instructed (I2) a final commit + `--no-ff` merge into main closing #22, push by user; ALL-DONE report delivered with persistence-reflection offer
 
 ## Decision log (implementation)
 | # | decision | rationale | decider (agent|user) | status (JUSTIFIED | NEEDS_USER resolved) |
 |---|----------|-----------|----------------------|----------------------------|
 | I1 | Stopped stale foreign durable run 01MAMZYRNNGN786ZVPSY6QXYAD/dev-t8 (issue #21 T8 dev, hibernated asking ~40h) to release the repo writer lock | Its deliverable (AGENTS.md Client-not-Send pin) was already committed as 55d41af and merged via 9e90450; hibernated call never ends on its own, deadlocking the T1 developer queue | user | JUSTIFIED |
+| I2 | Created final state-only commit + `--no-ff` merge of gui_progress_bar into main with a `closes #22` message; push left to the user | Explicit user instruction after the all-DONE state ("approved create the final commit and a merge commit that will close the issue, I'll do the push manually afterwards"); matches repo convention of 9e90450 (issue #21 closure) | user | JUSTIFIED |
 
 ## Plan amendments
 
