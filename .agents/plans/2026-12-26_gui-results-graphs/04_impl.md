@@ -13,7 +13,7 @@ VCS: git | branch: gui_graphs | base: f2fbc830c8b427d3e86440b949cc72dde3768ab5 |
 | T1 | DONE | 1 | this commit | dev:01MAT57RJZD4QWW2QP8K0MXD0A/dev-t1; rev:01MAT68P46CFDKE9K1G9GMYB6Y/rev-t1 |
 | T2 | DONE | 1 | this commit | dev:01MAT6NV1PASYPFY81Q29DK74V/dev-t2; rev:01MAT7RTFF8ZG9BQM334X4P7KD/rev-t2 |
 | T3 | DONE | 2 | this commit | dev:01MAVF2M2GANGYXVAYRJNYF0AG/dev-t3; rev:01MAVH10KR06W9QCMDEHY2RFA5/rev-t3 |
-| T4 | TODO | 0 | | |
+| T4 | DONE | 1 | this commit | dev:01MAVHJ5TVFKS99XTFF740WM6K/dev-t4; rev:01MAVHXZNFGW3189TR0YN56TQD/rev-t4 |
 | T5 | TODO | 0 | | |
 
 ## Findings log (implementation)
@@ -40,6 +40,7 @@ VCS: git | branch: gui_graphs | base: f2fbc830c8b427d3e86440b949cc72dde3768ab5 |
 - [developer T3] cycle-1 state: four `draw_graph` arms implemented (categories/cashflow shared renderer, expense-count count-axis, monthly-stats dual-axis D3=A, biggest-spendings horizontal/vertical), T3 guard test (a)-(d) added (graph_headless 11/11), view.rs untouched (no per-kind hook needed), all new functions private; everything green EXCEPT the date text (blocked by the contradiction → C3); a NOTE comment in `draw_biggest_spendings` documents the absence (must be removed when C3 lands)
 - [developer T3 cycle 2] C3 implemented: `GraphSpec.date_labels` (BiggestSpendings-only, 1:1 with kept rows via T1's label_cell rule) + legend-safe in-bar date Text items (empty name + `.id`, horizontal default mode only); absence-NOTE removed; guard test extended (pinned example + 2-row fixture + empty-for-other-kinds); 784 passed / 0 failed
 - [reviewer T3 c2] APPROVE, zero findings: dual-axis inverse exact + integer-safe (same scale value in plot/right-axis/hover); row order preserved (no re-sort); count axes never money; date text midpoint-anchored, legend-excluded (legend.rs:264 verified), bounds-unaffected (text.rs:129-133); overflow → gaps never 0/panic (filter_map everywhere, no unwrap on data); exact "average expense (truncated)" series name pinned; T2 renderer extracted verbatim (only bar_width param); public surface unchanged except the additive date_labels field; hygiene gate intact. Success check re-run: fmt clean, build exit 0, cargo test --workspace serial exit 0 (784/0). Notes: ExpenseCount gap 0.02 vs brief's 0.0 numerically identical for count=1 (gap term × 0); no -D warnings config in repo
+- [reviewer T4 c1] APPROVE, zero findings: architecture.md paragraph byte-exact vs the pinned D6 wording (programmatically compared), placed in the accepted GUI-toolkit section; every clause verified against code (egui_plot 0.39.0 version-match comment; money::print path graph.rs:318-319,589,614,662,736,763; graph_toggles model.rs:634 + view.rs:440-453; unknown-tables None → plain rows view.rs:434-438); model.rs diff confined to the module-doc region, all 8 hygiene tokens 0 hits, old claim 0 hits; no protocol-doc changes, no markers added. Success check re-run: fmt clean, workspace tests exit 0, greps as specified
 
 ## Decision log (implementation)
 | # | decision | rationale | decider (agent\|user) | status (JUSTIFIED \| NEEDS_USER resolved) |

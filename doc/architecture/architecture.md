@@ -419,6 +419,8 @@ Markdown and HTML are generated natively; PDF and LibreOffice/ODS are produced b
 
 The GUI process uses `egui` (immediate mode, pure Rust, no system toolchain fight), because Linux is the main target but Windows and macOS must stay possible without a second toolchain. Cost: the GUI does not look native on any desktop.
 
+Analyze results are additionally rendered as graphs beside the tables, using the `egui_plot` plotting crate — the version-matched companion of the pinned egui line (added to the GUI's dependency set; the GUI still contains no financial logic). Each known table — the four built-in analyses plus the in-repo analysis plugin's expense-count — has a default graph type and one toggle type, switched by a per-table toggle; the toggle is UI state held by the GUI's model, session-only. Money on axes and tooltips is formatted by core's canonical money formatter (`core::domain::money::print`), reached through a direct GUI→core dependency for value types and rendering helpers — no transport or daemon logic, the same boundary the TUI's core dependency records. Tables from unknown analyses stay plain rows. Graphs are display-only: no protocol or wire change, no persistence or export.
+
 ## Plugin implementation language
 
 **Status:** convention, not a constraint.
