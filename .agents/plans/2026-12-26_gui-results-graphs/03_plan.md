@@ -14,7 +14,7 @@ Plan status: ready
 
 **User-facing changes**
 - In the GUI's analyze surface, every table from the five known analyses (categories, cashflow, monthly-stats, biggest-spendings, expense-count) additionally shows a graph right beside the table; the plain table rows stay visible (additive). Entry point: run `phin-gui`, pick an analysis in the analyze drop-down, press "analyze".
-- Each graph has two display modes switched by a per-graph toggle button: categories/cashflow/monthly-stats/expense-count switch line graph ↔ bar graph; biggest-spendings switches horizontal bars ↔ vertical bars. Biggest-spendings also shows each transaction's date as text inside the bar (default mode); monthly-stats shows a second (right-hand) y-axis for the transaction count next to the money axis.
+- Each graph has two display modes switched by a per-graph toggle button: categories/cashflow/monthly-stats/expense-count switch line graph ↔ bar graph; biggest-spendings switches horizontal bars ↔ vertical bars. Biggest-spendings also shows each transaction's date as text inside the bar (both modes — C5); monthly-stats shows a second (right-hand) y-axis for the transaction count next to the money axis.
 - Money on graph axes and hover tooltips is formatted as proper money (e.g. `-1.234,56 €`) instead of raw minor units; overflow cells ("overflow") are skipped when plotting.
 - Tables from unknown/third-party analyses keep plain rows only (no graph), unchanged.
 
@@ -61,6 +61,7 @@ Plan status: ready
 | T3 | task | [T3 - remaining four table variants](./03_plan_T3_remaining_table_variants.md) | R1 | gui/src/graph.rs (+ gui/src/view.rs only if dispatch needs a hook) | `cargo test --workspace` + `cargo build` green; fmt clean | 2-3 files / ~300-450 LOC / brief ~1500 tok | Provisional until: R1 |
 | T4 | task | [T4 - architecture.md + model.rs doc updates](./03_plan_T4_docs.md) | T3 | doc/architecture/architecture.md, gui/src/model.rs | `cargo fmt --all -- --check` + `cargo test --workspace` (serial) green; doc locations updated (grep checks in brief) | 2 files / ~40-80 LOC / brief ~700 tok | - |
 | T5 | task | [T5 - acceptance: 10 graph variants](./03_plan_T5_acceptance.md) | T4 | 05_acceptance.md | user signs off all 10 checklist entries | 1 file / ~0 LOC / brief ~700 tok | - |
+| T6 | task | [T6 - acceptance fixes: bar/legend order, vertical date text, reset-view button, fresh view on analysis switch](./03_plan_T6_acceptance_fixes.md) | T5 (changes verdict) | gui/src/graph.rs, gui/src/view.rs, 05_acceptance.md | `cargo test --workspace` (serial) + `cargo build` green; `cargo fmt --all -- --check` clean; 05_acceptance.md updated to match the new behavior | 3 files / ~150-250 LOC / brief ~1200 tok | Triggered by the T5 changes verdict (C5); T5 is re-presented after T6 |
 
 ## Findings log (planning)
 Full scout reports: [01_research.md](./01_research.md). Planning-relevant subset:

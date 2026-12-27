@@ -402,18 +402,34 @@ fn axis_text(value: f64, axis: AxisKind) -> String {
     };
 }
 
+/// The plot id of the table at position `index` of the analyze result
+/// (T6, user item 4): the POSITIONAL index disambiguates same-kind tables at
+/// different positions, and the kind's `Debug` name keeps DIFFERENT analyses
+/// from sharing one id — egui_plot stores each plot's transform in its egui
+/// memory keyed by the plot id, so a fresh analysis (new kind) gets fresh
+/// memory and the default framing instead of inheriting the previous
+/// analysis's (possibly empty-looking) view. The mode toggle keeps the SAME
+/// id (the view persists across line ↔ bar within a table — intended).
+pub fn plot_id(index: usize, kind: GraphKind) -> String {
+    return format!("graph-{index}-{kind:?}");
+}
+
 /// Draw ONE graph of the analyze tables beside its table (D4=A), in the
 /// decided default mode or — `toggled` — the alternate mode: the single-scale
 /// kinds (categories, cashflow, expense-count) switch line ↔ grouped bars
 /// ([`draw_line_or_grouped_bars`]), monthly-stats switches line ↔ bars on its
 /// pre-scaled dual axes (D3=A, [`draw_monthly_stats`]), and biggest-spendings
 /// switches horizontal ↔ vertical bars ([`draw_biggest_spendings`]). `id` is
-/// the POSITIONAL plot id — unique per table position (the view passes
-/// `format!("graph-{}", index)`), so same-named tables never collide. An
-/// empty spec (no kept rows, or every cell skipped) draws nothing. `None`
-/// values are omitted — a line gap or a missing bar, NEVER a 0 point (the
-/// module's value semantics).
-pub fn draw_graph(ui: &mut egui::Ui, id: &str, spec: &GraphSpec, toggled: bool) {
+/// the plot id from [`plot_id`] — unique per table position AND kind, so
+/// same-named tables never collide and an analysis switch starts from a
+/// fresh (default) view. `reset` is the ONE-SHOT reset-view flag (T6, user
+/// item 3): when true, the plot's egui_plot memory is rebuilt with the
+/// default bounds and a fresh transform THIS frame (`Plot::reset` →
+/// `load_or_init_memory`); the view passes a frame-local flag set only by
+/// the `reset view` button click — never per frame. An empty spec (no kept
+/// rows, or every cell skipped) draws nothing. `None` values are omitted — a
+/// line gap or a missing bar, NEVER a 0 point (the module's value semantics).
+pub fn draw_graph(ui: &mut egui::Ui, id: &str, spec: &GraphSpec, toggled: bool, reset: bool) {
     let plottable = spec
         .series
         .iter()
@@ -427,13 +443,13 @@ pub fn draw_graph(ui: &mut egui::Ui, id: &str, spec: &GraphSpec, toggled: bool) 
         // the 0.6 the expense-count brief pins for its one bar per month.
         GraphKind::Cashflow | GraphKind::Categories => {
             let width = (0.8 / spec.series.len() as f64).min(0.3);
-            draw_line_or_grouped_bars(ui, id, spec, toggled, width);
+            draw_line_or_grouped_bars(ui, id, spec, toggled, width, reset);
         }
         GraphKind::ExpenseCount => {
-            draw_line_or_grouped_bars(ui, id, spec, toggled, 0.6);
+            draw_line_or_grouped_bars(ui, id, spec, toggled, 0.6, reset);
         }
-        GraphKind::MonthlyStats => draw_monthly_stats(ui, id, spec, toggled),
-        GraphKind::BiggestSpendings => draw_biggest_spendings(ui, id, spec, toggled),
+        GraphKind::MonthlyStats => draw_monthly_stats(ui, id, spec, toggled, reset),
+        GraphKind::BiggestSpendings => draw_biggest_spendings(ui, id, spec, toggled, reset),
     }
 }
 
@@ -444,19 +460,25 @@ pub fn draw_graph(ui: &mut egui::Ui, id: &str, spec: &GraphSpec, toggled: bool) 
 /// the PRIMARY axis (`spec.axes[0]` — money for the money kinds, count for
 /// expense-count) formatted by [`axis_text`]. `bar_width` is the decided bar
 /// width of the kind; the slot gap is [`BAR_GAP`]. `None` cells are OMITTED —
-/// a line gap or a missing bar, never a 0 point.
+/// a line gap or a missing bar, never a 0 point. `reset` rebuilds the plot's
+/// memory with the default bounds this frame (T6's one-shot reset-view flag).
 fn draw_line_or_grouped_bars(
     ui: &mut egui::Ui,
     id: &str,
     spec: &GraphSpec,
     toggled: bool,
     bar_width: f64,
+    reset: bool,
 ) {
     let axis = spec.axes.first().copied().unwrap_or(AxisKind::Money);
     let labels = &spec.x_labels;
+    // The legend follows the INSERTION order (T6, user item 1): the series
+    // order IS the table-column order, so the legend entries match the
+    // left-to-right bar order within a slot (egui_plot sorts alphabetically
+    // by default — legend.rs `follow_insertion_order`).
     let mut plot = Plot::new(id)
         .height(220.0)
-        .legend(Legend::default())
+        .legend(Legend::default().follow_insertion_order(true))
         .x_axis_formatter(move |mark, _range| {
             // The categorical x-axis: a whole, in-range coordinate is a row
             // slot and carries its label; a fractional or out-of-range grid
@@ -480,6 +502,9 @@ fn draw_line_or_grouped_bars(
             } => Some(format!("{plot_name}: {}", axis_text(position.y, axis))),
             HoverPosition::Elsewhere { .. } => None,
         });
+    }
+    if reset {
+        plot = plot.reset();
     }
     plot.show(ui, |plot_ui| {
         if toggled {
@@ -546,8 +571,10 @@ fn draw_line_or_grouped_bars(
 /// the label formatter (the INVERSE scale applied to the hovered plot value),
 /// bar mode via the per-chart element formatter. A money cell that carried
 /// the `"overflow"` marker is a `None` from T1 — a line gap / a missing bar,
-/// never a 0 point (the transactions count is never a marker).
-fn draw_monthly_stats(ui: &mut egui::Ui, id: &str, spec: &GraphSpec, toggled: bool) {
+/// never a 0 point (the transactions count is never a marker). `reset`
+/// rebuilds the plot's memory with the default bounds this frame (T6's
+/// one-shot reset-view flag).
+fn draw_monthly_stats(ui: &mut egui::Ui, id: &str, spec: &GraphSpec, toggled: bool, reset: bool) {
     // The catalog pins monthly-stats' column order: series[0] is
     // `transactions` — the ONLY count column — and series[1..] are the three
     // money columns, in wire column order.
@@ -567,9 +594,13 @@ fn draw_monthly_stats(ui: &mut egui::Ui, id: &str, spec: &GraphSpec, toggled: bo
     let scale = dual_axis_scale(money_max_abs, count_max);
     let count_name = &count_series.name;
     let labels = &spec.x_labels;
+    // The legend follows the INSERTION order (T6, user item 1): the series
+    // order IS the table-column order (transactions, income, expense,
+    // "average expense (truncated)"), so the legend entries match the
+    // left-to-right bar order within a slot.
     let mut plot = Plot::new(id)
         .height(220.0)
-        .legend(Legend::default())
+        .legend(Legend::default().follow_insertion_order(true))
         .x_axis_formatter(move |mark, _range| {
             // The categorical x-axis: a whole, in-range coordinate is a row
             // slot and carries its label; a fractional or out-of-range grid
@@ -616,6 +647,9 @@ fn draw_monthly_stats(ui: &mut egui::Ui, id: &str, spec: &GraphSpec, toggled: bo
             }
             HoverPosition::Elsewhere { .. } => None,
         });
+    }
+    if reset {
+        plot = plot.reset();
     }
     plot.show(ui, |plot_ui| {
         if toggled {
@@ -704,10 +738,18 @@ fn draw_monthly_stats(ui: &mut egui::Ui, id: &str, spec: &GraphSpec, toggled: bo
 /// date (`spec.date_labels`, C3) is painted INSIDE its bar at the bar
 /// midpoint (`amount / 2` for a bar spanning `[amount, 0]`), CENTER-anchored.
 /// The alternate mode is vertical bars — descriptions on the categorical
-/// x-axis, money on the y — WITHOUT the in-bar date text (it belongs to the
-/// default horizontal variant only). Hover in BOTH modes: "<description>: <
-/// money_text(amount)>" via the element formatter.
-fn draw_biggest_spendings(ui: &mut egui::Ui, id: &str, spec: &GraphSpec, toggled: bool) {
+/// x-axis, money on the y — and ALSO carries the in-bar date text at the bar
+/// midpoint, transposed (T6, user item 2: the date text belongs to BOTH
+/// modes now). Hover in BOTH modes: "<description>: <money_text(amount)>"
+/// via the element formatter. `reset` rebuilds the plot's memory with the
+/// default bounds this frame (T6's one-shot reset-view flag).
+fn draw_biggest_spendings(
+    ui: &mut egui::Ui,
+    id: &str,
+    spec: &GraphSpec,
+    toggled: bool,
+    reset: bool,
+) {
     // The catalog pins exactly one numeric column: `amount`.
     let amounts = &spec.series[0];
     let labels = &spec.x_labels;
@@ -717,11 +759,13 @@ fn draw_biggest_spendings(ui: &mut egui::Ui, id: &str, spec: &GraphSpec, toggled
     let hover_labels = labels.to_vec();
     if toggled {
         // Vertical bars (alternate mode): x = description (row order),
-        // y = amount (money), T2's bar geometry.
+        // y = amount (money), T2's bar geometry. The legend follows the
+        // INSERTION order (T6, user item 1) — one series here, so the order
+        // is trivial, but the rule stays consistent across every bar variant.
         let width = (0.8 / spec.series.len() as f64).min(0.3);
-        let plot = Plot::new(id)
+        let mut plot = Plot::new(id)
             .height(220.0)
-            .legend(Legend::default())
+            .legend(Legend::default().follow_insertion_order(true))
             .x_axis_formatter(move |mark, _range| {
                 // The categorical x-axis: a whole, in-range coordinate is a
                 // row slot and carries its label; a fractional or out-of-range
@@ -734,6 +778,9 @@ fn draw_biggest_spendings(ui: &mut egui::Ui, id: &str, spec: &GraphSpec, toggled
                 }
             })
             .y_axis_formatter(move |mark, _range| money_text(mark.value as i64));
+        if reset {
+            plot = plot.reset();
+        }
         plot.show(ui, |plot_ui| {
             let bars = amounts
                 .values
@@ -751,15 +798,34 @@ fn draw_biggest_spendings(ui: &mut egui::Ui, id: &str, spec: &GraphSpec, toggled
                         biggest_spendings_hover(&hover_labels, bar)
                     })),
             );
+            // The in-bar date text (C3, T6 user item 2) — transposed to the
+            // vertical mode: each kept row's date sits at the bar midpoint
+            // (`amount / 2` for a bar spanning `[amount, 0]` at x = row),
+            // CENTER-anchored. A row WITHOUT a plottable amount gets no bar
+            // and NO text (the module's value semantics — never a 0 point).
+            // The text name stays EMPTY so the items never become legend
+            // entries (the legend filters empty names); the explicit id keeps
+            // them unique within the plot.
+            for (row, value) in amounts.values.iter().enumerate() {
+                if let (Some(amount), Some(date)) = (*value, spec.date_labels.get(row)) {
+                    plot_ui.text(
+                        Text::new("", PlotPoint::new(row as f64, amount / 2.0), date.as_str())
+                            .anchor(Align2::CENTER_CENTER)
+                            .id(format!("date-{row}")),
+                    );
+                }
+            }
         });
     } else {
         // Horizontal bars (default mode): the argument (y) is the row index
         // in table row order, the value (x) is the amount — negative money,
         // the bars extend left from 0, the auto bounds handle the range. The
-        // bar width stays the egui_plot default (0.5 argument units).
-        let plot = Plot::new(id)
+        // bar width stays the egui_plot default (0.5 argument units). The
+        // legend follows the INSERTION order (T6, user item 1) — one series
+        // here, so the order is trivial, but the rule stays consistent.
+        let mut plot = Plot::new(id)
             .height(220.0)
-            .legend(Legend::default())
+            .legend(Legend::default().follow_insertion_order(true))
             .x_axis_formatter(move |mark, _range| money_text(mark.value as i64))
             .y_axis_formatter(move |mark, _range| {
                 // The categorical y-axis (the argument axis of a horizontal
@@ -773,6 +839,9 @@ fn draw_biggest_spendings(ui: &mut egui::Ui, id: &str, spec: &GraphSpec, toggled
                     String::new()
                 }
             });
+        if reset {
+            plot = plot.reset();
+        }
         plot.show(ui, |plot_ui| {
             let bars = amounts
                 .values
@@ -790,13 +859,13 @@ fn draw_biggest_spendings(ui: &mut egui::Ui, id: &str, spec: &GraphSpec, toggled
                         biggest_spendings_hover(&hover_labels, bar)
                     })),
             );
-            // The in-bar date text (C3) — the default mode only: each kept
-            // row's date sits at the bar midpoint (`amount / 2` for a bar
-            // spanning `[amount, 0]`), CENTER-anchored. A row WITHOUT a
-            // plottable amount gets no bar and NO text (the module's value
-            // semantics — never a 0 point). The text name stays EMPTY so the
-            // items never become legend entries (the legend filters empty
-            // names); the explicit id keeps them unique within the plot.
+            // The in-bar date text (C3): each kept row's date sits at the
+            // bar midpoint (`amount / 2` for a bar spanning `[amount, 0]`),
+            // CENTER-anchored. A row WITHOUT a plottable amount gets no bar
+            // and NO text (the module's value semantics — never a 0 point).
+            // The text name stays EMPTY so the items never become legend
+            // entries (the legend filters empty names); the explicit id keeps
+            // them unique within the plot.
             for (row, value) in amounts.values.iter().enumerate() {
                 if let (Some(amount), Some(date)) = (*value, spec.date_labels.get(row)) {
                     plot_ui.text(

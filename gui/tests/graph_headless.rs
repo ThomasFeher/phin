@@ -20,6 +20,7 @@ use gui::graph::graph_spec_for;
 use gui::graph::grouped_bar_argument;
 use gui::graph::mode_labels;
 use gui::graph::money_text;
+use gui::graph::plot_id;
 use gui::graph::scale_count;
 use gui::graph::unscale_count;
 use serde_json::Value;
@@ -477,4 +478,48 @@ fn t3_guard_specs_of_the_four_new_kinds() {
     assert_eq!(spec.series.len(), 1);
     assert_eq!(spec.series[0].name, "count");
     assert_eq!(spec.series[0].values, vec![Some(2.0), Some(1.0)]);
+}
+
+// ----------------------------------------------------------------------------
+// (k) T6 guard — the plot-id construction (user item 4): the id carries BOTH
+// the table position AND the kind's Debug name, so switching to a different
+// analysis (a different kind) yields a DIFFERENT plot id — egui_plot stores
+// each plot's transform in its egui memory keyed by the plot id, so the new
+// analysis starts from the default framing instead of inheriting the previous
+// analysis's (possibly empty-looking) view. The position alone still
+// disambiguates same-kind tables at different positions; the mode toggle
+// keeps the same id (plot_id takes NO `toggled` argument — same table, same
+// kind, same id — so the view persists across line ↔ bar within a table,
+// the intended behavior).
+// ----------------------------------------------------------------------------
+
+#[test]
+fn t6_guard_plot_id_carries_position_and_kind() {
+    // The exact construction: position + the kind's Debug name.
+    assert_eq!(plot_id(0, GraphKind::Cashflow), "graph-0-Cashflow");
+    assert_eq!(
+        plot_id(3, GraphKind::BiggestSpendings),
+        "graph-3-BiggestSpendings"
+    );
+
+    // The five kinds are pairwise distinct at the SAME position — the
+    // fresh-memory rule behind "switching an analysis resets the view".
+    let kinds = [
+        GraphKind::Categories,
+        GraphKind::Cashflow,
+        GraphKind::MonthlyStats,
+        GraphKind::BiggestSpendings,
+        GraphKind::ExpenseCount,
+    ];
+    for (at, kind) in kinds.iter().enumerate() {
+        for other in kinds.iter().skip(at + 1) {
+            assert_ne!(plot_id(0, *kind), plot_id(0, *other));
+        }
+    }
+
+    // Same kind at DIFFERENT positions stays disambiguated by the index.
+    assert_ne!(
+        plot_id(0, GraphKind::Cashflow),
+        plot_id(1, GraphKind::Cashflow)
+    );
 }

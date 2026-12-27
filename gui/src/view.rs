@@ -452,11 +452,29 @@ fn draw_tables(ui: &mut Ui, model: &UiModel, inputs: &mut Inputs) {
                                 if ui.small_button(offered).clicked() {
                                     inputs.graph_toggles[index] = !toggled;
                                 }
+                                // The reset-view button (T6, user item 3):
+                                // a frame-local one-shot flag — clicking it
+                                // resets THIS graph to the default framing
+                                // for this frame only (the immediate-mode
+                                // rule, same as the toggle button; never per
+                                // frame without a click). It never touches
+                                // the mode toggle's state.
+                                let mut reset_view = false;
+                                if ui.small_button("reset view").clicked() {
+                                    reset_view = true;
+                                }
+                                // The plot id carries the table position AND
+                                // the kind (T6, user item 4 — `graph::
+                                // plot_id`): an analysis switch changes the
+                                // kind, hence the id, hence a fresh egui_plot
+                                // memory and the default framing; the mode
+                                // toggle keeps the same id and its view.
                                 graph::draw_graph(
                                     ui,
-                                    &format!("graph-{index}"),
+                                    &graph::plot_id(index, spec.kind),
                                     &spec,
                                     inputs.graph_toggles[index],
+                                    reset_view,
                                 );
                             });
                         });
