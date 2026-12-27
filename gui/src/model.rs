@@ -623,6 +623,13 @@ pub struct Inputs {
     pub import_browse: BrowseState,
     /// `analyze` was clicked this frame.
     pub analyze_requested: bool,
+    /// The per-table-position graph mode toggle of the analyze tables: one
+    /// entry per table of the last analyze result — `false` keeps that
+    /// table's graph in its default mode, `true` switches it to its
+    /// alternate mode. Session-only UI state: the view resizes it to the
+    /// table count and flips an entry on a toggle click; no command is ever
+    /// asked for by it.
+    pub graph_toggles: Vec<bool>,
     /// `report` (markdown) was clicked this frame.
     pub report_markdown_requested: bool,
     /// `set-category` was clicked this frame.

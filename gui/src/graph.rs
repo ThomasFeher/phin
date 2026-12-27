@@ -1,12 +1,13 @@
-//! The graph foundation of the GUI (plan 2026-12-26, T1): the wire-table →
-//! graph data layer. [`graph_spec_for`] maps ONE table of the `analyze`
+//! The graph foundation of the GUI (plan 2026-12-26, T1+T2): the wire-table →
+//! graph data layer plus the T2 rendering entry [`draw_graph`] — the GUI's
+//! ONE egui_plot reach (model.rs stays toolkit-free, the hygiene gate). The
+//! data layer ([`graph_spec_for`]) maps ONE table of the `analyze`
 //! result's `tables` payload onto a [`GraphSpec`] by EXACT column-shape match
 //! — the `columns` names plus the `column_types`, never the table name — so
 //! the five known analyses get their decided graph configuration and every
 //! unknown table gets [`None`] (it stays a plain table).
 //!
-//! The module is PURE DATA: no egui/egui_plot import (rendering arrives with
-//! T2), and its only `core` reach is the canonical money printer behind
+//! The module's only `core` reach is the canonical money printer behind
 //! [`money_text`] (D2=C — the TUI precedent: core VALUE types + money printer,
 //! NO transport or daemon logic).
 //!
@@ -19,6 +20,13 @@
 use serde_json::Value;
 
 use core::domain::money;
+use egui_plot::Bar;
+use egui_plot::BarChart;
+use egui_plot::HoverPosition;
+use egui_plot::Legend;
+use egui_plot::Line;
+use egui_plot::Plot;
+use egui_plot::PlotPoints;
 
 /// The cell text an analysis writes when a money fold overflowed `i64` (the
 /// emitters' `OVERFLOW_MARKER` — `analyse_categories.rs:103`,
@@ -334,4 +342,142 @@ pub fn unscale_count(plot_value: f64, scale: &DualAxisScale) -> f64 {
         return plot_value;
     }
     return plot_value / scale.factor;
+}
+
+// ----------------------------------------------------------------------------
+// T2 — the rendering entry: [`mode_labels`] and [`draw_graph`], the GUI's ONE
+// egui_plot reach (view-side; model.rs stays toolkit-free, the hygiene gate).
+// ----------------------------------------------------------------------------
+
+/// The gap between the bars of one grouped row slot, in slot-width units
+/// (T2's decided bar geometry: `width = 0.8 / series_count` capped at 0.3,
+/// `gap` this).
+const BAR_GAP: f64 = 0.02;
+
+/// The two mode labels of a kind: `(default-mode label, alternate-mode
+/// label)`. The per-table toggle button offers the label of the mode the
+/// click switches TO (the view shows the default label while the table is in
+/// its alternate mode, and vice versa).
+pub fn mode_labels(kind: GraphKind) -> (&'static str, &'static str) {
+    return match kind {
+        GraphKind::Cashflow
+        | GraphKind::Categories
+        | GraphKind::MonthlyStats
+        | GraphKind::ExpenseCount => ("line graph", "bar graph"),
+        GraphKind::BiggestSpendings => ("horizontal bars", "vertical bars"),
+    };
+}
+
+/// The text of ONE axis or hover value: money minor units through the
+/// canonical printer ([`money_text`], D2=C), counts as plain integers.
+fn axis_text(value: f64, axis: AxisKind) -> String {
+    return match axis {
+        AxisKind::Money => money_text(value as i64),
+        AxisKind::Count => format!("{}", value as i64),
+    };
+}
+
+/// Draw ONE graph of the analyze tables: a line plot (default mode) or a
+/// grouped bar chart (alternate mode, `toggled`), beside its table (D4=A —
+/// the view places them side-by-side). `id` is the POSITIONAL plot id —
+/// unique per table position (the view passes `format!("graph-{}", index)`),
+/// so same-named tables never collide. Only [`GraphKind::Cashflow`] renders
+/// in T2; every other kind returns WITHOUT drawing (the graceful no-op until
+/// T3 — no panic), and an empty spec (no kept rows, or every cell skipped)
+/// draws nothing either. `None` values are omitted — a line gap or a missing
+/// bar, NEVER a 0 point (the module's value semantics).
+pub fn draw_graph(ui: &mut egui::Ui, id: &str, spec: &GraphSpec, toggled: bool) {
+    if spec.kind != GraphKind::Cashflow {
+        return;
+    }
+    let plottable = spec
+        .series
+        .iter()
+        .any(|series| series.values.iter().any(Option::is_some));
+    if !plottable {
+        return;
+    }
+    let axis = spec.axes.first().copied().unwrap_or(AxisKind::Money);
+    let labels = &spec.x_labels;
+    let mut plot = Plot::new(id)
+        .height(220.0)
+        .legend(Legend::default())
+        .x_axis_formatter(move |mark, _range| {
+            // The categorical x-axis: a whole, in-range coordinate is a row
+            // slot and carries its label; a fractional or out-of-range grid
+            // mark carries none.
+            let coord = mark.value;
+            if coord.fract() == 0.0 && coord >= 0.0 && (coord as usize) < labels.len() {
+                labels[coord as usize].clone()
+            } else {
+                String::new()
+            }
+        })
+        .y_axis_formatter(move |mark, _range| axis_text(mark.value, axis));
+    if !toggled {
+        // Lines honor the global label formatter; bars ignore it and use
+        // their own element formatter instead (egui_plot 0.39).
+        plot = plot.label_formatter(move |hover| match hover {
+            HoverPosition::NearDataPoint {
+                plot_name,
+                position,
+                ..
+            } => Some(format!("{plot_name}: {}", axis_text(position.y, axis))),
+            HoverPosition::Elsewhere { .. } => None,
+        });
+    }
+    plot.show(ui, |plot_ui| {
+        if toggled {
+            // Grouped bars: one chart PER SERIES (distinct names → distinct
+            // legend entries/colors), the `count` bars of a row slot centered
+            // on the slot by [`grouped_bar_argument`]; a `None` cell gets NO
+            // bar.
+            let width = (0.8 / spec.series.len() as f64).min(0.3);
+            for (series_index, series) in spec.series.iter().enumerate() {
+                let bars = series
+                    .values
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(slot, value)| {
+                        value.map(|value| {
+                            Bar::new(
+                                grouped_bar_argument(
+                                    slot as f64,
+                                    series_index,
+                                    spec.series.len(),
+                                    width,
+                                    BAR_GAP,
+                                ),
+                                value,
+                            )
+                        })
+                    })
+                    .collect::<Vec<Bar>>();
+                if bars.is_empty() {
+                    continue;
+                }
+                plot_ui.bar_chart(
+                    BarChart::new(series.name.as_str(), bars)
+                        .width(width)
+                        .element_formatter(Box::new(move |bar, _chart| axis_text(bar.value, axis))),
+                );
+            }
+        } else {
+            // One line per series with plottable points: x is the row index,
+            // and a `None` cell is OMITTED from the points (the line connects
+            // across the gap — never a 0 point).
+            for series in spec.series.iter() {
+                let points = series
+                    .values
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(slot, value)| value.map(|value| [slot as f64, value]))
+                    .collect::<Vec<[f64; 2]>>();
+                if points.is_empty() {
+                    continue;
+                }
+                plot_ui.line(Line::new(series.name.as_str(), PlotPoints::new(points)));
+            }
+        }
+    });
 }

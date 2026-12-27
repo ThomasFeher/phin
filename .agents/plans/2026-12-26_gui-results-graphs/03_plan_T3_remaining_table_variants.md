@@ -19,7 +19,7 @@ Plan: [03_plan.md](./03_plan.md)
 **Files:**
 - Modify: `gui/src/graph.rs` (fill in the four `draw_graph` arms + special handling below)
 - Modify (only if dispatch needs a per-kind hook): `gui/src/view.rs`
-- Read first: `gui/src/graph.rs`, `gui/src/view.rs:393-447`, egui_plot examples `custom_axes/src/app.rs`, `stacked_bar/src/app.rs` (extracted sources /tmp/egp/egui_plot-0.39.0/)
+- Read first: `gui/src/graph.rs`, `gui/src/view.rs:393-447`, egui_plot crate sources /tmp/egp/egui_plot-0.39.0/ — AMENDED (C2): that extraction has NO examples/ dir (verified during T2); the upstream examples cited above (stacked_bar, custom_axes) are not available locally — verify APIs against the crate src
 **Interfaces:**
 - Consumes: T1 — `GraphSpec`/`Series`/`GraphKind`/`AxisKind`, `grouped_bar_argument`, `money_text`, (`DualAxisScale`/`scale_count`/`unscale_count` per D3=A); T2 — `draw_graph` dispatch, `mode_labels`, view integration; egui_plot 0.39.0 — `BarChart::horizontal()`, `Bar::horizontal()`, `Text::new` + `PlotUi::text` + `anchor(Align2)`, `Plot::custom_y_axes` + `AxisHints` + `HPlacement::Right` (per D3=A), `element_formatter`, axis formatters.
 - Produces: no new public API beyond T2's (`draw_graph` arms filled in; `mode_labels` unchanged).

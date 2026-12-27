@@ -18,6 +18,7 @@ use gui::graph::GraphKind;
 use gui::graph::dual_axis_scale;
 use gui::graph::graph_spec_for;
 use gui::graph::grouped_bar_argument;
+use gui::graph::mode_labels;
 use gui::graph::money_text;
 use gui::graph::scale_count;
 use gui::graph::unscale_count;
@@ -341,4 +342,46 @@ fn defensive_row_and_cell_rules() {
     let spec = graph_spec_for(&fractional).expect("the cashflow shape must match");
     assert_eq!(spec.series[0].values, vec![None]);
     assert_eq!(spec.series[1].values, vec![Some(-100.0)]);
+}
+
+// ----------------------------------------------------------------------------
+// (i) T2 guard — `draw_graph` is unreachable headless (it needs a window), so
+// this test guards the two headless-reachable surfaces T2 adds or relies on:
+// the mode labels of ALL FIVE kinds (the exact pairs of the T2 brief), and
+// the cashflow wire table in the documented table shape (name/columns/
+// column_types/rows — core-protocol.md) yielding `GraphKind::Cashflow` with
+// its four series named income/expense/net/balance in wire column order.
+// ----------------------------------------------------------------------------
+
+#[test]
+fn t2_guard_mode_labels_and_cashflow_spec() {
+    assert_eq!(
+        mode_labels(GraphKind::Categories),
+        ("line graph", "bar graph")
+    );
+    assert_eq!(
+        mode_labels(GraphKind::Cashflow),
+        ("line graph", "bar graph")
+    );
+    assert_eq!(
+        mode_labels(GraphKind::MonthlyStats),
+        ("line graph", "bar graph")
+    );
+    assert_eq!(
+        mode_labels(GraphKind::BiggestSpendings),
+        ("horizontal bars", "vertical bars")
+    );
+    assert_eq!(
+        mode_labels(GraphKind::ExpenseCount),
+        ("line graph", "bar graph")
+    );
+
+    let spec = graph_spec_for(&cashflow_table()).expect("the cashflow shape must match");
+    assert_eq!(spec.kind, GraphKind::Cashflow);
+    let names: Vec<&str> = spec
+        .series
+        .iter()
+        .map(|series| series.name.as_str())
+        .collect();
+    assert_eq!(names, vec!["income", "expense", "net", "balance"]);
 }
