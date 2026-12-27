@@ -14,7 +14,7 @@ VCS: git | branch: gui_graphs | base: f2fbc830c8b427d3e86440b949cc72dde3768ab5 |
 | T2 | DONE | 1 | this commit | dev:01MAT6NV1PASYPFY81Q29DK74V/dev-t2; rev:01MAT7RTFF8ZG9BQM334X4P7KD/rev-t2 |
 | T3 | DONE | 2 | this commit | dev:01MAVF2M2GANGYXVAYRJNYF0AG/dev-t3; rev:01MAVH10KR06W9QCMDEHY2RFA5/rev-t3 |
 | T4 | DONE | 1 | this commit | dev:01MAVHJ5TVFKS99XTFF740WM6K/dev-t4; rev:01MAVHXZNFGW3189TR0YN56TQD/rev-t4 |
-| T5 | USER_REVIEW | 3 | | dev:01MAVJ5SEVBES6RQ1JSMZVNV3F/dev-t5; rev:01MAVKCWPNH52M5W2J570D0CK5/rev-t5; rev2:01MAVMBXV4PZK0DWV211DGTX5M/rev-t5-c2; rev3:01MAVNWFG3E9DPBK3K5H66MCJ8/rev-t5-c3 |
+| T5 | DONE | 3 | this commit | dev:01MAVJ5SEVBES6RQ1JSMZVNV3F/dev-t5; rev:01MAVKCWPNH52M5W2J570D0CK5/rev-t5; rev2:01MAVMBXV4PZK0DWV211DGTX5M/rev-t5-c2; rev3:01MAVNWFG3E9DPBK3K5H66MCJ8/rev-t5-c3 |
 | T6 | DONE | 1 | this commit | dev:01MAVQN9QVM784PG0ZQTBTQ7RE/dev-t6; rev:01MAVRJXTJ46Y70V9Z9804DX9T/rev-t6 |
 
 ## Findings log (implementation)
@@ -55,6 +55,8 @@ VCS: git | branch: gui_graphs | base: f2fbc830c8b427d3e86440b949cc72dde3768ab5 |
 - [orchestrator] T6 reviewer dispatched: rev:01MAVRJXTJ46Y70V9Z9804DX9T/rev-t6 (fresh; verifies the 4 items against the code + egui_plot source, checklist consistency incl. the three axes-only pointers, scope/model.rs-untouched, re-runs fmt/build/test serial)
 - [reviewer T6 c1] APPROVE, zero findings: all 4 user items verified at code level against egui_plot 0.39.0 source (item 1: `follow_insertion_order(true)` at graph.rs:481/603/768/828, no site missed, legend.rs:128/:289-291 confirm the sort suppression -> legend = insertion = series = bar order; item 2: vertical-branch midpoint Text, empty name + `.id`, None rows no-text, horizontal unchanged, legend.rs:264 exclusion; item 3: `reset` threaded through draw_graph + the three private fns, `.reset()` before `.show()` in all four chains, frame-local flag, no Inputs field, one-shot semantics plot.rs:706/:904/:1654/:1751 no early return; item 4: `plot_id` format graph.rs:413-414, GraphKind Debug :47, view.rs:474, toggles positional model.rs:634, new test green). Scope: the 3 code files + plan dir only; model.rs/doc/cli/core/protocol/dependencies unchanged. Checklist 424 lines: all 12 changes present, no stale claims (grep clean), three axes-only pointers (:230/:259/:356) preserved, C4/C5 + sign-off rows present, 14 fences balanced. Success check re-run: fmt clean, build green (forced gui recompile, 0 warnings), cargo test --workspace serial 785/0/4 ignored (graph_headless 12/12, model_headless 20/20)
 - [orchestrator] T6 DONE + committed (this commit): code paths (graph.rs, view.rs, graph_headless.rs) + plan dir (05_acceptance.md as updated by T6, T6 brief, C5 ledger, Timeline row). T5 stays USER_REVIEW — re-presented for the acceptance re-run with the updated checklist (new pending packet appended to the user review log)
+- [user T5 re-run] verdict **approved** — the user re-executed the T6-updated acceptance checklist (10 variants + cross-cutting C1-C5, including the new C4 reset-view + C5 fresh-view-on-switch) and signed off all entries; all four T6 fixes confirmed working; no further deviations
+- [orchestrator] T5 DONE + committed (this commit): the plan's final gate. All tasks (T1-T6) DONE; R1 + T5 user verdicts both approved; amendments C1-C5 logged. Final report (chat-only, per the skill) follows with all commit shas
 
 ## Decision log (implementation)
 | # | decision | rationale | decider (agent\|user) | status (JUSTIFIED \| NEEDS_USER resolved) |
@@ -128,4 +130,4 @@ VCS: git | branch: gui_graphs | base: f2fbc830c8b427d3e86440b949cc72dde3768ab5 |
   5. Fill the SIGN-OFF table (10 variants + C1-C5 -> ok/deviation); capture screenshots (`grim .../shots/NN-*.png`, PrintScreen fallback)
 - Expect: all 10 variants + C1-C5 render exactly as the updated checklist pins (reviewer-verified against the code + egui_plot source, cycle 1, zero findings); deviations logged in the sign-off table, not silently fixed
 - Provisional after this: none — T5 is the final gate; the all-DONE final report + plan close-out follow your verdict
-- Verdict: <filled on resume, verbatim: approved (all entries ok) | changes (deviations — fix loop, then re-check) | rejected | re-plan>
+- Verdict: **approved** — the user re-ran the T6-updated acceptance checklist (10 variants + cross-cutting C1-C5, including the new C4 reset-view + C5 fresh-view-on-switch) and signed off all entries; all four T6 fixes confirmed working; no further deviations. T5 DONE — the plan's final gate is passed.
