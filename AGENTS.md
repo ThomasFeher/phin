@@ -15,3 +15,7 @@
 # Concurrency
 
 * `cli::session::Client` is not `Send` (its `transport::Connection` holds an `Rc` clock). Any thread that uses a client must create/own it on itself and communicate via channels — see the tui/gui worker pattern (issue #21).
+
+# Plan documents
+
+* Commit `.agents/plans/` plan documents with the implementation.
