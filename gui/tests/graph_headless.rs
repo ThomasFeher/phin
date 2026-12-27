@@ -385,3 +385,96 @@ fn t2_guard_mode_labels_and_cashflow_spec() {
         .collect();
     assert_eq!(names, vec!["income", "expense", "net", "balance"]);
 }
+
+// ----------------------------------------------------------------------------
+// (j) T3 guard — the spec facts the four new rendering arms consume: the
+// monthly-stats 4-series + dual-axis spec (a), the dual-axis scale on THIS
+// table's fixture numbers with the exact round trip (b), the biggest-spendings
+// pinned doc-example row (c) incl. its `date_labels` (C3), and the
+// expense-count count axis (d). The `draw_graph` arms themselves stay
+// unreachable headless (they need a window) — their rendering is verified
+// visually at T5 acceptance.
+// ----------------------------------------------------------------------------
+
+#[test]
+fn t3_guard_specs_of_the_four_new_kinds() {
+    // (a) monthly-stats: the fixture row ("2024-01", 6, 42000, -148282,
+    // -29656) yields 4 series with the exact column names — including
+    // "average expense (truncated)" — and the dual axes [Money, Count].
+    let spec = graph_spec_for(&monthly_stats_table()).expect("the monthly-stats shape must match");
+    assert_eq!(spec.kind, GraphKind::MonthlyStats);
+    let names: Vec<&str> = spec
+        .series
+        .iter()
+        .map(|series| series.name.as_str())
+        .collect();
+    assert_eq!(
+        names,
+        vec![
+            "transactions",
+            "income",
+            "expense",
+            "average expense (truncated)"
+        ]
+    );
+    assert_eq!(spec.axes, vec![AxisKind::Money, AxisKind::Count]);
+    assert_eq!(spec.series[0].values, vec![Some(6.0)]);
+    assert_eq!(spec.series[1].values, vec![Some(42000.0)]);
+    assert_eq!(spec.series[2].values, vec![Some(-148282.0)]);
+    assert_eq!(spec.series[3].values, vec![Some(-29656.0)]);
+
+    // (b) the dual-axis scale (D3=A) on THIS table's numbers: the factor is
+    // 148282.0 / 6.0, and the scale/unscale round trip is the identity — the
+    // right-axis formatter inverts the EXACT factor the count series was
+    // pre-scaled with.
+    let scale = dual_axis_scale(148282.0, 6.0);
+    assert_eq!(scale.factor, 148282.0 / 6.0);
+    let scaled = scale_count(6.0, &scale);
+    assert!((scaled - 148282.0).abs() < 1e-9, "scaled: {scaled}");
+    let back = unscale_count(scaled, &scale);
+    assert!((back - 6.0).abs() < 1e-9, "round trip: {back}");
+
+    // (c) biggest-spendings: the pinned doc example row — x_labels are the
+    // descriptions in row order, the single series is the amount, money axis.
+    let pinned = json!({
+        "name": "biggest spendings 2024",
+        "columns": ["date", "description", "amount"],
+        "column_types": ["date", "text", "money"],
+        "rows": [["2024-01-24", "MEGA MART 04", -123456]]
+    });
+    let spec = graph_spec_for(&pinned).expect("the biggest-spendings shape must match");
+    assert_eq!(spec.kind, GraphKind::BiggestSpendings);
+    assert_eq!(spec.x_labels, vec!["MEGA MART 04".to_string()]);
+    assert_eq!(spec.series[0].name, "amount");
+    assert_eq!(spec.series[0].values, vec![Some(-123456.0)]);
+    assert_eq!(spec.axes, vec![AxisKind::Money]);
+
+    // C3: the date column feeds `date_labels` — the pinned example's date,
+    // and the 2-row fixture's dates in row order, aligned 1:1 with the kept
+    // rows — and it is EMPTY for every other kind.
+    assert_eq!(spec.date_labels, vec!["2024-01-24".to_string()]);
+    let spec =
+        graph_spec_for(&biggest_spendings_table()).expect("the biggest-spendings shape must match");
+    assert_eq!(
+        spec.date_labels,
+        vec!["2024-01-24".to_string(), "2024-02-01".to_string()]
+    );
+    let cashflow = graph_spec_for(&cashflow_table()).expect("the cashflow shape must match");
+    assert!(cashflow.date_labels.is_empty());
+    let monthly =
+        graph_spec_for(&monthly_stats_table()).expect("the monthly-stats shape must match");
+    assert!(monthly.date_labels.is_empty());
+    let categories = graph_spec_for(&categories_table()).expect("the categories shape must match");
+    assert!(categories.date_labels.is_empty());
+    let expense_count =
+        graph_spec_for(&expense_count_table()).expect("the expense-count shape must match");
+    assert!(expense_count.date_labels.is_empty());
+
+    // (d) expense-count: the pure count axis, one series named "count".
+    let spec = graph_spec_for(&expense_count_table()).expect("the expense-count shape must match");
+    assert_eq!(spec.kind, GraphKind::ExpenseCount);
+    assert_eq!(spec.axes, vec![AxisKind::Count]);
+    assert_eq!(spec.series.len(), 1);
+    assert_eq!(spec.series[0].name, "count");
+    assert_eq!(spec.series[0].values, vec![Some(2.0), Some(1.0)]);
+}

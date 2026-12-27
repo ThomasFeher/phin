@@ -1,6 +1,7 @@
-//! The graph foundation of the GUI (plan 2026-12-26, T1+T2): the wire-table →
-//! graph data layer plus the T2 rendering entry [`draw_graph`] — the GUI's
-//! ONE egui_plot reach (model.rs stays toolkit-free, the hygiene gate). The
+//! The graph foundation of the GUI (plan 2026-12-26, T1+T2+T3): the
+//! wire-table → graph data layer plus the rendering entry [`draw_graph`]
+//! (T2's framework + T3's four remaining kinds) — the GUI's ONE egui_plot
+//! reach (model.rs stays toolkit-free, the hygiene gate). The
 //! data layer ([`graph_spec_for`]) maps ONE table of the `analyze`
 //! result's `tables` payload onto a [`GraphSpec`] by EXACT column-shape match
 //! — the `columns` names plus the `column_types`, never the table name — so
@@ -20,13 +21,18 @@
 use serde_json::Value;
 
 use core::domain::money;
+use egui::Align2;
+use egui_plot::AxisHints;
 use egui_plot::Bar;
 use egui_plot::BarChart;
+use egui_plot::HPlacement;
 use egui_plot::HoverPosition;
 use egui_plot::Legend;
 use egui_plot::Line;
 use egui_plot::Plot;
+use egui_plot::PlotPoint;
 use egui_plot::PlotPoints;
+use egui_plot::Text;
 
 /// The cell text an analysis writes when a money fold overflowed `i64` (the
 /// emitters' `OVERFLOW_MARKER` — `analyse_categories.rs:103`,
@@ -94,6 +100,11 @@ pub struct GraphSpec {
     /// The axes to draw; `axes[0]` is the primary axis. monthly-stats is
     /// `[Money, Count]` (D3=A), every other kind a single-element vec.
     pub axes: Vec<AxisKind>,
+    /// The per-row date strings of the in-bar text (C3), aligned 1:1 with
+    /// the kept rows and `x_labels` — filled from the date column (column
+    /// 0) for [`GraphKind::BiggestSpendings`] only, EMPTY for every other
+    /// kind.
+    pub date_labels: Vec<String>,
 }
 
 /// One known table shape: the exact `columns` + `column_types` the wire must
@@ -244,10 +255,10 @@ fn label_cell(cell: &Value) -> String {
 /// the five exact catalogs — unknown tables get no graph and stay plain rows.
 ///
 /// Rows are walked in wire order; a row whose cell count differs from the
-/// column count is skipped ENTIRELY (defensive — it feeds neither `x_labels`
-/// nor any [`Series`], so the two stay aligned 1:1). Empty `rows` — or a
-/// missing `rows` key — yields empty `x_labels`/`values`; the rendering side
-/// (T2) skips the graph then.
+/// column count is skipped ENTIRELY (defensive — it feeds neither `x_labels`,
+/// `date_labels`, nor any [`Series`], so all of them stay aligned 1:1).
+/// Empty `rows` — or a missing `rows` key — yields empty `x_labels`/
+/// `date_labels`/`values`; the rendering side (T2) skips the graph then.
 pub fn graph_spec_for(table: &Value) -> Option<GraphSpec> {
     let catalog = catalog_for(table)?;
     let columns = string_list(table, "columns")?;
@@ -257,6 +268,11 @@ pub fn graph_spec_for(table: &Value) -> Option<GraphSpec> {
         _other => empty_rows.as_slice(),
     };
 
+    // The in-bar date text (C3) consumes the biggest-spendings date column
+    // — column 0 by its catalog — as per-row strings; every other kind
+    // leaves `date_labels` empty.
+    let wants_dates = catalog.kind == GraphKind::BiggestSpendings;
+    let mut date_labels = Vec::<String>::new();
     let mut x_labels = Vec::<String>::with_capacity(rows.len());
     let mut values = vec![Vec::<Option<f64>>::new(); catalog.numeric.len()];
     for row in rows.iter() {
@@ -265,6 +281,12 @@ pub fn graph_spec_for(table: &Value) -> Option<GraphSpec> {
             _other => continue,
         };
         x_labels.push(label_cell(&cells[catalog.x_column]));
+        if wants_dates {
+            // The same keep rule as `x_labels` — the two stay aligned 1:1;
+            // a non-string date cell (the wire never sends one) becomes the
+            // empty label, exactly like `label_cell` does for the x column.
+            date_labels.push(label_cell(&cells[0]));
+        }
         for (slot, column) in catalog.numeric.iter().enumerate() {
             values[slot].push(numeric_cell(&cells[*column]));
         }
@@ -285,6 +307,7 @@ pub fn graph_spec_for(table: &Value) -> Option<GraphSpec> {
         x_labels: x_labels,
         series: series,
         axes: axes_for(catalog.kind),
+        date_labels: date_labels,
     });
 }
 
@@ -345,8 +368,10 @@ pub fn unscale_count(plot_value: f64, scale: &DualAxisScale) -> f64 {
 }
 
 // ----------------------------------------------------------------------------
-// T2 — the rendering entry: [`mode_labels`] and [`draw_graph`], the GUI's ONE
-// egui_plot reach (view-side; model.rs stays toolkit-free, the hygiene gate).
+// T2/T3 — the rendering entries: [`mode_labels`] and [`draw_graph`], the GUI's
+// ONE egui_plot reach (view-side; model.rs stays toolkit-free, the hygiene
+// gate). T2 built the framework (the cashflow graph); T3 filled in the four
+// remaining kinds — every known table shape renders now.
 // ----------------------------------------------------------------------------
 
 /// The gap between the bars of one grouped row slot, in slot-width units
@@ -377,19 +402,18 @@ fn axis_text(value: f64, axis: AxisKind) -> String {
     };
 }
 
-/// Draw ONE graph of the analyze tables: a line plot (default mode) or a
-/// grouped bar chart (alternate mode, `toggled`), beside its table (D4=A —
-/// the view places them side-by-side). `id` is the POSITIONAL plot id —
-/// unique per table position (the view passes `format!("graph-{}", index)`),
-/// so same-named tables never collide. Only [`GraphKind::Cashflow`] renders
-/// in T2; every other kind returns WITHOUT drawing (the graceful no-op until
-/// T3 — no panic), and an empty spec (no kept rows, or every cell skipped)
-/// draws nothing either. `None` values are omitted — a line gap or a missing
-/// bar, NEVER a 0 point (the module's value semantics).
+/// Draw ONE graph of the analyze tables beside its table (D4=A), in the
+/// decided default mode or — `toggled` — the alternate mode: the single-scale
+/// kinds (categories, cashflow, expense-count) switch line ↔ grouped bars
+/// ([`draw_line_or_grouped_bars`]), monthly-stats switches line ↔ bars on its
+/// pre-scaled dual axes (D3=A, [`draw_monthly_stats`]), and biggest-spendings
+/// switches horizontal ↔ vertical bars ([`draw_biggest_spendings`]). `id` is
+/// the POSITIONAL plot id — unique per table position (the view passes
+/// `format!("graph-{}", index)`), so same-named tables never collide. An
+/// empty spec (no kept rows, or every cell skipped) draws nothing. `None`
+/// values are omitted — a line gap or a missing bar, NEVER a 0 point (the
+/// module's value semantics).
 pub fn draw_graph(ui: &mut egui::Ui, id: &str, spec: &GraphSpec, toggled: bool) {
-    if spec.kind != GraphKind::Cashflow {
-        return;
-    }
     let plottable = spec
         .series
         .iter()
@@ -397,6 +421,37 @@ pub fn draw_graph(ui: &mut egui::Ui, id: &str, spec: &GraphSpec, toggled: bool) 
     if !plottable {
         return;
     }
+    match spec.kind {
+        // The single-scale kinds: T2's line/grouped-bar rendering with the
+        // bar width the kind decided — T2's formula for the money kinds,
+        // the 0.6 the expense-count brief pins for its one bar per month.
+        GraphKind::Cashflow | GraphKind::Categories => {
+            let width = (0.8 / spec.series.len() as f64).min(0.3);
+            draw_line_or_grouped_bars(ui, id, spec, toggled, width);
+        }
+        GraphKind::ExpenseCount => {
+            draw_line_or_grouped_bars(ui, id, spec, toggled, 0.6);
+        }
+        GraphKind::MonthlyStats => draw_monthly_stats(ui, id, spec, toggled),
+        GraphKind::BiggestSpendings => draw_biggest_spendings(ui, id, spec, toggled),
+    }
+}
+
+/// The line (default) / grouped-bar (alternate) rendering T2 established for
+/// the cashflow graph, reused for the other single-scale kinds: one line per
+/// series or one grouped-bar chart PER SERIES (distinct names → distinct
+/// legend entries/colors), the categorical x-axis from `spec.x_labels`, and
+/// the PRIMARY axis (`spec.axes[0]` — money for the money kinds, count for
+/// expense-count) formatted by [`axis_text`]. `bar_width` is the decided bar
+/// width of the kind; the slot gap is [`BAR_GAP`]. `None` cells are OMITTED —
+/// a line gap or a missing bar, never a 0 point.
+fn draw_line_or_grouped_bars(
+    ui: &mut egui::Ui,
+    id: &str,
+    spec: &GraphSpec,
+    toggled: bool,
+    bar_width: f64,
+) {
     let axis = spec.axes.first().copied().unwrap_or(AxisKind::Money);
     let labels = &spec.x_labels;
     let mut plot = Plot::new(id)
@@ -428,11 +483,8 @@ pub fn draw_graph(ui: &mut egui::Ui, id: &str, spec: &GraphSpec, toggled: bool) 
     }
     plot.show(ui, |plot_ui| {
         if toggled {
-            // Grouped bars: one chart PER SERIES (distinct names → distinct
-            // legend entries/colors), the `count` bars of a row slot centered
-            // on the slot by [`grouped_bar_argument`]; a `None` cell gets NO
-            // bar.
-            let width = (0.8 / spec.series.len() as f64).min(0.3);
+            // Grouped bars: the `count` bars of a row slot centered on the
+            // slot by [`grouped_bar_argument`]; a `None` cell gets NO bar.
             for (series_index, series) in spec.series.iter().enumerate() {
                 let bars = series
                     .values
@@ -445,7 +497,7 @@ pub fn draw_graph(ui: &mut egui::Ui, id: &str, spec: &GraphSpec, toggled: bool) 
                                     slot as f64,
                                     series_index,
                                     spec.series.len(),
-                                    width,
+                                    bar_width,
                                     BAR_GAP,
                                 ),
                                 value,
@@ -458,7 +510,7 @@ pub fn draw_graph(ui: &mut egui::Ui, id: &str, spec: &GraphSpec, toggled: bool) 
                 }
                 plot_ui.bar_chart(
                     BarChart::new(series.name.as_str(), bars)
-                        .width(width)
+                        .width(bar_width)
                         .element_formatter(Box::new(move |bar, _chart| axis_text(bar.value, axis))),
                 );
             }
@@ -480,4 +532,292 @@ pub fn draw_graph(ui: &mut egui::Ui, id: &str, spec: &GraphSpec, toggled: bool) 
             }
         }
     });
+}
+
+/// The monthly-stats graph — the dual-axis kind (D3=A): ONE plot whose money
+/// series (income, expense, "average expense (truncated)") plot raw minor
+/// units while the transactions count series plots PRE-SCALED into the money
+/// range. Every egui_plot y-axis shares ONE transform (plot.rs:1300-1303, a
+/// single `compute_bounds`), so [`dual_axis_scale`] stretches the count range
+/// onto the money range from THIS table's data (factor = max |money| /
+/// max(count, 1.0); 0.0 when every money value is zero — the counts then
+/// plot unscaled, the T1 helper behavior) and the right-hand axis formatter
+/// INVERTS the scale. The legend shows all four series; line mode hovers via
+/// the label formatter (the INVERSE scale applied to the hovered plot value),
+/// bar mode via the per-chart element formatter. A money cell that carried
+/// the `"overflow"` marker is a `None` from T1 — a line gap / a missing bar,
+/// never a 0 point (the transactions count is never a marker).
+fn draw_monthly_stats(ui: &mut egui::Ui, id: &str, spec: &GraphSpec, toggled: bool) {
+    // The catalog pins monthly-stats' column order: series[0] is
+    // `transactions` — the ONLY count column — and series[1..] are the three
+    // money columns, in wire column order.
+    let count_series = &spec.series[0];
+    let money_max_abs = spec
+        .series
+        .iter()
+        .skip(1)
+        .flat_map(|series| series.values.iter())
+        .filter_map(|value| *value)
+        .fold(0.0f64, |max, value| max.max(value.abs()));
+    let count_max = count_series
+        .values
+        .iter()
+        .filter_map(|value| *value)
+        .fold(0.0f64, |max, value| max.max(value));
+    let scale = dual_axis_scale(money_max_abs, count_max);
+    let count_name = &count_series.name;
+    let labels = &spec.x_labels;
+    let mut plot = Plot::new(id)
+        .height(220.0)
+        .legend(Legend::default())
+        .x_axis_formatter(move |mark, _range| {
+            // The categorical x-axis: a whole, in-range coordinate is a row
+            // slot and carries its label; a fractional or out-of-range grid
+            // mark carries none.
+            let coord = mark.value;
+            if coord.fract() == 0.0 && coord >= 0.0 && (coord as usize) < labels.len() {
+                labels[coord as usize].clone()
+            } else {
+                String::new()
+            }
+        })
+        // The dual axes (D3=A): the left (main) axis reads the raw money
+        // range, the right axis INVERTS the count pre-scale — both label the
+        // ONE shared transform, so the two read the same pixels in their own
+        // units.
+        .custom_y_axes(vec![
+            AxisHints::new_y().formatter(move |mark, _range| money_text(mark.value as i64)),
+            AxisHints::new_y()
+                .placement(HPlacement::Right)
+                .label("transactions")
+                .formatter(move |mark, _range| {
+                    format!("{}", unscale_count(mark.value, &scale) as i64)
+                }),
+        ]);
+    if !toggled {
+        // Lines honor the global label formatter; bars ignore it and use
+        // their own element formatter instead (egui_plot 0.39).
+        plot = plot.label_formatter(move |hover| match hover {
+            HoverPosition::NearDataPoint {
+                plot_name,
+                position,
+                ..
+            } => {
+                if *plot_name == count_name.as_str() {
+                    // The hovered plot value is a SCALED count — the
+                    // formatter applies the INVERSE scale (D3=A).
+                    Some(format!(
+                        "{plot_name}: {}",
+                        unscale_count(position.y, &scale) as i64
+                    ))
+                } else {
+                    Some(format!("{plot_name}: {}", money_text(position.y as i64)))
+                }
+            }
+            HoverPosition::Elsewhere { .. } => None,
+        });
+    }
+    plot.show(ui, |plot_ui| {
+        if toggled {
+            // Grouped bars, one chart PER SERIES: the transactions chart
+            // plots SCALED counts (the right axis reads them back), the
+            // money charts plot raw minor units; a `None` cell gets NO bar.
+            let width = (0.8 / spec.series.len() as f64).min(0.3);
+            for (series_index, series) in spec.series.iter().enumerate() {
+                let is_count = series_index == 0;
+                let bars = series
+                    .values
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(slot, value)| {
+                        value.map(|value| {
+                            let plotted = if is_count {
+                                scale_count(value, &scale)
+                            } else {
+                                value
+                            };
+                            Bar::new(
+                                grouped_bar_argument(
+                                    slot as f64,
+                                    series_index,
+                                    spec.series.len(),
+                                    width,
+                                    BAR_GAP,
+                                ),
+                                plotted,
+                            )
+                        })
+                    })
+                    .collect::<Vec<Bar>>();
+                if bars.is_empty() {
+                    continue;
+                }
+                let chart = BarChart::new(series.name.as_str(), bars).width(width);
+                let chart = if is_count {
+                    chart.element_formatter(Box::new(move |bar, _chart| {
+                        format!("{}", unscale_count(bar.value, &scale) as i64)
+                    }))
+                } else {
+                    chart.element_formatter(Box::new(move |bar, _chart| {
+                        money_text(bar.value as i64)
+                    }))
+                };
+                plot_ui.bar_chart(chart);
+            }
+        } else {
+            // One line per series: the transactions line plots SCALED counts
+            // into the money range (D3=A); a `None` cell is OMITTED from the
+            // points (the line connects across the gap — never a 0 point).
+            for (series_index, series) in spec.series.iter().enumerate() {
+                let is_count = series_index == 0;
+                let points = series
+                    .values
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(slot, value)| {
+                        value.map(|value| {
+                            let plotted = if is_count {
+                                scale_count(value, &scale)
+                            } else {
+                                value
+                            };
+                            [slot as f64, plotted]
+                        })
+                    })
+                    .collect::<Vec<[f64; 2]>>();
+                if points.is_empty() {
+                    continue;
+                }
+                plot_ui.line(Line::new(series.name.as_str(), PlotPoints::new(points)));
+            }
+        }
+    });
+}
+
+/// The biggest-spendings graph: the default mode is HORIZONTAL bars —
+/// [`BarChart::horizontal`], one bar per row, the argument (y position) is
+/// the row index in TABLE ROW ORDER (largest |amount| first — the
+/// deterministic tie-break chain is the contract, the graph must NOT
+/// re-sort) and the value is the amount: NEGATIVE money, so the bars extend
+/// left from 0 and the auto bounds handle the range; the y-axis tick labels
+/// are the descriptions (`x_labels`), the x-axis reads money, and each row's
+/// date (`spec.date_labels`, C3) is painted INSIDE its bar at the bar
+/// midpoint (`amount / 2` for a bar spanning `[amount, 0]`), CENTER-anchored.
+/// The alternate mode is vertical bars — descriptions on the categorical
+/// x-axis, money on the y — WITHOUT the in-bar date text (it belongs to the
+/// default horizontal variant only). Hover in BOTH modes: "<description>: <
+/// money_text(amount)>" via the element formatter.
+fn draw_biggest_spendings(ui: &mut egui::Ui, id: &str, spec: &GraphSpec, toggled: bool) {
+    // The catalog pins exactly one numeric column: `amount`.
+    let amounts = &spec.series[0];
+    let labels = &spec.x_labels;
+    // The element formatter's Box is 'static (egui_plot 0.39: `Box<dyn Fn>`
+    // WITHOUT a lifetime parameter), so the hover closure cannot borrow the
+    // labels — it owns a copy of them (at most TOP_DEFAULT descriptions).
+    let hover_labels = labels.to_vec();
+    if toggled {
+        // Vertical bars (alternate mode): x = description (row order),
+        // y = amount (money), T2's bar geometry.
+        let width = (0.8 / spec.series.len() as f64).min(0.3);
+        let plot = Plot::new(id)
+            .height(220.0)
+            .legend(Legend::default())
+            .x_axis_formatter(move |mark, _range| {
+                // The categorical x-axis: a whole, in-range coordinate is a
+                // row slot and carries its label; a fractional or out-of-range
+                // grid mark carries none.
+                let coord = mark.value;
+                if coord.fract() == 0.0 && coord >= 0.0 && (coord as usize) < labels.len() {
+                    labels[coord as usize].clone()
+                } else {
+                    String::new()
+                }
+            })
+            .y_axis_formatter(move |mark, _range| money_text(mark.value as i64));
+        plot.show(ui, |plot_ui| {
+            let bars = amounts
+                .values
+                .iter()
+                .enumerate()
+                .filter_map(|(row, value)| value.map(|value| Bar::new(row as f64, value)))
+                .collect::<Vec<Bar>>();
+            if bars.is_empty() {
+                return;
+            }
+            plot_ui.bar_chart(
+                BarChart::new(amounts.name.as_str(), bars)
+                    .width(width)
+                    .element_formatter(Box::new(move |bar, _chart| {
+                        biggest_spendings_hover(&hover_labels, bar)
+                    })),
+            );
+        });
+    } else {
+        // Horizontal bars (default mode): the argument (y) is the row index
+        // in table row order, the value (x) is the amount — negative money,
+        // the bars extend left from 0, the auto bounds handle the range. The
+        // bar width stays the egui_plot default (0.5 argument units).
+        let plot = Plot::new(id)
+            .height(220.0)
+            .legend(Legend::default())
+            .x_axis_formatter(move |mark, _range| money_text(mark.value as i64))
+            .y_axis_formatter(move |mark, _range| {
+                // The categorical y-axis (the argument axis of a horizontal
+                // bar): a whole, in-range coordinate is a row slot and
+                // carries its description; a fractional or out-of-range grid
+                // mark carries none.
+                let coord = mark.value;
+                if coord.fract() == 0.0 && coord >= 0.0 && (coord as usize) < labels.len() {
+                    labels[coord as usize].clone()
+                } else {
+                    String::new()
+                }
+            });
+        plot.show(ui, |plot_ui| {
+            let bars = amounts
+                .values
+                .iter()
+                .enumerate()
+                .filter_map(|(row, value)| value.map(|value| Bar::new(row as f64, value)))
+                .collect::<Vec<Bar>>();
+            if bars.is_empty() {
+                return;
+            }
+            plot_ui.bar_chart(
+                BarChart::new(amounts.name.as_str(), bars)
+                    .horizontal()
+                    .element_formatter(Box::new(move |bar, _chart| {
+                        biggest_spendings_hover(&hover_labels, bar)
+                    })),
+            );
+            // The in-bar date text (C3) — the default mode only: each kept
+            // row's date sits at the bar midpoint (`amount / 2` for a bar
+            // spanning `[amount, 0]`), CENTER-anchored. A row WITHOUT a
+            // plottable amount gets no bar and NO text (the module's value
+            // semantics — never a 0 point). The text name stays EMPTY so the
+            // items never become legend entries (the legend filters empty
+            // names); the explicit id keeps them unique within the plot.
+            for (row, value) in amounts.values.iter().enumerate() {
+                if let (Some(amount), Some(date)) = (*value, spec.date_labels.get(row)) {
+                    plot_ui.text(
+                        Text::new("", PlotPoint::new(amount / 2.0, row as f64), date.as_str())
+                            .anchor(Align2::CENTER_CENTER)
+                            .id(format!("date-{row}")),
+                    );
+                }
+            }
+        });
+    }
+}
+
+/// The hover text of a biggest-spendings bar: "<description>: <
+/// money_text(amount)>" — the description is the row at the bar's argument
+/// (the row index, in table row order).
+fn biggest_spendings_hover(labels: &[String], bar: &Bar) -> String {
+    let row = bar.argument as usize;
+    let description = match labels.get(row) {
+        Some(text) => text.as_str(),
+        None => "",
+    };
+    return format!("{description}: {}", money_text(bar.value as i64));
 }
