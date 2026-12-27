@@ -11,7 +11,16 @@ path = "src/main.rs"
 
 [dependencies]
 cli = { path = "../cli" }
+# T1 (D2=C): the graph foundation (src/graph.rs) formats money through the
+# canonical printer `core::domain::money::print` — the core VALUE types + the
+# money printer only, NO transport or daemon logic (the TUI precedent,
+# tui/Cargo.toml:14-20).
+core = { path = "../core" }
 proto = { path = "../proto" }
 serde_json = "1.0"
 eframe = "0.38.0"
 egui = "0.38.0"
+# T1 (D1): the plotting crate of the analyze graphs (T2/T3 render with it);
+# 0.39.0 is the egui-0.38-line companion — 0.38.0 requires egui ^0.37.0 and
+# is incompatible with the pinned egui 0.38.0.
+egui_plot = "0.39.0"

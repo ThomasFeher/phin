@@ -13,9 +13,11 @@
 //! exactly "the fields a UI needs"), a `set-category` result's `affected` is
 //! the number of transactions the learned rule now covers, and an `analyze`
 //! result's `tables` are kept as they arrived on the wire
-//! ([`serde_json::Value`], shown by the view as plain rows — the GUI does NOT
-//! re-render tables specially), and a `list-analyses` result's `analyses`
-//! entries name the drop-down choices the analyze row picks from.
+//! ([`serde_json::Value`], shown by the view as plain rows — for tables
+//! whose wire shape matches a known analysis the view additionally draws a
+//! graph beside them, the graph type shown being session-only UI state in
+//! [`Inputs`]), and a `list-analyses` result's `analyses` entries name the
+//! drop-down choices the analyze row picks from.
 //!
 //! [`Inputs`] is the raw widget state of one frame — the text fields and the
 //! buttons the user touched — and [`UiModel::dispatch_requests`] is the ONLY
@@ -623,6 +625,13 @@ pub struct Inputs {
     pub import_browse: BrowseState,
     /// `analyze` was clicked this frame.
     pub analyze_requested: bool,
+    /// The per-table-position graph mode toggle of the analyze tables: one
+    /// entry per table of the last analyze result — `false` keeps that
+    /// table's graph in its default mode, `true` switches it to its
+    /// alternate mode. Session-only UI state: the view resizes it to the
+    /// table count and flips an entry on a toggle click; no command is ever
+    /// asked for by it.
+    pub graph_toggles: Vec<bool>,
     /// `report` (markdown) was clicked this frame.
     pub report_markdown_requested: bool,
     /// `set-category` was clicked this frame.

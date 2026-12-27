@@ -3,10 +3,13 @@
 //! [`Inputs`]: every decision (which verbs a frame asks for, what each event
 //! means) lives in [`crate::model`], and the events log is exactly the lines
 //! `cli::render::render_event` already rendered. The analyze tables are shown
-//! as PLAIN rows — the GUI re-renders nothing specially.
+//! as PLAIN rows; each table whose wire shape matches a known analysis
+//! additionally renders an egui_plot graph beside it (plan T2, D4=A), with a
+//! per-table mode toggle held in [`Inputs`] (session-only UI state).
 
 use egui::Ui;
 
+use crate::graph;
 use crate::model::AnalysisChoice;
 use crate::model::BrowseState;
 use crate::model::Inputs;
@@ -52,7 +55,7 @@ pub fn draw(ui: &mut Ui, model: &UiModel, inputs: &mut Inputs, data_dir: &str) {
             }
             None => {}
         }
-        draw_tables(ui, model);
+        draw_tables(ui, model, inputs);
         ui.separator();
         import_field(
             ui,
@@ -390,24 +393,91 @@ fn analyze_field(
 
 /// The tables of the last `analyze`, as plain rows: the name of the table,
 /// its columns, and one row per row — no markdown machinery, no re-format.
-fn draw_tables(ui: &mut Ui, model: &UiModel) {
+/// Each table whose wire shape matches a known analysis (plan T2, D4=A)
+/// additionally renders its graph beside the rows (side-by-side), with a
+/// small toggle button flipping the table's mode in `inputs.graph_toggles`
+/// (positional: one entry per table, session-only). Unknown tables get no
+/// graph and no toggle — plain rows only.
+fn draw_tables(ui: &mut Ui, model: &UiModel, inputs: &mut Inputs) {
+    let table_count = match &model.last_tables {
+        Some(serde_json::Value::Array(tables)) => tables.len(),
+        _other => 0,
+    };
+    // New table slots default to the default mode; existing toggles persist
+    // across same-position tables within the session (the chosen semantics —
+    // no persistence beyond the session).
+    inputs.graph_toggles.resize(table_count, false);
     match &model.last_tables {
         None => {}
         Some(tables) => {
             ui.label("tables");
             match tables {
                 serde_json::Value::Array(tables) => {
-                    for table in tables.iter() {
-                        ui.label(text_of(table.get("name")));
-                        ui.label(join_cells(table.get("columns")));
-                        match table.get("rows") {
-                            Some(serde_json::Value::Array(rows)) => {
-                                for row in rows.iter() {
-                                    ui.label(join_cells(Some(row)));
+                    for (index, table) in tables.iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            ui.vertical(|ui| {
+                                ui.label(text_of(table.get("name")));
+                                ui.label(join_cells(table.get("columns")));
+                                match table.get("rows") {
+                                    Some(serde_json::Value::Array(rows)) => {
+                                        for row in rows.iter() {
+                                            ui.label(join_cells(Some(row)));
+                                        }
+                                    }
+                                    _other => {}
                                 }
-                            }
-                            _other => {}
-                        }
+                            });
+                            ui.vertical(|ui| {
+                                // The graph block of known tables only (the
+                                // decided behavior for unknown tables: plain
+                                // rows, no graph, no toggle).
+                                let spec = match graph::graph_spec_for(table) {
+                                    Some(spec) => spec,
+                                    None => return,
+                                };
+                                let (default_label, alternate_label) =
+                                    graph::mode_labels(spec.kind);
+                                let toggled = inputs.graph_toggles[index];
+                                // The button offers the mode the click
+                                // switches TO: the default label while the
+                                // table is in its alternate mode, the
+                                // alternate label while it is in the default
+                                // one. One click flips the entry once (the
+                                // immediate-mode rule — never per frame).
+                                let offered = if toggled {
+                                    default_label
+                                } else {
+                                    alternate_label
+                                };
+                                if ui.small_button(offered).clicked() {
+                                    inputs.graph_toggles[index] = !toggled;
+                                }
+                                // The reset-view button (T6, user item 3):
+                                // a frame-local one-shot flag — clicking it
+                                // resets THIS graph to the default framing
+                                // for this frame only (the immediate-mode
+                                // rule, same as the toggle button; never per
+                                // frame without a click). It never touches
+                                // the mode toggle's state.
+                                let mut reset_view = false;
+                                if ui.small_button("reset view").clicked() {
+                                    reset_view = true;
+                                }
+                                // The plot id carries the table position AND
+                                // the kind (T6, user item 4 — `graph::
+                                // plot_id`): an analysis switch changes the
+                                // kind, hence the id, hence a fresh egui_plot
+                                // memory and the default framing; the mode
+                                // toggle keeps the same id and its view.
+                                graph::draw_graph(
+                                    ui,
+                                    &graph::plot_id(index, spec.kind),
+                                    &spec,
+                                    inputs.graph_toggles[index],
+                                    reset_view,
+                                );
+                            });
+                        });
                     }
                 }
                 _other => {
