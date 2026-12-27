@@ -328,8 +328,10 @@ the LEFT of every graph (D4=A) in all ten variants.
 ### Variant 8 — biggest-spendings, VERTICAL bars
 
 - Click the toggle (`vertical bars`).
-- Graph: VERTICAL bars — x-axis tick labels = the descriptions (same row order, left→right =
-  table order), y-axis = money-formatted, bars extend DOWN from 0 (negative amounts). DATE TEXT
+- Graph: VERTICAL bars — x-axis tick labels = the descriptions TRUNCATED to a short form (T7 fix:
+  first 3 chars + `…`, e.g. `MEG…`, `TAX…` — the FULL description stays in the bar hover; all 10
+  labels paint; same row order, left→right = table order), y-axis = money-formatted, bars extend
+  DOWN from 0 (negative amounts). DATE TEXT
   IS VISIBLE (T6 fix, user item 2): each bar carries its row's date as text centered at the bar's
   MIDPOINT (`amount / 2` for a bar spanning `[amount, 0]`) — e.g. the first bar (row 0, `MEGA MART
   04`) shows `2024-01-24` at its midpoint. A row without a plottable amount would get no bar and

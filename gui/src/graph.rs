@@ -22,6 +22,7 @@ use serde_json::Value;
 
 use core::domain::money;
 use egui::Align2;
+use egui::emath::Rangef;
 use egui_plot::AxisHints;
 use egui_plot::Bar;
 use egui_plot::BarChart;
@@ -766,17 +767,30 @@ fn draw_biggest_spendings(
         let mut plot = Plot::new(id)
             .height(220.0)
             .legend(Legend::default().follow_insertion_order(true))
-            .x_axis_formatter(move |mark, _range| {
-                // The categorical x-axis: a whole, in-range coordinate is a
-                // row slot and carries its label; a fractional or out-of-range
-                // grid mark carries none.
-                let coord = mark.value;
-                if coord.fract() == 0.0 && coord >= 0.0 && (coord as usize) < labels.len() {
-                    labels[coord as usize].clone()
-                } else {
-                    String::new()
-                }
-            })
+            // The categorical x-axis (T7): the descriptions TRUNCATED to the
+            // short form — the FULL description stays in the bar hover — with
+            // a LOWERED label_spacing. The ~10 categories have a ~40-55px
+            // pitch, at/below egui_plot's default 60px X label-spacing
+            // minimum, whose thinning hid every label but the row-0 mark (the
+            // mark de-dup keeps the row-0 mark's outsized step_size —
+            // grid.rs `generate_marks`, axis.rs `add_tick_labels`). The
+            // truncation keeps each galley NARROWER than the pitch, so the
+            // galley check passes too (tick labels cannot be rotated).
+            .custom_x_axes(vec![
+                AxisHints::new_x()
+                    .label_spacing(Rangef::new(20.0, 40.0))
+                    .formatter(move |mark, _range| {
+                        // A whole, in-range coordinate is a row slot and carries
+                        // its TRUNCATED description; a fractional or out-of-range
+                        // grid mark carries none.
+                        let coord = mark.value;
+                        if coord.fract() == 0.0 && coord >= 0.0 && (coord as usize) < labels.len() {
+                            truncate_label(&labels[coord as usize], VERTICAL_AXIS_LABEL_MAX_CHARS)
+                        } else {
+                            String::new()
+                        }
+                    }),
+            ])
             .y_axis_formatter(move |mark, _range| money_text(mark.value as i64));
         if reset {
             plot = plot.reset();
@@ -827,18 +841,30 @@ fn draw_biggest_spendings(
             .height(220.0)
             .legend(Legend::default().follow_insertion_order(true))
             .x_axis_formatter(move |mark, _range| money_text(mark.value as i64))
-            .y_axis_formatter(move |mark, _range| {
-                // The categorical y-axis (the argument axis of a horizontal
-                // bar): a whole, in-range coordinate is a row slot and
-                // carries its description; a fractional or out-of-range grid
-                // mark carries none.
-                let coord = mark.value;
-                if coord.fract() == 0.0 && coord >= 0.0 && (coord as usize) < labels.len() {
-                    labels[coord as usize].clone()
-                } else {
-                    String::new()
-                }
-            });
+            // The categorical y-axis (the argument axis of a horizontal bar)
+            // (T7): the FULL descriptions — they fit vertically (~15px tall
+            // at the ~20px pitch of 10 categories) — with a LOWERED
+            // label_spacing: the default 20px Y minimum sits at the ~20px
+            // pitch, whose thinning hid every label but the row-0 mark (the
+            // mark de-dup keeps the row-0 mark's outsized step_size —
+            // grid.rs `generate_marks`, axis.rs `add_tick_labels`). The
+            // lowered range puts the pitch above `.min` (labels paint) and at
+            // or above `.max` (full opacity).
+            .custom_y_axes(vec![
+                AxisHints::new_y()
+                    .label_spacing(Rangef::new(8.0, 16.0))
+                    .formatter(move |mark, _range| {
+                        // A whole, in-range coordinate is a row slot and carries
+                        // its description; a fractional or out-of-range grid mark
+                        // carries none.
+                        let coord = mark.value;
+                        if coord.fract() == 0.0 && coord >= 0.0 && (coord as usize) < labels.len() {
+                            labels[coord as usize].clone()
+                        } else {
+                            String::new()
+                        }
+                    }),
+            ]);
         if reset {
             plot = plot.reset();
         }
@@ -881,7 +907,8 @@ fn draw_biggest_spendings(
 
 /// The hover text of a biggest-spendings bar: "<description>: <
 /// money_text(amount)>" — the description is the row at the bar's argument
-/// (the row index, in table row order).
+/// (the row index, in table row order). The FULL description — the axis
+/// labels of the vertical variant are truncated (T7), the hover is not.
 fn biggest_spendings_hover(labels: &[String], bar: &Bar) -> String {
     let row = bar.argument as usize;
     let description = match labels.get(row) {
@@ -889,4 +916,37 @@ fn biggest_spendings_hover(labels: &[String], bar: &Bar) -> String {
         None => "",
     };
     return format!("{description}: {}", money_text(bar.value as i64));
+}
+
+/// The truncation length of the VERTICAL variant's x-axis descriptions (T7):
+/// the truncated label (`N` chars + "…") must stay NARROWER than the
+/// category pitch at the acceptance window (860×640) or egui_plot's galley
+/// check hides it anyway (axis.rs `add_tick_labels`: a tick label is skipped
+/// when the pitch is smaller than the label's rendered width).
+///
+/// MEASURED headless at 860×640 with the app's actual font stack (egui's
+/// built-in Ubuntu-Light 13px — eframe's SystemFontProvider is a
+/// FALLBACK-ONLY provider, it never replaces the built-in proportional
+/// font): the steady-state vertical pitch is ~49px (the y-axis strip
+/// remembers the money-axis thickness after the first frame post-toggle;
+/// plot.rs `compute_bounds`/axis-thickness memory). The widest N=3
+/// truncation is ~41px ("AMA…") — a ~8px (16%) margin; N=4 would fit by
+/// only ~0.5px and would paint just 5/10 labels on the one transient frame
+/// right after the toggle (pitch ~41px there), so N=3 is the robust choice.
+const VERTICAL_AXIS_LABEL_MAX_CHARS: usize = 3;
+
+/// The short form of a categorical description for the VERTICAL variant's
+/// x-axis tick labels (T7): the first `max_chars` CHARS of `label` plus a
+/// "…" ellipsis — UTF-8-SAFE (counted and taken in `char`s, NEVER bytes;
+/// descriptions carry multi-byte chars like "ä"/"ü"), and the ellipsis is
+/// appended ONLY when the label is actually longer than `max_chars` (a label
+/// that already fits comes back VERBATIM). This is the axis-label rendering
+/// concern ONLY: `GraphSpec.x_labels` keeps the full descriptions, and the
+/// bar hover ([`biggest_spendings_hover`]) shows the full description too.
+pub fn truncate_label(label: &str, max_chars: usize) -> String {
+    if label.chars().count() <= max_chars {
+        return label.to_string();
+    }
+    let head: String = label.chars().take(max_chars).collect();
+    return format!("{head}…");
 }

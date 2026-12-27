@@ -22,6 +22,7 @@ use gui::graph::mode_labels;
 use gui::graph::money_text;
 use gui::graph::plot_id;
 use gui::graph::scale_count;
+use gui::graph::truncate_label;
 use gui::graph::unscale_count;
 use serde_json::Value;
 use serde_json::json;
@@ -522,4 +523,41 @@ fn t6_guard_plot_id_carries_position_and_kind() {
         plot_id(0, GraphKind::Cashflow),
         plot_id(1, GraphKind::Cashflow)
     );
+}
+
+// ----------------------------------------------------------------------------
+// (l) T7 guard — the truncation helper of the VERTICAL variant's x-axis tick
+// labels: UTF-8 multi-byte safety (the truncation counts and takes CHARS,
+// never bytes), the no-op for labels that already fit, and the ellipsis
+// appended ONLY when the label is actually truncated. The helper is the
+// axis-label rendering concern only — `GraphSpec.x_labels` and the bar hover
+// keep the FULL descriptions.
+// ----------------------------------------------------------------------------
+
+#[test]
+fn t7_guard_truncate_label_is_utf8_safe_and_ellipsis_only_when_truncated() {
+    // The no-op: a label of at most `max_chars` chars comes back VERBATIM —
+    // no ellipsis, also at exactly `max_chars` chars and for the empty label.
+    assert_eq!(truncate_label("MEGA MART 04", 12), "MEGA MART 04");
+    assert_eq!(truncate_label("MEGA MART 04", 20), "MEGA MART 04");
+    assert_eq!(truncate_label("abcd", 4), "abcd");
+    assert_eq!(truncate_label("", 4), "");
+
+    // The truncation: the first `max_chars` chars + "…" — the ellipsis is
+    // appended ONLY when actually truncated.
+    assert_eq!(truncate_label("MEGA MART 04", 4), "MEGA…");
+    assert_eq!(truncate_label("TAXI AIRPORT; NIGHT", 4), "TAXI…");
+    assert_eq!(truncate_label("MEGA MART 04", 0), "…");
+
+    // UTF-8 multi-byte safety: multi-byte chars count as ONE char each —
+    // the truncation is by CHAR count, never by bytes. (A byte-slicing
+    // implementation would cut mid-char here: "ü" is 2 bytes.)
+    let multi_byte = "üüüüüü"; // 6 chars, 12 bytes
+    assert_eq!(multi_byte.chars().count(), 6);
+    assert_eq!(multi_byte.len(), 12);
+    assert_eq!(truncate_label(multi_byte, 3), "üüü…");
+    assert_eq!(truncate_label(multi_byte, 6), "üüüüüü");
+    // Mixed multi-byte + ASCII text truncates at the char boundary.
+    assert_eq!(truncate_label("nöro", 3), "nör…");
+    assert_eq!(truncate_label("nöro", 4), "nöro");
 }
