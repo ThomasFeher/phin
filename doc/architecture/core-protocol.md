@@ -478,8 +478,12 @@ line. Fixed here (plan item 3.5, accepted in 7.5): this error-recovery
 behaviour follows architecture.md's "validate strictly on the core side" risk
 mitigation.
 
-The still-unterminated input of one connection is bounded by **65 536 bytes**
-of text without a line end. A peer that streams past that bound is not answered
-— no complete line exists, so there is no command to name in an `error` event —
-and the connection ends as an unreadable stream instead. The bound is a resource
-limit of this transport, not a rule of the protocol.
+Fixed here (issue #27, accepted at the 2026-12-28 plan gate): the
+still-unterminated input of one connection has **no maximum size** — the
+pending buffer grows to the peer's largest legitimate frame, and a frame
+carries no protocol maximum: `list-unclassified`, for example, answers every
+unclassified transaction in one `result` however large the store. Nothing is
+dropped for size alone: a peer that streams without a line end keeps the
+connection pending until the line ends or the connection breaks. The former
+64 KiB bound was a resource limit of this transport, not a rule of the
+protocol, and is removed (issue #27).

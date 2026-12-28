@@ -81,7 +81,8 @@
 //! * **Unknown input** (`core-protocol.md`, "Unknown input"): an unparseable line is
 //!   answered by the interpreter and the daemon stays alive; a partial line is
 //!   never resynchronized — which is also why the pending text of a peer is kept
-//!   pending here, and capped (see the bound below).
+//!   pending here, UNCAPPED (the pending line has no maximum size — see the
+//!   decision recorded below).
 //!
 //! # Decisions this module had to make (doc is silent, so they are RECORDED)
 //!
@@ -135,11 +136,16 @@
 //!   `error` event of [`HANDSHAKE_REQUIRED`] before a line of it can run — the
 //!   gate is inside the daemon, so no local process that reaches the socket can
 //!   drive a data-changing verb without ever handshaking.
-//! * **The pending line is bounded here.** `proto::codec::Framing.partial` is
-//!   unbounded by design (the codec stays pure), so a peer streaming without `\n`
-//!   would grow it forever: [`PENDING_MAX_BYTES`] is this transport's own
-//!   resource limit and exceeding it DROPS the connection with a typed reason
-//!   (an invented limit, recorded; the docs fix no maximum line length).
+//! * **The pending line is UNBOUNDED here.** `proto::codec::Framing.partial` is
+//!   unbounded by design (the codec stays pure), so the pending text of a peer
+//!   streaming without `\n` grows to the peer's LARGEST LEGITIMATE FRAME: the
+//!   transport is loopback-only and handshake-gated (the nonce comes from the
+//!   lock file), so the buffer is bounded in practice by what the peer
+//!   legitimately sends, and the docs fix no maximum line length. The former
+//!   65 536-byte limit was this transport's own resource limit, not a rule of
+//!   the protocol, and is REMOVED (issue #27). The accepted cost: the
+//!   terminator scan is quadratic in the pending length (it runs after every
+//!   one-byte read); frames are bounded in practice by legitimate data volume.
 //! * **The executable of the daemon child is DATA** (`std::process::self_exe_path`
 //!   does not exist): the caller hands in its own `argv[0]`, and the
 //!   integration tests hand in `CARGO_BIN_EXE_phin-core`. The daemon mode is selected
@@ -158,10 +164,9 @@
 //!   the terminator is always a character boundary and a multi-byte character the
 //!   kernel's buffer split across two reads survives; a per-read decode broke
 //!   every non-ASCII text on the wire (the GLS warning row of the real-store
-//!   probe). Reads stay ONE BYTE AT A TIME on purpose: the two pinned
-//!   [`PENDING_MAX_BYTES`] tests measure the limit byte-exactly, and the
-//!   read-deadline semantics of decision 39 are the same for the accumulation as
-//!   for the single read it replaces. Malformed bytes inside a COMPLETE line keep
+//!   probe). Reads stay ONE BYTE AT A TIME on purpose: the read-deadline
+//!   semantics of decision 39 re-arm before every read, and the accumulation
+//!   preserves them. Malformed bytes inside a COMPLETE line keep
 //!   the SAME typed refusal (`NOT_UTF8`, the const both readers share), now
 //!   naming the line.
 //!
@@ -250,11 +255,6 @@ pub const ADDRESS_FLAG: &str = "--address=";
 pub const PORT_FLAG: &str = "--port=";
 pub const DATA_DIR_FLAG: &str = "--data-dir=";
 pub const IDLE_FLAG: &str = "--idle-timeout=";
-
-/// The largest pending, still unterminated text one connection may hold
-/// ([PENDING_MAX_BYTES] in the module doc): a resource limit of THIS transport,
-/// not a protocol rule.
-pub const PENDING_MAX_BYTES: usize = 65_536;
 
 /// The ONE typed refusal for bytes that are not UTF-8, carried by BOTH readers
 /// of this module ([`StreamText`] and [`read_answer_line`]) and spelled once on
@@ -374,8 +374,8 @@ pub struct StreamText {
 
     /// The RAW BYTES received after the last line end, kept exactly as `proto`'s
     /// framing keeps a partial line — "the stream never resynchronizes on a
-    /// partial line" (`core-protocol.md`, "Unknown input") — and bounded by
-    /// [`PENDING_MAX_BYTES`] (see the module doc).
+    /// partial line" (`core-protocol.md`, "Unknown input") — and UNBOUNDED: the
+    /// buffer grows to the peer's largest legitimate frame (see the module doc).
     ///
     /// BYTES, never text: the framing of `proto::codec` ends a line at `\n`, so
     /// the line boundary is a BYTE boundary and nothing is decoded until the
@@ -538,17 +538,6 @@ impl interpret::TextInput for StreamText {
                     // WHOLE line is decoded when its terminator arrives.
                     let held = &buffer[..read];
                     self.pending.extend_from_slice(held);
-                    if self.pending.len() > PENDING_MAX_BYTES {
-                        // This transport's own resource limit: a peer that
-                        // streams without a line end is DROPPED rather than
-                        // allowed to grow the pending text forever.
-                        let shown = self.pending.len();
-                        self.ended = true;
-                        self.unreadable = format!(
-                            "pending text exceeded {PENDING_MAX_BYTES} bytes without a line end ({shown} bytes)"
-                        );
-                        return interpret::TextRead::Unreadable(self.unreadable.to_string());
-                    }
                     match terminator_index(&self.pending) {
                         None => {}
                         Some(at) => {
@@ -830,9 +819,6 @@ pub enum Attempt {
     /// `hello` payload, but NEITHER says a missing `version` may be supplied).
     /// Endpoint and session id.
     NoVersionField(String, String),
-    /// The peer streamed more than [`PENDING_MAX_BYTES`] bytes without a line
-    /// end: the endpoint and the size seen.
-    PendingFull(String, usize),
 }
 
 /// Why a session was not handed out. Clause (d) depends on the FIRST text naming
@@ -1049,16 +1035,6 @@ fn refuse(attempt: Attempt, address: String) -> Vec<SessionFailure> {
             return [SessionFailure::NotAtEndpoint(
                 at.to_string(),
                 complaint.to_string(),
-            )]
-            .to_vec();
-        }
-        Attempt::PendingFull(at, seen) => {
-            return [SessionFailure::NotAtEndpoint(
-                at.to_string(),
-                format!(
-                    "the peer streamed {seen} bytes without a line end",
-                    seen = seen
-                ),
             )]
             .to_vec();
         }
@@ -1485,9 +1461,6 @@ pub fn open_session(
                                 AnswerLine::Broken(why) => {
                                     return (None, Attempt::Broke(address, why));
                                 }
-                                AnswerLine::TooLong(seen) => {
-                                    return (None, Attempt::PendingFull(address, seen));
-                                }
                                 AnswerLine::Got(line) => {
                                     match check_handshake_answer(&nonce, &line, &expected_store) {
                                         HandshakeCheck::Echoed => {
@@ -1610,8 +1583,9 @@ pub fn open_session(
 }
 
 /// The text ONE line of the peer's stream, read for the handshake of
-/// [`open_session`]: exactly one line ends the read, and the peer's timeout
-/// and [`PENDING_MAX_BYTES`] bound it from both sides.
+/// [`open_session`]: exactly one line ends the read, and only the peer's
+/// timeout bounds the wait (the pending text is UNBOUNDED — see the module
+/// doc).
 #[derive(Debug, Eq, PartialEq)]
 enum AnswerLine {
     /// The one line, WITHOUT its `\\n`; anything the peer sent after the line
@@ -1625,9 +1599,6 @@ enum AnswerLine {
     /// line ended, or non-UTF-8 bytes): the text is the OS's complaint or a
     /// fixed sentence.
     Broken(String),
-    /// The peer streamed more than [`PENDING_MAX_BYTES`] bytes without a line
-    /// end: the size seen, the same bound [`StreamText`] applies to a session.
-    TooLong(usize),
 }
 
 fn read_answer_line(mut reader: &TcpStream, timeout_seconds: i64) -> AnswerLine {
@@ -1656,9 +1627,6 @@ fn read_answer_line(mut reader: &TcpStream, timeout_seconds: i64) -> AnswerLine 
                 }
                 let held = &buffer[..read];
                 pending.extend_from_slice(held);
-                if pending.len() > PENDING_MAX_BYTES {
-                    return AnswerLine::TooLong(pending.len());
-                }
                 match terminator_index(&pending) {
                     None => {}
                     Some(index) => {
@@ -3293,8 +3261,8 @@ struct QuietPeerSpec {
 /// socket ALREADY IS — CONNECTED BY THE CALLING THREAD when the shape
 /// ARRIVES IMMEDIATELY (so thread-start latency can NEVER delay the interface
 /// the test is WAITING for: the connect completes into the listener's backlog,
-/// the probe fact of [`socket_pair`] the two [`streamer_work`] tests below
-/// already rely on), or `None` for a LATE ARRIVAL, whose connect still happens
+/// the probe fact of [`socket_pair`] the [`start_split_line_peer`] peer below
+/// relies on), or `None` for a LATE ARRIVAL, whose connect still happens
 /// IN THE THREAD because an EARLY connect would park the interface in the
 /// backlog and DESTROY the arrival time these tests pin; for THAT shape
 /// `anchor` is the CALLER's INSTANT at which the peer was started, so the
@@ -4586,250 +4554,6 @@ fn the_connection_gate_refuses_a_hand_built_endpoint_the_configuration_would_ref
     }
 }
 
-#[cfg(test)]
-struct StreamerSpec {
-    pub host: String,
-    pub port: i64,
-    /// How many bytes the peer streams WITHOUT EVER SENDING A line
-    /// end, in 4 KiB WRITES: BELOW, AT THE EDGE of and OVER
-    /// [`PENDING_MAX_BYTES`] across the two tests that use this.
-    pub bytes: i64,
-}
-
-/// The peer of the two limit tests ALREADY CONNECTED BY THE CALLING THREAD
-/// (see [`QuietPeerJob`] for the same reasoning on the QUIET peers): the
-/// caller's listener then ACCEPTS the connect that is sitting in its BACKLOG
-/// the moment its own `accept` runs, and the WRITE is what the thread does.
-#[cfg(test)]
-struct StreamingPeerJob {
-    pub socket: Option<TcpStream>,
-    pub spec: StreamerSpec,
-}
-
-#[cfg(test)]
-fn streamer_work(job: StreamingPeerJob) {
-    // THE PEER THAT STREAMS WITH NO line end: CONNECT (the backlog
-    // trick of [`socket_pair`]'s probe fact — the caller's listener
-    // needs NO accept for this connect to COMPLETE) and push `bytes`
-    // BYTES; its OWN send buffer BACK-pressures it EXACTLY as a REAL
-    // hostile peer, and when the CALLER's end DIES the pending WRITE
-    // ENDS WITH AN ERROR the loop ignores. `close_after` is a probe
-    // fact about the KERNEL'S OWN buffer, pinned as an ASSERTION BY
-    // THE CALLER (the over-limit test below): a peer whose every byte
-    // ARRIVES is INDISTINGUISHABLE from one still writing — the limit
-    // check fires on the READ side, ONE byte at a time.
-    // THE PEER'S bytes ARRIVE at the socket the CALLER's LISTENER
-    // ACCEPTS — the caller ACCEPTS this very connection below, which
-    // is ALSO the REAL shape: the DAEMON reads sessions from an
-    // ACCEPTED socket (`core-protocol.md`, "Transport" — the carrier row),
-    // never from the
-    // interface's own handle.
-    let spec = job.spec;
-    match job.socket {
-        None => {
-            return;
-        }
-        Some(mut socket) => {
-            let mut chunk = String::new();
-            while chunk.len() < 4096 {
-                chunk += "aaaaaaaa";
-            }
-            let mut written = 0;
-            while written < spec.bytes {
-                match socket.write_all(chunk.as_bytes()) {
-                    Err(_) => {
-                        return;
-                    }
-                    Ok(_) => {}
-                }
-                match socket.flush() {
-                    Err(_) => {
-                        return;
-                    }
-                    Ok(_) => {}
-                }
-                written += 4096;
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-fn start_streaming_peer(spec: StreamerSpec) {
-    let short: u16 = spec.port.try_into().unwrap_or(0);
-    match TcpStream::connect((spec.host.to_string(), short)) {
-        Err(_) => {
-            println!(
-                "the streaming peer could not connect at [{at}] in the calling thread",
-                at = spec.port.to_string()
-            );
-            return;
-        }
-        Ok(socket) => {
-            let job = StreamingPeerJob {
-                socket: Some(socket),
-                spec: spec,
-            };
-            std::thread::spawn(|| -> () {
-                streamer_work(job);
-            });
-        }
-    }
-}
-
-#[test]
-fn a_peer_just_under_the_pending_limit_with_no_line_end_ends_as_the_half_line_flush_never_a_complaint()
- {
-    // THE LOW SIDE of the SAME BOUNDARY ([`PENDING_MAX_BYTES`], the
-    // transport's OWN RECORDED INVENTION — NOT plan 3.4's 65_536-LINE
-    // pending BUDGET, which `interpret` pins in ITS OWN unit tests):
-    // 61440 bytes withOUT A line end, then the peer's socket DIES.
-    // NEVER a limit complaint — the bytes are ALL handed out, the
-    // framing rule holds to the end ("the stream never resynchronizes
-    // on a partial line", `core-protocol.md` ("Unknown input"): at the END of
-    // the input the HALF line is handed out and NOTHING completes it)
-    // — read through the DAEMON's OWN [`StreamText`]. The reads run
-    // BOUNDED against the deadline (the peer's thread AND its socket
-    // end on their own), and the test ACCEPTS BOTH ROUTEs the kernel
-    // takes (mid-stream WouldBlock → IDLE `Done`, or the peer finishing
-    // first) — the ASSERTION is on the TEXT EVENTUALLY handed out:
-    // EXACTLY the 61440 bytes ONCE, and the limit NEVER complains.
-    let port = free_port(41501);
-    match TcpListener::bind(("127.0.0.1".to_string(), port.try_into().unwrap_or(0))) {
-        Err(_) => {
-            assert!(false);
-        }
-        Ok(_listener) => {
-            let spec = StreamerSpec {
-                host: "127.0.0.1".to_string(),
-                port: port,
-                bytes: 61_440,
-            };
-            start_streaming_peer(spec);
-            // THE CALLER ACCEPTS THE PEER'S OWN CONNECTION — blocking
-            // here is BOUNDED by the peer thread's connect, and the
-            // accepted socket is EXACTLY what the DAEMON reads:
-            match _listener.accept() {
-                Err(_) => {
-                    assert!(false);
-                }
-                Ok(held) => {
-                    let interface_end = held.0;
-                    set_read_deadline(&interface_end, 1);
-                    let mut stream = StreamText {
-                        reader: interface_end,
-                        pending: Vec::new(),
-                        ended: false,
-                        unreadable: String::new(),
-                        timed_out: false,
-                        flushed: false,
-                        window_seconds: 1,
-                        clock: new_command_clock(Instant::now()),
-                        commands_read: 0,
-                    };
-                    let mut handed = String::new();
-                    let mut tries = 0;
-                    while tries < 20 {
-                        match stream.read_text() {
-                            interpret::TextRead::Text(half) => {
-                                handed = half;
-                                break;
-                            }
-                            interpret::TextRead::Done => {}
-                            interpret::TextRead::Unreadable(why) => {
-                                println!("limit complained UNDER the limit: {why}", why = why);
-                                assert!(false);
-                            }
-                        }
-                        tries += 1;
-                    }
-                    if handed.len() != 61_440 {
-                        assert!(false);
-                    }
-                }
-            }
-        }
-    }
-}
-
-#[test]
-fn the_pending_limit_refuses_a_peer_streaming_without_a_line_end_and_the_buffer_never_grows() {
-    // THE HIGH SIDE: the peer streams 4096 OVER the limit. The check
-    // fires ONE BYTE AT A TIME (`StreamText` reads a single byte and
-    // checks AFTER EVERY read), so the FIRST complaint is CERTAIN to
-    // carry EXACTLY `PENDING_MAX_BYTES + 1` seen bytes WHATEVER the
-    // kernel's buffer sizes — and after the drop the SAME complaint
-    // repeats VERBATIM: the pending buffer was DROPPED, it NEVER
-    // grew. Seen from the reader side this is the 65 536-bound paragraph of
-    // `core-protocol.md` ("Unknown input") — "the connection ends as an
-    // unreadable stream instead": the SESSION ends,
-    // the STREAM is dropped, NOTHING hangs — the read loop below is
-    // BOUNDED by the deadline of EVERY read.
-    let port = free_port(41601);
-    match TcpListener::bind(("127.0.0.1".to_string(), port.try_into().unwrap_or(0))) {
-        Err(_) => {
-            assert!(false);
-        }
-        Ok(_listener) => {
-            let spec = StreamerSpec {
-                host: "127.0.0.1".to_string(),
-                port: port,
-                bytes: 73_728,
-            };
-            start_streaming_peer(spec);
-            // THE CALLER ACCEPTS THE PEER'S OWN CONNECTION — blocking
-            // here is BOUNDED by the peer thread's connect, and the
-            // accepted socket is EXACTLY what the DAEMON reads:
-            match _listener.accept() {
-                Err(_) => {
-                    assert!(false);
-                }
-                Ok(held) => {
-                    let interface_end = held.0;
-                    set_read_deadline(&interface_end, 1);
-                    let mut stream = StreamText {
-                        reader: interface_end,
-                        pending: Vec::new(),
-                        ended: false,
-                        unreadable: String::new(),
-                        timed_out: false,
-                        flushed: false,
-                        window_seconds: 1,
-                        clock: new_command_clock(Instant::now()),
-                        commands_read: 0,
-                    };
-                    let mut first = String::new();
-                    let mut tries = 0;
-                    while tries < 30 {
-                        match stream.read_text() {
-                            interpret::TextRead::Unreadable(why) => {
-                                first = why;
-                                break;
-                            }
-                            interpret::TextRead::Done => {}
-                            interpret::TextRead::Text(_half) => {}
-                        }
-                        tries += 1;
-                    }
-                    if first.len() == 0 {
-                        assert!(false);
-                    }
-                    assert!(first.contains("65536"));
-                    assert!(first.contains("65537"));
-                    match stream.read_text() {
-                        interpret::TextRead::Unreadable(again) => {
-                            assert!(again == first);
-                        }
-                        _ => {
-                            assert!(false);
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 // ----------------------------------------------------------------------------
 // T15 (plan `2026-12-15_gui-missing-categories`, the fourth follow-up): the
 // transport decodes WHOLE LINES, never single bytes. The reviewer reproduced
@@ -4843,9 +4567,9 @@ fn the_pending_limit_refuses_a_peer_streaming_without_a_line_end_and_the_buffer_
 
 /// The peer of the two byte-level tests: ONE line written IN TWO PARTS whose
 /// boundary falls INSIDE a multi-byte character, the shape the kernel's buffer
-/// gives a real socket. The connect happens IN THE CALLING THREAD (the backlog
-/// trick of [`start_streaming_peer`]), so the caller's `accept` hands out the
-/// very connection this peer writes at.
+/// gives a real socket. The connect happens IN THE CALLING THREAD (it
+/// completes into the caller's listener backlog), so the caller's `accept`
+/// hands out the very connection this peer writes at.
 #[cfg(test)]
 struct SplitLinePeerJob {
     pub socket: Option<TcpStream>,
@@ -4909,9 +4633,9 @@ fn start_split_line_peer(port: i64, parts: Vec<Vec<u8>>) {
     }
 }
 
-/// A [`StreamText`] over the socket the peer wrote at: the SAME construction the
-/// two limit tests of this module make, so the reader under test is the reader
-/// the daemon and the interface use.
+/// A [`StreamText`] over the socket the peer wrote at: the SAME construction
+/// the daemon and the interface make, so the reader under test is the reader
+/// they use.
 #[cfg(test)]
 fn reader_over(peer_end: TcpStream) -> StreamText {
     set_read_deadline(&peer_end, 5);
