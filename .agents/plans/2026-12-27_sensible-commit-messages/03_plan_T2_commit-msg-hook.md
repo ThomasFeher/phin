@@ -50,7 +50,7 @@ Setup from the repo root: `REPO=$(git rev-parse --show-toplevel); CHK="$REPO/scr
   - `p01` `feat(gui): T3: add cashflow graph` (canonical task-id form)
   - `p02` `fix: T2: correct ledger total` (no scope)
   - `p03` `docs(plan): T1: document commit messages`
-  - `p04` `state: T12d: record reflection outcome` (subtask suffix)
+  - `p04` `chore(state): T12d: record reflection outcome` (subtask suffix + scope — corrected from `state: …` by amendment C1 in 04_impl.md: `state` is a D2 scope, not a D1 type)
   - `p05` `Merge branch 'gui_graphs': render analyze results (T1-T7; closes #18)` (pass-through)
   - `p06` `Revert "feat(gui): T1: add graph.rs"` (pass-through)
   - `p07` `fixup! feat(gui): T3: add cashflow graph` (pass-through)
