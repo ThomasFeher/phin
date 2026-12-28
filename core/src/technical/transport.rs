@@ -143,9 +143,11 @@
 //!   lock file), so the buffer is bounded in practice by what the peer
 //!   legitimately sends, and the docs fix no maximum line length. The former
 //!   65 536-byte limit was this transport's own resource limit, not a rule of
-//!   the protocol, and is REMOVED (issue #27). The accepted cost: the
-//!   terminator scan is quadratic in the pending length (it runs after every
-//!   one-byte read); frames are bounded in practice by legitimate data volume.
+//!   the protocol, and is REMOVED (issue #27). The terminator scan runs after
+//!   every one-byte read but is INCREMENTAL (issue #27 follow-up FU-1: the
+//!   scan-offset field of [`StreamText`]), so each pending byte is examined at
+//!   most ONCE per frame and the scan is linear in the pending length; frames
+//!   are bounded in practice by legitimate data volume.
 //! * **The executable of the daemon child is DATA** (`std::process::self_exe_path`
 //!   does not exist): the caller hands in its own `argv[0]`, and the
 //!   integration tests hand in `CARGO_BIN_EXE_phin-core`. The daemon mode is selected
@@ -263,18 +265,28 @@ pub const IDLE_FLAG: &str = "--idle-timeout=";
 /// compares the text verbatim.
 const NOT_UTF8: &str = "the peer sent bytes that are not UTF-8";
 
-/// The index of the terminator that ends the FIRST complete line of the raw
-/// bytes accumulated so far, `None` while no line is complete. The framing of
+/// The index of the FIRST terminator at or after `from` in the raw bytes
+/// accumulated so far, `None` while no line is complete. The framing of
 /// `proto::codec` (`split_lines`/`feed`) splits on `'\n'`, so this is the same
 /// byte the framing splits on: the ONE place a transport decode may start.
-fn terminator_index(held: &Vec<u8>) -> Option<usize> {
-    let bytes: &[u8] = &held[..];
+/// [`StreamText::read_text`] scans from the offset of the pending bytes it
+/// ALREADY knows to be terminator-free, so every pending byte is examined at
+/// most ONCE per frame (issue #27 follow-up FU-1 — the former full rescan
+/// after every one-byte read was quadratic in the pending length);
+/// [`read_answer_line`] scans from ZERO, its answer lines being tens of bytes.
+/// The callers keep `from` within the slice; an offset past the end scans
+/// NOTHING rather than panicking.
+fn terminator_index(held: &[u8], from: usize) -> Option<usize> {
+    let bytes: &[u8] = match held.get(from..) {
+        None => &[],
+        Some(slice) => slice,
+    };
     match bytes.iter().position(|byte| *byte == b'\n') {
         None => {
             return None;
         }
         Some(at) => {
-            return Some(at);
+            return Some(from + at);
         }
     }
 }
@@ -385,6 +397,18 @@ pub struct StreamText {
     /// `Kontoführungsgebühr` reached the interface as bytes of ONE line and the
     /// session died on the first split byte).
     pub pending: Vec<u8>,
+
+    /// How many LEADING bytes of [`StreamText::pending`] are ALREADY known to
+    /// carry NO terminator, so [`StreamText::read_text`] scans for the line
+    /// end from this offset and examines every pending byte AT MOST ONCE per
+    /// frame (issue #27 follow-up FU-1; the former full rescan after every
+    /// one-byte read was quadratic in the pending length). Kept consistent
+    /// wherever `pending` changes: it advances to the end of `pending` after
+    /// a read that finds no line end, and RESETS to ZERO wherever `pending`
+    /// is REPLACED — a complete line consumed (the remainder after the
+    /// terminator was NEVER scanned) and the EOF half-line flush. A `\n` is
+    /// ONE byte, so no terminator can straddle the offset.
+    pub scan_offset: usize,
 
     /// Set once a read failed or the peer closed its side, so nothing more can
     /// arrive. "Ended" and "failed" stay DIFFERENT, exactly as `StdinText` of
@@ -524,6 +548,7 @@ impl interpret::TextInput for StreamText {
                                 }
                                 Ok(half) => {
                                     self.pending = Vec::new();
+                                    self.scan_offset = 0;
                                     self.flushed = true;
                                     return interpret::TextRead::Text(half);
                                 }
@@ -538,8 +563,14 @@ impl interpret::TextInput for StreamText {
                     // WHOLE line is decoded when its terminator arrives.
                     let held = &buffer[..read];
                     self.pending.extend_from_slice(held);
-                    match terminator_index(&self.pending) {
-                        None => {}
+                    match terminator_index(&self.pending, self.scan_offset) {
+                        None => {
+                            // No line end yet: every byte scanned so far is
+                            // known terminator-free, so the NEXT read scans
+                            // only what IT appended (FU-1) — the scan is
+                            // linear in the pending length, not quadratic.
+                            self.scan_offset = self.pending.len();
+                        }
                         Some(at) => {
                             // The line THIS read completed, its terminator
                             // removed: the ONE decode point of this transport.
@@ -590,6 +621,10 @@ impl interpret::TextInput for StreamText {
                                     // terminator stays pending — as BYTES.
                                     let rest = self.pending[at + 1..].to_vec();
                                     self.pending = rest;
+                                    // The remainder sits AFTER the terminator
+                                    // and was NEVER scanned: the offset starts
+                                    // over at ZERO (FU-1).
+                                    self.scan_offset = 0;
                                     let chunk = format!("{decoded}{terminator}", terminator = "\n");
                                     return interpret::TextRead::Text(chunk);
                                 }
@@ -1479,6 +1514,7 @@ pub fn open_session(
                                             let text = StreamText {
                                                 reader: socket,
                                                 pending: Vec::new(),
+                                                scan_offset: 0,
                                                 ended: false,
                                                 unreadable: String::new(),
                                                 timed_out: false,
@@ -1627,7 +1663,9 @@ fn read_answer_line(mut reader: &TcpStream, timeout_seconds: i64) -> AnswerLine 
                 }
                 let held = &buffer[..read];
                 pending.extend_from_slice(held);
-                match terminator_index(&pending) {
+                // FULL scan from ZERO: an answer line is tens of bytes, so
+                // the incremental offset of [`StreamText`] buys nothing here.
+                match terminator_index(&pending, 0) {
                     None => {}
                     Some(index) => {
                         let line = &pending[..index];
@@ -2186,6 +2224,7 @@ pub fn serve_one_connection(
             let mut text = StreamText {
                 reader: stream,
                 pending: Vec::new(),
+                scan_offset: 0,
                 ended: false,
                 unreadable: String::new(),
                 timed_out: false,
@@ -4642,6 +4681,7 @@ fn reader_over(peer_end: TcpStream) -> StreamText {
     return StreamText {
         reader: peer_end,
         pending: Vec::new(),
+        scan_offset: 0,
         ended: false,
         unreadable: String::new(),
         timed_out: false,
@@ -4704,6 +4744,61 @@ fn a_multibyte_character_split_across_the_reads_arrives_as_one_decoded_line() {
                         }
                         interpret::TextRead::Unreadable(why) => {
                             println!("the split line refused as unreadable: {why}");
+                            assert!(false);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_two_hundred_kibyte_line_arrives_intact_as_one_decoded_line() {
+    // FU-1 (issue #27): the terminator scan is INCREMENTAL, so a line far
+    // past the former 65 536-byte limit arrives WHOLE — the issue's 400-row
+    // store produces a ~92 KiB frame on its own, and this test's ~200 KiB
+    // line is several times that. The reader takes it ONE BYTE AT A TIME
+    // (decision 39), so the line spans ~200 000 reads, and the scan from
+    // [`StreamText::scan_offset`] examines every pending byte exactly ONCE
+    // instead of rescanning the whole buffer after every read. NO TIMING
+    // assertion (flaky): the assertion is the WHOLE line, in ONE decode,
+    // terminator kept.
+    let body = "0123456789".repeat(20_480);
+    let line = format!("{body}\n");
+    let port = free_port(41951);
+    match TcpListener::bind(("127.0.0.1".to_string(), port.try_into().unwrap_or(0))) {
+        Err(_) => {
+            assert!(false);
+        }
+        Ok(listener) => {
+            // ONE write of the whole frame — content with NO terminator, then
+            // the line end; the reader may still take it in as many one-byte
+            // reads as it likes.
+            start_split_line_peer(port, vec![line.as_bytes().to_vec()]);
+            match listener.accept() {
+                Err(_) => {
+                    assert!(false);
+                }
+                Ok(held) => {
+                    let mut stream = reader_over(held.0);
+                    match stream.read_text() {
+                        interpret::TextRead::Text(chunk) => {
+                            if chunk != line {
+                                println!(
+                                    "the long line did not arrive whole: {} bytes instead of {}",
+                                    chunk.len(),
+                                    line.len()
+                                );
+                                assert!(false);
+                            }
+                        }
+                        interpret::TextRead::Done => {
+                            println!("the long line ended the stream");
+                            assert!(false);
+                        }
+                        interpret::TextRead::Unreadable(why) => {
+                            println!("the long line refused as unreadable: {why}");
                             assert!(false);
                         }
                     }
@@ -6773,6 +6868,7 @@ fn once_a_command_completes_the_full_window_is_available_again_on_the_shared_clo
                                     let mut text = StreamText {
                                         reader: interface_side,
                                         pending: Vec::new(),
+                                        scan_offset: 0,
                                         ended: false,
                                         unreadable: String::new(),
                                         timed_out: false,
