@@ -28,6 +28,12 @@
 
 * `cli::session::Client` is not `Send` (its `transport::Connection` holds an `Rc` clock). Any thread that uses a client must create/own it on itself and communicate via channels — see the tui/gui worker pattern (issue #21).
 
+# GUI layout (egui)
+
+* An `egui::Window` renders at its content's min size (`Area::end` → `content_ui.min_size()`), so `default_size` does NOT make it open tall — floor the content height with `ui.set_min_height` instead.
+* `Ui::horizontal` allocates its child band only `spacing().interact_size.y` (20 px in egui 0.38) tall, so a `ScrollArea` inside (auto_shrink default) collapses to its ~64 px floor no matter how tall the window is. Use `ui.horizontal_top` for two-column layouts (full available height), and cap the wide column with `ui.set_max_width` so the narrow column isn't starved.
+* Verified against egui 0.38; re-check the egui registry source after an egui upgrade.
+
 # Plan documents
 
 * Commit `.agents/plans/` plan documents with the implementation.
