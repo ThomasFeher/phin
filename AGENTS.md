@@ -12,6 +12,22 @@
 * Keep reformatting in its own commit, separate from task changes.
 * Run `cargo test --workspace` **serially** — never two cargo-test invocations at once: daemon lifecycle and plugin-contract tests race on shared daemon/scratch fixtures (observed false `plugin_contract` failures).
 
+# Commit messages
+
+* Heading format: `<type>(<scope>): T<n>: <description>` — the scope is optional; when absent, omit the parens entirely (never write `feat():`). The task id `T<n>` is `T` + digits + an optional letter (e.g. `T3`, `T12d`) — the per-plan task id from the active `.agents/plans/<dir>/03_plan*.md` task file. The whole heading — type, scope, `T<n>`, and description together — must be ≤ 72 characters.
+* `T<n>` applicability: commits that implement a task of an active plan (plan-task commits) carry `T<n>`. This is advisory — convention + human review; the machine cannot tell plan-task commits from ad-hoc ones, so the presence of `T<n>` is NOT machine-enforced. Non-plan commits (merges, reverts, reformatting, chores, ledger commits) need no `T<n>`.
+* Types (fixed list; anything else is rejected): `build, ci, chore, docs, feat, fix, perf, refactor, revert, style, test`.
+* Scopes (optional; validated when present): `proto, core, cli, tui, gui, plugin, docs, plan, state, agents` — both plugin crates use `plugin`; omit the scope for cross-cutting or non-code commits.
+* Description style: lowercase first word, imperative mood, no trailing period. Tense is advisory — only the lowercase first word and the no-trailing-period rule are machine-checked.
+* Body: optional. When present, it is separated from the heading by a blank line (machine-checked: a body glued to the heading is rejected; extra blank lines are tolerated) and describes what was done and why — not test or reviewer evidence (that evidence is dropped). Wrap body lines at ~72 characters (advisory).
+* Mechanically generated messages: a message whose first line starts with `Merge `, `fixup! `, `squash! `, or `Revert "` passes the checker untouched (git's default merge/fixup/revert messages). Commits using the `revert:` type are checked like any other.
+* Enforcement: local enforcement via the versioned `commit-msg` hook in `.githooks/`, installed once per clone with `git config core.hooksPath .githooks`; CI backstop via `.github/workflows/commit-messages.yml` (checks the tip commit of pushes and PR head tips — pushes/PRs/workflow_dispatch). The hook does not fire on cherry-pick/revert/rebase/`am` paths and is bypassable with `--no-verify`, so CI is the universal layer.
+* Example — good: `feat(gui): T3: add cashflow graph`. Counter-example: the old 392-char `aee97dd` style (`gui: … (T7, issue #18; cargo test … reviewer APPROVE)`) — evidence belongs in the body or nowhere.
+
 # Concurrency
 
 * `cli::session::Client` is not `Send` (its `transport::Connection` holds an `Rc` clock). Any thread that uses a client must create/own it on itself and communicate via channels — see the tui/gui worker pattern (issue #21).
+
+# Plan documents
+
+* Commit `.agents/plans/` plan documents with the implementation.

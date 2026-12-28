@@ -31,8 +31,7 @@ that implements it.
    `doc/architecture/` (`core-protocol.md`, `plugin-protocol.md`,
    `data-files.md`) are the source of truth for the protocols and must be
    updated in the task that changes a protocol or file format.
-7. **Commit per task**, message = task id and title (e.g. `2.4 transaction id`).
-8. **If a decision in the architecture doc has to be changed to finish a task,
+7. **If a decision in the architecture doc has to be changed to finish a task,
    stop and report** instead of inventing a decision.
 
 Task status legend: `[ ]` open, `[x]` done, `[~]` in progress / blocked.
