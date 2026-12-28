@@ -251,6 +251,14 @@ fn browse_popup(ui: &mut Ui, field: &mut String, browse: &mut BrowseState) {
     }
 }
 
+/// The description truncation of the entries-list row labels (T3): the
+/// wire descriptions run 150-300 chars — far too long for a one-line
+/// button — so a label carries only the first N chars (UTF-8-SAFE, with
+/// the "…" appended by [`graph::truncate_label`] ONLY when the text is
+/// actually cut), and the FULL description stays one click away in the
+/// picked-entry detail pane.
+const ENTRY_LABEL_MAX_DESCRIPTION_CHARS: usize = 40;
+
 /// The `assign categories` window (D20): the unclassified entries as a
 /// clickable left column, the selected entry's fields on the right, the
 /// existing categories as clickable buttons (their `parent:name` display
@@ -271,10 +279,17 @@ fn assign_window(ui: &mut Ui, model: &UiModel, inputs: &mut Inputs) {
     let mut open = model.assign.open;
     egui::Window::new("assign categories")
         .id(egui::Id::unique("phin-assign-window"))
+        // The entries list holds up to hundreds of rows (T3): the window
+        // opens TALL enough to show many of them at once. The size is the
+        // OUTER one (title bar and frame included) and stays inside the
+        // 860x640 viewport; the window stays resizable (the egui default).
+        .default_size([800.0, 580.0])
         .open(&mut open)
         .show(ui, |ui| {
-            ui.horizontal(|ui| {
+            ui.set_min_height(540.0);
+            ui.horizontal_top(|ui| {
                 ui.vertical(|ui| {
+                    ui.set_max_width(400.0);
                     ui.label("unclassified entries");
                     if model.assign.entries.len() == 0 {
                         // The header-only listing (the year that holds
@@ -282,23 +297,37 @@ fn assign_window(ui: &mut Ui, model: &UiModel, inputs: &mut Inputs) {
                         // category): one line, no rows.
                         ui.label("nothing unclassified");
                     } else {
-                        egui::ScrollArea::vertical()
-                            .max_height(240.0)
-                            .show(ui, |ui| {
-                                for (at, entry) in model.assign.entries.iter().enumerate() {
-                                    let label = format!(
-                                        "{} | {} | {} {} | {}",
-                                        entry.id,
-                                        entry.date,
-                                        entry.amount,
-                                        entry.currency,
-                                        entry.counterparty
-                                    );
-                                    if ui.button(label).clicked() {
-                                        inputs.assign_pick = Some(at);
-                                    }
+                        // NO height cap (T3): the list uses the window's
+                        // available vertical space — it shrinks to the
+                        // content when the list is short (the egui
+                        // `auto_shrink` default) and fills + scrolls when
+                        // the list is long.
+                        egui::ScrollArea::vertical().show(ui, |ui| {
+                            for (at, entry) in model.assign.entries.iter().enumerate() {
+                                // The DESCRIPTION leads the label (T3):
+                                // the old label led with the content-hash
+                                // id, which a human cannot read — the id
+                                // stays in the model (the picked-entry
+                                // re-anchoring needs it) and in the detail
+                                // pane, never in the label. The context
+                                // keeps the old order: date, amount +
+                                // currency, counterparty.
+                                let label = format!(
+                                    "{} | {} | {} {} | {}",
+                                    graph::truncate_label(
+                                        &entry.description,
+                                        ENTRY_LABEL_MAX_DESCRIPTION_CHARS
+                                    ),
+                                    entry.date,
+                                    entry.amount,
+                                    entry.currency,
+                                    entry.counterparty
+                                );
+                                if ui.button(label).clicked() {
+                                    inputs.assign_pick = Some(at);
                                 }
-                            });
+                            }
+                        });
                     }
                 });
                 ui.vertical(|ui| {
