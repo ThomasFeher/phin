@@ -287,8 +287,9 @@ fn assign_window(ui: &mut Ui, model: &UiModel, inputs: &mut Inputs) {
         .open(&mut open)
         .show(ui, |ui| {
             ui.set_min_height(540.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_top(|ui| {
                 ui.vertical(|ui| {
+                    ui.set_max_width(400.0);
                     ui.label("unclassified entries");
                     if model.assign.entries.len() == 0 {
                         // The header-only listing (the year that holds
