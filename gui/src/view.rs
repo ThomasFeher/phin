@@ -286,6 +286,7 @@ fn assign_window(ui: &mut Ui, model: &UiModel, inputs: &mut Inputs) {
         .default_size([800.0, 580.0])
         .open(&mut open)
         .show(ui, |ui| {
+            ui.set_min_height(540.0);
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     ui.label("unclassified entries");
