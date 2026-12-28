@@ -62,6 +62,7 @@ Plan status: ready
 | T2 | task | [T2 - commit-msg hook + shared checker](./03_plan_T2_commit-msg-hook.md) | T1 | scripts/check-commit-msg.sh; .githooks/commit-msg | reviewer-run manual battery + wrapper check (T2 brief) | 2 files / ~110 LOC / ~1,500 tokens | D5, D8, D9, D13 |
 | T3 | task | [T3 - First CI workflow — commit-message check](./03_plan_T3_ci-workflow.md) | T2 | .github/workflows/commit-messages.yml | grep assertions (T3 brief); first green Actions run | 1 file / ~35 LOC / ~1,000 tokens | D10 |
 | T4 | task | [T4 - Answer issue #25](./03_plan_T4_answer-issue25.md) | T3 | (optional) issue25-answer.md in plan dir | API: answer comment present on issue #25 | 0–1 files / ~0 LOC / ~900 tokens | D11 |
+| T5 | task | [T5 - Align body blank-line wording with the checker](./03_plan_T5_body-blank-wording.md) | T2 | AGENTS.md | grep assertions + checker behavior cases (T5 brief) | 1 file / ~1 LOC / ~900 tokens | reflection follow-up (C2): documents the checker's actual body-blank behavior |
 
 ## Findings log (planning)
 
