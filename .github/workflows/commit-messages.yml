@@ -1,0 +1,29 @@
+name: commit-messages
+
+# Checks the TIP commit of every push and PR head against the convention in
+# AGENTS.md ("# Commit messages") by running the same shared checker as the
+# local commit-msg hook (D8-A: scripts/check-commit-msg.sh is the single
+# source of truth; this workflow adds no check logic of its own).
+# Tip-only scope (D10-A): cannot fail on historical commits.
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  check-commit-messages:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout tip commit
+        uses: actions/checkout@v7
+        with:
+          # pull_request default-checks-out the synthetic merge commit;
+          # redirect to the head-branch tip. push/workflow_dispatch have no
+          # pull_request context, so the expression falls back to github.sha
+          # (the tip pushed to the ref). fetch-depth stays at its default 1 —
+          # sufficient for tip-only checking.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Check tip commit message
+        run: git log -1 --pretty=%B > "$RUNNER_TEMP/msg" && sh scripts/check-commit-msg.sh "$RUNNER_TEMP/msg"

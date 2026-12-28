@@ -12,7 +12,7 @@ VCS: git | branch: commit_messages | base: c2592bc2b91d69976b7701e4eb213d3f04201
 |----|-------------------------------|--------|--------------|----------------|
 | T1 | DONE | 1 | this commit | dev:01MAWWTVJ5R0C2APP2X90ZBX4E/t1-dev; rev:01MAWX6N49129945SJAHDEAS57/t1-rev |
 | T2 | DONE | 1 | this commit | dev:01MAWXH78P6JEBKY7MNDEJZXBW/t2-dev; rev:01MAXXACMAW5SY91TDCAYE0FW1/t2-rev |
-| T3 | TODO | 0 | | |
+| T3 | DONE | 1 | this commit | dev:01MAXXT49TMVXNZ7TJG027EQSM/t3-dev; rev:01MAXY13H74GXRE059XRKPS493/t3-rev |
 | T4 | TODO | 0 | | |
 
 ## Findings log (implementation)
@@ -40,6 +40,13 @@ VCS: git | branch: commit_messages | base: c2592bc2b91d69976b7701e4eb213d3f04201
 - [reviewer] T2 cycle 1 verdict APPROVE, findings none: independently reconstructed the battery in /tmp (cross-checked the developer's driver against the amended brief first); all 31 cases match; checker lists match AGENTS.md verbatim; POSIX `sh -n` clean + manual bashism review; wrapper = comments + one exec line (D8-A); no test artifact (D9=B); HEAD 81fec8f before/after (no commits created); hooksPath local-only; planned T2 commit message verified → 0 — handoff 01MAXXACMAW5SY91TDCAYE0FW1/t2-rev
 - [reviewer] non-blocking observation (logged, no action): on a host lacking LC_ALL=C.UTF-8, `wc -m` would degrade to byte counting (over-strict for multibyte headings, never permissive) — benign given ASCII-dominant history; fallback documented in the checker's comments
 - [orchestrator] T2 committed after reviewer APPROVE: staged scripts/check-commit-msg.sh + .githooks/commit-msg + plan dir (committed mode; includes C1 brief amendment + 04_impl.md); message = brief's heading `chore: T2: add commit-msg hook and checker` (43 chars, hook-verified → 0) + concise what/why body + one-line success-check result (same reconciliation as T1) — git commit
+- [orchestrator] T2 committed `f0c5c59`; the active commit-msg hook fired on it and accepted its own message (first live hook pass); tree clean after — git log/status
+- [orchestrator] T3 dispatched to developer (local-only: no push/remote ops — push + first green Actions run are user-observable steps outside the task; checkout @v7 per research S4 as of 2026-12-27, re-verify allowed but not blocking; no fmt/test gates per D10) — subagents run 01MAXXT49TMVXNZ7TJG027EQSM/t3-dev
+- [developer] T3 cycle 1 handoff Status OK: `.github/workflows/commit-messages.yml` created (first workflow in repo); all 6 brief assertions pass; PyYAML available → structure verified programmatically (triggers exactly push/pull_request/workflow_dispatch, single job, 2 steps, ref expression correct, no permissions key); run-step simulated locally against HEAD f0c5c59 → 0; planned T3 message `ci: T3: add commit-messages workflow` passes checker → 0; checkout @v7 per research pin (no web access to re-verify, recorded) — handoff 01MAXXT49TMVXNZ7TJG027EQSM/t3-dev
+- [orchestrator] tree at T3 review time: HEAD f0c5c59; only `?? .github/` (deliverable) + 04_impl.md (orchestrator state); workflow YAML read by orchestrator — matches brief (no logic duplication, no gates, head.sha redirect, minimal) — git status/cat
+- [orchestrator] T3 reviewer dispatched (fresh context; PyYAML structural verification expected since available; no push/remote ops; HEAD must stay f0c5c59): 01MAXY13H74GXRE059XRKPS493/t3-rev — subagents run
+- [reviewer] T3 cycle 1 verdict APPROVE, findings none: independent PyYAML structural program (triggers/jobs/steps/ref expression exact, no permissions/env/defaults/fetch-depth keys, no duplicated check logic); run-step simulated green vs HEAD; D13 Merge/Revert tips → 0, bad → 1, no-args → 2; gate-leak scan clean; AGENTS.md enforcement line consistent with the file; HEAD f0c5c59 throughout; PyYAML `on:`→True noted as parser quirk only (GitHub parses `on` correctly) — handoff 01MAXY13H74GXRE059XRKPS493/t3-rev
+- [orchestrator] T3 committed after reviewer APPROVE: staged .github/workflows/commit-messages.yml + plan dir (committed mode); message = brief's heading `ci: T3: add commit-messages workflow` (40 chars, checker-verified → 0) + concise what/why body + one-line success-check result (same reconciliation as T1/T2) — git commit
 
 ## Decision log (implementation)
 | # | decision | rationale | decider (agent|user) | status (JUSTIFIED | NEEDS_USER resolved) |
