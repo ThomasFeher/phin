@@ -1016,7 +1016,12 @@ fn process_mbox_file(
             },
         },
     }
-    let text = match std::fs::read_to_string(path) {
+    // A LOSSY read, mirroring [`mail_annotate::annotate_mbox`]: a real
+    // profile can hold a few legacy 8-bit bytes inside a mostly UTF-8
+    // mailbox, and a strict read would lose the WHOLE mailbox over a handful
+    // of corrupt display bytes. The mbox structure is ASCII; the decode is
+    // deterministic, so the resume offset below stays comparable across runs.
+    let text = match std::fs::read(path) {
         Err(reason) => {
             log_line(
                 stream,
@@ -1026,7 +1031,7 @@ fn process_mbox_file(
             );
             return;
         }
-        Ok(held) => held,
+        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
     };
     // THE RESUME of plan item 4.8's step (e): only the messages that start AT
     // OR AFTER the `offset` the marker recorded are annotated. That is

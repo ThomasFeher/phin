@@ -118,13 +118,21 @@ pub struct AnnotatedMail {
 /// mailbox read through a different path yields the same annotation id. An
 /// unreadable file yields an EMPTY result here — reporting it (the `io` error
 /// code) is the caller's job, and no annotation is a partial annotation.
+///
+/// The file is read LOSSILY: a real Thunderbird profile can hold a few
+/// legacy 8-bit bytes inside a mostly UTF-8 mailbox (observed: lone Latin-1
+/// umlauts), and the mbox STRUCTURE is ASCII, so the lossy decode keeps every
+/// message and separator while the corrupt display bytes become U+FFFD. The
+/// decode is deterministic, so the byte offsets a marker records stay
+/// comparable across runs.
 pub fn annotate_mbox(path: &Path, source: &str, from_offset: usize) -> Vec<AnnotatedMail> {
-    let text = match std::fs::read_to_string(path) {
+    let bytes = match std::fs::read(path) {
         Err(_) => {
             return Vec::new();
         }
-        Ok(text) => text,
+        Ok(bytes) => bytes,
     };
+    let text = String::from_utf8_lossy(&bytes);
     return annotate_from(&text, source, from_offset);
 }
 
@@ -1099,6 +1107,51 @@ just a note, no money involved
         assert!(
             resume.is_empty(),
             "resume at the end of the last message annotates nothing new"
+        );
+    }
+
+    #[test]
+    fn a_latin1_byte_inside_a_receipt_does_not_lose_the_mailbox() {
+        // The real-world case behind the lossy read of `annotate_mbox`: a
+        // Thunderbird profile held lone Latin-1 umlaut bytes inside a mostly
+        // UTF-8 mailbox, and the strict read failed the WHOLE file. The mbox
+        // structure is ASCII, so the corrupt byte must cost only itself: the
+        // receipt still annotates, the ASCII amount still parses, and the
+        // umlaut position carries the replacement character.
+        let receipt = b"From payments@example.com Fri Mar 01 12:00:00 2024\n\
+From: payments@example.com\n\
+To: tobias@example.com\n\
+Subject: Your PayPal payment receipt\n\
+Date: 01 Mar 2024 12:00:00 +0100\n\
+Content-Type: text/plain; charset=UTF-8\n\
+\n\
+Betrag: -39,99 EUR\n\
+Grund: B\xe4ckerei\n\
+\n\
+PayPal\n";
+        let path = std::env::temp_dir().join(format!(
+            "phin-lossy-receipt-test-{}.mbox",
+            std::process::id()
+        ));
+        match std::fs::write(&path, receipt) {
+            Err(reason) => panic!("cannot write the scratch receipt: {reason}"),
+            Ok(()) => {}
+        }
+        let annotated = annotate_mbox(&path, "lossy.mbox", 0);
+        let _ = std::fs::remove_file(&path);
+
+        assert_eq!(annotated.len(), 1, "the receipt must still annotate");
+        let fact = &annotated[0];
+        assert_eq!(fact.amount, -3999, "the ASCII amount must still parse");
+        assert!(
+            fact.annotation.text.contains("ckerei"),
+            "the text around the corrupt byte must survive: {}",
+            fact.annotation.text
+        );
+        assert!(
+            fact.annotation.text.contains('\u{FFFD}'),
+            "the corrupt byte must become the replacement character: {}",
+            fact.annotation.text
         );
     }
 }

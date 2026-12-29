@@ -80,7 +80,12 @@ pub struct Message {
 /// The mbox message separator: `From ` AT COLUMN 0 of a line opens a message.
 /// Only this splits a mailbox; the same text anywhere else — a header value, a
 /// body line, the inside of a MIME part — is ordinary content.
-const SEPARATOR: &str = "From ";
+///
+/// Public because the extension-less half of the [`BuiltInMbox`] probe
+/// (`crate::technical::importer_host`) claims an extension-less file exactly
+/// when its first bytes are this separator — the reader and the probe share
+/// one source of truth for what a mailbox starts with.
+pub const SEPARATOR: &str = "From ";
 
 /// The mbox quoting of a body line that would otherwise look like [`SEPARATOR`]:
 /// the writer prefixes it with `>`, and the reader removes it again — without
