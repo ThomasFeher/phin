@@ -5,6 +5,11 @@ name: commit-messages
 # local commit-msg hook (D8-A: scripts/check-commit-msg.sh is the single
 # source of truth; this workflow adds no check logic of its own).
 # Tip-only scope (D10-A): cannot fail on historical commits.
+# On pull_request events it also checks the PR TITLE with the same checker:
+# this repo merges via merge commits only (squash/rebase disabled) and the
+# merge commit message is written from the PR text, so a non-conforming
+# title becomes a non-conforming merge-commit heading and fails the push
+# check on main after the merge (observed: PR #28 / merge 5a6a866).
 
 on:
   push:
@@ -27,3 +32,9 @@ jobs:
 
       - name: Check tip commit message
         run: git log -1 --pretty=%B > "$RUNNER_TEMP/msg" && sh scripts/check-commit-msg.sh "$RUNNER_TEMP/msg"
+
+      - name: Check PR title
+        if: github.event_name == 'pull_request'
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: printf '%s\n' "$PR_TITLE" > "$RUNNER_TEMP/title" && sh scripts/check-commit-msg.sh "$RUNNER_TEMP/title"
