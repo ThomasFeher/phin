@@ -1493,6 +1493,122 @@ fn second_import_appends_nothing() {
     }
 }
 
+/// Write one extension-less, lossy mailbox into the data directory and import
+/// it: the probe claims it by its `From ` opening, the lossy read keeps the
+/// one receipt alive, and the store answers with exactly that one annotation.
+fn scenario_lossy_extensionless_mailbox(dir: &PathBuf, daemon: &mut DaemonChild) -> Option<String> {
+    let import_dir = dir.join("mail-in");
+    create_scratch_dir(&import_dir);
+    // A Thunderbird-shaped name (a UTF-8 umlaut, NO extension) and a body
+    // holding ONE lone Latin-1 ä byte (0xE4) where UTF-8 would need a
+    // two-byte sequence — the exact corruption observed in a real profile.
+    let receipt = b"From payments@example.com Fri Mar 01 12:00:00 2024\n\
+From: payments@example.com\n\
+To: tobias@example.com\n\
+Subject: Your PayPal payment receipt\n\
+Date: 01 Mar 2024 12:00:00 +0100\n\
+Content-Type: text/plain; charset=UTF-8\n\
+\n\
+Betrag: -39,99 EUR\n\
+Grund: B\xe4ckerei\n\
+\n\
+PayPal\n";
+    let mailbox = import_dir.join("Einkäufe");
+    match std::fs::write(&mailbox, receipt) {
+        Err(reason) => {
+            return Some(format!(
+                "the scratch mailbox could not be written: {reason}"
+            ));
+        }
+        Ok(()) => {}
+    }
+    let host = daemon.host.to_string();
+    let port = daemon.port;
+    let nonce = daemon.nonce.to_string();
+    if nonce.len() != 16 {
+        return Some("the daemon child never wrote its lock file".to_string());
+    }
+    let mut session = match handshaked_session(&host, port, &nonce) {
+        None => {
+            return Some(
+                "the handshake of the session did not answer with the nonce echoed".to_string(),
+            );
+        }
+        Some(held) => held,
+    };
+    if !write_frame(&mut session.writer, &import_dir_command(&import_dir)) {
+        return Some("the import line could not be written".to_string());
+    }
+    if !read_until_terminal(&mut session) {
+        return Some(format!(
+            "the import never reached its terminal event, having read {:?}",
+            kinds_of(&session.events)
+        ));
+    }
+    let mut events: Vec<Event> = Vec::new();
+    drain(&mut session, &mut events);
+    if terminal_cmd(&events) != "import".to_string() {
+        return Some(format!(
+            "the terminal event of the import did not name import: {:?}",
+            kinds_of(&events)
+        ));
+    }
+    if counter_of(&events, "added") != 0 {
+        return Some(format!(
+            "the added counter is {}, not 0: mail never creates transactions",
+            counter_of(&events, "added")
+        ));
+    }
+    if counter_of(&events, "annotations") != 1 {
+        return Some(format!(
+            "the annotations counter is {}, not the 1 of the lossy receipt",
+            counter_of(&events, "annotations")
+        ));
+    }
+    let store = read_store(dir);
+    if store.annotations.len() != 1 {
+        return Some(format!(
+            "the store holds {} annotations, not 1",
+            store.annotations.len()
+        ));
+    }
+    let text = store.annotations[0].text.clone();
+    if !text.contains('\u{FFFD}') || !text.contains("ckerei") {
+        return Some(format!(
+            "the stored annotation text lost the corrupt byte's message: {text}"
+        ));
+    }
+    if store.markers.is_empty() {
+        return Some("the mailbox left no resume marker".to_string());
+    }
+    // The documented end of a session: `shutdown`, and the lock goes with it.
+    if !write_frame(&mut session.writer, &shutdown_command()) {
+        return Some("the shutdown line could not be written".to_string());
+    }
+    return None;
+}
+
+#[test]
+fn a_lossy_extensionless_mailbox_imports() {
+    // The real-world Thunderbird case end to end: a profile stores its folders
+    // as extension-less files, and a real profile held lone Latin-1 umlaut
+    // bytes inside a mostly UTF-8 mailbox. The import must claim the
+    // extension-less file (the separator probe), read it LOSSILY (the strict
+    // read failed the whole file), and annotate the one PayPal receipt — the
+    // corrupt byte becoming the replacement character in the stored text.
+    let dir = scratch("a_lossy_extensionless_mailbox_imports".to_string());
+    let port = free_port();
+    let mut daemon = start_daemon(&dir, "127.0.0.1".to_string(), port, 30);
+    let complaint = scenario_lossy_extensionless_mailbox(&dir, &mut daemon);
+    match teardown(&mut daemon, &dir, complaint, true) {
+        None => {}
+        Some(why) => {
+            println!("{why}");
+            assert!(false);
+        }
+    }
+}
+
 #[test]
 fn cancel_leaves_files_valid() {
     // The doc's "Cancellation" contract in the only form a whole-command daemon

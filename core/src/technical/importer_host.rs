@@ -29,12 +29,15 @@
 //! (planning decision 13); each one accepts only its own marker, so a bank B
 //! statement is `Unsupported` as far as bank A is concerned and a GLS
 //! statement is nobody's but the GLS reader's. The mailbox entry is the one
-//! built-in decision 13 identifies by
-//! EXTENSION (`.mbox`, case-insensitive): mailbox content is arbitrary text no
-//! content marker could single out — and it never yields transactions (R002,
-//! see [`BuiltInMbox]).
+//! built-in decision 13 identifies by NAME: the `.mbox` extension
+//! (case-insensitive), or — for an EXTENSION-LESS file — the mbox separator
+//! `From ` at byte 0, because a Thunderbird profile stores each folder as an
+//! extension-less file (`ImapMail/<server>/<Folder>`, read-only input per
+//! architecture.md) whose extension cannot identify it. It never yields
+//! transactions (R002, see [`BuiltInMbox]).
 
 use std::cell::RefCell;
+use std::io::Read;
 use std::path::Path;
 
 use serde_json::Map;
@@ -47,6 +50,7 @@ use crate::technical::id::source_basename;
 use crate::technical::id::transaction_base_id;
 use crate::technical::link::CONF_PENDING;
 use crate::technical::mail_annotate::annotation_id;
+use crate::technical::mbox;
 use crate::technical::parse_bank_a::ParseReport;
 use crate::technical::parse_bank_a::parse_bank_a;
 use crate::technical::parse_bank_b::parse_bank_b;
@@ -273,10 +277,16 @@ impl Importer for BuiltInBankGls {
     }
 }
 
-/// The built-in mailbox entry of plan item 4.5: it recognizes a mailbox by its
-/// `.mbox` extension (case-insensitive) — the one built-in probing by
-/// EXTENSION, because mailbox content is arbitrary text no content marker
-/// could single out (planning decision 13).
+/// The built-in mailbox entry of plan item 4.5: it recognizes a mailbox by
+/// NAME — the `.mbox` extension (case-insensitive), or, for an
+/// EXTENSION-LESS file, the mbox separator [`mbox::SEPARATOR`] at byte 0.
+/// The extension half exists because mailbox content is arbitrary text no
+/// content marker could single out (planning decision 13); the separator half
+/// is the one narrow exception — a Thunderbird profile stores each folder as
+/// an extension-less file (read-only input per architecture.md), so the
+/// extension cannot identify it there. Only an extension-less file is ever
+/// content-probed, and only with the one byte sequence the mbox reader itself
+/// splits messages on.
 ///
 /// It NEVER yields transactions: R002 (`doc/architecture/architecture.md`
 /// "Mail as annotation") pins that mail becomes an annotation OF a
@@ -294,13 +304,23 @@ impl Importer for BuiltInMbox {
     }
 
     fn probe(&self, path: &Path) -> ProbeKind {
-        // Extension-only, never reading the file: the probe must be cheap and
-        // cannot fail, and no CONTENT of an mbox file is a reliable marker.
-        return if extension_is(path, "mbox") {
-            ProbeKind::Dialect(DIALECT_MBOX.to_string())
-        } else {
-            ProbeKind::Unsupported
-        };
+        // The extension half: claimed without reading the file, because no
+        // CONTENT of an mbox file is a reliable marker (decision 13).
+        if extension_is(path, "mbox") {
+            return ProbeKind::Dialect(DIALECT_MBOX.to_string());
+        }
+        // The separator half, for EXTENSION-LESS files only: a Thunderbird
+        // profile stores each folder as one (INBOX, Gesendet, ...), so the
+        // extension cannot identify them. A five-byte peek at the separator
+        // the mbox reader splits on is the cheap, total stand-in — a file
+        // that cannot be read is declined, so the probe still cannot fail.
+        // A file WITH an extension is never content-probed: the profile's
+        // .msf indexes and the statement readers' files stay on their own
+        // identification paths.
+        if path.extension().is_none() && starts_with_mbox_separator(path) {
+            return ProbeKind::Dialect(DIALECT_MBOX.to_string());
+        }
+        return ProbeKind::Unsupported;
     }
 
     fn extract_transactions(&self, _path: &Path) -> Result<Extracted, ImportError> {
@@ -1221,6 +1241,22 @@ fn extension_is(path: &Path, expected: &str) -> bool {
     };
 }
 
+/// True when `path` names a readable file whose first bytes are the mbox
+/// separator [`mbox::SEPARATOR`] — the content half of the extension-less
+/// probe of [`BuiltInMbox`]. Every failure (missing, a directory,
+/// unreadable, shorter than the separator) declines: the probe cannot fail.
+fn starts_with_mbox_separator(path: &Path) -> bool {
+    let mut file = match std::fs::File::open(path) {
+        Ok(opened) => opened,
+        Err(_) => return false,
+    };
+    let mut head = [0u8; mbox::SEPARATOR.len()];
+    return match file.read_exact(&mut head) {
+        Ok(()) => head == mbox::SEPARATOR.as_bytes(),
+        Err(_) => false,
+    };
+}
+
 /// Locate `testdata/` relative to the test's working directory.
 ///
 /// Copied from the same pattern `crate::technical::id`,
@@ -2075,6 +2111,91 @@ fn mbox_file_is_accepted_by_the_mbox_builtin_only_and_yields_no_transactions() {
     );
 
     remove_scratch("mbox_host");
+}
+
+#[test]
+fn extensionless_mailbox_file_is_accepted_by_the_mbox_builtin_only() {
+    // A Thunderbird profile stores each folder as an extension-less file
+    // (INBOX, Gesendet, ...); the host must claim exactly such a file with
+    // the mbox entry ALONE, and R002 must hold through it: zero transactions
+    // and the one pinned warning.
+    let mailbox = scratch_file(
+        "mbox_host",
+        "INBOX",
+        b"From anna@example.com Mon Apr 01 12:00:00 2024\nFrom: anna@example.com\nSubject: hi\n\nhello\n",
+    );
+    let host = Host {
+        importers: builtin_importers(),
+    };
+    let outcome = import_file(&host, &mailbox);
+
+    let accepted: Vec<(String, String)> = outcome.accepted_by.clone();
+    assert!(
+        accepted == [(NAME_BUILT_IN_MBOX.to_string(), DIALECT_MBOX.to_string())],
+        "accepted_by: {accepted:?}"
+    );
+    assert!(
+        outcome.failed.is_empty(),
+        "the mailbox entry must not fail here: {:?}",
+        outcome.failed
+    );
+    assert!(
+        outcome.transactions.is_empty(),
+        "R002: an extension-less mailbox never yields transactions: {:?}",
+        outcome.transactions
+    );
+    assert!(
+        outcome.warnings == [MBOX_NO_TRANSACTIONS.to_string()],
+        "the R002 warning: {:?}",
+        outcome.warnings
+    );
+
+    remove_scratch("mbox_host");
+}
+
+#[test]
+fn the_extensionless_probe_claims_only_the_separator_at_byte_zero() {
+    // The content half of the probe, pinned in every direction: what claims,
+    // what declines, and that a file WITH an extension is never read at all.
+    let mailbox = BuiltInMbox;
+    let dialect = ProbeKind::Dialect(DIALECT_MBOX.to_string());
+    let receipt = b"From anna@example.com Mon Apr 01 12:00:00 2024\n\nhello\n";
+
+    // Thunderbird-shaped names: spaces, a MIME-encoded umlaut.
+    let folder = scratch_file("mbox_probe", "Alle Nachrichten", receipt);
+    assert_eq!(mailbox.probe(&folder), dialect, "a spaced folder name");
+    let encoded = scratch_file("mbox_probe", "Entw&APw-rfe", receipt);
+    assert_eq!(mailbox.probe(&encoded), dialect, "a MIME-encoded name");
+
+    // "From" WITHOUT the trailing space is not the separator.
+    let fromage = scratch_file("mbox_probe", "Fromage", b"Fromage is a cheese\n");
+    assert_eq!(mailbox.probe(&fromage), ProbeKind::Unsupported);
+
+    // Other extension-less content declines: text, a lock-file number.
+    let note = scratch_file("mbox_probe", "README", b"hello\n");
+    assert_eq!(mailbox.probe(&note), ProbeKind::Unsupported);
+    let lock = scratch_file("mbox_probe", "parent.lock", b"12345\n");
+    assert_eq!(mailbox.probe(&lock), ProbeKind::Unsupported);
+
+    // An empty file, and a path that does not exist: the probe cannot fail.
+    let empty = scratch_file("mbox_probe", "empty", b"");
+    assert_eq!(mailbox.probe(&empty), ProbeKind::Unsupported);
+    let missing = scratch_root().join("mbox_probe").join("no-such-file");
+    assert_eq!(mailbox.probe(&missing), ProbeKind::Unsupported);
+
+    // An extension is NEVER content-probed: the profile's .msf index stays
+    // declined even when its bytes would pass the separator check, and a
+    // .mbox file is claimed by the extension ALONE.
+    let index = scratch_file("mbox_probe", "INBOX.msf", receipt);
+    assert_eq!(
+        mailbox.probe(&index),
+        ProbeKind::Unsupported,
+        "an .msf index"
+    );
+    let plain = scratch_file("mbox_probe", "thread.mbox", b"no separator here\n");
+    assert_eq!(mailbox.probe(&plain), dialect, "the extension alone claims");
+
+    remove_scratch("mbox_probe");
 }
 
 #[test]

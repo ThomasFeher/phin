@@ -97,10 +97,14 @@ child they spawn, and the default address is `127.0.0.1:47623` (the
 
 A main feature: mail refines the expense record without ever creating a
 transaction (requirement R002 — `doc/architecture/architecture.md`, "Mail as
-annotation"). Importing a `.mbox` file — e.g. an exported Thunderbird folder —
-yields *annotations*: a merchant hint from a PayPal receipt, the purchased
-items of an attached invoice. Every annotation is matched against the imported
-transactions automatically.
+annotation"). Importing a mailbox file yields *annotations*: a merchant hint
+from a PayPal receipt, the purchased items of an attached invoice. Every
+annotation is matched against the imported transactions automatically.
+
+The importer claims a file named `*.mbox` (case-insensitive), or an
+extension-less file that starts with the mbox separator `From ` — the layout
+a Thunderbird profile stores its folders in (`ImapMail/<server>/<Folder>`),
+which phin reads in place and never modifies.
 
 Import the bank statements first — annotations link onto existing transactions —
 then the mailbox. With the bundled fixtures:
