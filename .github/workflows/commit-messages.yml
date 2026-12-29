@@ -6,10 +6,12 @@ name: commit-messages
 # source of truth; this workflow adds no check logic of its own).
 # Tip-only scope (D10-A): cannot fail on historical commits.
 # On pull_request events it also checks the PR TITLE with the same checker:
-# this repo merges via merge commits only (squash/rebase disabled) and the
-# merge commit message is written from the PR text, so a non-conforming
-# title becomes a non-conforming merge-commit heading and fails the push
-# check on main after the merge (observed: PR #28 / merge 5a6a866).
+# this repo merges via merge commits only (squash/rebase disabled) and its
+# merge settings (merge_commit_title=PR_TITLE, merge_commit_message=PR_BODY)
+# build the merge commit's message from the PR title and body (GitHub appends
+# " (#<PR>)" to the title), so a non-conforming title becomes a non-conforming
+# merge-commit heading and fails the push check on main after the merge
+# (observed: PR #28 / merge 5a6a866).
 
 on:
   push:
