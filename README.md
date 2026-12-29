@@ -89,6 +89,66 @@ The daemon's own flags (`--serve`, `--address=`, `--port=`, `--data-dir=`,
 child they spawn, and the default address is `127.0.0.1:47623` (the
 `core.address` / `core.port` keys of `phin.toml`).
 
+## Mail as annotations (matching expenses to purchases)
+
+A main feature: mail refines the expense record without ever creating a
+transaction (requirement R002 — `doc/architecture/architecture.md`, "Mail as
+annotation"). Importing a `.mbox` file — e.g. an exported Thunderbird folder —
+yields *annotations*: a merchant hint from a PayPal receipt, the purchased
+items of an attached invoice. Every annotation is matched against the imported
+transactions automatically.
+
+Import the bank statements first — annotations link onto existing transactions —
+then the mailbox. With the bundled fixtures:
+
+```sh
+./target/debug/phin-cli --data-dir=/tmp/phin-mail-demo import "$PWD/testdata/bank_a.pdf"
+# import: added=6; annotations=0; linked=0
+./target/debug/phin-cli --data-dir=/tmp/phin-mail-demo import "$PWD/testdata/mail_paypal.mbox"
+# import: added=0; annotations=9; linked=1
+```
+
+A transaction is a candidate for a mail fact when its amount equals the fact's
+amount, its date lies within ±3 days of the message's `Date:` header, and the
+fact's counterparty hint (if any) appears in the annotation's text or items.
+The outcome decides what happens next:
+
+- exactly one candidate — the annotation links automatically (confidence 0.9);
+- several candidates — the annotation stays *pending* (confidence 0.4) and a
+  log line names the candidates;
+- none — the annotation is an orphan (confidence 0.0).
+
+Resolve the pending links with the annotation id `list-pending` prints:
+
+```sh
+./target/debug/phin-cli --data-dir=/tmp/phin-mail-demo list-pending
+./target/debug/phin-cli --data-dir=/tmp/phin-mail-demo confirm-annotation ANNID --id=TXID
+./target/debug/phin-cli --data-dir=/tmp/phin-mail-demo confirm-annotation ANNID --reject
+```
+
+Confirming appends the decision to `annotations.csv` (append-only storage, so
+the pending row folds away instead of being rewritten); the GUI shows the
+pending list and the confirm/reject controls, the TUI has no pending view yet —
+that step runs through the CLI.
+
+What the mbox importer extracts:
+
+- **PayPal receipts** — `Subject:` exactly `Your PayPal payment receipt`, with
+  a `Betrag:` line (the amount, printed sign kept) and a `Grund:` line (the
+  counterparty hint). Any other message is ignored unless it carries an
+  attachment.
+- **PDF attachments** — their statement rows are parsed and flattened into the
+  annotation's items (e.g. `2024-02-24 REWE MARKT 12 -34,56 €`); the fact
+  amount is the sum of the rows. Extraction needs poppler's `pdftotext`
+  installed; an attachment that fails to parse still yields the annotation,
+  with empty items.
+
+The log warning `mail importers never yield transactions (R002)` is expected,
+not an error. Annotations live in `annotations.csv`
+(`id;ref;text;items;source;confidence`) with the mbox they came from as
+provenance; re-importing a mailbox is idempotent — the reader resumes from
+`state/markers.csv`.
+
 ## Data files
 
 All state lives in the data directory (default: the current working directory,
