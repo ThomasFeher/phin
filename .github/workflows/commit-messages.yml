@@ -12,6 +12,9 @@ name: commit-messages
 # " (#<PR>)" to the title), so a non-conforming title becomes a non-conforming
 # merge-commit heading and fails the push check on main after the merge
 # (observed: PR #28 / merge 5a6a866).
+# The title is fetched LIVE (gh pr view), never from the event payload:
+# GitHub freezes the payload at trigger time and re-runs replay it, so a
+# payload title would keep failing a re-run after the title was fixed.
 
 on:
   push:
@@ -35,8 +38,13 @@ jobs:
       - name: Check tip commit message
         run: git log -1 --pretty=%B > "$RUNNER_TEMP/msg" && sh scripts/check-commit-msg.sh "$RUNNER_TEMP/msg"
 
+      # Live fetch, NOT the event payload: re-runs replay the frozen payload,
+      # so a payload title would keep failing a re-run after a title fix.
       - name: Check PR title
         if: github.event_name == 'pull_request'
         env:
-          PR_TITLE: ${{ github.event.pull_request.title }}
-        run: printf '%s\n' "$PR_TITLE" > "$RUNNER_TEMP/title" && sh scripts/check-commit-msg.sh "$RUNNER_TEMP/title"
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          gh pr view "$PR_NUMBER" --json title --jq .title > "$RUNNER_TEMP/title"
+          sh scripts/check-commit-msg.sh "$RUNNER_TEMP/title"
