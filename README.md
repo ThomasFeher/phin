@@ -66,6 +66,10 @@ commands:
   confirm-annotation ANNOTATION (--id=TXID | --reject)
                                      accept or reject one pending annotation link
   list-pending                       list the pending annotation links
+  list-categories                      list the categories of the tree, in file order
+  list-unclassified [--year=YEAR]      list the transactions no rule or model classified
+  add-category NAME [PARENT]           append one node to the category tree (PARENT is a parent:child path)
+  assign-categories                    ask for a category for each unclassified transaction (interactive)
   shutdown                           exit the daemon
 ```
 
