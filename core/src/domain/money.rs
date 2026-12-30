@@ -8,6 +8,37 @@
 //! disambiguates a lone dot is documented on [`parse`]; every input that does
 //! not fit it yields a typed error rather than a panic.
 
+/// A money value: an integer minor-unit amount together with the record's
+/// ISO-4217 currency code. The settlement currency is EUR (see the module
+/// doc), but the code is carried per record. This is the domain model behind
+/// gate decision D1 (ADR: money-domain-model): `Transaction` will hold it and
+/// display sites construct it from wire rows. The type is inert — it neither
+/// formats nor parses; [`print`] and [`parse`] remain the canonical
+/// conversions. Equality covers both fields: the currency is part of a money
+/// value's identity, mirroring the content-hash semantics, under which a USD
+/// record hashes differently than its EUR twin.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Money {
+    /// The amount in minor units (cents), never a floating point number.
+    pub amount: i64,
+    /// ISO-4217 code of the currency the amount is counted in (e.g. `EUR`).
+    /// Carried per record even though only one settlement currency is
+    /// supported; the code is stored as given, without validation.
+    pub currency: String,
+}
+
+impl Money {
+    /// Build a [`Money`] from a minor-unit amount and a currency code; the
+    /// code is stored as given (the wire convention is three upper-case
+    /// letters, see [`crate::domain::transaction`]).
+    pub fn new(amount: i64, currency: &str) -> Self {
+        return Money {
+            amount: amount,
+            currency: currency.to_string(),
+        };
+    }
+}
+
 /// Reason an amount string could not be read as a count of cents.
 #[derive(Debug, Eq, PartialEq)]
 pub enum ParseError {
@@ -281,4 +312,20 @@ fn sign_and_grouping_are_rendered() {
     assert!(print(100000000) == "1.000.000,00 €");
     assert!(print(5) == "0,05 €");
     assert!(print(0) == "0,00 €");
+}
+
+#[test]
+fn money_holds_amount_and_currency() {
+    let eur = Money::new(-123456, "EUR");
+    assert_eq!(eur.amount, -123456);
+    assert_eq!(eur.currency, "EUR");
+    let usd = Money::new(250, "USD");
+    assert_eq!(usd.amount, 250);
+    assert_eq!(usd.currency, "USD");
+}
+
+#[test]
+fn money_equality_covers_currency() {
+    assert_ne!(Money::new(-123456, "EUR"), Money::new(-123456, "USD"));
+    assert_eq!(Money::new(1234, "USD"), Money::new(1234, "USD"));
 }
