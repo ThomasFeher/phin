@@ -9,8 +9,8 @@
 //! unknown table gets [`None`] (it stays a plain table).
 //!
 //! The module's only `core` reach is the canonical money printer behind
-//! [`money_text`] (D2=C — the TUI precedent: core VALUE types + money printer,
-//! NO transport or daemon logic).
+//! [`money_text`] and [`money_text_with_currency`] (D2=C — the TUI precedent:
+//! core VALUE types + money printer, NO transport or daemon logic).
 //!
 //! Value semantics: a [`Series`] value is `Some(f64)` for a plottable cell —
 //! a JSON integer in minor units (money) or a whole count — and `None` for
@@ -313,11 +313,64 @@ pub fn graph_spec_for(table: &Value) -> Option<GraphSpec> {
 }
 
 /// Render minor units as the canonical money text — a direct delegation to
-/// [`money::print`] (D2=C: the GUI reaches the ONE canonical formatter, the
-/// TUI precedent; this module is view-side, outside model.rs's hygiene gate).
-/// The graphs' axis labels and tooltips (T2/T3) go through here.
+/// [`money::print_with_currency`] with the default settlement currency EUR
+/// (D2=C: the GUI reaches the ONE canonical formatter, the TUI precedent;
+/// this module is view-side, outside model.rs's hygiene gate). The graphs'
+/// axis labels and tooltips (T2/T3) go through here.
 pub fn money_text(minor_units: i64) -> String {
-    return money::print(minor_units);
+    return money::print_with_currency(minor_units, "EUR");
+}
+
+/// The currency-aware form of the canonical money text — a direct delegation
+/// to [`money::print_with_currency`] with the record's OWN currency code:
+/// EUR/empty renders the default ` €`, any other code REPLACES it (`12,34
+/// USD`). The assign window's entry labels and detail pane (T4) go through
+/// here — view-side, outside model.rs's hygiene gate (D2=C).
+pub fn money_text_with_currency(minor_units: i64, currency: &str) -> String {
+    return money::print_with_currency(minor_units, currency);
+}
+
+/// The table's `column_types` as owned strings — the typed input of
+/// [`join_cells_typed`]. EMPTY when the key is missing, is not an array, or
+/// holds a non-string entry (a malformed wire table: every column then
+/// renders untyped — exactly the behavior without the key, never a panic).
+pub fn column_types_of(table: &Value) -> Vec<String> {
+    return string_list(table, "column_types")
+        .map(|types| types.into_iter().map(String::from).collect())
+        .unwrap_or_default();
+}
+
+/// The view-side typed sibling of `view.rs::join_cells` (D2=C): ONE row of
+/// the analyze tables joined for a plain text row, with the table's
+/// `column_types` (one entry per column, from [`column_types_of`]) deciding
+/// how the NUMERIC cells render — a `"money"`-typed column's integer cell
+/// becomes the canonical money text ([`money_text`], the DEFAULT ` €`: the
+/// wire carries no per-row currency, `Kind::Money` IS the settlement
+/// currency). String cells pass through BARE — the per-cell `"overflow"`
+/// marker (a string cell, even in a money column) and every text cell are
+/// untouched; every other cell renders as the JSON says (counts/dates keep
+/// raw digits). A cell without a type entry (column-count mismatch) falls
+/// back to untyped; a non-integer money cell falls back to `cell.to_string()`
+/// (never a panic). Non-array input → `String::new()` — the untyped joiner's
+/// `_other` arm.
+pub fn join_cells_typed(cells: &Value, column_types: &[String]) -> String {
+    let row = match cells {
+        Value::Array(row) => row,
+        _other => return String::new(),
+    };
+    let mut parts = Vec::<String>::with_capacity(row.len());
+    for (index, cell) in row.iter().enumerate() {
+        let is_money = column_types.get(index).map(String::as_str) == Some("money");
+        match cell {
+            Value::String(text) => parts.push(text.to_string()),
+            Value::Number(number) if is_money => match number.as_i64() {
+                Some(minor_units) => parts.push(money_text(minor_units)),
+                None => parts.push(cell.to_string()),
+            },
+            _other => parts.push(cell.to_string()),
+        }
+    }
+    return parts.join(" | ");
 }
 
 /// The x argument of the `index`-th bar of a `count`-wide grouped bar at the

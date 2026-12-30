@@ -747,7 +747,11 @@ fn fixture_gls_exact() {
 
     // The amounts in the order the statement prints them: `S` lands negative
     // (debit), `H` lands positive (credit).
-    let amounts: Vec<i64> = report.transactions.iter().map(|row| row.amount).collect();
+    let amounts: Vec<i64> = report
+        .transactions
+        .iter()
+        .map(|row| row.money.amount)
+        .collect();
     assert!(
         amounts
             == [
@@ -817,7 +821,7 @@ fn fixture_gls_exact() {
             "counterparty must stay empty: {:?}",
             row
         );
-        assert!(row.currency == "EUR");
+        assert!(row.money.currency == "EUR");
         assert!(row.source == "gls.pdf");
     }
 
@@ -941,8 +945,8 @@ fn year_rolls_back_for_december_rows_of_a_january_statement() {
     assert!(report.transactions.len() == 2, "{:?}", report.transactions);
     assert!(report.transactions[0].date == "2024-12-15");
     assert!(report.transactions[1].date == "2025-01-02");
-    assert!(report.transactions[0].amount == -50000);
-    assert!(report.transactions[1].amount == -1299);
+    assert!(report.transactions[0].money.amount == -50000);
+    assert!(report.transactions[1].money.amount == -1299);
     // The continuation lines fold into the description ...
     assert!(report.transactions[0].description == "Dauerauftragsbelast Vermieter Fix GmbH");
     // ... including wrapped full `DD.MM.YYYY` text (never a row: its first
@@ -975,8 +979,8 @@ fn year_fallback_rolls_forward_from_the_opening_anchor() {
     assert!(report.transactions.len() == 2);
     assert!(report.transactions[0].date == "2025-01-02");
     assert!(report.transactions[1].date == "2024-12-31");
-    assert!(report.transactions[0].amount == 240000);
-    assert!(report.transactions[1].amount == 1234);
+    assert!(report.transactions[0].money.amount == 240000);
+    assert!(report.transactions[1].money.amount == 1234);
 }
 
 #[test]
@@ -1011,7 +1015,11 @@ fn direction_letters_decide_the_sign_redundant_sign_loses() {
         "warnings: {:?}",
         report.warnings
     );
-    let amounts: Vec<i64> = report.transactions.iter().map(|row| row.amount).collect();
+    let amounts: Vec<i64> = report
+        .transactions
+        .iter()
+        .map(|row| row.money.amount)
+        .collect();
     assert!(amounts == [4200, -1300, -700], "amounts: {amounts:?}");
 }
 
@@ -1069,7 +1077,11 @@ fn broken_variant_warns_and_keeps_rows() {
         "the warning must carry the row: {:?}",
         report.warnings[0]
     );
-    let amounts: Vec<i64> = report.transactions.iter().map(|row| row.amount).collect();
+    let amounts: Vec<i64> = report
+        .transactions
+        .iter()
+        .map(|row| row.money.amount)
+        .collect();
     assert!(amounts == [-750, 100000], "amounts: {amounts:?}");
     for row in &report.transactions {
         assert!(
@@ -1096,7 +1108,7 @@ fn missing_statement_marker_warns_but_still_parses() {
             }]
     );
     assert!(report.transactions.len() == 1);
-    assert!(report.transactions[0].amount == 1234);
+    assert!(report.transactions[0].money.amount == 1234);
     assert!(report.transactions[0].date == "2024-12-31");
     assert!(report.transactions[0].counterparty == *"");
 }
@@ -1137,8 +1149,8 @@ fn letter_spaced_marker_is_recognized_and_the_rows_parse() {
     assert!(report.transactions.len() == 2, "{:?}", report.transactions);
     assert!(report.transactions[0].date == "2024-12-15");
     assert!(report.transactions[1].date == "2025-01-02");
-    assert!(report.transactions[0].amount == -50000);
-    assert!(report.transactions[1].amount == -1299);
+    assert!(report.transactions[0].money.amount == -50000);
+    assert!(report.transactions[1].money.amount == -1299);
     assert!(report.transactions[0].description == "Dauerauftragsbelast Vermieter Fix GmbH");
     assert!(
         report.transactions[1].description == "Kartenzahlung girocard PN:931 KRIMKRAM KRAMLADEN"
@@ -1219,7 +1231,7 @@ fn letter_spaced_text_never_joins_a_split_row_tail() {
                 05.01. 05.01. Kartenzahlung girocard 500,0 0 S\n";
     let report = parse_bank_gls_text(text, "split_tail_gls.pdf");
     assert!(report.transactions.len() == 1, "{:?}", report.transactions);
-    let amount = report.transactions[0].amount;
+    let amount = report.transactions[0].money.amount;
     assert!(
         amount != -50000,
         "the split amount must not be joined: {amount}"
@@ -1270,7 +1282,11 @@ fn fixture_gls_spaced_parses_end_to_end() {
         report.warnings
     );
     assert!(report.transactions.len() == 4, "{:?}", report.transactions);
-    let amounts: Vec<i64> = report.transactions.iter().map(|row| row.amount).collect();
+    let amounts: Vec<i64> = report
+        .transactions
+        .iter()
+        .map(|row| row.money.amount)
+        .collect();
     assert!(
         amounts == [-2990, -1975, 125000, -1275],
         "amounts: {amounts:?}"
@@ -1301,7 +1317,7 @@ fn fixture_gls_spaced_parses_end_to_end() {
     );
     for row in &report.transactions {
         assert!(row.counterparty == *"");
-        assert!(row.currency == "EUR");
+        assert!(row.money.currency == "EUR");
         assert!(row.source == "gls_spaced.pdf");
         assert!(row.id == transaction_base_id(row));
     }
@@ -1337,7 +1353,9 @@ fn header_and_balance_lines_never_yield_transactions() {
     let report = parse_bank_gls_text(&text, "gls.pdf");
     for row in &report.transactions {
         assert!(
-            row.amount != 1234567 && row.amount != 1188035 && row.amount != 1409990,
+            row.money.amount != 1234567
+                && row.money.amount != 1188035
+                && row.money.amount != 1409990,
             "a balance or running-total amount must not become a transaction: {:?}",
             row
         );

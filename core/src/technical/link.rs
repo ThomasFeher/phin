@@ -175,7 +175,7 @@ fn is_candidate(fact: &AnnotatedMail, transaction: &Transaction, fact_days: i64)
     if difference > DATE_WINDOW_DAYS || difference < -DATE_WINDOW_DAYS {
         return false;
     }
-    if transaction.amount != fact.amount {
+    if transaction.money.amount != fact.amount {
         return false;
     }
     return hint_satisfied(fact);

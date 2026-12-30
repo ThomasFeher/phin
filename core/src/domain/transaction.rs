@@ -16,6 +16,7 @@
 
 use super::date::ParseError as DateParseError;
 use super::date::parse as date_parse;
+use super::money::Money;
 use super::money::ParseError as MoneyParseError;
 use super::money::parse as money_parse;
 
@@ -34,10 +35,11 @@ pub enum BuildError {
 }
 
 /// One movement of money, with the sign convention that runs through all of
-/// phin: `amount` is a count of minor units (cents) of the settlement currency,
-/// never a float. `amount > 0` is income (money coming in, e.g. a salary or a
-/// sale to the account owner), `amount < 0` is an expense (money spent from the
-/// account), and `amount == 0` is neutral: neither income nor expense.
+/// phin: `money.amount` is a count of minor units (cents) of the settlement
+/// currency, never a float. `money.amount > 0` is income (money coming in,
+/// e.g. a salary or a sale to the account owner), `money.amount < 0` is an
+/// expense (money spent from the account), and `money.amount == 0` is
+/// neutral: neither income nor expense.
 #[derive(Debug, Eq, PartialEq)]
 pub struct Transaction {
     /// Opaque short content hash of the source record, plus an optional `#N`
@@ -47,14 +49,25 @@ pub struct Transaction {
     pub id: String,
     /// When the movement happened, in canonical `YYYY-MM-DD` storage form.
     pub date: String,
-    /// The movement in minor units (cents) of the settlement currency; see the
-    /// sign convention on the struct: positive is income, negative is expense,
-    /// zero is neutral.
-    pub amount: i64,
-    /// ISO-4217 code of the currency the amount is counted in (e.g. `EUR`).
-    /// Carried per record even though only one settlement currency is
-    /// supported; a foreign code is rejected by the importer, not converted.
-    pub currency: String,
+    /// The movement as a [`Money`] value: the minor-unit amount (cents) with
+    /// the record's ISO-4217 currency code; see the sign convention on the
+    /// struct: positive is income, negative is expense, zero is neutral.
+    ///
+    /// The currency code is carried per record and stored as given, without
+    /// validation (gate decision D6): any 3-ASCII-upper-case code is accepted
+    /// end-to-end. The importers check the FORMAT only — `currency_is_valid`
+    /// in `plugins/importer-rust/src/main.rs` and
+    /// `plugins/importer-python/importer.py` accepts any three upper-case
+    /// letters — and the store copies the code verbatim (`append` in
+    /// `core/src/technical/store_transactions.rs`); a foreign code is carried,
+    /// never converted or rejected. The built-in parsers emit `EUR` because
+    /// that is the currency the source statement prints — a `CURRENCY` source
+    /// constant in `parse_bank_a.rs`, `parse_bank_b.rs` and
+    /// `parse_bank_gls.rs` — not because anything enforces EUR. The per-record
+    /// code exists so that multi-currency stays a data and domain change, not
+    /// a refactor (the provisional "Single currency" decision,
+    /// `doc/architecture/architecture.md`).
+    pub money: Money,
     /// Merchant text as printed in the source document.
     pub description: String,
     /// Recognized counterparty name (e.g. `REWE MARKET`), empty when unknown.
@@ -158,8 +171,7 @@ pub fn from_stored(
     return Ok(Transaction {
         id: id.to_string(),
         date: date.to_string(),
-        amount: amount,
-        currency: currency.to_string(),
+        money: Money::new(amount, currency),
         description: description.to_string(),
         counterparty: counterparty.to_string(),
         source: source.to_string(),
@@ -167,11 +179,12 @@ pub fn from_stored(
 }
 
 impl Transaction {
-    /// True when the transaction is income, that is when `amount > 0`.
+    /// True when the transaction is income, that is when `money.amount > 0`.
     ///
-    /// Expenses (`amount < 0`) and neutral records (`amount == 0`) are both false.
+    /// Expenses (`money.amount < 0`) and neutral records (`money.amount == 0`)
+    /// are both false.
     pub fn is_income(&self) -> bool {
-        return self.amount > 0;
+        return self.money.amount > 0;
     }
 }
 
@@ -186,7 +199,7 @@ fn builds_fixture_rows_of_both_signs() {
         "REWE MARKET",
         "bank_a.pdf",
     );
-    assert!(expense.unwrap().amount == -3999);
+    assert!(expense.unwrap().money.amount == -3999);
     let income = from_parts(
         "dc0db110c4",
         "2024-01-15",
@@ -196,7 +209,7 @@ fn builds_fixture_rows_of_both_signs() {
         "TAXI BERLIN",
         "bank_a.pdf",
     );
-    assert!(income.unwrap().amount == 42000);
+    assert!(income.unwrap().money.amount == 42000);
 }
 
 #[test]
@@ -212,9 +225,9 @@ fn builds_normalize_the_layout_a_date() {
     );
     let built = row.unwrap();
     assert!(built.date == "2024-02-11");
-    assert!(built.amount == -2500);
+    assert!(built.money.amount == -2500);
     assert!(built.id == "140ef279a4");
-    assert!(built.currency == "EUR");
+    assert!(built.money.currency == "EUR");
     assert!(built.description == "TAXI AIRPORT; NIGHT");
     assert!(built.counterparty == "TAXI BERLIN");
     assert!(built.source == "bank_b1.pdf");
@@ -254,7 +267,7 @@ fn is_income_covers_both_signs_and_zero() {
         "bank_b2.pdf",
     )
     .unwrap();
-    assert!(neutral.amount == 0);
+    assert!(neutral.money.amount == 0);
     assert!(!neutral.is_income());
 }
 
@@ -270,8 +283,8 @@ fn amount_and_date_survive_a_round_trip() {
         "bank_a.pdf",
     )
     .unwrap();
-    assert!(super::money::print(row.amount) == "-39,99 €");
-    assert!(money_parse(&super::money::print(row.amount)).unwrap() == row.amount);
+    assert!(super::money::print(row.money.amount) == "-39,99");
+    assert!(money_parse(&super::money::print(row.money.amount)).unwrap() == row.money.amount);
     assert!(super::date::print(&row.date) == row.date);
     assert!(date_parse(&super::date::print(&row.date)).unwrap() == row.date);
 }
@@ -351,7 +364,7 @@ fn from_stored_accepts_raw_csv_row_values() {
         "REWE MARKET",
         "bank_a.pdf",
     );
-    assert!(expense.unwrap().amount == -3999);
+    assert!(expense.unwrap().money.amount == -3999);
     let second_occurrence = from_stored(
         "80c63211a8#2",
         "2024-03-05",
@@ -364,7 +377,7 @@ fn from_stored_accepts_raw_csv_row_values() {
     let built = second_occurrence.unwrap();
     assert!(built.id == "80c63211a8#2");
     assert!(built.date == "2024-03-05");
-    assert!(built.amount == -1500);
+    assert!(built.money.amount == -1500);
 }
 
 #[test]

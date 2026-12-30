@@ -384,7 +384,11 @@ fn fixture_b1_exact() {
     );
 
     // The amounts in the order the statement prints them.
-    let amounts: Vec<i64> = report.transactions.iter().map(|row| row.amount).collect();
+    let amounts: Vec<i64> = report
+        .transactions
+        .iter()
+        .map(|row| row.money.amount)
+        .collect();
     assert!(
         amounts == [-8990, -2500, 85000, -3456],
         "amounts: {amounts:?}"
@@ -430,7 +434,7 @@ fn fixture_b1_exact() {
             "counterparty must stay empty: {:?}",
             row
         );
-        assert!(row.currency == "EUR");
+        assert!(row.money.currency == "EUR");
         assert!(row.source == "bank_b1.pdf");
     }
 
@@ -482,7 +486,11 @@ fn fixture_b2_duplicate_pair_kept() {
         report.transactions
     );
 
-    let amounts: Vec<i64> = report.transactions.iter().map(|row| row.amount).collect();
+    let amounts: Vec<i64> = report
+        .transactions
+        .iter()
+        .map(|row| row.money.amount)
+        .collect();
     assert!(
         amounts == [-1590, -1500, -1500, -6789],
         "amounts: {amounts:?}"
@@ -560,7 +568,11 @@ fn broken_variant_warns_and_keeps_rows() {
         report.warnings[0]
     );
 
-    let amounts: Vec<i64> = report.transactions.iter().map(|row| row.amount).collect();
+    let amounts: Vec<i64> = report
+        .transactions
+        .iter()
+        .map(|row| row.money.amount)
+        .collect();
     assert!(amounts == [-8990, 85000, -3456], "amounts: {amounts:?}");
     for row in &report.transactions {
         assert!(
@@ -597,7 +609,7 @@ fn missing_statement_marker_warns_but_still_parses() {
             }]
     );
     assert!(report.transactions.len() == 1);
-    assert!(report.transactions[0].amount == -8990);
+    assert!(report.transactions[0].money.amount == -8990);
     assert!(report.transactions[0].description == "ALDI 4711");
     assert!(report.transactions[0].counterparty == "");
 }
@@ -616,7 +628,7 @@ fn header_and_summary_lines_never_yield_transactions() {
     // The summary total of the statement (700.54) is not a transaction.
     for row in &report.transactions {
         assert!(
-            row.amount != 70054,
+            row.money.amount != 70054,
             "the summary total must not become a transaction: {:?}",
             row
         );
@@ -680,7 +692,7 @@ fn unparseable_date_on_a_candidate_row_warns() {
     );
     assert!(report.warnings.len() == 1);
     assert!(report.warnings[0].line == 2, "{:?}", report.warnings[0]);
-    assert!(report.transactions[0].amount == -8990);
+    assert!(report.transactions[0].money.amount == -8990);
     assert!(report.transactions[0].counterparty == "");
 }
 
@@ -697,7 +709,7 @@ fn euro_sign_spelling_is_tolerated() {
         report.warnings
     );
     assert!(report.transactions.len() == 1);
-    assert!(report.transactions[0].amount == -8990);
+    assert!(report.transactions[0].money.amount == -8990);
     assert!(report.transactions[0].counterparty == *"");
 }
 

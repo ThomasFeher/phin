@@ -1005,7 +1005,7 @@ fn journey(dir: &PathBuf, port: &i64) -> Vec<String> {
             ));
             return complaints;
         }
-        Some(entry) => entry.transaction.amount,
+        Some(entry) => entry.transaction.money.amount,
     };
     let before_table =
         analyse_categories::income_expense_by_category(&store_view.entries, &tree, None);
@@ -1148,7 +1148,7 @@ fn journey(dir: &PathBuf, port: &i64) -> Vec<String> {
         match &entry.category {
             Classification::Category(path) => {
                 if *path == TARGET_CATEGORY {
-                    moved.push(entry.transaction.amount);
+                    moved.push(entry.transaction.money.amount);
                     if entry.transaction.id == target {
                         target_now = true;
                     }

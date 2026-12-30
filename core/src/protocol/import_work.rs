@@ -1367,8 +1367,8 @@ fn append_transaction_rows(
         let mut fields = Vec::<String>::new();
         fields.push(full.to_string());
         fields.push(candidate.date.to_string());
-        fields.push(candidate.amount.to_string());
-        fields.push(candidate.currency.to_string());
+        fields.push(candidate.money.amount.to_string());
+        fields.push(candidate.money.currency.to_string());
         fields.push(candidate.description.to_string());
         fields.push(candidate.counterparty.to_string());
         fields.push(candidate.source.to_string());

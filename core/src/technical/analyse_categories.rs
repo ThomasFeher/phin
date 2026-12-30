@@ -265,7 +265,7 @@ pub fn income_expense_by_category(
         }
         let path = bucket_path(&entry.category, tree);
         let bucket = bucket_with(&mut buckets, path);
-        add_amount(&mut bucket.totals, entry.transaction.amount);
+        add_amount(&mut bucket.totals, entry.transaction.money.amount);
     }
     for root in category::roots(tree).iter() {
         add_rows_of_subtree(tree, root, root, &buckets, &mut table);

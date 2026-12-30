@@ -340,7 +340,11 @@ fn fixture_a_yields_exact_transactions() {
     );
 
     // The amounts in the order the statement prints them.
-    let amounts: Vec<i64> = report.transactions.iter().map(|row| row.amount).collect();
+    let amounts: Vec<i64> = report
+        .transactions
+        .iter()
+        .map(|row| row.money.amount)
+        .collect();
     assert!(
         amounts == [-3999, -5990, 42000, -1847, -123456, -12990],
         "amounts: {amounts:?}"
@@ -393,7 +397,7 @@ fn fixture_a_yields_exact_transactions() {
             "counterparty must stay empty: {:?}",
             row
         );
-        assert!(row.currency == "EUR");
+        assert!(row.money.currency == "EUR");
         assert!(row.source == "bank_a.pdf");
     }
 
@@ -473,7 +477,11 @@ fn broken_variant_warns_and_keeps_rows() {
         report.warnings[0]
     );
 
-    let amounts: Vec<i64> = report.transactions.iter().map(|row| row.amount).collect();
+    let amounts: Vec<i64> = report
+        .transactions
+        .iter()
+        .map(|row| row.money.amount)
+        .collect();
     assert!(
         amounts == [-3999, 42000, -1847, -123456, -12990],
         "amounts: {amounts:?}"
@@ -516,7 +524,7 @@ fn two_column_number_stays_on_row() {
         report.transactions
     );
     let row = &report.transactions[0];
-    assert!(row.amount == -3999);
+    assert!(row.money.amount == -3999);
     assert!(row.description == "REWE MARKT 12");
     assert!(
         row.counterparty == *"",
@@ -540,7 +548,7 @@ fn header_and_summary_lines_never_yield_transactions() {
     // The summary total of the statement (-1.062,82) is not a transaction.
     for row in &report.transactions {
         assert!(
-            row.amount != -106282,
+            row.money.amount != -106282,
             "the summary total must not become a transaction: {:?}",
             row
         );
@@ -567,7 +575,7 @@ fn missing_statement_marker_warns_but_still_parses() {
             }]
     );
     assert!(report.transactions.len() == 1);
-    assert!(report.transactions[0].amount == -3999);
+    assert!(report.transactions[0].money.amount == -3999);
     assert!(report.transactions[0].counterparty == *"");
 }
 
@@ -586,7 +594,7 @@ fn unparseable_date_on_a_candidate_row_warns() {
     );
     assert!(report.warnings.len() == 1);
     assert!(report.warnings[0].line == 2, "{:?}", report.warnings[0]);
-    assert!(report.transactions[0].amount == -3999);
+    assert!(report.transactions[0].money.amount == -3999);
     assert!(report.transactions[0].counterparty == "");
 }
 
@@ -603,7 +611,7 @@ fn euro_sign_spelling_is_tolerated() {
         report.warnings
     );
     assert!(report.transactions.len() == 1);
-    assert!(report.transactions[0].amount == -3999);
+    assert!(report.transactions[0].money.amount == -3999);
     assert!(report.transactions[0].counterparty == *"");
 }
 

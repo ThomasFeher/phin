@@ -118,16 +118,7 @@ pub fn assign_interactive(
         total: entries.len(),
     };
     'entries: for entry in entries.iter() {
-        let _ = writeln!(
-            out,
-            "{} {} {} {} {} [id {id}]",
-            entry.date,
-            entry.amount,
-            entry.currency,
-            entry.description,
-            entry.counterparty,
-            id = entry.id
-        );
+        let _ = writeln!(out, "{}", prompt_line(entry));
         loop {
             for (number, category) in categories.iter().enumerate() {
                 let _ = writeln!(out, "  {}  {}", number + 1, category.path);
@@ -290,15 +281,33 @@ fn read_answer_line() -> Option<String> {
 }
 
 /// One unclassified entry, as the prompt line prints it: every column of the
-/// daemon's table, decoded by the render's own inverse codec, money formatted
-/// by [`core::domain::money::print`] and never re-read from digits.
+/// daemon's table, decoded by the render's own inverse codec. The amount is
+/// the currency-aware text of the row's own currency cell — EUR (or an empty
+/// cell) renders the ` €` default, any other code the code itself (decision
+/// D3) — formatted by [`core::domain::money::print_with_currency`] and never
+/// re-read from digits.
 struct PromptEntry {
     id: String,
     date: String,
     amount: String,
-    currency: String,
     description: String,
     counterparty: String,
+}
+
+/// The prompt line of one entry: `{date} {amount} {description}
+/// {counterparty} [id {id}]`. The amount is ONE currency-aware token (the
+/// separate currency-code column is gone from the line — decision D3): the
+/// unit rides on the amount itself, so a USD row reads `2,50 USD`, not
+/// `2,50 USD USD`.
+fn prompt_line(entry: &PromptEntry) -> String {
+    return format!(
+        "{} {} {} {} [id {id}]",
+        entry.date,
+        entry.amount,
+        entry.description,
+        entry.counterparty,
+        id = entry.id
+    );
 }
 
 /// One category of the tree: the PATH the `set-category` frame needs, joined
@@ -325,14 +334,14 @@ fn prompt_entries(payload: &Map<String, Value>) -> Result<Vec<PromptEntry>, Stri
         Some(held) => held,
     };
     let mut entries = Vec::<PromptEntry>::new();
-    for row in rows_by_name(table) {
+    for row in table.rows.iter() {
+        let fields = row_by_name(table, row);
         entries.push(PromptEntry {
-            id: field_of(&row, "id"),
-            date: field_of(&row, "date"),
-            amount: field_of(&row, "amount"),
-            currency: field_of(&row, "currency"),
-            description: field_of(&row, "description"),
-            counterparty: field_of(&row, "counterparty"),
+            id: field_of(&fields, "id"),
+            date: field_of(&fields, "date"),
+            amount: prompt_amount(table, row),
+            description: field_of(&fields, "description"),
+            counterparty: field_of(&fields, "counterparty"),
         });
     }
     return Ok(entries);
@@ -383,21 +392,28 @@ fn named_table<'a>(tables: &'a [Table], name: &str) -> Option<&'a Table> {
 fn rows_by_name(table: &Table) -> Vec<BTreeMap<String, String>> {
     let mut rows = Vec::<BTreeMap<String, String>>::new();
     for row in table.rows.iter() {
-        let mut one = BTreeMap::<String, String>::new();
-        for (column, cell) in table.columns.iter().zip(row.iter()) {
-            one.insert(column.name.to_string(), cell_text(cell));
-        }
-        rows.push(one);
+        rows.push(row_by_name(table, row));
     }
     return rows;
 }
 
-/// One cell as text: money through [`core::domain::money::print`], every
-/// other kind its own text.
+/// One row of one table, the column names mapped to their rendered text —
+/// the same BY NAME decode as [`rows_by_name`], for the caller that walks
+/// the typed cells itself (the prompt's currency-aware amount).
+fn row_by_name(table: &Table, row: &[Cell]) -> BTreeMap<String, String> {
+    let mut one = BTreeMap::<String, String>::new();
+    for (column, cell) in table.columns.iter().zip(row.iter()) {
+        one.insert(column.name.to_string(), cell_text(cell));
+    }
+    return one;
+}
+
+/// One cell as text: money through [`core::domain::money::print_with_currency`],
+/// every other kind its own text.
 fn cell_text(cell: &Cell) -> String {
     match cell {
         Cell::Money(amount) => {
-            return money::print(*amount);
+            return money::print_with_currency(*amount, "EUR");
         }
         Cell::Count(number) => {
             return number.to_string();
@@ -409,6 +425,51 @@ fn cell_text(cell: &Cell) -> String {
             return text.to_string();
         }
     }
+}
+
+/// The prompt's amount token of one row (decision D3): the `amount` column's
+/// `Cell::Money` minor-unit count printed through
+/// [`core::domain::money::print_with_currency`] with the row's `currency`
+/// column as its unit — EUR (or an empty cell) renders the ` €` default, any
+/// other code the code itself. The count is NEVER re-read from digits: it
+/// comes from the wire's typed cell, and both columns are looked up BY NAME.
+/// A malformed wire — an amount cell that is not a money cell — falls back to
+/// the plain [`cell_text`] rendering, never a panic.
+fn prompt_amount(table: &Table, row: &[Cell]) -> String {
+    match cell_of(table, row, "amount") {
+        Some(Cell::Money(minor)) => {
+            let currency = match cell_of(table, row, "currency") {
+                Some(Cell::Text(code)) => code.as_str(),
+                // A missing or malformed currency cell is the EUR default —
+                // the printer itself owns the empty-code ` €` form.
+                _ => "",
+            };
+            return money::print_with_currency(*minor, currency);
+        }
+        Some(other) => {
+            // The amount is not a money cell (a malformed wire): the plain
+            // rendering of the cell, never a guess and never a panic.
+            return cell_text(other);
+        }
+        None => {
+            // The table does not name the column at all: the empty text,
+            // exactly as every absent field renders.
+            return String::new();
+        }
+    }
+}
+
+/// The cell one row holds under the named column — BY NAME, the same lookup
+/// rule as [`rows_by_name`]: the table is a header of typed columns, not a
+/// fixed tuple, so a column added by a newer daemon lands nowhere near the
+/// prompt's fields.
+fn cell_of<'a>(table: &Table, row: &'a [Cell], name: &str) -> Option<&'a Cell> {
+    for (column, cell) in table.columns.iter().zip(row.iter()) {
+        if column.name == name {
+            return Some(cell);
+        }
+    }
+    return None;
 }
 
 /// The named field of one row, the empty text when the row does not name it
@@ -537,5 +598,47 @@ mod tests {
         assert_eq!(parse_assignment_answer("hello", 3), ParsedAnswer::Invalid);
         assert_eq!(parse_assignment_answer("1x", 3), ParsedAnswer::Invalid);
         assert_eq!(parse_assignment_answer("-3", 3), ParsedAnswer::Invalid);
+    }
+
+    #[test]
+    fn t6_prompt_line_renders_one_currency_aware_amount_token() {
+        // The `list-unclassified` wire shape (core-protocol.md): columns
+        // id(text), date(date), amount(money), currency(text), description
+        // (text), counterparty(text). The prompt line carries ONE amount
+        // token with the record's own unit on it — EUR renders ` €`, any
+        // other code the code itself (decision D3) — and the separate
+        // currency token is gone.
+        let payload: Map<String, Value> = serde_json::from_str(
+            r#"{"tables":[{"name":"unclassified","columns":["id","date","amount","currency","description","counterparty"],"column_types":["text","date","money","text","text","text"],"rows":[["a1","2024-01-24",-123456,"EUR","MEGA MART","MEGA MART"],["a2","2024-02-02",250,"USD","p","q"]]}]}"#,
+        )
+        .expect("the fixture payload decodes");
+        let entries = prompt_entries(&payload).expect("the unclassified table decodes");
+        assert_eq!(entries.len(), 2);
+        assert_eq!(
+            prompt_line(&entries[0]),
+            "2024-01-24 -1.234,56 € MEGA MART MEGA MART [id a1]"
+        );
+        assert_eq!(prompt_line(&entries[1]), "2024-02-02 2,50 USD p q [id a2]");
+    }
+
+    #[test]
+    fn t6_prompt_amount_falls_back_without_the_money_cell() {
+        // The malformed-wire edges of the amount token, never a panic: an
+        // EMPTY currency cell is the EUR default the printer owns.
+        let payload: Map<String, Value> = serde_json::from_str(
+            r#"{"tables":[{"name":"unclassified","columns":["id","date","amount","currency","description","counterparty"],"column_types":["text","date","money","text","text","text"],"rows":[["a1","2024-01-24",-100,"","d","c"]]}]}"#,
+        )
+        .expect("the fixture payload decodes");
+        let entries = prompt_entries(&payload).expect("the unclassified table decodes");
+        assert_eq!(prompt_line(&entries[0]), "2024-01-24 -1,00 € d c [id a1]");
+        // The same row with the amount column typed `text` instead of
+        // `money`: the wire codec hands the cell over as text, and the
+        // prompt renders it as it came instead of guessing.
+        let malformed: Map<String, Value> = serde_json::from_str(
+            r#"{"tables":[{"name":"unclassified","columns":["id","date","amount","currency","description","counterparty"],"column_types":["text","date","text","text","text","text"],"rows":[["a2","2024-02-02","12,34","USD","d","c"]]}]}"#,
+        )
+        .expect("the fixture payload decodes");
+        let entries = prompt_entries(&malformed).expect("the unclassified table decodes");
+        assert_eq!(prompt_line(&entries[0]), "2024-02-02 12,34 d c [id a2]");
     }
 }

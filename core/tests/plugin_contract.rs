@@ -830,8 +830,8 @@ fn the_rust_importer_example_ids_are_the_core_hash_not_the_plugins() {
     for tx in outcome.transactions.iter() {
         let recomputed = id::base_id(
             &tx.date,
-            tx.amount,
-            &tx.currency,
+            tx.money.amount,
+            &tx.money.currency,
             &tx.description,
             &tx.counterparty,
             "statement.csv",
