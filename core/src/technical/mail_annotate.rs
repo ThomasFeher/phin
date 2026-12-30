@@ -150,7 +150,8 @@ pub fn annotate_mbox_text(text: &str, source: &str) -> Vec<AnnotatedMail> {
 
 /// The items of one attached invoice PDF: its statement rows flattened to
 /// item strings `"<date> <description> <display-form amount>"` (the DISPLAY
-/// form of [`crate::domain::money::print`], never a minor-unit integer).
+/// form of [`crate::domain::money::print_with_currency`], never a minor-unit
+/// integer).
 ///
 /// The bytes are written to
 /// `std::env::temp_dir()/phin-invoice-<hash>-p<process id>.pdf` named by the
@@ -297,8 +298,8 @@ struct InvoiceRow {
 }
 
 /// The item string of one invoice row: `"<date> <description> <display-form
-/// amount>"` — the DISPLAY form from [`crate::domain::money::print`] (e.g.
-/// `2024-02-24 REWE MARKT 12 -34,56 €`), never a minor-unit integer.
+/// amount>"` — the DISPLAY form from [`crate::domain::money::print_with_currency`]
+/// (e.g. `2024-02-24 REWE MARKT 12 -34,56 €`), never a minor-unit integer.
 fn item_text(row: &InvoiceRow) -> String {
     return format!(
         "{} {} {}",
@@ -780,7 +781,7 @@ just a note, no money involved
         // The DISPLAY form, not a minor-unit integer (notes item 5).
         assert!(
             fact.annotation.items[0] == "2024-02-03 ALDI 4711 -89,90 €",
-            "items carry the money::print form: {:?}",
+            "items carry the display-form money text: {:?}",
             fact.annotation.items
         );
         for item in &fact.annotation.items {

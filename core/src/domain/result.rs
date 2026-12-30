@@ -11,8 +11,10 @@
 //! it means.
 //!
 //! NOTHING HERE FORMATS OR PARSES TEXT. Amount-to-text rendering belongs to
-//! [`crate::domain::money::print`] (and only to it) at the moment a document is
-//! produced; the JSON form of a table belongs to the analysis plugin host. This
+//! [`crate::domain::money::print`] and
+//! [`crate::domain::money::print_with_currency`] (and only to those) at the
+//! moment a document is produced; the JSON form of a table belongs to the
+//! analysis plugin host. This
 //! module is a pure value type: it does no I/O, and it sums exactly, with
 //! [`i64::checked_add`], because a silent wraparound would be a wrong number on
 //! paper.
@@ -31,7 +33,8 @@
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub enum Kind {
     /// An amount in minor units (cents) of the single settlement currency;
-    /// rendered only by [`crate::domain::money::print`], never as a float.
+    /// rendered only by [`crate::domain::money::print`] and
+    /// [`crate::domain::money::print_with_currency`], never as a float.
     Money,
     /// A count of things — transactions, months, entries. It is a whole number,
     /// but never an amount of money, and [`money_sum`] refuses it.

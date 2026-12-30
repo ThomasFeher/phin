@@ -294,7 +294,8 @@ fn dual_axis_scale_round_trips_counts() {
 
 // ----------------------------------------------------------------------------
 // (h) money_text — the delegation identity with the canonical printer, and
-// the research-verified golden (core/src/domain/money.rs:279-283).
+// the research-verified golden (`print_with_currency_renders_the_default_unit`
+// in core/src/domain/money.rs).
 // ----------------------------------------------------------------------------
 
 #[test]

@@ -11,7 +11,7 @@
 /// A money value: an integer minor-unit amount together with the record's
 /// ISO-4217 currency code. The settlement currency is EUR (see the module
 /// doc), but the code is carried per record. This is the domain model behind
-/// gate decision D1 (ADR: money-domain-model): `Transaction` will hold it and
+/// gate decision D1 (ADR: money-domain-model): `Transaction` holds it and
 /// display sites construct it from wire rows. The type is inert — it neither
 /// formats nor parses; [`print`] and [`parse`] remain the canonical
 /// conversions. Equality covers both fields: the currency is part of a money

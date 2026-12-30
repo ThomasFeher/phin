@@ -34,8 +34,8 @@
 //! `tables` array is decoded back into typed tables by
 //! [`core::technical::analysis_host::table_of_json`] and rendered by
 //! [`core::technical::render::markdown`], so money is formatted exactly once by
-//! [`core::domain::money::print`] and never re-read from text (planning decision
-//! 11). Every table is one indented block separated from the next by a blank
+//! [`core::domain::money::print_with_currency`] and never re-read from text
+//! (planning decision 11). Every table is one indented block separated from the next by a blank
 //! line; an `analyze` result with NO tables is the header line only, and a
 //! payload that does not decode as a table is handed through as JSON text
 //! instead of being guessed at — an unknown payload shape never panics.
@@ -422,7 +422,7 @@ mod tests {
     #[test]
     fn t1_render_result_analyze_is_the_markdown_table() {
         // The doc's analyze result, rendered as the markdown table of 5.6 with
-        // money formatted by `money::print` — the minor units of the wire never
+        // money formatted by `money::print_with_currency` — the minor units of the wire never
         // reappear as digits.
         let rendered = render_doc_example("core-event-result-analyze");
         let expected = "analyze: name=biggest-spendings; year=2024\n\n  \
