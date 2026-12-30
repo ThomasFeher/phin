@@ -362,6 +362,8 @@ Amounts are integer minor units (`i64`), never floating point. The currency is c
 
 # Architecture Decisions
 
+Detailed architecture decision records (ADRs) live as separate files in `doc/architecture/adr/`, numbered `NNNN-<slug>.md` (zero-padded, sequential; the next number follows the highest existing file). Each ADR file is the full record: a `# ADR: <title>` heading, the context and decision, the considered options, the consequences, and a `Source:` line referencing the plan directory and decision it comes from. The summaries below stay as they are; new decisions are recorded as ADR files rather than growing this document.
+
 ## File based storage
 
 **Status:** accepted.
