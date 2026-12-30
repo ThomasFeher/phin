@@ -531,27 +531,25 @@ impl AssignScreen {
         for (index, entry) in self.entries.iter().enumerate() {
             let marker = if index == self.entry_idx { ">" } else { " " };
             entry_lines.push(format!(
-                "{marker} {} {} {} {} {}",
+                "{marker} {} {} {} {}",
                 entry.id,
                 entry.date,
-                money::print_with_currency(entry.amount, "EUR"),
-                entry.currency,
+                money::print_with_currency(entry.amount, &entry.currency),
                 entry.counterparty
             ));
         }
         frame.render_widget(Paragraph::new(Text::from_iter(entry_lines)), entries_area);
 
         // The picked entry's details: date, the money printed by
-        // `money::print_with_currency` (never re-read from digits), currency,
-        // description, counterparty — the full row the narrow list has no
-        // room for.
+        // `money::print_with_currency` in the RECORD's currency (never
+        // re-read from digits), description, counterparty — the full row the
+        // narrow list has no room for.
         let detail = match self.entries.get(self.entry_idx) {
             None => String::from("no entry picked"),
             Some(entry) => format!(
-                "{} {} {} {} {} (id {})",
+                "{} {} {} {} (id {})",
                 entry.date,
-                money::print_with_currency(entry.amount, "EUR"),
-                entry.currency,
+                money::print_with_currency(entry.amount, &entry.currency),
                 entry.description,
                 entry.counterparty,
                 entry.id
@@ -1771,10 +1769,13 @@ mod tests {
     #[test]
     fn t10_assign_draw_shows_the_three_regions_and_the_hints() {
         let mut app = TuiApp::new();
+        let mut usd_entry = t10_entry("id3", 1234, "Airport");
+        usd_entry.currency = String::from("USD");
         let mut screen = AssignScreen::new(
             vec![
                 t10_entry("id1", -123456, "MEGA MART"),
                 t10_entry("id2", -800, "Cinema"),
+                usd_entry,
             ],
             vec![
                 CategoryRow {
@@ -1803,11 +1804,16 @@ mod tests {
             .collect();
         let shown = rows.join("\n");
         // The entry list: the PICKED row is marked, the other is not.
-        if !shown.contains("> id1 2024-01-24 -1.234,56 € EUR MEGA MART") {
+        if !shown.contains("> id1 2024-01-24 -1.234,56 € MEGA MART") {
             panic!("the picked entry row is marked: {rows:?}");
         }
-        if !shown.contains("  id2 2024-01-24 -8,00 € EUR Cinema") {
+        if !shown.contains("  id2 2024-01-24 -8,00 € Cinema") {
             panic!("the plain entry row shows: {rows:?}");
+        }
+        // The non-EUR row: the record's code REPLACES the ` €` unit (D4=A —
+        // no separate currency token, no `€ USD` duplication).
+        if !shown.contains("  id3 2024-01-24 12,34 USD Airport") {
+            panic!("the USD entry row shows its code in place of the €: {rows:?}");
         }
         // The detail row of the picked entry (the description the narrow
         // list has no room for, the money printed never from digits).
