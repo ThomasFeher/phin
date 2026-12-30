@@ -423,7 +423,9 @@ fn analyze_field(
 }
 
 /// The tables of the last `analyze`, as plain rows: the name of the table,
-/// its columns, and one row per row — no markdown machinery, no re-format.
+/// its columns, and one row per row — no markdown machinery; money-typed
+/// cells render through the canonical printer (T5), every other cell
+/// exactly as the JSON says.
 /// Each table whose wire shape matches a known analysis (plan T2, D4=A)
 /// additionally renders its graph beside the rows (side-by-side), with a
 /// small toggle button flipping the table's mode in `inputs.graph_toggles`
@@ -449,10 +451,19 @@ fn draw_tables(ui: &mut Ui, model: &UiModel, inputs: &mut Inputs) {
                             ui.vertical(|ui| {
                                 ui.label(text_of(table.get("name")));
                                 ui.label(join_cells(table.get("columns")));
+                                // The table's column types, read ONCE per
+                                // table (T5): the DATA rows render through
+                                // the typed joiner — money-typed columns get
+                                // the canonical money text, everything else
+                                // renders exactly as before. The HEADER row
+                                // stays on the untyped path (header cells
+                                // are strings — the output is identical
+                                // either way).
+                                let column_types = graph::column_types_of(table);
                                 match table.get("rows") {
                                     Some(serde_json::Value::Array(rows)) => {
                                         for row in rows.iter() {
-                                            ui.label(join_cells(Some(row)));
+                                            ui.label(graph::join_cells_typed(row, &column_types));
                                         }
                                     }
                                     _other => {}
@@ -531,19 +542,13 @@ fn text_of(value: Option<&serde_json::Value>) -> String {
 }
 
 /// A list of cells joined for one plain text row: strings bare, everything
-/// else as the JSON says.
+/// else as the JSON says — the UNTYPED path of [`graph::join_cells_typed`]
+/// (an empty column-type list: every cell renders exactly as before, the
+/// header row's output unchanged). The DATA rows render through the typed
+/// joiner (T5).
 fn join_cells(value: Option<&serde_json::Value>) -> String {
     match value {
-        Some(serde_json::Value::Array(cells)) => {
-            let mut parts = Vec::<String>::new();
-            for cell in cells.iter() {
-                match cell {
-                    serde_json::Value::String(text) => parts.push(text.to_string()),
-                    _other => parts.push(cell.to_string()),
-                }
-            }
-            parts.join(" | ")
-        }
-        _other => String::new(),
+        Some(cells) => graph::join_cells_typed(cells, &[]),
+        None => String::new(),
     }
 }

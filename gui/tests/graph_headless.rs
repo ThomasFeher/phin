@@ -18,6 +18,7 @@ use gui::graph::GraphKind;
 use gui::graph::dual_axis_scale;
 use gui::graph::graph_spec_for;
 use gui::graph::grouped_bar_argument;
+use gui::graph::join_cells_typed;
 use gui::graph::mode_labels;
 use gui::graph::money_text;
 use gui::graph::money_text_with_currency;
@@ -314,6 +315,30 @@ fn money_text_with_currency_pins_the_unit_forms() {
     assert_eq!(money_text_with_currency(250, "USD"), "2,50 USD");
     assert_eq!(money_text_with_currency(-123456, "USD"), "-1.234,56 USD");
     assert_eq!(money_text_with_currency(1234567, "USD"), "12.345,67 USD");
+}
+
+// ----------------------------------------------------------------------------
+// T5 — the typed row joiner of the analyze tables' plain rows: money-typed
+// columns render the canonical money text (the DEFAULT ` €` — the wire
+// carries no per-row currency; Q5), the `"overflow"` marker passes through
+// BARE, non-money columns keep raw digits, and non-array input renders
+// empty (the untyped joiner's behavior, unchanged).
+// ----------------------------------------------------------------------------
+
+#[test]
+fn join_cells_typed_formats_money_columns_only() {
+    let types = vec!["text".to_string(), "money".to_string(), "text".to_string()];
+    let row = json!(["a1", -123456i64, "EUR"]);
+    assert_eq!(join_cells_typed(&row, &types), "a1 | -1.234,56 € | EUR");
+    // overflow marker passes through unchanged (string cell in a money column)
+    let row2 = json!(["a2", "overflow", "USD"]);
+    assert_eq!(join_cells_typed(&row2, &types), "a2 | overflow | USD");
+    // non-money integer columns keep raw digits
+    let types_count = vec!["text".to_string(), "count".to_string()];
+    let row3 = json!(["b", 7i64]);
+    assert_eq!(join_cells_typed(&row3, &types_count), "b | 7");
+    // non-array input -> empty string (unchanged behavior)
+    assert_eq!(join_cells_typed(&json!({"x": 1}), &types), "");
 }
 
 // ----------------------------------------------------------------------------
