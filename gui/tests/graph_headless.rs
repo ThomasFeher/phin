@@ -20,6 +20,7 @@ use gui::graph::graph_spec_for;
 use gui::graph::grouped_bar_argument;
 use gui::graph::mode_labels;
 use gui::graph::money_text;
+use gui::graph::money_text_with_currency;
 use gui::graph::plot_id;
 use gui::graph::scale_count;
 use gui::graph::truncate_label;
@@ -304,6 +305,15 @@ fn money_text_delegates_to_the_canonical_printer() {
         );
     }
     assert_eq!(money_text(-123456), "-1.234,56 €");
+}
+
+#[test]
+fn money_text_with_currency_pins_the_unit_forms() {
+    assert_eq!(money_text_with_currency(-123456, "EUR"), "-1.234,56 €");
+    assert_eq!(money_text_with_currency(-123456, ""), "-1.234,56 €");
+    assert_eq!(money_text_with_currency(250, "USD"), "2,50 USD");
+    assert_eq!(money_text_with_currency(-123456, "USD"), "-1.234,56 USD");
+    assert_eq!(money_text_with_currency(1234567, "USD"), "12.345,67 USD");
 }
 
 // ----------------------------------------------------------------------------

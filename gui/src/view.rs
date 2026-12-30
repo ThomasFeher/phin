@@ -313,14 +313,13 @@ fn assign_window(ui: &mut Ui, model: &UiModel, inputs: &mut Inputs) {
                                 // keeps the old order: date, amount +
                                 // currency, counterparty.
                                 let label = format!(
-                                    "{} | {} | {} {} | {}",
+                                    "{} | {} | {} | {}",
                                     graph::truncate_label(
                                         &entry.description,
                                         ENTRY_LABEL_MAX_DESCRIPTION_CHARS
                                     ),
                                     entry.date,
-                                    entry.amount,
-                                    entry.currency,
+                                    graph::money_text_with_currency(entry.amount, &entry.currency),
                                     entry.counterparty
                                 );
                                 if ui.button(label).clicked() {
@@ -338,7 +337,10 @@ fn assign_window(ui: &mut Ui, model: &UiModel, inputs: &mut Inputs) {
                             Some(entry) => {
                                 ui.label(format!("id: {}", entry.id));
                                 ui.label(format!("date: {}", entry.date));
-                                ui.label(format!("amount: {} {}", entry.amount, entry.currency));
+                                ui.label(format!(
+                                    "amount: {}",
+                                    graph::money_text_with_currency(entry.amount, &entry.currency)
+                                ));
                                 ui.label(format!("description: {}", entry.description));
                                 ui.label(format!("counterparty: {}", entry.counterparty));
                             }

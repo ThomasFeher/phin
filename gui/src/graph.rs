@@ -9,8 +9,8 @@
 //! unknown table gets [`None`] (it stays a plain table).
 //!
 //! The module's only `core` reach is the canonical money printer behind
-//! [`money_text`] (D2=C — the TUI precedent: core VALUE types + money printer,
-//! NO transport or daemon logic).
+//! [`money_text`] and [`money_text_with_currency`] (D2=C — the TUI precedent:
+//! core VALUE types + money printer, NO transport or daemon logic).
 //!
 //! Value semantics: a [`Series`] value is `Some(f64)` for a plottable cell —
 //! a JSON integer in minor units (money) or a whole count — and `None` for
@@ -319,6 +319,15 @@ pub fn graph_spec_for(table: &Value) -> Option<GraphSpec> {
 /// axis labels and tooltips (T2/T3) go through here.
 pub fn money_text(minor_units: i64) -> String {
     return money::print_with_currency(minor_units, "EUR");
+}
+
+/// The currency-aware form of the canonical money text — a direct delegation
+/// to [`money::print_with_currency`] with the record's OWN currency code:
+/// EUR/empty renders the default ` €`, any other code REPLACES it (`12,34
+/// USD`). The assign window's entry labels and detail pane (T4) go through
+/// here — view-side, outside model.rs's hygiene gate (D2=C).
+pub fn money_text_with_currency(minor_units: i64, currency: &str) -> String {
+    return money::print_with_currency(minor_units, currency);
 }
 
 /// The x argument of the `index`-th bar of a `count`-wide grouped bar at the
