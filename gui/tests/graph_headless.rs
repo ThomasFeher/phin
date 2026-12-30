@@ -298,7 +298,10 @@ fn dual_axis_scale_round_trips_counts() {
 #[test]
 fn money_text_delegates_to_the_canonical_printer() {
     for amount in [-123456i64, -1, 0, 5, 123456, 100_000_000] {
-        assert_eq!(money_text(amount), core::domain::money::print(amount));
+        assert_eq!(
+            money_text(amount),
+            core::domain::money::print_with_currency(amount, "EUR")
+        );
     }
     assert_eq!(money_text(-123456), "-1.234,56 €");
 }

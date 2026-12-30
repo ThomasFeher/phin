@@ -130,9 +130,36 @@ pub fn parse(text: &str) -> Result<i64, ParseError> {
     }
 }
 
-/// Render minor units back into the canonical layout A form, e.g. `-123456` →
-/// `"-1.234,56 €"`. Printing then parsing is the identity on canonical strings.
+/// Render minor units into the canonical value-only numeric form, e.g.
+/// `-123456` → `"-1.234,56"` — no currency marker; [`print_with_currency`]
+/// appends the unit for display. Printing then parsing is the identity: the
+/// value-only output is marker-less layout A, which [`parse`] accepts (the
+/// `parses_layout_a_vectors` golden), so the production round-trip
+/// (parsers → `from_parts` → `parse`) is unaffected.
 pub fn print(amount: i64) -> String {
+    return value_text(amount);
+}
+
+/// Render minor units as value plus an explicit currency unit: the settlement
+/// currency (`"EUR"`, or an empty code) renders the ` €` form
+/// (`"-1.234,56 €"`), any other code renders as given (`"12,34 USD"`).
+/// Currency-aware display form; DISPLAY-ONLY — [`parse`] does not read this
+/// output; the value-only [`print`] output remains parseable (marker-less
+/// layout A, the `parses_layout_a_vectors` golden), keeping the production
+/// round-trip invariant (the `from_parts` INVARIANT of
+/// [`crate::domain::transaction`]) intact.
+pub fn print_with_currency(amount: i64, currency: &str) -> String {
+    if currency == "EUR" || currency.len() == 0 {
+        return format!("{} €", print(amount));
+    }
+    return format!("{} {}", print(amount), currency);
+}
+
+/// The canonical value-only digits `{sign}{grouped},{cents}` — the ONE source
+/// of the numeric form, used by [`print`] and through it by
+/// [`print_with_currency`], so the two layouts cannot drift. `i64::MIN` goes
+/// through the same `wrapping_sub` magnitude path as every amount: no panic.
+fn value_text(amount: i64) -> String {
     let negative = amount < 0;
     let magnitude = if negative {
         0u64.wrapping_sub(amount as u64)
@@ -144,7 +171,7 @@ pub fn print(amount: i64) -> String {
     let grouped = group_thousands(whole);
     let cents_text = format!("{cents:02}");
     let sign = if negative { "-" } else { "" };
-    return format!("{sign}{grouped},{cents_text} €");
+    return format!("{sign}{grouped},{cents_text}");
 }
 
 /// Drop the optional trailing `€` or `EUR` marker and the space around it.
@@ -300,18 +327,44 @@ fn print_round_trip_is_identity() {
         let text = print(amount);
         assert!(parse(&text).unwrap() == amount);
     }
-    for text in ["-1.234,56 €", "0,00 €", "1.234,56 €", "1,00 €", "-0,05 €"] {
+    for text in ["-1.234,56", "0,00", "1.234,56", "1,00", "-0,05"] {
         assert!(print(parse(&text).unwrap()) == text);
     }
 }
 
 #[test]
 fn sign_and_grouping_are_rendered() {
-    assert!(print(-123456) == "-1.234,56 €");
-    assert!(print(123456) == "1.234,56 €");
-    assert!(print(100000000) == "1.000.000,00 €");
-    assert!(print(5) == "0,05 €");
-    assert!(print(0) == "0,00 €");
+    assert!(print(-123456) == "-1.234,56");
+    assert!(print(123456) == "1.234,56");
+    assert!(print(100000000) == "1.000.000,00");
+    assert!(print(5) == "0,05");
+    assert!(print(0) == "0,00");
+}
+
+#[test]
+fn print_with_currency_renders_the_default_unit() {
+    assert!(print_with_currency(-123456, "EUR") == "-1.234,56 €");
+    assert!(print_with_currency(-123456, "") == "-1.234,56 €");
+    assert!(print_with_currency(0, "EUR") == "0,00 €");
+    assert!(print_with_currency(0, "") == "0,00 €");
+}
+
+#[test]
+fn print_with_currency_renders_other_codes_as_given() {
+    assert!(print_with_currency(1234, "USD") == "12,34 USD");
+    assert!(print_with_currency(-123456, "USD") == "-1.234,56 USD");
+    assert!(print_with_currency(-800, "USD") == "-8,00 USD");
+    assert!(print_with_currency(96051, "GBP") == "960,51 GBP");
+    // Display-only, no validation (D2): an odd code renders as given.
+    assert!(print_with_currency(1234, "usd") == "12,34 usd");
+}
+
+#[test]
+fn print_with_currency_covers_i64_min_without_panic() {
+    // i64::MIN's magnitude (2^63 minor units) goes through the same
+    // wrapping_sub path: hand-computed, and no panic.
+    assert!(print(i64::MIN) == "-92.233.720.368.547.758,08");
+    assert!(print_with_currency(i64::MIN, "USD") == "-92.233.720.368.547.758,08 USD");
 }
 
 #[test]

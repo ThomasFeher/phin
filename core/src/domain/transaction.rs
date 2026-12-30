@@ -270,7 +270,7 @@ fn amount_and_date_survive_a_round_trip() {
         "bank_a.pdf",
     )
     .unwrap();
-    assert!(super::money::print(row.amount) == "-39,99 €");
+    assert!(super::money::print(row.amount) == "-39,99");
     assert!(money_parse(&super::money::print(row.amount)).unwrap() == row.amount);
     assert!(super::date::print(&row.date) == row.date);
     assert!(date_parse(&super::date::print(&row.date)).unwrap() == row.date);

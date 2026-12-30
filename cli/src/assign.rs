@@ -392,12 +392,12 @@ fn rows_by_name(table: &Table) -> Vec<BTreeMap<String, String>> {
     return rows;
 }
 
-/// One cell as text: money through [`core::domain::money::print`], every
-/// other kind its own text.
+/// One cell as text: money through [`core::domain::money::print_with_currency`],
+/// every other kind its own text.
 fn cell_text(cell: &Cell) -> String {
     match cell {
         Cell::Money(amount) => {
-            return money::print(*amount);
+            return money::print_with_currency(*amount, "EUR");
         }
         Cell::Count(number) => {
             return number.to_string();

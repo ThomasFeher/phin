@@ -534,7 +534,7 @@ impl AssignScreen {
                 "{marker} {} {} {} {} {}",
                 entry.id,
                 entry.date,
-                money::print(entry.amount),
+                money::print_with_currency(entry.amount, "EUR"),
                 entry.currency,
                 entry.counterparty
             ));
@@ -542,14 +542,15 @@ impl AssignScreen {
         frame.render_widget(Paragraph::new(Text::from_iter(entry_lines)), entries_area);
 
         // The picked entry's details: date, the money printed by
-        // `money::print` (never re-read from digits), currency, description,
-        // counterparty — the full row the narrow list has no room for.
+        // `money::print_with_currency` (never re-read from digits), currency,
+        // description, counterparty — the full row the narrow list has no
+        // room for.
         let detail = match self.entries.get(self.entry_idx) {
             None => String::from("no entry picked"),
             Some(entry) => format!(
                 "{} {} {} {} {} (id {})",
                 entry.date,
-                money::print(entry.amount),
+                money::print_with_currency(entry.amount, "EUR"),
                 entry.currency,
                 entry.description,
                 entry.counterparty,

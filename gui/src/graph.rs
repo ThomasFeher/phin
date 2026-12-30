@@ -313,11 +313,12 @@ pub fn graph_spec_for(table: &Value) -> Option<GraphSpec> {
 }
 
 /// Render minor units as the canonical money text — a direct delegation to
-/// [`money::print`] (D2=C: the GUI reaches the ONE canonical formatter, the
-/// TUI precedent; this module is view-side, outside model.rs's hygiene gate).
-/// The graphs' axis labels and tooltips (T2/T3) go through here.
+/// [`money::print_with_currency`] with the default settlement currency EUR
+/// (D2=C: the GUI reaches the ONE canonical formatter, the TUI precedent;
+/// this module is view-side, outside model.rs's hygiene gate). The graphs'
+/// axis labels and tooltips (T2/T3) go through here.
 pub fn money_text(minor_units: i64) -> String {
-    return money::print(minor_units);
+    return money::print_with_currency(minor_units, "EUR");
 }
 
 /// The x argument of the `index`-th bar of a `count`-wide grouped bar at the

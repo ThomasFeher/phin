@@ -13,7 +13,7 @@
 //!
 //! MONEY NEVER RENDERS HERE: a [`crate::domain::result::Cell::Money`] cell
 //! holds `i64` minor units and is formatted by exactly one function,
-//! [`crate::domain::money::print`] (planning decision 11; plan 5.6: "long
+//! [`crate::domain::money::print_with_currency`] (planning decision 11; plan 5.6: "long
 //! numbers formatted per the currency format of 1.1"). Counts render as their
 //! digits, dates and text verbatim apart from the escaping rules below.
 //!
@@ -55,13 +55,13 @@ use crate::domain::result;
 use crate::domain::result::Cell;
 
 /// The text of one cell, the shared rendering of every cell kind under both
-/// output formats: money is [`crate::domain::money::print`] and nothing else
-/// (planning decision 11), a count is its decimal digits, a date and any
-/// other text are carried verbatim. The format-specific escaping is applied
-/// on top by the renderers, never here.
+/// output formats: money is [`crate::domain::money::print_with_currency`] and
+/// nothing else (planning decision 11), a count is its decimal digits, a date
+/// and any other text are carried verbatim. The format-specific escaping is
+/// applied on top by the renderers, never here.
 fn cell_text(cell: &Cell) -> String {
     return match cell {
-        Cell::Money(amount) => money::print(*amount),
+        Cell::Money(amount) => money::print_with_currency(*amount, "EUR"),
         Cell::Count(count) => count.to_string(),
         Cell::Date(text) => text.clone(),
         Cell::Text(text) => text.clone(),
@@ -474,11 +474,11 @@ mod tests {
     fn money_cells_use_the_domain_format() {
         let mut built = result::table("money", &[("net", Kind::Money)]);
         built.rows.push(vec![Cell::Money(-123456)]);
-        // Hand-pinned canonical layout A of decision 1.1 — the domain's own
-        // form, never a renderer's invention.
+        // Hand-pinned canonical numeric form of decision 1.1 — the domain's
+        // own value-only `print`, never a renderer's invention.
         assert_eq!(
             crate::domain::money::print(-123456),
-            "-1.234,56 €".to_string()
+            "-1.234,56".to_string()
         );
         assert_eq!(markdown(&built), "| net |\n|---|\n| -1.234,56 € |\n");
         assert_eq!(

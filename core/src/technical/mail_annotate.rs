@@ -304,7 +304,7 @@ fn item_text(row: &InvoiceRow) -> String {
         "{} {} {}",
         row.date,
         row.description,
-        money::print(row.amount)
+        money::print_with_currency(row.amount, "EUR")
     );
 }
 
