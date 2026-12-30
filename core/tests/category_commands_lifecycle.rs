@@ -1084,8 +1084,8 @@ fn expected_row(dir: &PathBuf, id: &str) -> Vec<String> {
         return vec![
             transaction.id.to_string(),
             transaction.date.to_string(),
-            format!("{}", transaction.amount),
-            transaction.currency.to_string(),
+            format!("{}", transaction.money.amount),
+            transaction.money.currency.to_string(),
             transaction.description.to_string(),
             transaction.counterparty.to_string(),
         ];

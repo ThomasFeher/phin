@@ -109,7 +109,7 @@ pub fn cash_flow(entries: &[view::Entry], year: Option<i64>) -> result::Table {
             Some(key) => key,
         };
         let month = month_with(&mut months, key);
-        add_amount(&mut month.totals, entry.transaction.amount);
+        add_amount(&mut month.totals, entry.transaction.money.amount);
     }
     // Ascending: lexicographic order on the ISO key IS chronological order.
     months.sort_by(|left, right| left.key.cmp(&right.key));

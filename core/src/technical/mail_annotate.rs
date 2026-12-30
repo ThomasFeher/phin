@@ -344,7 +344,7 @@ fn invoice_rows(bytes: &[u8], source_note: &str) -> Option<Vec<InvoiceRow>> {
         rows.push(InvoiceRow {
             date: transaction.date.clone(),
             description: transaction.description.clone(),
-            amount: transaction.amount,
+            amount: transaction.money.amount,
         });
     }
     return Some(rows);

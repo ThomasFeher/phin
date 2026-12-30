@@ -1637,7 +1637,11 @@ fn bank_a_file_picked_by_bank_a_only() {
         "expected six rows, got {:?}",
         outcome.transactions
     );
-    let amounts: Vec<i64> = outcome.transactions.iter().map(|row| row.amount).collect();
+    let amounts: Vec<i64> = outcome
+        .transactions
+        .iter()
+        .map(|row| row.money.amount)
+        .collect();
     assert!(
         amounts == [-3999, -5990, 42000, -1847, -123456, -12990],
         "amounts: {amounts:?}"
@@ -1686,7 +1690,11 @@ fn bank_b_file_picked_by_bank_b_only() {
         "expected four rows, got {:?}",
         outcome.transactions
     );
-    let amounts: Vec<i64> = outcome.transactions.iter().map(|row| row.amount).collect();
+    let amounts: Vec<i64> = outcome
+        .transactions
+        .iter()
+        .map(|row| row.money.amount)
+        .collect();
     assert!(
         amounts == [-8990, -2500, 85000, -3456],
         "amounts: {amounts:?}"
@@ -1728,7 +1736,7 @@ fn broken_importer_does_not_break_run() {
         "the healthy importer's rows survive: {:?}",
         outcome.transactions
     );
-    assert!(outcome.transactions[0].amount == -3999);
+    assert!(outcome.transactions[0].money.amount == -3999);
     let accepted: Vec<(String, String)> = outcome.accepted_by.clone();
     assert!(
         accepted
@@ -1915,7 +1923,7 @@ fn gls_lifecycle_into_scratch_store_adds_exactly_eleven() {
     let mut income = 0;
     let mut expense = 0;
     for row in &rows {
-        if row.amount > 0 {
+        if row.money.amount > 0 {
             income += 1;
         } else {
             expense += 1;
@@ -2584,7 +2592,7 @@ fn fake_plugin_nonzero_exit_names_plugin_others_run() {
         "the healthy stub's row survives: {:?}",
         outcome.transactions
     );
-    assert!(outcome.transactions[0].amount == -3999);
+    assert!(outcome.transactions[0].money.amount == -3999);
 
     // A plugin that cannot even be SPAWNED is simply `Unsupported` — the
     // `Importer` contract forbids a failing probe — never a panic.
@@ -2752,7 +2760,7 @@ fn chatty_stderr_does_not_time_out() {
                 got.transactions
             );
             assert!(
-                got.transactions[0].amount == -3999,
+                got.transactions[0].money.amount == -3999,
                 "the row decodes intact: {:?}",
                 got.transactions[0]
             );
@@ -2905,10 +2913,13 @@ fn fake_plugin_transactions_decoded() {
         "the wire's canonical date carries through: {first:?}"
     );
     assert!(
-        first.amount == -3999,
+        first.money.amount == -3999,
         "the wire's integer is already minor units, no re-scaling: {first:?}"
     );
-    assert!(first.currency == "EUR".to_string(), "currency: {first:?}");
+    assert!(
+        first.money.currency == "EUR".to_string(),
+        "currency: {first:?}"
+    );
     assert!(
         first.description == "REWE MARKT 12".to_string(),
         "description: {first:?}"
@@ -2940,7 +2951,7 @@ fn fake_plugin_transactions_decoded() {
 
     let second = &got.transactions[1];
     assert!(
-        second.date == "2024-01-09".to_string() && second.amount == -5990,
+        second.date == "2024-01-09".to_string() && second.money.amount == -5990,
         "the second row decodes exactly: {second:?}"
     );
     let expected_second = crate::technical::id::base_id(

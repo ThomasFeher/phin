@@ -1123,8 +1123,8 @@ impl AnalysisWork {
             let cells = vec![
                 Cell::Text(entry.transaction.id.to_string()),
                 Cell::Date(entry.transaction.date.to_string()),
-                Cell::Money(entry.transaction.amount),
-                Cell::Text(entry.transaction.currency.to_string()),
+                Cell::Money(entry.transaction.money.amount),
+                Cell::Text(entry.transaction.money.currency.to_string()),
                 Cell::Text(entry.transaction.description.to_string()),
                 Cell::Text(entry.transaction.counterparty.to_string()),
             ];
@@ -2917,7 +2917,7 @@ fn list_unclassified_lists_the_rows_the_rules_leave_unknown_in_date_id_order() {
         expected.push((
             entry.transaction.id.to_string(),
             entry.transaction.date.to_string(),
-            entry.transaction.amount,
+            entry.transaction.money.amount,
         ));
     }
     expected.sort_by(|left, right| -> std::cmp::Ordering {

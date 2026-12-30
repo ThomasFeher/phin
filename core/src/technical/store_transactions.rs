@@ -211,8 +211,8 @@ pub fn append(text: &str, tx: &Transaction) -> Result<(String, AppendOutcome), C
     let mut fields = Vec::<String>::new();
     fields.push(base.to_string());
     fields.push(tx.date.to_string());
-    fields.push(tx.amount.to_string());
-    fields.push(tx.currency.to_string());
+    fields.push(tx.money.amount.to_string());
+    fields.push(tx.money.currency.to_string());
     fields.push(tx.description.to_string());
     fields.push(tx.counterparty.to_string());
     fields.push(tx.source.to_string());
@@ -283,7 +283,7 @@ fn fixture_of_twenty_two_real_rows_parses_without_errors() {
         "bank_b1.pdf",
     );
     assert!(rows[7] == taxi.unwrap());
-    assert!(rows[7].amount == -2500);
+    assert!(rows[7].money.amount == -2500);
     assert!(rows[7].description == "TAXI AIRPORT; NIGHT");
     // The duplicate id with `#N` suffix survives as part of the id.
     assert!(rows[11].id == "80c63211a8");
@@ -314,7 +314,7 @@ fn corrupt_line_in_the_middle_yields_a_typed_error_with_its_line_number() {
     }
     // The rows after the corrupt line are not lost: line 18 is still there.
     assert!(rows[13].id == "5b35bef1fd");
-    assert!(rows[13].amount == -6789);
+    assert!(rows[13].money.amount == -6789);
 }
 
 #[test]
@@ -445,7 +445,7 @@ fn append_adds_exactly_one_line_and_leaves_the_old_text_untouched() {
     assert!(errors.len() == 0);
     assert!(rows.len() == 23);
     assert!(rows[22].id == base);
-    assert!(rows[22].amount == -199);
+    assert!(rows[22].money.amount == -199);
     assert!(rows[22].description == "NEW SHOP; DELICATES");
     let reread = from_stored(
         &base,

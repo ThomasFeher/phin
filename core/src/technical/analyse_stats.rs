@@ -136,7 +136,7 @@ pub fn monthly_stats(entries: &[view::Entry], year: Option<i64>) -> result::Tabl
             Some(key) => key,
         };
         let month = month_with(&mut months, key);
-        add_amount(&mut month.totals, entry.transaction.amount);
+        add_amount(&mut month.totals, entry.transaction.money.amount);
     }
     // Ascending: lexicographic order on the ISO key IS chronological order.
     months.sort_by(|left, right| left.key.cmp(&right.key));
@@ -181,7 +181,7 @@ pub fn biggest_spendings(entries: &[view::Entry], year: Option<i64>, top: usize)
     for entry in entries.iter() {
         // Expenses only; a zero amount is neutral, neither income nor a
         // spending, and is not shown either.
-        if entry.transaction.amount >= 0 {
+        if entry.transaction.money.amount >= 0 {
             continue;
         }
         if !belongs_to_year(&entry.transaction.date, year) {
@@ -197,7 +197,7 @@ pub fn biggest_spendings(entries: &[view::Entry], year: Option<i64>, top: usize)
         let row = vec![
             Cell::Date(entry.transaction.date.to_string()),
             Cell::Text(entry.transaction.description.to_string()),
-            Cell::Money(entry.transaction.amount),
+            Cell::Money(entry.transaction.money.amount),
         ];
         // Three cells, one per column, of the three pinned kinds: the check
         // inside `add_row` cannot fail here, and there is nothing else an
@@ -228,8 +228,8 @@ fn spendings_order(left: &view::Entry, right: &view::Entry) -> std::cmp::Orderin
     // `.abs()` panics on i64::MIN (the debug overflow check) and is never
     // used here: checked_abs is the pinned mechanism, and its None —
     // i64::MIN, the largest expense that can exist — orders first.
-    let left_magnitude = left.transaction.amount.checked_abs();
-    let right_magnitude = right.transaction.amount.checked_abs();
+    let left_magnitude = left.transaction.money.amount.checked_abs();
+    let right_magnitude = right.transaction.money.amount.checked_abs();
     match (left_magnitude, right_magnitude) {
         (None, None) => {}
         (None, Some(_)) => {

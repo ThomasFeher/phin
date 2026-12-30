@@ -898,10 +898,13 @@ fn transaction_of_entry(entry: &view::Entry) -> Value {
         "date".to_string(),
         Value::String(entry.transaction.date.to_string()),
     );
-    held.insert("amount".to_string(), Value::from(entry.transaction.amount));
+    held.insert(
+        "amount".to_string(),
+        Value::from(entry.transaction.money.amount),
+    );
     held.insert(
         "currency".to_string(),
-        Value::String(entry.transaction.currency.to_string()),
+        Value::String(entry.transaction.money.currency.to_string()),
     );
     held.insert(
         "description".to_string(),

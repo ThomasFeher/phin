@@ -113,8 +113,8 @@ pub fn base_id(
 pub fn transaction_base_id(tx: &Transaction) -> String {
     return base_id(
         &tx.date,
-        tx.amount,
-        &tx.currency,
+        tx.money.amount,
+        &tx.money.currency,
         &tx.description,
         &tx.counterparty,
         &tx.source,
