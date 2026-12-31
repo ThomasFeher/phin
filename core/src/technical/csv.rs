@@ -14,22 +14,15 @@
 //! | Header | There is no header line; the column order is fixed by the spec and documented in a `# columns:` comment at the top of the file. |
 //!
 //! There is no file system access here: the codec turns text in, text out.
-//! Opening the files, appending and the atomic rename of plan item 2.5 belong
-//! to the store modules (`store_transactions.rs`, `store_sidefiles.rs`, …),
-//! which call [`read_document`] / [`write_document`] or, when they only touch
-//! one line, [`parse_record`] / [`render_record`].
+//! Opening the files, appending and the atomic rename of plan item 2.5 belong to the store modules (`store_transactions.rs`, `store_sidefiles.rs`, …), which call [`read_document`] / [`write_document`] or, when they only touch one line, [`parse_record`] / [`render_record`].
 //!
 //! The column COUNT is not checked here either — the codec is generic and the
 //! per-file column sets of `doc/architecture/data-files.md` ("Files", the
 //! per-file `Columns:` lists) are applied by the store modules that build
 //! the domain structs.
 
-/// One line of a `.csv` file, as read or as written: either a comment line
-/// kept exactly as it was read (the `# columns:` preamble and any free-form
-/// note), or a decoded record. Keeping comments in the list, in position, is
-/// what makes a read → write round trip leave a hand-edited file unchanged:
-/// `categories.csv` and the rules files are edited by hand and must not be
-/// reordered behind the user's back.
+/// One line of a `.csv` file, as read or as written: either a comment line kept exactly as it was read (the `# columns:` preamble and any free-form note), or a decoded record.
+/// Keeping comments in the list, in position, is what makes a read → write round trip leave a hand-edited file unchanged: `categories.csv` and the rules files are edited by hand and must not be reordered behind the user's back.
 #[derive(Debug, Eq, PartialEq)]
 pub enum Line {
     /// A comment line, stored verbatim without its line ending.
@@ -41,10 +34,8 @@ pub enum Line {
 /// What can go wrong while reading or writing one record or one document.
 #[derive(Debug, Eq, PartialEq)]
 pub enum CodecError {
-    /// A field handed to the writer contained `\n` or `\r`. A record must fit
-    /// on one line, so a line break inside a field is a hard error and not
-    /// something the codec could escape (`doc/architecture/data-files.md`,
-    /// "CSV codec (all `.csv` files)", the Newlines row).
+    /// A field handed to the writer contained `\n` or `\r`.
+    /// A record must fit on one line, so a line break inside a field is a hard error and not something the codec could escape (`doc/architecture/data-files.md`, "CSV codec (all `.csv` files)", the Newlines row).
     NewlineInField,
     /// A quoted field was opened but never closed before the end of the line.
     UnterminatedQuote,
@@ -52,26 +43,20 @@ pub enum CodecError {
     /// or directly after a closing quote and before the next separator.
     StrayQuote,
     /// The line read was not a record: it was empty or started with `#`.
-    /// [`read_document`] never offers such a line to [`parse_record`]; a caller
-    /// that does has mistaken a comment (or a blank line) for data.
+    /// [`read_document`] never offers such a line to [`parse_record`]; a caller that does has mistaken a comment (or a blank line) for data.
     NotARecord,
-    /// The record handed to the writer had no field at all. A record always has
-    /// at least one column, so an empty field list would render as a blank
-    /// line, which read ignores.
+    /// The record handed to the writer had no field at all.
+    /// A record always has at least one column, so an empty field list would render as a blank line, which read ignores.
     EmptyRecord,
 }
 
 /// Decode one record line into its fields.
 ///
-/// Fields are split on every unquoted `;`; a field wrapped in `"` may contain
-/// `;`, a doubled `""` stands for one `"`, and leading/trailing spaces inside
-/// the quotes are kept. Empty fields between separators are kept as empty
-/// strings, which is how the optional columns of `annotations.csv` (the `ref`
-/// of an orphan) or `categories.csv` (the `parent` of a root node) are read.
+/// Fields are split on every unquoted `;`; a field wrapped in `"` may contain `;`, a doubled `""` stands for one `"`, and leading/trailing spaces inside the quotes are kept.
+/// Empty fields between separators are kept as empty strings, which is how the optional columns of `annotations.csv` (the `ref` of an orphan) or `categories.csv` (the `parent` of a root node) are read.
 ///
-/// Surrounding whitespace is NOT trimmed: the codec is lossless, so `" x "` and
-/// `x` are different fields. Normalizing field text is the caller's job, done
-/// through the `domain` parsers.
+/// Surrounding whitespace is NOT trimmed: the codec is lossless, so `" x "` and `x` are different fields.
+/// Normalizing field text is the caller's job, done through the `domain` parsers.
 ///
 /// A line break inside the line (a record that was split over two lines) and a
 /// line that is a comment or empty are typed errors, never a panic.
@@ -138,10 +123,9 @@ pub fn parse_record(line: &str) -> Result<Vec<String>, CodecError> {
 /// Encode fields into one record line, terminated by nothing — the caller adds
 /// the line ending.
 ///
-/// A field is quoted only when it needs to be: when it contains `;` or `"`, or
-/// starts or ends with a space. A `"` inside a quoted field is doubled. An
-/// empty field stays empty, so an optional column that carries no value is
-/// written as nothing between two separators.
+/// A field is quoted only when it needs to be: when it contains `;` or `"`, or starts or ends with a space.
+/// A `"` inside a quoted field is doubled.
+/// An empty field stays empty, so an optional column that carries no value is written as nothing between two separators.
 ///
 /// One extra quoting case is forced by the round-trip requirement: a `#` at the
 /// start of the FIRST field would make the written line a comment line, which
@@ -197,13 +181,8 @@ fn join(parts: Vec<String>, separator: String) -> String {
 
 /// Split a whole file's text into lines, tolerating CRLF.
 ///
-/// Lines are cut on `\n`; one trailing `\r` is dropped from each line, which is
-/// what makes a CRLF file readable while the codec always writes LF
-/// (`doc/architecture/data-files.md`, "CSV codec (all `.csv` files)", the Line
-/// endings row). A `\r` anywhere else stays
-/// part of the line, so [`parse_record`] rejects it as
-/// [`CodecError::NewlineInField`] — a stray carriage return in the middle of a
-/// field is corruption, not a line ending.
+/// Lines are cut on `\n`; one trailing `\r` is dropped from each line, which is what makes a CRLF file readable while the codec always writes LF (`doc/architecture/data-files.md`, "CSV codec (all `.csv` files)", the Line endings row).
+/// A `\r` anywhere else stays part of the line, so [`parse_record`] rejects it as [`CodecError::NewlineInField`] — a stray carriage return in the middle of a field is corruption, not a line ending.
 ///
 /// A trailing line ending does not produce an extra empty line.
 fn split_lines(text: &str) -> Vec<String> {
@@ -233,14 +212,9 @@ fn drop_carriage_return(line: &String) -> String {
 
 /// Read a whole `.csv` file into its comment lines and records, in file order.
 ///
-/// A line starting with `#` becomes [`Line::Comment`] and keeps its text
-/// verbatim, so the `# columns:` preamble and any note a user wrote survive a
-/// read → write round trip in the position where they wrote it. Empty and
-/// whitespace-only lines are ignored, as the codec contract says, and therefore
-/// do not survive the round trip. Every other line is decoded by
-/// [`parse_record`]; a corrupt line is the typed error that call returns, so
-/// reading aborts — the store readers of plan item 2.3 catch that error per
-/// line if they want to keep reading past it.
+/// A line starting with `#` becomes [`Line::Comment`] and keeps its text verbatim, so the `# columns:` preamble and any note a user wrote survive a read → write round trip in the position where they wrote it.
+/// Empty and whitespace-only lines are ignored, as the codec contract says, and therefore do not survive the round trip.
+/// Every other line is decoded by [`parse_record`]; a corrupt line is the typed error that call returns, so reading aborts — the store readers of plan item 2.3 catch that error per line if they want to keep reading past it.
 ///
 /// The field count is not checked here; the per-file column set is applied by
 /// the store module that builds the domain struct from the fields.

@@ -17,10 +17,8 @@
 //!   there, a connection that ended without answering);
 //! * `2` — the command line is not a command at all (usage).
 //!
-//! Nothing here writes a store file: the client writes ONLY the socket, and
-//! `state/core.lock` is left alone by every interface (D9) — exiting the client
-//! never shuts the daemon down. The `shutdown` verb exists because the protocol
-//! has it, and the user has to ask for it.
+//! Nothing here writes a store file: the client writes ONLY the socket, and `state/core.lock` is left alone by every interface (D9) — exiting the client never shuts the daemon down.
+//! The `shutdown` verb exists because the protocol has it, and the user has to ask for it.
 
 use std::io::IsTerminal;
 use std::io::Write;
@@ -61,12 +59,8 @@ fn main() {
             Ok(held) => held,
         };
     match invocation.verb {
-        // D20 (issue #16): the interactive prompt is CLIENT-SIDE — a loop over
-        // plain listing, add and override commands — so it is dispatched here,
-        // BEFORE the generic command send, and never becomes a frame. The
-        // refresh commands are the two listings; either failing is the error
-        // path of D3 (print, exit 1); the prompt loop's own command errors
-        // were printed by `assign` and never abort it.
+        // D20 (issue #16): the interactive prompt is CLIENT-SIDE — a loop over plain listing, add and override commands — so it is dispatched here, BEFORE the generic command send, and never becomes a frame.
+        // The refresh commands are the two listings; either failing is the error path of D3 (print, exit 1); the prompt loop's own command errors were printed by `assign` and never abort it.
         args::Verb::AssignCategories => {
             match assign::assign_interactive(&mut client, &mut std::io::stdout()) {
                 Err(reason) => {
@@ -93,13 +87,9 @@ fn main() {
             }
         }
         args::Verb::Command(command) => {
-            // The display gate (T4, D7-A): the stderr bar is shown ONLY
-            // when BOTH streams are real terminals AND TERM is usable. A
-            // pipe, a file, a redirect, or TERM unset/empty/`dumb` keeps
-            // today's progress LINES — the piped contract stays
-            // byte-identical, and a terminal that cannot redraw a bar is
-            // never left with neither bar nor lines. The assign prompt
-            // above never reaches here (D7=A: its rendering is untouched).
+            // The display gate (T4, D7-A): the stderr bar is shown ONLY when BOTH streams are real terminals AND TERM is usable.
+            // A pipe, a file, a redirect, or TERM unset/empty/`dumb` keeps today's progress LINES — the piped contract stays byte-identical, and a terminal that cannot redraw a bar is never left with neither bar nor lines.
+            // The assign prompt above never reaches here (D7=A: its rendering is untouched).
             let display = progress_display(
                 std::io::stdout().is_terminal(),
                 std::io::stderr().is_terminal(),
@@ -115,11 +105,8 @@ fn main() {
                     Event::Progress(cmd, done, total, file, unit) => {
                         match display {
                             ProgressDisplay::Bar => {
-                                // In Bar mode a progress event NEVER prints
-                                // a line: the bar IS the progress. A frame
-                                // with no total (total <= 0) carries no
-                                // fraction and is dropped — no bar is
-                                // created or moved for it.
+                                // In Bar mode a progress event NEVER prints a line: the bar IS the progress.
+                                // A frame with no total (total <= 0) carries no fraction and is dropped — no bar is created or moved for it.
                                 if *total > 0 {
                                     let (pos, len) = bar_position(*done, *total);
                                     let label =
@@ -146,19 +133,8 @@ fn main() {
                             }
                             ProgressDisplay::Lines => {
                                 println!("{}", render::render_event(event));
-                                // D9-A of the issue-#21 plan: the per-event
-                                // flush is made EXPLICIT even though Rust's
-                                // `Stdout` is a `LineWriter` and the
-                                // pipe-buffering premise of the issue was
-                                // REFUTED — the live delivery of progress
-                                // lines to a pipe is pinned by the cli
-                                // lifecycle test, and this is the statement
-                                // of the spec line "flushed per event (also
-                                // when stdout is a pipe)". A flush FAILURE
-                                // is swallowed, NOT fatal: a closed pipe
-                                // makes the NEXT `println!` panic exactly as
-                                // today's failure path does, and the exit
-                                // path below flushes once more.
+                                // D9-A of the issue-#21 plan: the per-event flush is made EXPLICIT even though Rust's `Stdout` is a `LineWriter` and the pipe-buffering premise of the issue was REFUTED — the live delivery of progress lines to a pipe is pinned by the cli lifecycle test, and this is the statement of the spec line "flushed per event (also when stdout is a pipe)".
+                                // A flush FAILURE is swallowed, NOT fatal: a closed pipe makes the NEXT `println!` panic exactly as today's failure path does, and the exit path below flushes once more.
                                 match std::io::stdout().flush() {
                                     Err(_reason) => {}
                                     Ok(_) => {}
@@ -245,9 +221,8 @@ enum ProgressDisplay {
     Lines,
 }
 
-/// The display gate of D7-A: the bar is shown ONLY when stdout AND stderr
-/// are BOTH real terminals AND TERM is usable. Anything less — a pipe, a
-/// file, a redirect, TERM unset/empty/`dumb` — is [`ProgressDisplay::Lines`].
+/// The display gate of D7-A: the bar is shown ONLY when stdout AND stderr are BOTH real terminals AND TERM is usable.
+/// Anything less — a pipe, a file, a redirect, TERM unset/empty/`dumb` — is [`ProgressDisplay::Lines`].
 fn progress_display(stdout_tty: bool, stderr_tty: bool, term_ok: bool) -> ProgressDisplay {
     if stdout_tty && stderr_tty && term_ok {
         return ProgressDisplay::Bar;

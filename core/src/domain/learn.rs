@@ -1,10 +1,7 @@
 //! Learning a rule from a correction: plan item 1.8.
 //!
-//! When the user re-categorizes a transaction, the domain proposes a general
-//! rule that would have produced that category, plus how many transactions in
-//! the given set the rule would affect. The proposal is DATA, never a file:
-//! appending `rules/90-learned.txt` is the technical layer's job in a later
-//! item, and the transaction set arrives here as already-parsed values.
+//! When the user re-categorizes a transaction, the domain proposes a general rule that would have produced that category, plus how many transactions in the given set the rule would affect.
+//! The proposal is DATA, never a file: appending `rules/90-learned.txt` is the technical layer's job in a later item, and the transaction set arrives here as already-parsed values.
 //!
 //! GENERALIZATION CONTRACT (documented rule by rule):
 //! - Tokenize the seed description on whitespace and on every character that
@@ -22,16 +19,8 @@
 //!   `REWE`+`MARKT` anywhere), and Literal's case-insensitive substring
 //!   semantics keep that contiguity, while `words:` would also match
 //!   `MARKT REWE` and other scattered word combinations.
-//! - The candidate is VERIFIED against the seed with plan item 1.6's matcher
-//!   before it is offered: a Literal rule is a case-insensitive SUBSTRING of
-//!   `transaction.description`, so joining tokens with single spaces can build
-//!   a pattern that is not a substring of any description (the seed
-//!   `TAXI;AIRPORT REST` does not contain `TAXI AIRPORT`; the `;` sits inside
-//!   the token run). When the longest candidate does not match the seed, it is
-//!   SHORTENED one token at a time, down to the 2-token floor, and re-verified;
-//!   a candidate that still does not match yields
-//!   [`RefusalReason::PatternDoesNotMatchSeed`] instead of an `Accepted` whose
-//!   affected count would silently exclude the seed.
+//! - The candidate is VERIFIED against the seed with plan item 1.6's matcher before it is offered: a Literal rule is a case-insensitive SUBSTRING of `transaction.description`, so joining tokens with single spaces can build a pattern that is not a substring of any description (the seed `TAXI;AIRPORT REST` does not contain `TAXI AIRPORT`; the `;` sits inside the token run).
+//!   When the longest candidate does not match the seed, it is SHORTENED one token at a time, down to the 2-token floor, and re-verified; a candidate that still does not match yields [`RefusalReason::PatternDoesNotMatchSeed`] instead of an `Accepted` whose affected count would silently exclude the seed.
 //! - Refusals are TYPED results, not errors: [`RefusalReason::UniqueDescription`]
 //!   when the description shares no leading token with any other transaction
 //!   (nothing to generalize), [`RefusalReason::SingleTokenTooNarrow`] when the
@@ -47,16 +36,15 @@
 //!   [`classify::Classification::Category`] results; the seed transaction itself is
 //!   included, because a candidate is only ever offered once 1.6 has matched
 //!   it against the seed.
-//! - The proposed rule must re-parse via plan item 1.5: [`rule_to_text`]
-//!   renders the rule line the parser accepts. `line` is 0 because a learned
-//!   rule was not read from a file; the core appends it later.
+//! - The proposed rule must re-parse via plan item 1.5: [`rule_to_text`] renders the rule line the parser accepts.
+//!   `line` is 0 because a learned rule was not read from a file; the core appends it later.
 
 use crate::domain::classify;
 use crate::domain::rule;
 use crate::domain::transaction;
 
-/// A typed refusal: why nothing could be learned. These are RESULT values the
-/// caller shows the user, not `BuildError`-style failures.
+/// A typed refusal: why nothing could be learned.
+/// These are RESULT values the caller shows the user, not `BuildError`-style failures.
 #[derive(Debug, Eq, PartialEq)]
 pub enum RefusalReason {
     /// The description shares no leading token with any other transaction.
@@ -85,15 +73,10 @@ pub enum Proposal {
 /// Render a rule as the text [`crate::domain::rule::parse_rules`] accepts, so
 /// a learned rule round-trips through plan item 1.5's parser.
 ///
-/// A [`rule::PatternKind::Literal`] rule renders as its plain pattern. A
-/// [`rule::PatternKind::Words`] rule renders with the `words:` marker and its word
-/// list joined by `, ` — the canonical form of the pattern, rebuilt from the
-/// parsed word list rather than the raw text, so re-parsing is stable AND
-/// identical: [`crate::domain::rule::parse_rules`] splits on `,` and trims
-/// each word, so `words:REWE, MARKT` reparses to the same `pattern` and the
-/// same word list, making the round-trip a full-struct equality. A
-/// [`rule::PatternKind::Regex`] rule renders with the `regex:` marker. Every form
-/// ends with ` -> category`.
+/// A [`rule::PatternKind::Literal`] rule renders as its plain pattern.
+/// A [`rule::PatternKind::Words`] rule renders with the `words:` marker and its word list joined by `, ` — the canonical form of the pattern, rebuilt from the parsed word list rather than the raw text, so re-parsing is stable AND identical: [`crate::domain::rule::parse_rules`] splits on `,` and trims each word, so `words:REWE, MARKT` reparses to the same `pattern` and the same word list, making the round-trip a full-struct equality.
+/// A [`rule::PatternKind::Regex`] rule renders with the `regex:` marker.
+/// Every form ends with ` -> category`.
 pub fn rule_to_text(rule: &rule::Rule) -> String {
     let body: String = match rule.kind {
         rule::PatternKind::Literal => rule.pattern.to_string(),
@@ -145,10 +128,8 @@ fn common_prefix_length(left: &Vec<String>, right: &Vec<String>) -> usize {
     return length;
 }
 
-/// A one-rule list holding a single [`rule::PatternKind::Literal`] rule: the shape
-/// [`propose_rule`] hands to [`classify::classify`]. `line` is 0 because the
-/// rule was learned, not read from a file, and `category` is only carried for
-/// [`classify`]'s result; matching never reads it.
+/// A one-rule list holding a single [`rule::PatternKind::Literal`] rule: the shape [`propose_rule`] hands to [`classify::classify`].
+/// `line` is 0 because the rule was learned, not read from a file, and `category` is only carried for [`classify`]'s result; matching never reads it.
 fn one_literal_rule(pattern: &str, category: &str) -> Vec<rule::Rule> {
     let mut rules = Vec::<rule::Rule>::new();
     rules.push(rule::Rule {
@@ -162,9 +143,7 @@ fn one_literal_rule(pattern: &str, category: &str) -> Vec<rule::Rule> {
 }
 
 /// Does the candidate pattern match the seed under plan item 1.6's semantics?
-/// Reuses [`classify::classify`] with a one-rule list rather than repeating
-/// 1.6's case-insensitive substring test here, so verification and counting
-/// can never drift apart.
+/// Reuses [`classify::classify`] with a one-rule list rather than repeating 1.6's case-insensitive substring test here, so verification and counting can never drift apart.
 fn seed_matches(transaction: &transaction::Transaction, pattern: &str, category: &str) -> bool {
     let one_rule = one_literal_rule(pattern, category);
     match classify::classify(transaction, &one_rule, &Vec::<classify::Override>::new()) {
@@ -205,18 +184,10 @@ fn count_affected(
 /// The generalization contract is documented in the module doc: the
 /// candidate is the longest token-prefix of the description that is a proper
 /// prefix (at most one token fewer than the whole description), has at least
-/// two tokens, and starts the token list of at least one OTHER transaction
-/// (a different `id`). It is then verified against the seed with
-/// [`classify::classify`]: a Literal rule matches as a case-insensitive
-/// SUBSTRING, so a space-joined token run can fail to be a substring of the
-/// seed; the candidate is then shortened one token at a time, down to the
-/// 2-token floor, and re-verified, and a candidate that still fails yields
-/// [`RefusalReason::PatternDoesNotMatchSeed`]. The rule that is offered
-/// therefore always classifies the seed, so the affected count includes it.
-/// It becomes a [`rule::PatternKind::Literal`] rule with `line: 0` — learned rules
-/// are not read from a rule file, so there is no source line to report; the
-/// core appends the rendered text later and [`crate::domain::rule::parse_rules`]
-/// stamps the line at that point.
+/// two tokens, and starts the token list of at least one OTHER transaction (a different `id`).
+/// It is then verified against the seed with [`classify::classify`]: a Literal rule matches as a case-insensitive SUBSTRING, so a space-joined token run can fail to be a substring of the seed; the candidate is then shortened one token at a time, down to the 2-token floor, and re-verified, and a candidate that still fails yields [`RefusalReason::PatternDoesNotMatchSeed`].
+/// The rule that is offered therefore always classifies the seed, so the affected count includes it.
+/// It becomes a [`rule::PatternKind::Literal`] rule with `line: 0` — learned rules are not read from a rule file, so there is no source line to report; the core appends the rendered text later and [`crate::domain::rule::parse_rules`] stamps the line at that point.
 ///
 /// The affected count reuses [`classify::classify`] with a one-rule list, so
 /// it counts exactly the transactions plan item 1.6 would classify —
@@ -549,12 +520,9 @@ fn proposed_rule_round_trips_through_the_rule_parser() {
             let text = rule_to_text(&proposed);
             let parsed = rule::parse_rules(&text).unwrap();
             assert_eq!(parsed.len(), 1);
-            // FULL-struct equality, as rule.rs's own test does, with ONE
-            // normalization: `line`. A learned rule carries `line: 0`
-            // (documented on `propose_rule`), while `parse_rules` stamps the
-            // 1-based line it read, which is 1 for the single rendered line.
-            // Copying that stamped `line` into the proposed rule, every field
-            // must round-trip exactly.
+            // FULL-struct equality, as rule.rs's own test does, with ONE normalization: `line`.
+            // A learned rule carries `line: 0` (documented on `propose_rule`), while `parse_rules` stamps the 1-based line it read, which is 1 for the single rendered line.
+            // Copying that stamped `line` into the proposed rule, every field must round-trip exactly.
             let normalized = rule::Rule {
                 line: parsed[0].line,
                 kind: proposed.kind,
@@ -630,13 +598,9 @@ fn words_and_regex_rules_render_back_to_the_parser() {
 
 #[test]
 fn candidate_that_is_not_a_substring_of_the_seed_is_refused_not_offered() {
-    // 1.6 matches a Literal rule as a case-insensitive SUBSTRING of the
-    // description. The seed `TAXI;AIRPORT REST` shares the token prefix
-    // `TAXI`, `AIRPORT` with `TAXI;AIRPORT DAY`, but the space-joined
-    // candidate `TAXI AIRPORT` is NOT a substring of either description, so
-    // offering it would report an affected count that excludes the seed. The
-    // only sound outcome is the typed refusal (shortening reaches the 2-token
-    // floor and still fails).
+    // 1.6 matches a Literal rule as a case-insensitive SUBSTRING of the description.
+    // The seed `TAXI;AIRPORT REST` shares the token prefix `TAXI`, `AIRPORT` with `TAXI;AIRPORT DAY`, but the space-joined candidate `TAXI AIRPORT` is NOT a substring of either description, so offering it would report an affected count that excludes the seed.
+    // The only sound outcome is the typed refusal (shortening reaches the 2-token floor and still fails).
     let mut rows = Vec::<transaction::Transaction>::new();
     rows.push(row("aaaaaaaaaa", "TAXI;AIRPORT REST"));
     rows.push(row("bbbbbbbbbb", "TAXI;AIRPORT DAY"));
@@ -649,12 +613,8 @@ fn candidate_that_is_not_a_substring_of_the_seed_is_refused_not_offered() {
 
 #[test]
 fn candidate_is_shortened_until_it_matches_the_seed_and_counts_it() {
-    // `TAXI AIRPORT; NIGHT RUN` shares the 3-token prefix `TAXI`, `AIRPORT`,
-    // `NIGHT` with `TAXI AIRPORT; NIGHT STOP`, but `TAXI AIRPORT NIGHT` is
-    // not a substring of the seed (the `;` sits after `AIRPORT`). Shortening
-    // one token gives `TAXI AIRPORT`, which DOES match the seed, so the
-    // proposal is `Accepted` and its affected count includes the seed: both
-    // rows contain `TAXI AIRPORT`, so 2.
+    // `TAXI AIRPORT; NIGHT RUN` shares the 3-token prefix `TAXI`, `AIRPORT`, `NIGHT` with `TAXI AIRPORT; NIGHT STOP`, but `TAXI AIRPORT NIGHT` is not a substring of the seed (the `;` sits after `AIRPORT`).
+    // Shortening one token gives `TAXI AIRPORT`, which DOES match the seed, so the proposal is `Accepted` and its affected count includes the seed: both rows contain `TAXI AIRPORT`, so 2.
     let mut rows = Vec::<transaction::Transaction>::new();
     rows.push(row("aaaaaaaaaa", "TAXI AIRPORT; NIGHT RUN"));
     rows.push(row("bbbbbbbbbb", "TAXI AIRPORT; NIGHT STOP"));

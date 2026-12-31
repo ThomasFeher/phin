@@ -7,11 +7,8 @@
 //! `-layout` output, which preserves the column alignment of the table rows so
 //! the bank parsers of plan items 4.2/4.3 can split a row on whitespace. The
 //! alternative (`pdfium-render`, i.e. no external tool at all) is a drop-in
-//! swap BECAUSE this module contains the whole decision: nothing outside this
-//! file knows that `pdftotext` exists, and the only surface the importers of
-//! plan item 4.4+ use is [`extract_text`]. Swapping the implementation would
-//! touch neither the callers nor the error type's shape beyond the variant
-//! naming a missing tool.
+//! swap BECAUSE this module contains the whole decision: nothing outside this file knows that `pdftotext` exists, and the only surface the importers of plan item 4.4+ use is [`extract_text`].
+//! Swapping the implementation would touch neither the callers nor the error type's shape beyond the variant naming a missing tool.
 //!
 //! The text is returned VERBATIM: the form feed characters `pdftotext` emits
 //! between pages are kept, and nothing is trimmed, so a page boundary stays
@@ -24,10 +21,8 @@
 use std::path::Path;
 use std::process::Command;
 
-/// The program name Phase 4 uses for PDF text extraction. Named once here so
-/// the `pdfium-render` alternative of `doc/architecture/architecture.md` has a
-/// single place to change, and so [`extract_text_with`] can run a different
-/// program in a test.
+/// The program name Phase 4 uses for PDF text extraction.
+/// Named once here so the `pdfium-render` alternative of `doc/architecture/architecture.md` has a single place to change, and so [`extract_text_with`] can run a different program in a test.
 const DEFAULT_PROGRAM: &str = "pdftotext";
 
 /// Why extracting text from a PDF did not work.
@@ -36,12 +31,11 @@ const DEFAULT_PROGRAM: &str = "pdftotext";
 /// tool is a `converter-missing` error event or a startup-time complaint.
 #[derive(Debug, Eq, PartialEq)]
 pub enum PdfTextError {
-    /// The converter program is not installed (the spawn failed with
-    /// `NotFound`). Maps to the `converter-missing` error code of
-    /// `doc/architecture/core-protocol.md`.
+    /// The converter program is not installed (the spawn failed with `NotFound`).
+    /// Maps to the `converter-missing` error code of `doc/architecture/core-protocol.md`.
     ToolMissing,
-    /// Any other failure of the spawn/IO plumbing (the message is the OS
-    /// error's own text). Maps to the `io` error code.
+    /// Any other failure of the spawn/IO plumbing (the message is the OS error's own text).
+    /// Maps to the `io` error code.
     Io(String),
     /// The program ran but reported failure: non-zero exit status (the string
     /// is the captured stderr, i.e. poppler's own explanation — including the
@@ -61,22 +55,15 @@ pub fn extract_text(path: &Path) -> Result<String, PdfTextError> {
 /// Extract the layout-preserving text of the PDF at `path` by running
 /// `<program> -layout <path> -` and capturing its stdout.
 ///
-/// `program` is injectable on purpose (decision 6 of the Phase-4 plan): the
-/// missing-tool case must be testable without touching `PATH`, so a test passes
-/// a program name that cannot exist. The arguments are exactly those of the
-/// `pdftotext` decision: `-layout` keeps the column layout of a table, the file
-/// path is passed as a POSIX path, and `-` means "write the text to stdout", so
-/// no temporary output file is ever created.
+/// `program` is injectable on purpose (decision 6 of the Phase-4 plan): the missing-tool case must be testable without touching `PATH`, so a test passes a program name that cannot exist.
+/// The arguments are exactly those of the `pdftotext` decision: `-layout` keeps the column layout of a table, the file path is passed as a POSIX path, and `-` means "write the text to stdout", so no temporary output file is ever created.
 ///
 /// The stdout is decoded lossily as UTF-8 (a statement may carry bytes that are
 /// not valid UTF-8; those become the replacement character rather than failing
 /// the import) and returned VERBATIM — no trimming, form feeds between pages included.
 ///
-/// A non-zero exit status is [`PdfTextError::Failed`] carrying the captured
-/// stderr, so a non-existent or unreadable PDF is a typed error, never a panic.
-/// A spawn failure whose kind is `NotFound` means the converter is absent and
-/// yields [`PdfTextError::ToolMissing`]; every other spawn/IO error yields
-/// [`PdfTextError::Io`].
+/// A non-zero exit status is [`PdfTextError::Failed`] carrying the captured stderr, so a non-existent or unreadable PDF is a typed error, never a panic.
+/// A spawn failure whose kind is `NotFound` means the converter is absent and yields [`PdfTextError::ToolMissing`]; every other spawn/IO error yields [`PdfTextError::Io`].
 pub fn extract_text_with(program: &str, path: &Path) -> Result<String, PdfTextError> {
     let output = match Command::new(program)
         .arg("-layout")
@@ -140,14 +127,8 @@ fn find_testdata_dir() -> std::path::PathBuf {
 const SCRATCH_PARENT: &str = "test-scratch-pdf-text";
 
 /// The scratch ROOT of one test PROCESS: `test-scratch-pdf-text/p<process id>`.
-/// The parent alone is NOT collision-proof: `cargo test` runs the test binary
-/// with the PACKAGE directory as its working directory, so TWO concurrent
-/// `cargo test` runs of this workspace (GitHub issue #11) read and write the
-/// SAME `test-scratch-pdf-text/<name>` — one run's cleanup deletes what the
-/// other is still comparing. The PROCESS ID segment is what no other run can
-/// name, and it sits BELOW the module's own parent, so the module-private-
-/// parent rule and the hygiene gate (`find . -name 'test-scratch*'` reads
-/// EMPTY after a green run) both still hold.
+/// The parent alone is NOT collision-proof: `cargo test` runs the test binary with the PACKAGE directory as its working directory, so TWO concurrent `cargo test` runs of this workspace (GitHub issue #11) read and write the SAME `test-scratch-pdf-text/<name>` — one run's cleanup deletes what the other is still comparing.
+/// The PROCESS ID segment is what no other run can name, and it sits BELOW the module's own parent, so the module-private- parent rule and the hygiene gate (`find . -name 'test-scratch*'` reads EMPTY after a green run) both still hold.
 #[cfg(test)]
 fn scratch_root() -> std::path::PathBuf {
     return std::path::PathBuf::from(SCRATCH_PARENT).join(format!("p{}", std::process::id()));
@@ -160,14 +141,9 @@ fn scratch_root() -> std::path::PathBuf {
 /// the cycle-2 review reproduced under genuinely concurrent
 /// `cargo test --workspace` runs of GitHub issue #11.
 
-/// How many times [`create_scratch_dir`] tries to build its directory, and
-/// how many milliseconds it waits between two attempts. The retry SHAPE is
-/// the one `transport_cfg.rs`'s `scratch_dir` proved against the
-/// parent-level race of the review of plan item 3.6b; the VERIFICATION of
-/// the leaf after every attempt and the fail-loud at the end are what the
-/// cycle-2 review of GitHub issue #11 added. FIVE attempts BOUND the loop
-/// so a genuine failure cannot spin, and the sleep sits ONLY between two
-/// attempts.
+/// How many times [`create_scratch_dir`] tries to build its directory, and how many milliseconds it waits between two attempts.
+/// The retry SHAPE is the one `transport_cfg.rs`'s `scratch_dir` proved against the parent-level race of the review of plan item 3.6b; the VERIFICATION of the leaf after every attempt and the fail-loud at the end are what the cycle-2 review of GitHub issue #11 added.
+/// FIVE attempts BOUND the loop so a genuine failure cannot spin, and the sleep sits ONLY between two attempts.
 #[cfg(test)]
 const SCRATCH_CREATE_ATTEMPTS: u64 = 5;
 
@@ -175,18 +151,11 @@ const SCRATCH_CREATE_ATTEMPTS: u64 = 5;
 #[cfg(test)]
 const SCRATCH_CREATE_SLEEP_MS: u64 = 20;
 
-/// Sweep this module's scratch PARENT down to the `p<pid>` segments of
-/// processes that are GONE (GitHub issue #11, cycle-2 review). A run that
-/// crashed or was killed never runs its own cleanup, so its whole segment
-/// stays below the parent forever and the hygiene gate (`find . -name
-/// 'test-scratch*'` reads EMPTY) remains broken until someone deletes the
-/// residue by hand. The sweep therefore runs at the entry of EVERY creation
-/// of this module. It removes NOTHING but an entry whose WHOLE name is
-/// `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before
-/// the removal, so the segment of a LIVE process (another concurrent
-/// `cargo test` run of this workspace, or this very process's own segment)
-/// is never reachable. If `/proc` cannot be read at all, liveness cannot be
-/// told and the sweep does NOTHING rather than guess.
+/// Sweep this module's scratch PARENT down to the `p<pid>` segments of processes that are GONE (GitHub issue #11, cycle-2 review).
+/// A run that crashed or was killed never runs its own cleanup, so its whole segment stays below the parent forever and the hygiene gate (`find . -name 'test-scratch*'` reads EMPTY) remains broken until someone deletes the residue by hand.
+/// The sweep therefore runs at the entry of EVERY creation of this module.
+/// It removes NOTHING but an entry whose WHOLE name is `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before the removal, so the segment of a LIVE process (another concurrent `cargo test` run of this workspace, or this very process's own segment) is never reachable.
+/// If `/proc` cannot be read at all, liveness cannot be told and the sweep does NOTHING rather than guess.
 #[cfg(test)]
 fn sweep_dead_scratch_segments() {
     match std::fs::metadata("/proc") {
@@ -229,14 +198,8 @@ fn sweep_dead_scratch_segments() {
         if pid == std::process::id() {
             continue;
         }
-        // `/proc/<pid>` read again IMMEDIATELY before the removal: only a
-        // pid with NO entry ANY MORE counts as dead. The window in
-        // which the kernel hands that exact pid NUMBER to a new process
-        // between this check and the removal cannot be closed from user
-        // space and is inherited by any pid-based sweep on Linux — which
-        // is exactly why this sweep is a HYGIENE mechanism (reclaiming
-        // crash residue) and NEVER something a test's correctness
-        // depends on.
+        // `/proc/<pid>` read again IMMEDIATELY before the removal: only a pid with NO entry ANY MORE counts as dead.
+        // The window in which the kernel hands that exact pid NUMBER to a new process between this check and the removal cannot be closed from user space and is inherited by any pid-based sweep on Linux — which is exactly why this sweep is a HYGIENE mechanism (reclaiming crash residue) and NEVER something a test's correctness depends on.
         match std::fs::metadata(format!("/proc/{pid}")) {
             Ok(_) => continue,
             Err(_) => {}
@@ -284,13 +247,9 @@ fn create_scratch_dir(dir: &std::path::Path) {
     );
 }
 
-/// A blank, syntactically valid one-page PDF with NO content stream: a catalog,
-/// a page tree, one page with a `MediaBox`, and a correct `xref`/`trailer`.
-/// `pdftotext` accepts it and prints nothing, which is what makes
-/// [`empty_pdf_yields_empty_result`] test the "empty PDF" edge case without a
-/// fixture generator. Regenerate by writing these exact bytes with
-/// `python3 -c`-style byte concatenation if a tool ever rejects them; do not
-/// edit them by hand.
+/// A blank, syntactically valid one-page PDF with NO content stream: a catalog, a page tree, one page with a `MediaBox`, and a correct `xref`/`trailer`.
+/// `pdftotext` accepts it and prints nothing, which is what makes [`empty_pdf_yields_empty_result`] test the "empty PDF" edge case without a fixture generator.
+/// Regenerate by writing these exact bytes with `python3 -c`-style byte concatenation if a tool ever rejects them; do not edit them by hand.
 #[cfg(test)]
 const BLANK_PDF_BYTES: &[u8] = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox[0 0 300 300] >>\nendobj\nxref\n0 4\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \ntrailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n185\n%%EOF\n";
 

@@ -1,21 +1,8 @@
-//! The pending-link confirmation pair of plan item 6.3 — `list-pending` and
-//! `confirm-annotation` wired into the interpreter (requirement R002,
-//! `doc/architecture/architecture.md`, "Mail as annotation (R002)": "An
-//! annotation is linked automatically to a transaction when date, amount and
-//! counterparty fit; the link carries a confidence value. Low confidence
-//! links are kept as *pending* and are listed by the UI so the user can
-//! confirm or reject them.").
+//! The pending-link confirmation pair of plan item 6.3 — `list-pending` and `confirm-annotation` wired into the interpreter (requirement R002, `doc/architecture/architecture.md`, "Mail as annotation (R002)": "An annotation is linked automatically to a transaction when date, amount and counterparty fit; the link carries a confidence value.
+//! Low confidence links are kept as *pending* and are listed by the UI so the user can confirm or reject them.").
 //!
-//! [`interpret::WiredNowhere`] refused both verbs with the `io` code naming
-//! this plan item; this module is what it deferred, and it is NOT touched (D7
-//! pins the refusal table of the fallback as the contract it is).
-//! [`AnnotationWork`] is the [`interpret::Work`] the chain of decision D5 puts
-//! between the refine work and the analysis work (see `core/src/main.rs`):
-//! `RefineWork → AnnotationWork → AnalysisWork → ImportWork →
-//! interpret::WiredNowhere`, exactly the layer-per-item pattern the refine
-//! work established, so EVERY other verb of the two layers below stays
-//! untouched and this module arms ONLY `list-pending` and
-//! `confirm-annotation`.
+//! [`interpret::WiredNowhere`] refused both verbs with the `io` code naming this plan item; this module is what it deferred, and it is NOT touched (D7 pins the refusal table of the fallback as the contract it is).
+//! [`AnnotationWork`] is the [`interpret::Work`] the chain of decision D5 puts between the refine work and the analysis work (see `core/src/main.rs`): `RefineWork → AnnotationWork → AnalysisWork → ImportWork → interpret::WiredNowhere`, exactly the layer-per-item pattern the refine work established, so EVERY other verb of the two layers below stays untouched and this module arms ONLY `list-pending` and `confirm-annotation`.
 //!
 //! What the two commands do, fixed for the doc pair of this task
 //! (`doc/architecture/core-protocol.md`, the `core-command-confirm-annotation`
@@ -73,11 +60,8 @@ use crate::technical::link;
 use crate::technical::store_sidefiles;
 use crate::technical::store_transactions;
 
-/// The store file of `doc/architecture/data-files.md` holding the annotations
-/// (columns `id;ref;text;items;source;confidence`). `import_work.rs` holds its
-/// own copy of this name and this module owns its own — there is NO shared
-/// store-path constant, matching the pattern of `OVERRIDES_FILE` in
-/// `refine_work.rs`.
+/// The store file of `doc/architecture/data-files.md` holding the annotations (columns `id;ref;text;items;source;confidence`).
+/// `import_work.rs` holds its own copy of this name and this module owns its own — there is NO shared store-path constant, matching the pattern of `OVERRIDES_FILE` in `refine_work.rs`.
 const ANNOTATIONS_FILE: &str = "annotations.csv";
 
 /// The store file holding the transactions a confirmation targets.
@@ -89,8 +73,7 @@ const TRANSACTIONS_FILE: &str = "transactions.csv";
 const LEVEL_WARN: &str = "warn";
 
 /// The `total` a confirmation promises its stream: one replacement, one item.
-/// NO `progress` event is written — the whole command is one atomic decision
-/// (the same shape `refine_work.rs` drives).
+/// NO `progress` event is written — the whole command is one atomic decision (the same shape `refine_work.rs` drives).
 const ITEMS_OF_A_CONFIRMATION: i64 = 1;
 
 /// The work behind the `list-pending` and `confirm-annotation` verbs of the
@@ -154,10 +137,8 @@ impl AnnotationWork {
     /// D8), sort by annotation id, and answer the ONE `result` whose `pending`
     /// list carries `annotation`, `text`, `source` and `confidence` per entry.
     ///
-    /// A corrupt line of `annotations.csv` is a `warn` log event and the
-    /// listing continues over the rows that DID parse (the store treatment of
-    /// `refine_work.rs` and `import_work.rs`). A missing file is the empty
-    /// store `technical::view` reads too, and answers an empty `pending`.
+    /// A corrupt line of `annotations.csv` is a `warn` log event and the listing continues over the rows that DID parse (the store treatment of `refine_work.rs` and `import_work.rs`).
+    /// A missing file is the empty store `technical::view` reads too, and answers an empty `pending`.
     fn run_list_pending(&self, verb: &str, sink: &mut dyn EventSink) -> interpret::Answered {
         let annotations_path = self.data_dir.join(ANNOTATIONS_FILE);
         let text = match read_store_text(&annotations_path) {
@@ -180,11 +161,8 @@ impl AnnotationWork {
             }
         }
         pending.sort_by(|left, right| left.id.cmp(&right.id));
-        // The `total` the stream promises: one item per listed row. NO
-        // `progress` line is written — the listing is one atomic read — and
-        // `writer` allows a `total` larger than the items actually reported
-        // (the corrupt-line `warn` events below are the only way this stream
-        // has fewer items than it counted).
+        // The `total` the stream promises: one item per listed row.
+        // NO `progress` line is written — the listing is one atomic read — and `writer` allows a `total` larger than the items actually reported (the corrupt-line `warn` events below are the only way this stream has fewer items than it counted).
         let mut stream = writer::start(verb.to_string(), pending.len() as i64);
         for failure in read_errors.iter() {
             log_line(
@@ -196,14 +174,8 @@ impl AnnotationWork {
         }
         let mut entries = Vec::<Value>::new();
         for row in pending.iter() {
-            // The `confidence` renders as a JSON number EXACTLY like the
-            // store's own `confidence.to_string()`: the very same `f64` the
-            // store text parses back. A confidence no JSON number can hold
-            // (never reachable for a pending row — 0.4 parses and
-            // `Number::from_f64` succeeds for it, and a NaN compares unequal
-            // to `CONF_PENDING` so it is never pending) would be a row this
-            // listing cannot honestly show, so it is `warn`-logged and left
-            // out rather than rendered as `null`.
+            // The `confidence` renders as a JSON number EXACTLY like the store's own `confidence.to_string()`: the very same `f64` the store text parses back.
+            // A confidence no JSON number can hold (never reachable for a pending row — 0.4 parses and `Number::from_f64` succeeds for it, and a NaN compares unequal to `CONF_PENDING` so it is never pending) would be a row this listing cannot honestly show, so it is `warn`-logged and left out rather than rendered as `null`.
             match serde_json::Number::from_f64(row.confidence) {
                 None => {
                     log_line(
@@ -249,9 +221,8 @@ impl AnnotationWork {
         sink: &mut dyn EventSink,
     ) -> interpret::Answered {
         let mut stream = writer::start(verb.to_string(), ITEMS_OF_A_CONFIRMATION);
-        // (1) The annotations, as TEXT (the store helpers are text in / text
-        // out). A missing file is the empty store; unreadable is a store
-        // failure no log can undo.
+        // (1) The annotations, as TEXT (the store helpers are text in / text out).
+        // A missing file is the empty store; unreadable is a store failure no log can undo.
         let annotations_path = self.data_dir.join(ANNOTATIONS_FILE);
         let text = match read_store_text(&annotations_path) {
             Err(complaint) => {
@@ -294,10 +265,8 @@ impl AnnotationWork {
             }
             Some(found) => found,
         };
-        // (3) The target. The `id` must EXACTLY match one stored transaction
-        // (no base matching — the same rule and the same code `set-category`
-        // answers for, D6); a `reject` needs no store at all and keeps the
-        // annotation stored but ORPHAN (D8).
+        // (3) The target.
+        // The `id` must EXACTLY match one stored transaction (no base matching — the same rule and the same code `set-category` answers for, D6); a `reject` needs no store at all and keeps the annotation stored but ORPHAN (D8).
         let target_ref = match &target {
             ConfirmTarget::Id(transaction_id) => {
                 let transactions_path = self.data_dir.join(TRANSACTIONS_FILE);
@@ -338,12 +307,8 @@ impl AnnotationWork {
             }
             ConfirmTarget::Reject => String::new(),
         };
-        // (4) The replacement row: the SAME annotation with the new `ref` and
-        // the confidence of the outcome (D8) — the id, text, items and source
-        // are exactly what the extraction computed, and mail_annotate's id
-        // hash excludes `ref` and `confidence` anyway, so the id survives.
-        // The confidence constants of `link` are all in `0…1`, so
-        // `from_parts`' clamping cannot move them.
+        // (4) The replacement row: the SAME annotation with the new `ref` and the confidence of the outcome (D8) — the id, text, items and source are exactly what the extraction computed, and mail_annotate's id hash excludes `ref` and `confidence` anyway, so the id survives.
+        // The confidence constants of `link` are all in `0…1`, so `from_parts`' clamping cannot move them.
         let confidence = match &target {
             ConfirmTarget::Id(_) => link::CONF_LINKED,
             ConfirmTarget::Reject => link::CONF_ORPHAN,
@@ -357,11 +322,8 @@ impl AnnotationWork {
             confidence: confidence,
         };
         // (5) The replacement-append, in memory, through the store helper.
-        // The helper's typed render refusal is NOT reachable from this call
-        // site — every field is parsed back out of the file it came from, and
-        // no store line expresses a line break — but the arms stay total, and
-        // a store row this module cannot re-render is a store failure (`io`),
-        // not a wire parameter. NOTHING is written before the render holds.
+        // The helper's typed render refusal is NOT reachable from this call site — every field is parsed back out of the file it came from, and no store line expresses a line break — but the arms stay total, and a store row this module cannot re-render is a store failure (`io`), not a wire parameter.
+        // NOTHING is written before the render holds.
         let (new_text, outcome) = match store_sidefiles::replace_annotation(&text, &candidate) {
             Err(codec) => {
                 end_with_io(
@@ -386,10 +348,8 @@ impl AnnotationWork {
                 }
             }
             store_sidefiles::ReplaceOutcome::Unknown => {
-                // Defensive: the fold said the row exists moments ago. The
-                // file is not locked against this one-line rename, so the row
-                // being GONE between the read and the replace is the honest
-                // answer, and NOTHING was written.
+                // Defensive: the fold said the row exists moments ago.
+                // The file is not locked against this one-line rename, so the row being GONE between the read and the replace is the honest answer, and NOTHING was written.
                 end_with_reason(
                     &mut stream,
                     sink,
@@ -405,8 +365,7 @@ impl AnnotationWork {
             }
         }
         // (6) The terminal event: the doc's `core-event-result-confirm` line.
-        // The candidate ids of a pending link are NOT in the payload — they
-        // were never persisted, only the import's `log` event named them.
+        // The candidate ids of a pending link are NOT in the payload — they were never persisted, only the import's `log` event named them.
         let mut payload = Map::<String, Value>::new();
         payload.insert(
             "annotation".to_string(),
@@ -446,8 +405,8 @@ fn read_store_text(path: &Path) -> Result<String, String> {
     }
 }
 
-/// One [`fs_atomic::write_atomic`] of one store text. A failure is the
-/// complaint the caller ends its command with.
+/// One [`fs_atomic::write_atomic`] of one store text.
+/// A failure is the complaint the caller ends its command with.
 fn write_store_text(path: &Path, text: &str) -> Result<(), String> {
     match fs_atomic::write_atomic(path, text) {
         Err(reason) => {
@@ -551,21 +510,13 @@ use super::interpret::Work;
 use crate::domain::annotation::from_parts;
 #[cfg(test)]
 use crate::domain::transaction;
-/// The SCRATCH PARENT of this module, MODULE-PRIVATE like every other store
-/// and transport module's, so no test's cleanup can delete another module's
-/// scratch tree. NOTE (recorded as a finding for the hygiene gate): the
-/// root-level gate `find . -maxdepth 1 -name 'test-scratch*'` cannot see this
-/// directory, which lives below `core/`; the deeper `find . -name
-/// 'test-scratch*'` is what checks a core-package unit-test scratch tree.
+/// The SCRATCH PARENT of this module, MODULE-PRIVATE like every other store and transport module's, so no test's cleanup can delete another module's scratch tree.
+/// NOTE (recorded as a finding for the hygiene gate): the root-level gate `find . -maxdepth 1 -name 'test-scratch*'` cannot see this directory, which lives below `core/`; the deeper `find . -name 'test-scratch*'` is what checks a core-package unit-test scratch tree.
 #[cfg(test)]
 const SCRATCH_PARENT: &str = "test-scratch-annotation-work";
 
-/// The scratch ROOT of one test PROCESS: `test-scratch-annotation-work
-/// /p<process id>`. The module-private parent alone is NOT collision-proof:
-/// two concurrent `cargo test` runs of this workspace (GitHub issue #11)
-/// share even the parent, so the per-process segment below it — the pattern
-/// of `fs_atomic.rs` — is what keeps two runs from colliding on one test's
-/// directory.
+/// The scratch ROOT of one test PROCESS: `test-scratch-annotation-work /p<process id>`.
+/// The module-private parent alone is NOT collision-proof: two concurrent `cargo test` runs of this workspace (GitHub issue #11) share even the parent, so the per-process segment below it — the pattern of `fs_atomic.rs` — is what keeps two runs from colliding on one test's directory.
 #[cfg(test)]
 fn scratch_root() -> std::path::PathBuf {
     return std::path::PathBuf::from(SCRATCH_PARENT).join(format!("p{}", std::process::id()));
@@ -578,14 +529,9 @@ fn scratch_root() -> std::path::PathBuf {
 /// the cycle-2 review reproduced under genuinely concurrent
 /// `cargo test --workspace` runs of GitHub issue #11.
 
-/// How many times [`create_scratch_dir`] tries to build its directory, and
-/// how many milliseconds it waits between two attempts. The retry SHAPE is
-/// the one `transport_cfg.rs`'s `scratch_dir` proved against the
-/// parent-level race of the review of plan item 3.6b; the VERIFICATION of
-/// the leaf after every attempt and the fail-loud at the end are what the
-/// cycle-2 review of GitHub issue #11 added. FIVE attempts BOUND the loop
-/// so a genuine failure cannot spin, and the sleep sits ONLY between two
-/// attempts.
+/// How many times [`create_scratch_dir`] tries to build its directory, and how many milliseconds it waits between two attempts.
+/// The retry SHAPE is the one `transport_cfg.rs`'s `scratch_dir` proved against the parent-level race of the review of plan item 3.6b; the VERIFICATION of the leaf after every attempt and the fail-loud at the end are what the cycle-2 review of GitHub issue #11 added.
+/// FIVE attempts BOUND the loop so a genuine failure cannot spin, and the sleep sits ONLY between two attempts.
 #[cfg(test)]
 const SCRATCH_CREATE_ATTEMPTS: u64 = 5;
 
@@ -593,18 +539,11 @@ const SCRATCH_CREATE_ATTEMPTS: u64 = 5;
 #[cfg(test)]
 const SCRATCH_CREATE_SLEEP_MS: u64 = 20;
 
-/// Sweep this module's scratch PARENT down to the `p<pid>` segments of
-/// processes that are GONE (GitHub issue #11, cycle-2 review). A run that
-/// crashed or was killed never runs its own cleanup, so its whole segment
-/// stays below the parent forever and the hygiene gate (`find . -name
-/// 'test-scratch*'` reads EMPTY) remains broken until someone deletes the
-/// residue by hand. The sweep therefore runs at the entry of EVERY creation
-/// of this module. It removes NOTHING but an entry whose WHOLE name is
-/// `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before
-/// the removal, so the segment of a LIVE process (another concurrent
-/// `cargo test` run of this workspace, or this very process's own segment)
-/// is never reachable. If `/proc` cannot be read at all, liveness cannot be
-/// told and the sweep does NOTHING rather than guess.
+/// Sweep this module's scratch PARENT down to the `p<pid>` segments of processes that are GONE (GitHub issue #11, cycle-2 review).
+/// A run that crashed or was killed never runs its own cleanup, so its whole segment stays below the parent forever and the hygiene gate (`find . -name 'test-scratch*'` reads EMPTY) remains broken until someone deletes the residue by hand.
+/// The sweep therefore runs at the entry of EVERY creation of this module.
+/// It removes NOTHING but an entry whose WHOLE name is `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before the removal, so the segment of a LIVE process (another concurrent `cargo test` run of this workspace, or this very process's own segment) is never reachable.
+/// If `/proc` cannot be read at all, liveness cannot be told and the sweep does NOTHING rather than guess.
 #[cfg(test)]
 fn sweep_dead_scratch_segments() {
     match std::fs::metadata("/proc") {
@@ -647,14 +586,8 @@ fn sweep_dead_scratch_segments() {
         if pid == std::process::id() {
             continue;
         }
-        // `/proc/<pid>` read again IMMEDIATELY before the removal: only a
-        // pid with NO entry ANY MORE counts as dead. The window in
-        // which the kernel hands that exact pid NUMBER to a new process
-        // between this check and the removal cannot be closed from user
-        // space and is inherited by any pid-based sweep on Linux — which
-        // is exactly why this sweep is a HYGIENE mechanism (reclaiming
-        // crash residue) and NEVER something a test's correctness
-        // depends on.
+        // `/proc/<pid>` read again IMMEDIATELY before the removal: only a pid with NO entry ANY MORE counts as dead.
+        // The window in which the kernel hands that exact pid NUMBER to a new process between this check and the removal cannot be closed from user space and is inherited by any pid-based sweep on Linux — which is exactly why this sweep is a HYGIENE mechanism (reclaiming crash residue) and NEVER something a test's correctness depends on.
         match std::fs::metadata(format!("/proc/{pid}")) {
             Ok(_) => continue,
             Err(_) => {}
@@ -767,11 +700,8 @@ fn read_text(path: &std::path::PathBuf) -> String {
     }
 }
 
-/// The three forms the pending pair works on: one PENDING row (0.4, empty
-/// ref), one ORPHAN (0.0, empty ref), one LINKED (0.9, ref `tx0000linked`).
-/// Built through [`store_sidefiles::append_annotation`] of `from_parts`
-/// values, exactly the way the import path builds the store, and written to
-/// `<store>/annotations.csv`.
+/// The three forms the pending pair works on: one PENDING row (0.4, empty ref), one ORPHAN (0.0, empty ref), one LINKED (0.9, ref `tx0000linked`).
+/// Built through [`store_sidefiles::append_annotation`] of `from_parts` values, exactly the way the import path builds the store, and written to `<store>/annotations.csv`.
 #[cfg(test)]
 fn seed_annotations(store: &std::path::PathBuf) {
     let mut text = String::new();
@@ -1302,11 +1232,9 @@ fn a_store_without_any_store_files_answers_an_empty_pending_and_refuses_the_id()
 
 #[test]
 fn every_other_verb_falls_through_to_the_untouched_chain() {
-    // Decision D5: the wrapper changes NOTHING about the verbs it does not
-    // own. `set-category` is still owned by the refine work ABOVE this layer,
-    // and from HERE it is refused by `interpret::WiredNowhere` with the `io`
-    // code naming plan item 6.2 (the refusal table D7 pins stays the
-    // contract). `analyze` reaches `AnalysisWork`'s own answer.
+    // Decision D5: the wrapper changes NOTHING about the verbs it does not own.
+    // `set-category` is still owned by the refine work ABOVE this layer, and from HERE it is refused by `interpret::WiredNowhere` with the `io` code naming plan item 6.2 (the refusal table D7 pins stays the contract).
+    // `analyze` reaches `AnalysisWork`'s own answer.
     let store = fixture_store("every_other_verb_falls_through_to_the_untouched_chain".to_string());
     let mut work = AnnotationWork::new(store.to_path_buf(), AnalysisWork::new(store.to_path_buf()));
     let mut out = collecting();

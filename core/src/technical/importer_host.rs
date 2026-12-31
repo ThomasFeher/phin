@@ -2,20 +2,13 @@
 //! (built-in or, from plan item 4.4b, executable plugin) plus the orchestration
 //! loop that runs it.
 //!
-//! This is the in-code form of `doc/architecture/architecture.md` ("Import &
-//! Extraction"): *probe every configured importer, then extract from the ones
-//! that accepted it*. [`import_file`] implements exactly that order — probe
-//! first, and only then ask the supporters for transactions — so a file a bank
-//! does not understand is never handed to that bank's parser, and a broken
-//! importer cannot stop the other ones.
+//! This is the in-code form of `doc/architecture/architecture.md` ("Import & Extraction"): *probe every configured importer, then extract from the ones that accepted it*.
+//! [`import_file`] implements exactly that order — probe first, and only then ask the supporters for transactions — so a file a bank does not understand is never handed to that bank's parser, and a broken importer cannot stop the other ones.
 //!
 //! Two deliberate absences keep this layer small and testable:
 //!
-//! * **No protocol events.** The host returns plain data
-//!   ([`FileOutcome`]); plan item 4.8 owns turning it into `progress`, `log`
-//!   and `result`/`error` frames of `doc/architecture/core-protocol.md`. This
-//!   is why the host can be unit-tested without a daemon (plan ground rule
-//!   "Test the domain, not the process"), and it is planning decision 14.
+//! * **No protocol events.** The host returns plain data ([`FileOutcome`]); plan item 4.8 owns turning it into `progress`, `log` and `result`/`error` frames of `doc/architecture/core-protocol.md`.
+//!   This is why the host can be unit-tested without a daemon (plan ground rule "Test the domain, not the process"), and it is planning decision 14.
 //! * **The plugin side of plan item 4.4b lives HERE as [`ExecImporter`].** A
 //!   plugin is an external executable per `doc/architecture/plugin-protocol.md`
 //!   (JSON-Lines on its stdin/stdout, discovered from the `plugins` key of
@@ -103,10 +96,8 @@ const NAME_BUILT_IN_MBOX: &str = "built-in-mbox";
 /// an ANNOTATION of a transaction, never a transaction of its own (R002,
 /// `doc/architecture/architecture.md` "Mail as annotation"). The annotation
 /// side (plan item 4.7) is reached through [`crate::technical::mbox`] by plan
-/// item 4.8 directly, NOT through this trait's transactions channel — which
-/// is exactly why [`Importer::extract_transactions`], which can only hand out
-/// transactions, stays empty for a mailbox. One constant for the warning the
-/// entry returns and the tests assert on, so the two cannot drift.
+/// item 4.8 directly, NOT through this trait's transactions channel — which is exactly why [`Importer::extract_transactions`], which can only hand out transactions, stays empty for a mailbox.
+/// One constant for the warning the entry returns and the tests assert on, so the two cannot drift.
 const MBOX_NO_TRANSACTIONS: &str = "mail importers never yield transactions (R002)";
 
 /// Content marker identifying a bank A statement (same marker the parser of
@@ -138,10 +129,8 @@ pub enum ProbeKind {
 /// inventing one for them.
 #[derive(Debug)]
 pub struct Extracted {
-    /// The transactions, in the order the source document prints them. No
-    /// occurrence suffix is assigned here (that is the store's job, the
-    /// `append` of `crate::technical::store_transactions` reached through plan
-    /// item 4.8), and duplicates are kept.
+    /// The transactions, in the order the source document prints them.
+    /// No occurrence suffix is assigned here (that is the store's job, the `append` of `crate::technical::store_transactions` reached through plan item 4.8), and duplicates are kept.
     pub transactions: Vec<Transaction>,
     /// Human readable problems, phrased for a `log` event of plan item 4.8.
     pub warnings: Vec<String>,
@@ -159,18 +148,14 @@ pub struct Extracted {
 /// the whole run").
 #[derive(Debug, Eq, PartialEq)]
 pub enum ImportError {
-    /// The file (or the plumbing around it) could not be read at all; the
-    /// string is the underlying reason. Maps to the `io` error code.
+    /// The file (or the plumbing around it) could not be read at all; the string is the underlying reason.
+    /// Maps to the `io` error code.
     Unreadable(String),
-    /// The importer ran and failed: a converter complaint, a plugin reporting
-    /// failure, a timeout, or anything else a `log`/`error` event phrases as
-    /// text. (Amendment A4 moved the missing-converter case out of this
-    /// variant and onto [`ImportError::ConverterMissing`], which is typed.)
+    /// The importer ran and failed: a converter complaint, a plugin reporting failure, a timeout, or anything else a `log`/`error` event phrases as text.
+    /// (Amendment A4 moved the missing-converter case out of this variant and onto [`ImportError::ConverterMissing`], which is typed.)
     Failed(String),
-    /// The PDF text converter (`pdftotext`, `doc/architecture/architecture.md`)
-    /// is not installed. Typed on purpose (amendment A4): plan item 4.8 maps
-    /// this variant — NEVER a message lookup — onto the `converter-missing`
-    /// error code of `doc/architecture/core-protocol.md`.
+    /// The PDF text converter (`pdftotext`, `doc/architecture/architecture.md`) is not installed.
+    /// Typed on purpose (amendment A4): plan item 4.8 maps this variant — NEVER a message lookup — onto the `converter-missing` error code of `doc/architecture/core-protocol.md`.
     ConverterMissing,
 }
 
@@ -277,25 +262,12 @@ impl Importer for BuiltInBankGls {
     }
 }
 
-/// The built-in mailbox entry of plan item 4.5: it recognizes a mailbox by
-/// NAME — the `.mbox` extension (case-insensitive), or, for an
-/// EXTENSION-LESS file, the mbox separator [`mbox::SEPARATOR`] at byte 0.
-/// The extension half exists because mailbox content is arbitrary text no
-/// content marker could single out (planning decision 13); the separator half
-/// is the one narrow exception — a Thunderbird profile stores each folder as
-/// an extension-less file (read-only input per architecture.md), so the
-/// extension cannot identify it there. Only an extension-less file is ever
-/// content-probed, and only with the one byte sequence the mbox reader itself
-/// splits messages on.
+/// The built-in mailbox entry of plan item 4.5: it recognizes a mailbox by NAME — the `.mbox` extension (case-insensitive), or, for an EXTENSION-LESS file, the mbox separator [`mbox::SEPARATOR`] at byte 0.
+/// The extension half exists because mailbox content is arbitrary text no content marker could single out (planning decision 13); the separator half is the one narrow exception — a Thunderbird profile stores each folder as an extension-less file (read-only input per architecture.md), so the extension cannot identify it there.
+/// Only an extension-less file is ever content-probed, and only with the one byte sequence the mbox reader itself splits messages on.
 ///
-/// It NEVER yields transactions: R002 (`doc/architecture/architecture.md`
-/// "Mail as annotation") pins that mail becomes an annotation OF a
-/// transaction and must never create one, so [`Importer::extract_transactions`]
-/// answers the empty transactions channel with [`MBOX_NO_TRANSACTIONS`] — the
-/// rule holds even THROUGH the host path, not only in the annotation code.
-/// The message reader itself is [`crate::technical::mbox`]; plan item 4.7
-/// turns its messages into annotations and plan item 4.8 wires that up, never
-/// this trait's transactions channel.
+/// It NEVER yields transactions: R002 (`doc/architecture/architecture.md` "Mail as annotation") pins that mail becomes an annotation OF a transaction and must never create one, so [`Importer::extract_transactions`] answers the empty transactions channel with [`MBOX_NO_TRANSACTIONS`] — the rule holds even THROUGH the host path, not only in the annotation code.
+/// The message reader itself is [`crate::technical::mbox`]; plan item 4.7 turns its messages into annotations and plan item 4.8 wires that up, never this trait's transactions channel.
 pub struct BuiltInMbox;
 
 impl Importer for BuiltInMbox {
@@ -309,14 +281,9 @@ impl Importer for BuiltInMbox {
         if extension_is(path, "mbox") {
             return ProbeKind::Dialect(DIALECT_MBOX.to_string());
         }
-        // The separator half, for EXTENSION-LESS files only: a Thunderbird
-        // profile stores each folder as one (INBOX, Gesendet, ...), so the
-        // extension cannot identify them. A five-byte peek at the separator
-        // the mbox reader splits on is the cheap, total stand-in — a file
-        // that cannot be read is declined, so the probe still cannot fail.
-        // A file WITH an extension is never content-probed: the profile's
-        // .msf indexes and the statement readers' files stay on their own
-        // identification paths.
+        // The separator half, for EXTENSION-LESS files only: a Thunderbird profile stores each folder as one (INBOX, Gesendet, ...), so the extension cannot identify them.
+        // A five-byte peek at the separator the mbox reader splits on is the cheap, total stand-in — a file that cannot be read is declined, so the probe still cannot fail.
+        // A file WITH an extension is never content-probed: the profile's .msf indexes and the statement readers' files stay on their own identification paths.
         if path.extension().is_none() && starts_with_mbox_separator(path) {
             return ProbeKind::Dialect(DIALECT_MBOX.to_string());
         }
@@ -345,10 +312,8 @@ pub struct Host {
     pub importers: Vec<Box<dyn Importer>>,
 }
 
-/// The built-in importers, in a fixed, deterministic order: bank A first, then
-/// bank B, then the GLS Kontokorrent reader of task T14, then the mailbox
-/// entry of plan item 4.5 ([`BuiltInMbox`]). The plugin importers of plan item
-/// 4.4b are appended by the host that reads the configuration.
+/// The built-in importers, in a fixed, deterministic order: bank A first, then bank B, then the GLS Kontokorrent reader of task T14, then the mailbox entry of plan item 4.5 ([`BuiltInMbox`]).
+/// The plugin importers of plan item 4.4b are appended by the host that reads the configuration.
 pub fn builtin_importers() -> Vec<Box<dyn Importer>> {
     let mut importers: Vec<Box<dyn Importer>> = Vec::new();
     importers.push(Box::new(BuiltInBankA));
@@ -382,33 +347,15 @@ pub fn builtin_importers() -> Vec<Box<dyn Importer>> {
 /// #4, fixed by the second one).
 /// A `probe:false` answer means the plugin never receives an `extract` request.
 ///
-/// The whole conversation with one child is bounded by
-/// [`ExecImporter::timeout_secs`] (planning decision 11, default
-/// [`DEFAULT_PLUGIN_TIMEOUT_SECS`]): [`plugin_proc::start`] turns it into the
-/// child's deadline and every read of the child's channel is bounded by what
-/// is LEFT on it, so a plugin that answers one line per just-under-window
-/// is cut off at the overall deadline. On expiry the child is killed, reaped,
-/// and the run reports a `timed out` failure naming the CONFIGURED window.
+/// The whole conversation with one child is bounded by [`ExecImporter::timeout_secs`] (planning decision 11, default [`DEFAULT_PLUGIN_TIMEOUT_SECS`]): [`plugin_proc::start`] turns it into the child's deadline and every read of the child's channel is bounded by what is LEFT on it, so a plugin that answers one line per just-under-window is cut off at the overall deadline.
+/// On expiry the child is killed, reaped, and the run reports a `timed out` failure naming the CONFIGURED window.
 /// There is no infinite wait anywhere.
 ///
-/// Decision 16 of `plugin-protocol.md` ("Transactions on the wire"): the CORE
-/// computes ids — a transaction line carrying an `id` is accepted and its `id`
-/// DISCARDED.
-/// `plugin-protocol.md` fixes that `amount` on the wire is an INTEGER of
-/// minor units, so the wire rows go through
-/// [`crate::domain::transaction::from_stored`] (the store-side constructor
-/// that takes the count as-is), deliberately NOT `from_parts`, which would
-/// re-scale the minor-unit count (its own INVARIANT).
+/// Decision 16 of `plugin-protocol.md` ("Transactions on the wire"): the CORE computes ids — a transaction line carrying an `id` is accepted and its `id` DISCARDED.
+/// `plugin-protocol.md` fixes that `amount` on the wire is an INTEGER of minor units, so the wire rows go through [`crate::domain::transaction::from_stored`] (the store-side constructor that takes the count as-is), deliberately NOT `from_parts`, which would re-scale the minor-unit count (its own INVARIANT).
 ///
-/// A transaction line's `date` must already be the canonical `YYYY-MM-DD`
-/// form the wire example of `plugin-protocol.md` prints; a malformed or
-/// unusable line is the typed `Failed("invalid line from <name>")` of
-/// `plugin-protocol.md` ("Process lifecycle", the invalid-line case). An
-/// `annotation` event is decoded into a PENDING annotation (decision D8): its
-/// `ref` is empty, its confidence is forced to [`CONF_PENDING`], its id is the
-/// mail formula of [`annotation_id`], and a malformed annotation object is the
-/// typed `Failed("plugin <name> sent an invalid annotation line")` — the same
-/// failure style as an invalid transaction line.
+/// A transaction line's `date` must already be the canonical `YYYY-MM-DD` form the wire example of `plugin-protocol.md` prints; a malformed or unusable line is the typed `Failed("invalid line from <name>")` of `plugin-protocol.md` ("Process lifecycle", the invalid-line case).
+/// An `annotation` event is decoded into a PENDING annotation (decision D8): its `ref` is empty, its confidence is forced to [`CONF_PENDING`], its id is the mail formula of [`annotation_id`], and a malformed annotation object is the typed `Failed("plugin <name> sent an invalid annotation line")` — the same failure style as an invalid transaction line.
 pub struct ExecImporter {
     /// The command line that STARTS the plugin: `argv[0]` is the executable
     /// and the rest are its arguments (the fake plugin tests run
@@ -423,9 +370,8 @@ pub struct ExecImporter {
     /// [`DEFAULT_PLUGIN_TIMEOUT_SECS`] for plugins discovered from the
     /// configuration (planning decision 11).
     pub timeout_secs: u64,
-    /// The child of the CURRENT file-run, empty between runs (planning
-    /// decision 15). The `RefCell` only because the [`Importer`] contract
-    /// takes `&self` — single-threaded like the rest of the host.
+    /// The child of the CURRENT file-run, empty between runs (planning decision 15).
+    /// The `RefCell` only because the [`Importer`] contract takes `&self` — single-threaded like the rest of the host.
     child: RefCell<Option<ProcessHandle>>,
 }
 
@@ -448,10 +394,8 @@ impl Importer for ExecImporter {
     }
 
     fn probe(&self, path: &Path) -> ProbeKind {
-        // Decision 15: at most one child per file-run lives here. A leftover
-        // from an earlier file (a supporter this instance was never asked to
-        // extract from) is reaped BEFORE the next probe, so one probe never
-        // holds two children and no file is spawned twice.
+        // Decision 15: at most one child per file-run lives here.
+        // A leftover from an earlier file (a supporter this instance was never asked to extract from) is reaped BEFORE the next probe, so one probe never holds two children and no file is spawned twice.
         match self.child.borrow_mut().take() {
             None => {}
             Some(mut stale) => {
@@ -480,12 +424,8 @@ impl Importer for ExecImporter {
             LineRead::Text(text) => {
                 match decode_probe_answer(&text) {
                     ProbeAnswer::Supported { kind } => {
-                        // The probe response's optional `kind` names the
-                        // dialect; an unnamed one falls back to the
-                        // configured identity. The CHILD is told that SAME
-                        // resolved dialect: `reported_kind` must never stay
-                        // empty, or the `extract` request would go out with
-                        // `"kind":""` while the host logged a different one.
+                        // The probe response's optional `kind` names the dialect; an unnamed one falls back to the configured identity.
+                        // The CHILD is told that SAME resolved dialect: `reported_kind` must never stay empty, or the `extract` request would go out with `"kind":""` while the host logged a different one.
                         let dialect = if kind.len() > 0 {
                             kind
                         } else {
@@ -558,13 +498,8 @@ impl Importer for ExecImporter {
                 LineRead::Text(line) => line,
                 LineRead::TimedOut => {
                     // Planning decision 11: kill, reap, and name the window.
-                    // The number named is the CONFIGURED window, never the
-                    // remainder of it, which is what the pinned fake-plugin
-                    // test asserts (`fake_plugin_timeout_killed`).
-                    // `plugin-protocol.md`, "Process lifecycle": the core ends
-                    // the plugin process when the one overall window of that
-                    // process runs out; the caller of this host reports the
-                    // failure as a warning that names the plugin.
+                    // The number named is the CONFIGURED window, never the remainder of it, which is what the pinned fake-plugin test asserts (`fake_plugin_timeout_killed`).
+                    // `plugin-protocol.md`, "Process lifecycle": the core ends the plugin process when the one overall window of that process runs out; the caller of this host reports the failure as a warning that names the plugin.
                     let _ = process.finish();
                     return Err(ImportError::Failed(format!(
                         "plugin {} timed out after {} s",
@@ -607,11 +542,8 @@ impl Importer for ExecImporter {
                     break;
                 }
                 Some("annotation") => {
-                    // Decision D8 of Phase 7: an annotation object on the
-                    // plugin wire becomes a PENDING annotation — an empty
-                    // `ref` at `link::CONF_PENDING`, the id recomputed with the
-                    // mail formula — and never a transaction (R002). A
-                    // malformed object is the typed failure naming the plugin.
+                    // Decision D8 of Phase 7: an annotation object on the plugin wire becomes a PENDING annotation — an empty `ref` at `link::CONF_PENDING`, the id recomputed with the mail formula — and never a transaction (R002).
+                    // A malformed object is the typed failure naming the plugin.
                     match annotation_of_plugin_line(&self.name, &held) {
                         Err(problem) => {
                             let _ = process.finish();
@@ -669,11 +601,8 @@ impl Importer for ExecImporter {
     }
 }
 
-/// The one request object of the framing as one JSON line,
-/// `{"v":1,"cmd":"probe"|"extract","file":...,"kind":...}`
-/// (`plugin-protocol.md`, the `probe` and `extract` requests). `serde_json`
-/// is used directly — the plugin framing is simpler JSON-Lines, not the
-/// core protocol's codec (task T5 pins that).
+/// The one request object of the framing as one JSON line, `{"v":1,"cmd":"probe"|"extract","file":...,"kind":...}` (`plugin-protocol.md`, the `probe` and `extract` requests).
+/// `serde_json` is used directly — the plugin framing is simpler JSON-Lines, not the core protocol's codec (task T5 pins that).
 fn plugin_request_line(cmd: &str, path: &Path, kind: &str) -> String {
     let mut fields = Map::new();
     fields.insert("v".to_string(), Value::from(1));
@@ -693,12 +622,8 @@ fn plugin_request_line(cmd: &str, path: &Path, kind: &str) -> String {
     }
 }
 
-/// Decode one plugin stdout line to a JSON OBJECT, [`None`] when it is not
-/// JSON, not an object, or does not carry the version this build speaks —
-/// `plugin-protocol.md` ("versioning"): every line carries an integer `v`,
-/// and an absent `v` means `1`. The caller turns a [`None`] into the
-/// `Failed("invalid line from <name>")` of `plugin-protocol.md` ("Process
-/// lifecycle").
+/// Decode one plugin stdout line to a JSON OBJECT, [`None`] when it is not JSON, not an object, or does not carry the version this build speaks — `plugin-protocol.md` ("versioning"): every line carries an integer `v`, and an absent `v` means `1`.
+/// The caller turns a [`None`] into the `Failed("invalid line from <name>")` of `plugin-protocol.md` ("Process lifecycle").
 fn parse_plugin_line(text: &str) -> Option<Value> {
     let held = match serde_json::from_str::<Value>(text) {
         Err(_) => {
@@ -790,14 +715,8 @@ fn decode_probe_answer(text: &str) -> ProbeAnswer {
     }
 }
 
-/// Build one transaction from a decoded `transactions` line, the wire object
-/// of `plugin-protocol.md` ("Transactions on the wire"): `date` the canonical
-/// `YYYY-MM-DD` text, `amount` an INTEGER of minor units, the text fields
-/// carried through, and `counterparty` optional (the domain's "empty when
-/// unknown"). Deliberately [`from_stored`] and NOT
-/// [`crate::domain::transaction::from_parts`]: the wire's integer is already
-/// a minor-unit count, and `from_parts` would re-scale it (its own INVARIANT:
-/// `money::parse("-3999")` yields `-399900`).
+/// Build one transaction from a decoded `transactions` line, the wire object of `plugin-protocol.md` ("Transactions on the wire"): `date` the canonical `YYYY-MM-DD` text, `amount` an INTEGER of minor units, the text fields carried through, and `counterparty` optional (the domain's "empty when unknown").
+/// Deliberately [`from_stored`] and NOT [`crate::domain::transaction::from_parts`]: the wire's integer is already a minor-unit count, and `from_parts` would re-scale it (its own INVARIANT: `money::parse("-3999")` yields `-399900`).
 ///
 /// Decision 16 of `plugin-protocol.md` ("Transactions on the wire", plugins
 /// need not send `id`: the core computes the content-hash id): any `id` on the
@@ -897,14 +816,8 @@ fn transaction_of_plugin_line(held: &Value) -> Option<Transaction> {
 /// is read only to reject a `confidence` that is no number at all, because a
 /// typo must show up as a failure instead of silently becoming 0.
 ///
-/// Decision D8: the annotation lands PENDING, so the confidence is
-/// [`CONF_PENDING`] whatever the plugin wrote, the `ref` stays EMPTY, and the
-/// id is the mail formula through [`annotation_id`] — `source` first reduced to
-/// the file NAME ([`source_basename`]), exactly as a stored annotation's source
-/// column holds it, so the same file read through another path yields the same
-/// id. Nothing here links anything: the wire carries no date, amount or
-/// counterparty to link on, so `link::auto_link` stays out of this path and the
-/// user decides through `confirm-annotation`.
+/// Decision D8: the annotation lands PENDING, so the confidence is [`CONF_PENDING`] whatever the plugin wrote, the `ref` stays EMPTY, and the id is the mail formula through [`annotation_id`] — `source` first reduced to the file NAME ([`source_basename`]), exactly as a stored annotation's source column holds it, so the same file read through another path yields the same id.
+/// Nothing here links anything: the wire carries no date, amount or counterparty to link on, so `link::auto_link` stays out of this path and the user decides through `confirm-annotation`.
 ///
 /// The [`Err`] text is the pinned typed failure naming the CONFIGURED plugin —
 /// the caller wraps it in [`ImportError::Failed`], the same failure style an
@@ -999,10 +912,8 @@ fn plugin_child_failure(name: &str, what: &str, died: Summary) -> ImportError {
     return ImportError::Failed(text);
 }
 
-/// The plugin importers a run consults, discovered from the `plugins` key of
-/// `<data dir>/phin.toml` (plan item 4.4b, user decision G3); append them to
-/// [`builtin_importers`] to get the full configured host. The host of plan
-/// item 4.8 assembles that; the two lists keep their order.
+/// The plugin importers a run consults, discovered from the `plugins` key of `<data dir>/phin.toml` (plan item 4.4b, user decision G3); append them to [`builtin_importers`] to get the full configured host.
+/// The host of plan item 4.8 assembles that; the two lists keep their order.
 ///
 /// * `plugins = ["./importers/bank-x"]` — one entry per plugin executable
 ///   (`data-files.md`), RELATIVE paths resolved against the DATA DIRECTORY
@@ -1016,22 +927,10 @@ fn plugin_child_failure(name: &str, what: &str, died: Summary) -> ImportError {
 ///   list — no plugin is started on a half-read list, and a missing key or
 ///   file is simply the plugin-less run of `plugin-protocol.md` ("Process
 ///   lifecycle").
-/// * A configured entry whose executable does NOT exist is the typed
-///   [`ConfigIssue::PluginNotFound`] naming the configured path, and no
-///   importer is built for it (a DIRECTORY entry too — the shared
-///   [`plugin_program_issue`] check of [`crate::technical::transport_cfg`]
-///   pins that reading).
-///   An entry that EXISTS but carries NO executable bit is the typed
-///   [`ConfigIssue::PluginNotExecutable`] (upstream issue #2, planning
-///   decision 29 — on unix the mode's `0o111` bits are tested; other targets
-///   stay existence-only, documented there). `plugin-protocol.md` ("Process
-///   lifecycle") requires a plugin to be executable; reporting it at
-///   discovery is the only way it becomes visible at all, since the
-///   [`Importer`] probe contract forbids a
-///   failing probe — an unspawnable plugin would otherwise silently decline
-///   every file forever.
-///   Entries that PASS that check stay importers even when they cannot be
-///   started, so one broken path never costs the run the other plugins.
+/// * A configured entry whose executable does NOT exist is the typed [`ConfigIssue::PluginNotFound`] naming the configured path, and no importer is built for it (a DIRECTORY entry too — the shared [`plugin_program_issue`] check of [`crate::technical::transport_cfg`] pins that reading).
+///   An entry that EXISTS but carries NO executable bit is the typed [`ConfigIssue::PluginNotExecutable`] (upstream issue #2, planning decision 29 — on unix the mode's `0o111` bits are tested; other targets stay existence-only, documented there).
+///   `plugin-protocol.md` ("Process lifecycle") requires a plugin to be executable; reporting it at discovery is the only way it becomes visible at all, since the [`Importer`] probe contract forbids a failing probe — an unspawnable plugin would otherwise silently decline every file forever.
+///   Entries that PASS that check stay importers even when they cannot be started, so one broken path never costs the run the other plugins.
 /// * The timeout is [`DEFAULT_PLUGIN_TIMEOUT_SECS`] (planning decision 11).
 pub fn exec_importers(data_dir: &Path) -> (Vec<Box<dyn Importer>>, Vec<ConfigIssue>) {
     let (paths, issues) = plugins_from_config(data_dir);
@@ -1109,15 +1008,11 @@ pub struct FileOutcome {
 /// Run the whole host over one file: probe every importer, then extract from
 /// the supporters.
 ///
-/// Probes everything in `host.importers` order and NEVER extracts from an
-/// importer that said `Unsupported`; extracts from every supporter in the same
-/// order, recording a failure in [`FileOutcome::failed`] instead of aborting the
-/// run, so one broken importer cannot cost the other ones their transactions
-/// (`doc/architecture/plugin-protocol.md`, "a failing importer must not break
-/// the whole run"). Emits nothing: the caller decides what the wire looks like.
+/// Probes everything in `host.importers` order and NEVER extracts from an importer that said `Unsupported`; extracts from every supporter in the same order, recording a failure in [`FileOutcome::failed`] instead of aborting the run, so one broken importer cannot cost the other ones their transactions (`doc/architecture/plugin-protocol.md`, "a failing importer must not break the whole run").
+/// Emits nothing: the caller decides what the wire looks like.
 pub fn import_file(host: &Host, path: &Path) -> FileOutcome {
-    // Pass one: probe. Every importer is asked, even when an earlier one
-    // already claimed the file, because two importers may both handle it.
+    // Pass one: probe.
+    // Every importer is asked, even when an earlier one already claimed the file, because two importers may both handle it.
     let mut accepted_by: Vec<(String, String)> = Vec::new();
     let mut supporters: Vec<&dyn Importer> = Vec::new();
     for importer in &host.importers {
@@ -1173,10 +1068,8 @@ fn import_source(path: &Path) -> String {
 ///
 /// A missing converter is [`ImportError::ConverterMissing`] — typed, not a
 /// string (amendment A4), because plan item 4.8 must emit the
-/// `converter-missing` error code of `doc/architecture/core-protocol.md` by
-/// matching the variant. The probe pass swallowed that failure on purpose
-/// (every importer answered `Unsupported` for a file it could not read), so
-/// the extract pass is the one place it surfaces.
+/// `converter-missing` error code of `doc/architecture/core-protocol.md` by matching the variant.
+/// The probe pass swallowed that failure on purpose (every importer answered `Unsupported` for a file it could not read), so the extract pass is the one place it surfaces.
 fn import_error_of(reason: PdfTextError) -> ImportError {
     return match reason {
         PdfTextError::ToolMissing => ImportError::ConverterMissing,
@@ -1241,10 +1134,8 @@ fn extension_is(path: &Path, expected: &str) -> bool {
     };
 }
 
-/// True when `path` names a readable file whose first bytes are the mbox
-/// separator [`mbox::SEPARATOR`] — the content half of the extension-less
-/// probe of [`BuiltInMbox`]. Every failure (missing, a directory,
-/// unreadable, shorter than the separator) declines: the probe cannot fail.
+/// True when `path` names a readable file whose first bytes are the mbox separator [`mbox::SEPARATOR`] — the content half of the extension-less probe of [`BuiltInMbox`].
+/// Every failure (missing, a directory, unreadable, shorter than the separator) declines: the probe cannot fail.
 fn starts_with_mbox_separator(path: &Path) -> bool {
     let mut file = match std::fs::File::open(path) {
         Ok(opened) => opened,
@@ -1286,20 +1177,14 @@ fn find_testdata_dir() -> std::path::PathBuf {
     }
 }
 
-/// The SCRATCH PARENT of THIS module: MODULE-PRIVATE, following the pattern of
-/// `test-scratch-pdf-text` and friends, so no test's cleanup can delete another
-/// module's scratch tree. Never the shared `test-scratch` parent.
+/// The SCRATCH PARENT of THIS module: MODULE-PRIVATE, following the pattern of `test-scratch-pdf-text` and friends, so no test's cleanup can delete another module's scratch tree.
+/// Never the shared `test-scratch` parent.
 #[cfg(test)]
 const SCRATCH_PARENT: &str = "test-scratch-importer-host";
 
-/// The scratch ROOT of one test PROCESS: `test-scratch-importer-host
-/// /p<process id>`. The module-private parent alone is NOT collision-proof:
-/// `cargo test` runs the test binary with the PACKAGE directory as its
-/// working directory, so TWO concurrent `cargo test` runs of this workspace
-/// (GitHub issue #11) read and write the SAME `test-scratch-importer-host
-/// /<sub>`; the PROCESS ID segment is what no other run can name. It sits
-/// BELOW the module's own parent, so the module-private-parent rule and the
-/// hygiene gate both hold.
+/// The scratch ROOT of one test PROCESS: `test-scratch-importer-host /p<process id>`.
+/// The module-private parent alone is NOT collision-proof: `cargo test` runs the test binary with the PACKAGE directory as its working directory, so TWO concurrent `cargo test` runs of this workspace (GitHub issue #11) read and write the SAME `test-scratch-importer-host /<sub>`; the PROCESS ID segment is what no other run can name.
+/// It sits BELOW the module's own parent, so the module-private-parent rule and the hygiene gate both hold.
 #[cfg(test)]
 fn scratch_root() -> std::path::PathBuf {
     return std::path::PathBuf::from(SCRATCH_PARENT).join(format!("p{}", std::process::id()));
@@ -1312,14 +1197,9 @@ fn scratch_root() -> std::path::PathBuf {
 /// the cycle-2 review reproduced under genuinely concurrent
 /// `cargo test --workspace` runs of GitHub issue #11.
 
-/// How many times [`create_scratch_dir`] tries to build its directory, and
-/// how many milliseconds it waits between two attempts. The retry SHAPE is
-/// the one `transport_cfg.rs`'s `scratch_dir` proved against the
-/// parent-level race of the review of plan item 3.6b; the VERIFICATION of
-/// the leaf after every attempt and the fail-loud at the end are what the
-/// cycle-2 review of GitHub issue #11 added. FIVE attempts BOUND the loop
-/// so a genuine failure cannot spin, and the sleep sits ONLY between two
-/// attempts.
+/// How many times [`create_scratch_dir`] tries to build its directory, and how many milliseconds it waits between two attempts.
+/// The retry SHAPE is the one `transport_cfg.rs`'s `scratch_dir` proved against the parent-level race of the review of plan item 3.6b; the VERIFICATION of the leaf after every attempt and the fail-loud at the end are what the cycle-2 review of GitHub issue #11 added.
+/// FIVE attempts BOUND the loop so a genuine failure cannot spin, and the sleep sits ONLY between two attempts.
 #[cfg(test)]
 const SCRATCH_CREATE_ATTEMPTS: u64 = 5;
 
@@ -1327,18 +1207,11 @@ const SCRATCH_CREATE_ATTEMPTS: u64 = 5;
 #[cfg(test)]
 const SCRATCH_CREATE_SLEEP_MS: u64 = 20;
 
-/// Sweep this module's scratch PARENT down to the `p<pid>` segments of
-/// processes that are GONE (GitHub issue #11, cycle-2 review). A run that
-/// crashed or was killed never runs its own cleanup, so its whole segment
-/// stays below the parent forever and the hygiene gate (`find . -name
-/// 'test-scratch*'` reads EMPTY) remains broken until someone deletes the
-/// residue by hand. The sweep therefore runs at the entry of EVERY creation
-/// of this module. It removes NOTHING but an entry whose WHOLE name is
-/// `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before
-/// the removal, so the segment of a LIVE process (another concurrent
-/// `cargo test` run of this workspace, or this very process's own segment)
-/// is never reachable. If `/proc` cannot be read at all, liveness cannot be
-/// told and the sweep does NOTHING rather than guess.
+/// Sweep this module's scratch PARENT down to the `p<pid>` segments of processes that are GONE (GitHub issue #11, cycle-2 review).
+/// A run that crashed or was killed never runs its own cleanup, so its whole segment stays below the parent forever and the hygiene gate (`find . -name 'test-scratch*'` reads EMPTY) remains broken until someone deletes the residue by hand.
+/// The sweep therefore runs at the entry of EVERY creation of this module.
+/// It removes NOTHING but an entry whose WHOLE name is `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before the removal, so the segment of a LIVE process (another concurrent `cargo test` run of this workspace, or this very process's own segment) is never reachable.
+/// If `/proc` cannot be read at all, liveness cannot be told and the sweep does NOTHING rather than guess.
 #[cfg(test)]
 fn sweep_dead_scratch_segments() {
     match std::fs::metadata("/proc") {
@@ -1381,14 +1254,8 @@ fn sweep_dead_scratch_segments() {
         if pid == std::process::id() {
             continue;
         }
-        // `/proc/<pid>` read again IMMEDIATELY before the removal: only a
-        // pid with NO entry ANY MORE counts as dead. The window in
-        // which the kernel hands that exact pid NUMBER to a new process
-        // between this check and the removal cannot be closed from user
-        // space and is inherited by any pid-based sweep on Linux — which
-        // is exactly why this sweep is a HYGIENE mechanism (reclaiming
-        // crash residue) and NEVER something a test's correctness
-        // depends on.
+        // `/proc/<pid>` read again IMMEDIATELY before the removal: only a pid with NO entry ANY MORE counts as dead.
+        // The window in which the kernel hands that exact pid NUMBER to a new process between this check and the removal cannot be closed from user space and is inherited by any pid-based sweep on Linux — which is exactly why this sweep is a HYGIENE mechanism (reclaiming crash residue) and NEVER something a test's correctness depends on.
         match std::fs::metadata(format!("/proc/{pid}")) {
             Ok(_) => continue,
             Err(_) => {}
@@ -1856,8 +1723,8 @@ fn gls_lifecycle_into_scratch_store_adds_exactly_eleven() {
     // host, append every row into a scratch store's text with the store's OWN
     // append, and read back — exactly ELEVEN added rows, income/expense signs
     // as the statement prints them, the December-in-January year rolls landed,
-    // the wrapped description joined with single spaces, and the one warning
-    // named by line. A second append pass skips every candidate (idempotence).
+    // the wrapped description joined with single spaces, and the one warning named by line.
+    // A second append pass skips every candidate (idempotence).
     let host = Host {
         importers: builtin_importers(),
     };
@@ -1977,11 +1844,8 @@ fn gls_lifecycle_into_scratch_store_adds_exactly_eleven() {
 
 #[test]
 fn three_statement_markers_exclude_each_other_by_content() {
-    // Task T14's marker tests, all three ways: the bank A and bank B built-ins
-    // answer `Unsupported` for the GLS fixture, the GLS built-in answers
-    // `Unsupported` for the bank A and bank B fixtures, and it claims its own
-    // fixture and nothing else. A GLS statement renamed to a bank-ish name is
-    // still the GLS built-in's file (decision 13: content, not name).
+    // Task T14's marker tests, all three ways: the bank A and bank B built-ins answer `Unsupported` for the GLS fixture, the GLS built-in answers `Unsupported` for the bank A and bank B fixtures, and it claims its own fixture and nothing else.
+    // A GLS statement renamed to a bank-ish name is still the GLS built-in's file (decision 13: content, not name).
     let bank_a = BuiltInBankA;
     let bank_b = BuiltInBankB;
     let gls = BuiltInBankGls;
@@ -2335,11 +2199,8 @@ fn two_supporters_extract_in_host_order() {
 
 #[test]
 fn annotations_from_two_supporters_are_concatenated_in_host_order() {
-    // Decision D14: `FileOutcome::annotations` merges the annotations of every
-    // supporter in HOST order, with no dedup and no sorting — dedup is the
-    // store's last-wins job, and which of two rows survives is its decision, not
-    // the host's. R002 holds through the same path: an annotation supporter
-    // contributes no transaction.
+    // Decision D14: `FileOutcome::annotations` merges the annotations of every supporter in HOST order, with no dedup and no sorting — dedup is the store's last-wins job, and which of two rows survives is its decision, not the host's.
+    // R002 holds through the same path: an annotation supporter contributes no transaction.
     let host = Host {
         importers: vec![
             Box::new(AnnotatingImporter {
@@ -2469,10 +2330,8 @@ fn fake_plugin_argv(mode: &str, extra: &Vec<String>) -> Vec<String> {
 
 #[test]
 fn fake_plugin_probe_false_never_extracts() {
-    // The brief's acceptance mechanism, a FILESYSTEM MARKER: the fake plugin
-    // writes the marker file ONLY if it ever receives an `extract` request,
-    // and this test asserts that file was NEVER created. The marker sits in
-    // this test's own sub-directory of the module-private scratch parent.
+    // The brief's acceptance mechanism, a FILESYSTEM MARKER: the fake plugin writes the marker file ONLY if it ever receives an `extract` request, and this test asserts that file was NEVER created.
+    // The marker sits in this test's own sub-directory of the module-private scratch parent.
     let dir = scratch_root().join("fake_plugin");
     create_scratch_dir(&dir);
     let marker = dir.join("extract_marker.txt");
@@ -2537,13 +2396,8 @@ fn fake_plugin_probe_false_never_extracts() {
 
 #[test]
 fn fake_plugin_nonzero_exit_names_plugin_others_run() {
-    // `plugin-protocol.md` ("Process lifecycle"): a plugin that crashes
-    // mid-run is reported NAMING the plugin, and the run continues — the
-    // other importer (here the in-memory stub) still delivers its rows. The
-    // fake plugin answers a
-    // supported probe and then exits 1; the core's extract turn then meets a
-    // dead child (closed input or closed output — either route FAILS, naming
-    // the plugin and carrying its stderr/exit status).
+    // `plugin-protocol.md` ("Process lifecycle"): a plugin that crashes mid-run is reported NAMING the plugin, and the run continues — the other importer (here the in-memory stub) still delivers its rows.
+    // The fake plugin answers a supported probe and then exits 1; the core's extract turn then meets a dead child (closed input or closed output — either route FAILS, naming the plugin and carrying its stderr/exit status).
     let host = Host {
         importers: vec![
             Box::new(ExecImporter::new(
@@ -2618,11 +2472,8 @@ fn fake_plugin_nonzero_exit_names_plugin_others_run() {
 
 #[test]
 fn fake_plugin_timeout_killed() {
-    // The review focus: NO infinite waits. The fake plugin answers the probe
-    // and then SLEEPS 30 s without answering the extract request; the host
-    // bounds every read by `timeout_secs` (1 here), kills and reaps the
-    // child, and refuses with a `timed out` text — the wall clock proving the
-    // bound, not the fixture's sleep.
+    // The review focus: NO infinite waits.
+    // The fake plugin answers the probe and then SLEEPS 30 s without answering the extract request; the host bounds every read by `timeout_secs` (1 here), kills and reaps the child, and refuses with a `timed out` text — the wall clock proving the bound, not the fixture's sleep.
     let importer = ExecImporter::new(
         fake_plugin_argv("sleep-after-probe", &Vec::new()),
         "fake-sleeping-plugin".to_string(),
@@ -2683,14 +2534,9 @@ fn fake_plugin_timeout_killed() {
 
 #[test]
 fn reaping_a_child_whose_stdout_a_grandchild_holds_stays_bounded() {
-    // The one plugin scenario that made the old `PluginChild::reap` unbounded:
-    // a plugin that exits AFTER handing its stdout to a grandchild leaves the
-    // pipe's write side open, so the reader thread never sees EOF and joining
-    // it waits forever — hanging the whole import, and the run behind it. The
-    // reap now bounds that wait through the reader's completion channel
-    // ([`REAPER_GRACE_SECS`]) and detaches the thread instead; the failure
-    // still lands, still names the plugin, and the wall clock keeps the bound
-    // pinned. The grandchild sleeps 5 s, comfortably past the grace window.
+    // The one plugin scenario that made the old `PluginChild::reap` unbounded: a plugin that exits AFTER handing its stdout to a grandchild leaves the pipe's write side open, so the reader thread never sees EOF and joining it waits forever — hanging the whole import, and the run behind it.
+    // The reap now bounds that wait through the reader's completion channel ([`REAPER_GRACE_SECS`]) and detaches the thread instead; the failure still lands, still names the plugin, and the wall clock keeps the bound pinned.
+    // The grandchild sleeps 5 s, comfortably past the grace window.
     let importer = ExecImporter::new(
         fake_plugin_argv("grandchild-holds-stdout", &Vec::new()),
         "leaky-stdout-plugin".to_string(),
@@ -2730,12 +2576,9 @@ fn reaping_a_child_whose_stdout_a_grandchild_holds_stays_bounded() {
 
 #[test]
 fn chatty_stderr_does_not_time_out() {
-    // Issue #3 acceptance, part one: a plugin that writes ~200 KB of stderr
-    // (more than an OS pipe buffer) WHILE ANSWering the extract request must be
-    // believed, not misreported. Before the fix the child blocked on its full
-    // stderr pipe mid-write, nothing more arrived on stdout, and the host
-    // called the run a `timed out`. Now the host pumps stderr from the spawn
-    // on, the child never blocks, and the transactions land.
+    // Issue #3 acceptance, part one: a plugin that writes ~200 KB of stderr (more than an OS pipe buffer) WHILE ANSWering the extract request must be believed, not misreported.
+    // Before the fix the child blocked on its full stderr pipe mid-write, nothing more arrived on stdout, and the host called the run a `timed out`.
+    // Now the host pumps stderr from the spawn on, the child never blocks, and the transactions land.
     let importer = ExecImporter::new(
         fake_plugin_argv("chatty-stderr", &Vec::new()),
         "chatty-stderr-plugin".to_string(),
@@ -2772,10 +2615,8 @@ fn chatty_stderr_does_not_time_out() {
             );
         }
     }
-    // The wall clock pins it: Ok already excludes the timeout route, but a run
-    // that had to WAIT out the window would be reported here instead. The
-    // margin is deliberately generous (the Phase-3d lesson: never tighter
-    // than the honest bound plus slack).
+    // The wall clock pins it: Ok already excludes the timeout route, but a run that had to WAIT out the window would be reported here instead.
+    // The margin is deliberately generous (the Phase-3d lesson: never tighter than the honest bound plus slack).
     assert!(
         elapsed.as_secs() < 20,
         "the answer arrived long before the 30 s window, extract took {seconds} s",
@@ -2785,12 +2626,8 @@ fn chatty_stderr_does_not_time_out() {
 
 #[test]
 fn dropped_stderr_is_named() {
-    // Issue #3 acceptance, part two: the bounded pump gives a plugin roomless
-    // to ramble, but it does NOT pretend nothing was lost — the stderr buffer
-    // keeps only the newest `STDERR_CAP_BYTES` and names the loss
-    // ("bytes of stderr dropped"), and that marker rides the typed failure
-    // together with the CONFIGURED plugin name. The fake floods 400 KB of
-    // stderr after its supported probe and exits 1.
+    // Issue #3 acceptance, part two: the bounded pump gives a plugin roomless to ramble, but it does NOT pretend nothing was lost — the stderr buffer keeps only the newest `STDERR_CAP_BYTES` and names the loss ("bytes of stderr dropped"), and that marker rides the typed failure together with the CONFIGURED plugin name.
+    // The fake floods 400 KB of stderr after its supported probe and exits 1.
     let importer = ExecImporter::new(
         fake_plugin_argv("huge-stderr", &Vec::new()),
         "huge-stderr-plugin".to_string(),
@@ -2825,12 +2662,9 @@ fn dropped_stderr_is_named() {
 
 #[test]
 fn total_budget_ends_a_slow_chatter() {
-    // Issue #4 acceptance: the window is ONE TOTAL budget over the whole
-    // conversation, not a window restarted per read. The fake plugin answers
-    // the probe, then dribbles one VALID `transactions` line every 0.9 s and
-    // only sends the `end` terminator after 10 s. With a 2 s total budget the
-    // run must end at that budget with the pinned timeout text — naming the
-    // CONFIGURED window, not the leftover of it.
+    // Issue #4 acceptance: the window is ONE TOTAL budget over the whole conversation, not a window restarted per read.
+    // The fake plugin answers the probe, then dribbles one VALID `transactions` line every 0.9 s and only sends the `end` terminator after 10 s.
+    // With a 2 s total budget the run must end at that budget with the pinned timeout text — naming the CONFIGURED window, not the leftover of it.
     let importer = ExecImporter::new(
         fake_plugin_argv("slow-lines", &Vec::new()),
         "slow-chatter-plugin".to_string(),
@@ -2865,8 +2699,8 @@ fn total_budget_ends_a_slow_chatter() {
             );
         }
     }
-    // Generous margin only (the Phase-3d lesson): the budget, not the fixture's
-    // 10 s, bounded the run. Nothing tighter than that.
+    // Generous margin only (the Phase-3d lesson): the budget, not the fixture's 10 s, bounded the run.
+    // Nothing tighter than that.
     assert!(
         elapsed.as_secs() < 6,
         "the total budget ended the run, extract took {seconds} s",
@@ -2876,12 +2710,8 @@ fn total_budget_ends_a_slow_chatter() {
 
 #[test]
 fn fake_plugin_transactions_decoded() {
-    // The wire object of `plugin-protocol.md` ("Transactions on the wire"):
-    // `amount` an INTEGER of MINOR UNITS (hence the store-side constructor
-    // `from_stored`, never `from_parts`, which would re-scale), `date` the
-    // canonical `YYYY-MM-DD` text, the text fields carried through.
-    // Decision 16: the CORE computes the id and DISCARDS any wire id — the
-    // fixture sends a bogus `"id":"deadbeef"` on the first line.
+    // The wire object of `plugin-protocol.md` ("Transactions on the wire"): `amount` an INTEGER of MINOR UNITS (hence the store-side constructor `from_stored`, never `from_parts`, which would re-scale), `date` the canonical `YYYY-MM-DD` text, the text fields carried through.
+    // Decision 16: the CORE computes the id and DISCARDS any wire id — the fixture sends a bogus `"id":"deadbeef"` on the first line.
     let importer = ExecImporter::new(
         fake_plugin_argv("transactions", &Vec::new()),
         "fake-transaction-plugin".to_string(),
@@ -2971,12 +2801,8 @@ fn fake_plugin_transactions_decoded() {
 
 #[test]
 fn a_missing_converter_is_the_typed_converter_missing_variant() {
-    // Amendment A4, tested per the T5 notes' ruling: NO public API was widened
-    // and no trait method added — the mapping is pinned INSIDE the module with
-    // a REAL `PdfTextError::ToolMissing`, obtained through the already-public
-    // `pdf_text::extract_text_with` seam (decision 6) by an unfindable program
-    // name, and run through the existing `import_error_of` that the built-in
-    // extract path already uses. No PATH hacks.
+    // Amendment A4, tested per the T5 notes' ruling: NO public API was widened and no trait method added — the mapping is pinned INSIDE the module with a REAL `PdfTextError::ToolMissing`, obtained through the already-public `pdf_text::extract_text_with` seam (decision 6) by an unfindable program name, and run through the existing `import_error_of` that the built-in extract path already uses.
+    // No PATH hacks.
     let path = find_testdata_dir().join("bank_a.pdf");
     match crate::technical::pdf_text::extract_text_with("definitely-not-pdftotext-xyz", &path) {
         Err(reason) => {
@@ -2999,12 +2825,8 @@ fn a_missing_converter_is_the_typed_converter_missing_variant() {
     }
 }
 
-/// Create — cleaning first, so a failed earlier run cannot leave a stale
-/// `plugins` key behind — the scratch DATA DIRECTORY of an `exec_importers`
-/// test and return its ABSOLUTE path: the join `exec_importers` performs for a
-/// relative `plugins` entry only means what it says when the anchor is
-/// absolute. Never the shared `test-scratch` directory; the module-private
-/// `SCRATCH_PARENT` of this module is used instead.
+/// Create — cleaning first, so a failed earlier run cannot leave a stale `plugins` key behind — the scratch DATA DIRECTORY of an `exec_importers` test and return its ABSOLUTE path: the join `exec_importers` performs for a relative `plugins` entry only means what it says when the anchor is absolute.
+/// Never the shared `test-scratch` directory; the module-private `SCRATCH_PARENT` of this module is used instead.
 #[cfg(test)]
 fn scratch_data_dir(sub: &str) -> std::path::PathBuf {
     let dir = scratch_root().join(sub);
@@ -3067,12 +2889,8 @@ fn scratch_plugin_file(dir: &Path, relative: &str) -> std::path::PathBuf {
     return path;
 }
 
-/// Give one scratch plugin file the EXECUTABLE bit (`0o755`, planning
-/// decision 29). [`scratch_plugin_file`] deliberately leaves the bit CLEAR,
-/// so the tests that need an entry `exec_importers` actually BUILDS set the
-/// bit themselves — and only the UNIX build has a bit to set: on other
-/// targets the discovery check is existence-only, so a plain file passes
-/// there regardless (planning decision 29 again, the documented path).
+/// Give one scratch plugin file the EXECUTABLE bit (`0o755`, planning decision 29).
+/// [`scratch_plugin_file`] deliberately leaves the bit CLEAR, so the tests that need an entry `exec_importers` actually BUILDS set the bit themselves — and only the UNIX build has a bit to set: on other targets the discovery check is existence-only, so a plain file passes there regardless (planning decision 29 again, the documented path).
 #[cfg(test)]
 #[cfg(unix)]
 fn scratch_executable(path: &Path) {
@@ -3225,11 +3043,8 @@ fn exec_importers_resolves_relative_paths_against_the_data_dir() {
 
 #[test]
 fn exec_importers_reports_a_configured_plugin_that_does_not_exist() {
-    // A `plugins` entry whose executable is NOT there must not silently build an
-    // `ExecImporter` that declines every probe — that is how a typo in the
-    // configuration stayed invisible forever. Discovery reports it TYPED, with
-    // the CONFIGURED path, while the entries that DO exist keep their importer:
-    // one broken path may not cost the run the other plugins.
+    // A `plugins` entry whose executable is NOT there must not silently build an `ExecImporter` that declines every probe — that is how a typo in the configuration stayed invisible forever.
+    // Discovery reports it TYPED, with the CONFIGURED path, while the entries that DO exist keep their importer: one broken path may not cost the run the other plugins.
     let dir = scratch_data_dir("exec_importers_missing_plugin");
     let present_path = scratch_plugin_file(&dir, "./present");
     // The healthy entry must PASS the issue-#2 discovery check (executable
@@ -3289,12 +3104,8 @@ fn exec_importers_reports_a_configured_plugin_that_does_not_exist() {
 #[cfg(unix)]
 #[test]
 fn configured_plugin_without_exec_bit_is_named() {
-    // UPSTREAM ISSUE #2, the whole point of the fix: `exec_importers` used to
-    // check EXISTENCE ONLY, so a `plugins` entry whose executable bit is
-    // clear stayed INVISIBLE — the `Importer` probe contract forbids a
-    // failing probe, so it would decline every file forever. The entry is
-    // now reported TYPED, naming the CONFIGURED path verbatim, and NO
-    // importer is built for it.
+    // UPSTREAM ISSUE #2, the whole point of the fix: `exec_importers` used to check EXISTENCE ONLY, so a `plugins` entry whose executable bit is clear stayed INVISIBLE — the `Importer` probe contract forbids a failing probe, so it would decline every file forever.
+    // The entry is now reported TYPED, naming the CONFIGURED path verbatim, and NO importer is built for it.
     let dir = scratch_data_dir("configured_plugin_without_exec_bit_is_named");
     let path = scratch_plugin_file(&dir, "./imp");
     // The pinned 0o644: readable, NOT executable.
@@ -3364,12 +3175,8 @@ fn executable_plugin_passes_the_check() {
 
 #[test]
 fn fake_plugin_probe_that_omits_kind_extracts_with_the_resolved_dialect() {
-    // The probe answer's `kind` is OPTIONAL on the wire; when it is omitted the
-    // host falls back to the configured identity — and the CHILD must be told
-    // that SAME resolved value instead of an empty string (the review finding:
-    // a host logging one dialect while sending `"kind":""`). The fake plugin
-    // echoes the request's `kind` into a transaction's `description`, so what
-    // this asserts is the byte the plugin actually received.
+    // The probe answer's `kind` is OPTIONAL on the wire; when it is omitted the host falls back to the configured identity — and the CHILD must be told that SAME resolved value instead of an empty string (the review finding: a host logging one dialect while sending `"kind":""`).
+    // The fake plugin echoes the request's `kind` into a transaction's `description`, so what this asserts is the byte the plugin actually received.
     let importer = ExecImporter::new(
         fake_plugin_argv("probe-no-kind", &Vec::new()),
         "fake-name-only-plugin".to_string(),
@@ -3402,13 +3209,8 @@ fn fake_plugin_probe_that_omits_kind_extracts_with_the_resolved_dialect() {
 
 #[test]
 fn fake_plugin_annotation_event_lands_as_a_pending_annotation() {
-    // Decision D8, replacing the Phase-4 refusal this task deletes: the fake
-    // plugin answers a supported probe and then sends the `annotation` event of
-    // `plugin-protocol.md` ("Mail importers use the same `extract` shape but
-    // emit annotation objects") followed by the `end` terminator. The host
-    // decodes that into ONE PENDING annotation — EMPTY `ref`, confidence forced
-    // to the pending 0.4 whatever the plugin's own 0.9 said, `source` the file
-    // NAME, id the mail formula — and NO transaction (R002).
+    // Decision D8, replacing the Phase-4 refusal this task deletes: the fake plugin answers a supported probe and then sends the `annotation` event of `plugin-protocol.md` ("Mail importers use the same `extract` shape but emit annotation objects") followed by the `end` terminator.
+    // The host decodes that into ONE PENDING annotation — EMPTY `ref`, confidence forced to the pending 0.4 whatever the plugin's own 0.9 said, `source` the file NAME, id the mail formula — and NO transaction (R002).
     let importer = ExecImporter::new(
         fake_plugin_argv("annotation", &Vec::new()),
         "fake-annotation-plugin".to_string(),
@@ -3486,12 +3288,8 @@ fn fake_plugin_annotation_event_lands_as_a_pending_annotation() {
 
 #[test]
 fn plugin_annotation_line_with_wrong_shape_fails_the_plugin() {
-    // Task T4, edge case: a malformed annotation object is the typed failure
-    // NAMING the plugin — the same failure style an invalid transaction line
-    // gets — so a typo in the plugin's line becomes visible instead of silently
-    // storing an empty annotation. Two shapes: NO `text` at all, and a
-    // `confidence` that is the STRING "high" (a number is accepted and IGNORED,
-    // a non-number is refused).
+    // Task T4, edge case: a malformed annotation object is the typed failure NAMING the plugin — the same failure style an invalid transaction line gets — so a typo in the plugin's line becomes visible instead of silently storing an empty annotation.
+    // Two shapes: NO `text` at all, and a `confidence` that is the STRING "high" (a number is accepted and IGNORED, a non-number is refused).
     //
     // The lines come from a scratch plugin script written by THIS test, so the
     // pinned `fixtures/fake_importer.py` stays the fixture of the accepted
@@ -3555,11 +3353,8 @@ fn plugin_annotation_line_with_wrong_shape_fails_the_plugin() {
 
 #[test]
 fn exec_importers_hands_out_the_default_timeout() {
-    // Planning decision 11: the timeout `exec_importers` configures is the
-    // documented default of `plugin-protocol.md` ("Process lifecycle"), 60
-    // seconds — pinned ON THE WIRING of the plugin, not merely next to the
-    // constant. The bound's
-    // EFFECT is `fake_plugin_timeout_killed`, which carries 1 s.
+    // Planning decision 11: the timeout `exec_importers` configures is the documented default of `plugin-protocol.md` ("Process lifecycle"), 60 seconds — pinned ON THE WIRING of the plugin, not merely next to the constant.
+    // The bound's EFFECT is `fake_plugin_timeout_killed`, which carries 1 s.
     let dir = scratch_data_dir("exec_importers_timeout");
     let imp_path = scratch_plugin_file(&dir, "./imp");
     // The entry must PASS the issue-#2 discovery check to be handed out.

@@ -1,16 +1,9 @@
 //! The category tree, built from `categories.csv` content given as a string.
 //!
-//! The contract file has two columns, `parent;name`, where `parent` is the NAME
-//! of the parent node or empty for a root node, and `name` is the node's own
-//! name. A category is addressed by the `parent:child` path built by chaining
-//! immediate parents, so the rows `finance;expense` and `expense;transport`
-//! make the three-level path `finance:expense:transport` valid. Node names are
-//! therefore unique across the whole tree: a `parent` column names a node, not
-//! a path, so the same name under two different parents (or twice in the file)
-//! would make that parent reference ambiguous. That is the stricter reading the
-//! plan leaves open, and it is a typed error, [`BuildError::DuplicateName`],
-//! naming the duplicated node — silently keeping the first row would let one
-//! row's parent quietly shadow another's.
+//! The contract file has two columns, `parent;name`, where `parent` is the NAME of the parent node or empty for a root node, and `name` is the node's own name.
+//! A category is addressed by the `parent:child` path built by chaining immediate parents, so the rows `finance;expense` and `expense;transport` make the three-level path `finance:expense:transport` valid.
+//! Node names are therefore unique across the whole tree: a `parent` column names a node, not a path, so the same name under two different parents (or twice in the file) would make that parent reference ambiguous.
+//! That is the stricter reading the plan leaves open, and it is a typed error, [`BuildError::DuplicateName`], naming the duplicated node — silently keeping the first row would let one row's parent quietly shadow another's.
 //!
 //! File order is display order and is preserved: [`roots`] and [`children`]
 //! return names in the order the rows appear in the text.
@@ -46,15 +39,9 @@ pub enum PathError {
     EmptyPath,
     /// A path with an empty segment, e.g. `food:` or `food::supermarket`.
     EmptySegment,
-    /// A segment no node matches; the payload is the offending segment and the
-    /// names that were available at that point in the path: the root names for
-    /// the first segment, the child names for a later one. The candidate list
-    /// is never empty while the tree has a name to name, so a message can
-    /// always suggest something the caller could have meant: when the failing
-    /// segment follows a leaf, whose child list would be empty, the payload
-    /// names the leaf itself and the leaf's siblings instead. Only a path into
-    /// a tree that holds no node at all can carry an empty list, since there
-    /// is then no name to suggest.
+    /// A segment no node matches; the payload is the offending segment and the names that were available at that point in the path: the root names for the first segment, the child names for a later one.
+    /// The candidate list is never empty while the tree has a name to name, so a message can always suggest something the caller could have meant: when the failing segment follows a leaf, whose child list would be empty, the payload names the leaf itself and the leaf's siblings instead.
+    /// Only a path into a tree that holds no node at all can carry an empty list, since there is then no name to suggest.
     UnknownCategory(String, Vec<String>),
 }
 
@@ -86,10 +73,8 @@ fn root_indices(tree: &Tree) -> Vec<usize> {
     return found;
 }
 
-/// Node indices a path segment may match at `position`: the root indices for
-/// the first segment, the children of `reached` for any later one. `reached`
-/// is a valid node index whenever `position` is past the first segment, so the
-/// child lookup never indexes out of range.
+/// Node indices a path segment may match at `position`: the root indices for the first segment, the children of `reached` for any later one.
+/// `reached` is a valid node index whenever `position` is past the first segment, so the child lookup never indexes out of range.
 fn options_at(tree: &Tree, reached: usize, position: usize) -> Vec<usize> {
     if position == 0 {
         return root_indices(tree);
@@ -106,10 +91,8 @@ fn names_at(tree: &Tree, indices: &Vec<usize>) -> Vec<String> {
     return found;
 }
 
-/// Names to offer when a failing segment follows a leaf: the reached node
-/// itself and its siblings, that is the children of its parent, or the root
-/// names when the reached node is itself a root. The list always contains
-/// `reached`, so it is never empty.
+/// Names to offer when a failing segment follows a leaf: the reached node itself and its siblings, that is the children of its parent, or the root names when the reached node is itself a root.
+/// The list always contains `reached`, so it is never empty.
 fn fallback_names(tree: &Tree, reached: usize) -> Vec<String> {
     let parent_index = tree.parent[reached];
     if parent_index == NO_PARENT {
@@ -118,10 +101,8 @@ fn fallback_names(tree: &Tree, reached: usize) -> Vec<String> {
     return names_at(tree, &tree.children[parent_index]);
 }
 
-/// Index of a node on a cycle in the parent relation, or `None` when the
-/// relations form a forest. Iterative white/grey/black colouring: every node is
-/// entered at most once and left at most once, so the walk is bounded by the
-/// node count and cyclic input terminates instead of chasing parents forever.
+/// Index of a node on a cycle in the parent relation, or `None` when the relations form a forest.
+/// Iterative white/grey/black colouring: every node is entered at most once and left at most once, so the walk is bounded by the node count and cyclic input terminates instead of chasing parents forever.
 fn first_cycle_node(parent: &Vec<usize>) -> Option<usize> {
     const UNVISITED: usize = 0;
     const ON_PATH: usize = 1;
@@ -158,14 +139,11 @@ fn first_cycle_node(parent: &Vec<usize>) -> Option<usize> {
 
 /// Build the category tree from `categories.csv` content.
 ///
-/// Lines starting with `#` are comments and empty lines are ignored, per the
-/// contract; carriage returns are dropped, so CRLF lines read as LF lines.
-/// Every other line must be `parent;name` with a non-empty `name` and a
-/// `parent` that is either empty (root) or names exactly one other row. Node
-/// names must be unique across the file (see the module doc). Forward parent
-/// references are allowed: parents are resolved once the whole text has been
-/// read. A cycle in the `parent` relations is a typed [`BuildError::Cycle`],
-/// detected by a colouring walk that terminates on cyclic input.
+/// Lines starting with `#` are comments and empty lines are ignored, per the contract; carriage returns are dropped, so CRLF lines read as LF lines.
+/// Every other line must be `parent;name` with a non-empty `name` and a `parent` that is either empty (root) or names exactly one other row.
+/// Node names must be unique across the file (see the module doc).
+/// Forward parent references are allowed: parents are resolved once the whole text has been read.
+/// A cycle in the `parent` relations is a typed [`BuildError::Cycle`], detected by a colouring walk that terminates on cyclic input.
 pub fn from_csv(text: &str) -> Result<Tree, BuildError> {
     let mut parent_names = Vec::<String>::new();
     let mut names = Vec::<String>::new();
@@ -231,13 +209,9 @@ pub fn children(tree: &Tree, name: &str) -> Vec<String> {
 
 /// Check a `parent:child` path against the tree.
 ///
-/// The first segment must name a root, every later segment must name an
-/// immediate child of the node reached so far, so a path is exactly a chain of
-/// node names. Depth is uncapped: `finance:expense:transport` (three levels)
-/// and deeper chains are as valid as `food:supermarket`. An unknown segment
-/// yields [`PathError::UnknownCategory`] carrying that segment and the names
-/// that were available at that point, so the message can suggest what the
-/// caller meant.
+/// The first segment must name a root, every later segment must name an immediate child of the node reached so far, so a path is exactly a chain of node names.
+/// Depth is uncapped: `finance:expense:transport` (three levels) and deeper chains are as valid as `food:supermarket`.
+/// An unknown segment yields [`PathError::UnknownCategory`] carrying that segment and the names that were available at that point, so the message can suggest what the caller meant.
 pub fn validate(tree: &Tree, path: &str) -> Result<String, PathError> {
     if path.len() == 0 {
         return Err(PathError::EmptyPath);
@@ -272,8 +246,8 @@ pub fn is_valid(tree: &Tree, path: &str) -> bool {
     return validate(tree, path).is_ok();
 }
 
-/// Test helper: a comma-separated list of names as the `Vec::<String>` the
-/// assertions compare against. Test-only, never part of the production code.
+/// Test helper: a comma-separated list of names as the `Vec::<String>` the assertions compare against.
+/// Test-only, never part of the production code.
 #[cfg(test)]
 fn names_of(catalog: &str) -> Vec<String> {
     let found: Vec<String> = catalog.split(',').map(|name| name.to_string()).collect();

@@ -10,14 +10,9 @@
 //! analysis that produced a value — not the code that displays it — decides what
 //! it means.
 //!
-//! NOTHING HERE FORMATS OR PARSES TEXT. Amount-to-text rendering belongs to
-//! [`crate::domain::money::print`] and
-//! [`crate::domain::money::print_with_currency`] (and only to those) at the
-//! moment a document is produced; the JSON form of a table belongs to the
-//! analysis plugin host. This
-//! module is a pure value type: it does no I/O, and it sums exactly, with
-//! [`i64::checked_add`], because a silent wraparound would be a wrong number on
-//! paper.
+//! NOTHING HERE FORMATS OR PARSES TEXT.
+//! Amount-to-text rendering belongs to [`crate::domain::money::print`] and [`crate::domain::money::print_with_currency`] (and only to those) at the moment a document is produced; the JSON form of a table belongs to the analysis plugin host.
+//! This module is a pure value type: it does no I/O, and it sums exactly, with [`i64::checked_add`], because a silent wraparound would be a wrong number on paper.
 //!
 //! Rows enter a [`Table`] only through [`add_row`], which checks the cell types
 //! against the column types first. A rejected row never leaves a half-added row
@@ -36,8 +31,8 @@ pub enum Kind {
     /// rendered only by [`crate::domain::money::print`] and
     /// [`crate::domain::money::print_with_currency`], never as a float.
     Money,
-    /// A count of things — transactions, months, entries. It is a whole number,
-    /// but never an amount of money, and [`money_sum`] refuses it.
+    /// A count of things — transactions, months, entries.
+    /// It is a whole number, but never an amount of money, and [`money_sum`] refuses it.
     Count,
     /// A calendar date in canonical `YYYY-MM-DD` form, as stored by
     /// [`crate::domain::transaction`].
@@ -57,10 +52,8 @@ pub fn kind_name(kind: Kind) -> &'static str {
     };
 }
 
-/// [`kind_name`] backwards. The four lower-case names map to their [`Kind`];
-/// anything else — an unknown word, an empty name, or an upper-case `"MONEY"`
-/// that the wire form never writes — is [`Kind::Text`], the least assuming
-/// reading of a column whose type was not named.
+/// [`kind_name`] backwards.
+/// The four lower-case names map to their [`Kind`]; anything else — an unknown word, an empty name, or an upper-case `"MONEY"` that the wire form never writes — is [`Kind::Text`], the least assuming reading of a column whose type was not named.
 pub fn kind_of_name(name: &str) -> Kind {
     return match name {
         "money" => Kind::Money,
@@ -70,9 +63,8 @@ pub fn kind_of_name(name: &str) -> Kind {
     };
 }
 
-/// One value of a [`Table`]. The variants mirror [`Kind`] one to one; a money
-/// cell is an `i64` count of minor units (planning decision 11), never a float
-/// and never a formatted string.
+/// One value of a [`Table`].
+/// The variants mirror [`Kind`] one to one; a money cell is an `i64` count of minor units (planning decision 11), never a float and never a formatted string.
 #[derive(Debug, Eq, PartialEq)]
 pub enum Cell {
     /// Minor units of the settlement currency, e.g. `-123456` for the printed
@@ -110,7 +102,8 @@ pub struct Table {
     /// The display name of the whole table, e.g. `"income and expenses by
     /// category 2024"`; a document uses it as the heading over the table.
     pub name: String,
-    /// The columns, left to right. An empty header is allowed but degenerate.
+    /// The columns, left to right.
+    /// An empty header is allowed but degenerate.
     pub columns: Vec<Column>,
     /// The rows, each holding exactly one [`Cell`] per column, in column order.
     pub rows: Vec<Vec<Cell>>,
@@ -137,15 +130,13 @@ pub enum SumError {
     /// found (that of the column, or that of the offending cell within the
     /// column).
     NotMoney(usize, Kind),
-    /// The exact sum did not fit an `i64` of minor units; the carried index
-    /// tells the caller which column overflowed. A wrapped-around total is never
-    /// returned.
+    /// The exact sum did not fit an `i64` of minor units; the carried index tells the caller which column overflowed.
+    /// A wrapped-around total is never returned.
     Overflow(usize),
 }
 
-/// Build an empty table with the given name and columns, given as
-/// `(display name, kind)` pairs left to right. The caller adds every row with
-/// [`add_row`].
+/// Build an empty table with the given name and columns, given as `(display name, kind)` pairs left to right.
+/// The caller adds every row with [`add_row`].
 pub fn table(name: &str, columns: &[(&str, Kind)]) -> Table {
     let mut built: Vec<Column> = Vec::new();
     for (column_name, kind) in columns {
@@ -163,12 +154,9 @@ pub fn table(name: &str, columns: &[(&str, Kind)]) -> Table {
 
 /// Add one row, checking it against the columns first.
 ///
-/// First the length: a row with a different number of cells than the table has
-/// columns fails with [`AddError::ColumnCount`], carrying the count the row had
-/// and the count the table expects. Then, left to right, every cell's kind
-/// against its column's kind; the first mismatch fails with
-/// [`AddError::KindMismatch`]. Only when both checks pass is the row pushed, so
-/// a rejected row never leaves a half-added row behind.
+/// First the length: a row with a different number of cells than the table has columns fails with [`AddError::ColumnCount`], carrying the count the row had and the count the table expects.
+/// Then, left to right, every cell's kind against its column's kind; the first mismatch fails with [`AddError::KindMismatch`].
+/// Only when both checks pass is the row pushed, so a rejected row never leaves a half-added row behind.
 pub fn add_row(table: &mut Table, row: Vec<Cell>) -> Result<(), AddError> {
     if row.len() != table.columns.len() {
         return Err(AddError::ColumnCount(row.len(), table.columns.len()));
@@ -196,7 +184,8 @@ pub fn header(table: &Table) -> Vec<String> {
         .collect();
 }
 
-/// True when the table has no rows. A header-only table is empty, not broken.
+/// True when the table has no rows.
+/// A header-only table is empty, not broken.
 pub fn is_empty(table: &Table) -> bool {
     return table.rows.is_empty();
 }
@@ -213,19 +202,12 @@ pub fn column_of(table: &Table, name: &str) -> Option<usize> {
 
 /// Sum a money column exactly.
 ///
-/// A column index the table does not have fails with [`SumError::NoSuchColumn`];
-/// a column that is not [`Kind::Money`] fails with
-/// [`SumError::NotMoney(column, kind)`]. The remaining cells are folded with
-/// [`i64::checked_add`], and a total that would exceed `i64` fails with
-/// [`SumError::Overflow`] (column) instead of wrapping around (Q1). A table with
-/// no rows sums to `Ok(0)`.
+/// A column index the table does not have fails with [`SumError::NoSuchColumn`]; a column that is not [`Kind::Money`] fails with [`SumError::NotMoney(column, kind)`].
+/// The remaining cells are folded with [`i64::checked_add`], and a total that would exceed `i64` fails with [`SumError::Overflow`] (column) instead of wrapping around (Q1).
+/// A table with no rows sums to `Ok(0)`.
 ///
-/// [`add_row`] rejects a mismatched cell, so a table built through it cannot
-/// hold a non-money cell in a money column. The [`Table`] fields are public, so
-/// a test or a plugin host can still build one by hand; the same two refusals
-/// are what such a table meets, never a skipped cell and never an assumption: a
-/// row too short for the columns is `NoSuchColumn`, a cell of the wrong kind is
-/// `NotMoney(column, kind_of_that_cell)`.
+/// [`add_row`] rejects a mismatched cell, so a table built through it cannot hold a non-money cell in a money column.
+/// The [`Table`] fields are public, so a test or a plugin host can still build one by hand; the same two refusals are what such a table meets, never a skipped cell and never an assumption: a row too short for the columns is `NoSuchColumn`, a cell of the wrong kind is `NotMoney(column, kind_of_that_cell)`.
 pub fn money_sum(table: &Table, column: usize) -> Result<i64, SumError> {
     if column >= table.columns.len() {
         return Err(SumError::NoSuchColumn(column));

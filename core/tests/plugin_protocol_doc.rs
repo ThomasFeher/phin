@@ -1,36 +1,18 @@
 // ============================================================================
 // Plan item 7.5 — THE PLUGIN PROTOCOL DOC READ BACK BY A TEST.
 //
-// Phase 4 deferred the plugin doc test to plan item 7.5
-// (`.agents/plans/2026-11-23_phase-4-import-extraction/01_plan.md`), and
-// `analysis_host.rs` reads only ONE of the eleven `test-example` markers of
-// `doc/architecture/plugin-protocol.md` (`plugin-analyse-request`, through its
-// own private copy of `proto`'s doc scan). So the other ten markers and their
-// fenced blocks were free to drift from the code. This file is the reader that
-// closes that gap: it walks the doc, and asserts what the shipped hosts
-// actually accept and produce, so a doc edit that renames, drops or reorders a
-// marker or a field fails here.
+// Phase 4 deferred the plugin doc test to plan item 7.5 (`.agents/plans/2026-11-23_phase-4-import-extraction/01_plan.md`), and `analysis_host.rs` reads only ONE of the eleven `test-example` markers of `doc/architecture/plugin-protocol.md` (`plugin-analyse-request`, through its own private copy of `proto`'s doc scan).
+// So the other ten markers and their fenced blocks were free to drift from the code.
+// This file is the reader that closes that gap: it walks the doc, and asserts what the shipped hosts actually accept and produce, so a doc edit that renames, drops or reorders a marker or a field fails here.
 //
-// IT READS REPO FILES AND NOTHING ELSE: no scratch directory, no child process,
-// no store — the suite only parses the doc, so the scratch-dir convention of the
-// other integration tests does not apply (`find . -name 'test-scratch*'` stays
-// empty because there is nothing to clean up). The doc path is resolved by
-// walking up from the current directory, the pattern of
-// `core/tests/import_lifecycle.rs`'s `fixture_dir()` and of
-// `analysis_host.rs`'s `read_plugin_protocol_doc`.
+// IT READS REPO FILES AND NOTHING ELSE: no scratch directory, no child process, no store — the suite only parses the doc, so the scratch-dir convention of the other integration tests does not apply (`find . -name 'test-scratch*'` stays empty because there is nothing to clean up).
+// The doc path is resolved by walking up from the current directory, the pattern of `core/tests/import_lifecycle.rs`'s `fixture_dir()` and of `analysis_host.rs`'s `read_plugin_protocol_doc`.
 //
-// WHY THESE FOUR TESTS AND NOT ONE: they answer different questions — that the
-// doc's markers are the known nine (naming), that every block is parseable JSON
-// (framing), that the fields named by the doc are the fields the hosts read
-// (parity), and that one of those examples survives the core's OWN table codec
-// (semantics). A single test could not tell which of those broke.
+// WHY THESE FOUR TESTS AND NOT ONE: they answer different questions — that the doc's markers are the known nine (naming), that every block is parseable JSON (framing), that the fields named by the doc are the fields the hosts read (parity), and that one of those examples survives the core's OWN table codec (semantics).
+// A single test could not tell which of those broke.
 //
-// THE READING MODEL IS COPIED, NOT INVENTED: `marker_id` and the
-// marker-then-fence scan mirror `proto/src/codec.rs`'s `doc_examples`, and
-// `fenced_block_after` / `keys_of` mirror the private helpers of
-// `core/src/technical/analysis_host.rs`. Those items are `#[cfg(test)]` inside
-// `proto` (and private inside `core`), so an integration test cannot reuse them
-// — the same reason `analysis_host.rs` carries its own copy.
+// THE READING MODEL IS COPIED, NOT INVENTED: `marker_id` and the marker-then-fence scan mirror `proto/src/codec.rs`'s `doc_examples`, and `fenced_block_after` / `keys_of` mirror the private helpers of `core/src/technical/analysis_host.rs`.
+// Those items are `#[cfg(test)]` inside `proto` (and private inside `core`), so an integration test cannot reuse them — the same reason `analysis_host.rs` carries its own copy.
 // ============================================================================
 
 use core::domain::result::Cell;
@@ -47,10 +29,8 @@ const MARKER_PREFIX: &str = "<!-- test-example id=";
 /// THE eleven examples of the plugin protocol doc, sorted for a set
 /// comparison: the pairs of three verbs, the listing pair of the `analyses`
 /// request (issue #14), the transaction object, the annotation object, the
-/// analysis table and the error line. Exactly one occurrence of each; an
-/// eleventh marker means the doc grew without this list growing with it, and
-/// a missing one means a contract the hosts still implement lost its
-/// documentation.
+/// analysis table and the error line.
+/// Exactly one occurrence of each; an eleventh marker means the doc grew without this list growing with it, and a missing one means a contract the hosts still implement lost its documentation.
 const EXAMPLE_IDS: [&str; 11] = [
     "plugin-analyse-request",
     "plugin-analyse-response",
@@ -119,9 +99,8 @@ fn marker_id(line: &str) -> String {
     }
 }
 
-/// The id of every marker of the doc, in the order they appear. Unlike
-/// `doc_examples` of `proto::codec` this keeps the marker list alone, without
-/// the fenced lines, because the naming test asserts on the markers.
+/// The id of every marker of the doc, in the order they appear.
+/// Unlike `doc_examples` of `proto::codec` this keeps the marker list alone, without the fenced lines, because the naming test asserts on the markers.
 fn example_ids(text: &str) -> Vec<String> {
     let mut found = Vec::<String>::new();
     for line in text.lines() {
@@ -210,11 +189,8 @@ fn sorted(values: &[&str]) -> Vec<String> {
 
 #[test]
 fn every_test_example_marker_of_the_plugin_protocol_doc_is_unique_and_known() {
-    // NAMING: the doc's markers are exactly the eleven known ids, each of
-    // them exactly once. An eleventh, a missing, or a doubled marker all
-    // fail here, and every one of them is a doc bug the other three tests
-    // cannot point at (they look up blocks BY marker, so a renamed marker
-    // reads as an empty block).
+    // NAMING: the doc's markers are exactly the eleven known ids, each of them exactly once.
+    // An eleventh, a missing, or a doubled marker all fail here, and every one of them is a doc bug the other three tests cannot point at (they look up blocks BY marker, so a renamed marker reads as an empty block).
     let text = read_plugin_protocol_doc();
     let found = example_ids(&text);
     assert!(
@@ -247,10 +223,8 @@ fn every_test_example_marker_of_the_plugin_protocol_doc_is_unique_and_known() {
 
 #[test]
 fn every_plugin_protocol_example_block_is_one_json_object() {
-    // FRAMING: the encoding is JSON-Lines, so every example is one JSON object
-    // per line. The multi-line examples (`extract`, `analyse`, the annotation
-    // pair) are conversations, and EACH of their lines is one object; every
-    // other example is a single-line example.
+    // FRAMING: the encoding is JSON-Lines, so every example is one JSON object per line.
+    // The multi-line examples (`extract`, `analyse`, the annotation pair) are conversations, and EACH of their lines is one object; every other example is a single-line example.
     let text = read_plugin_protocol_doc();
     for id in EXAMPLE_IDS.iter() {
         let marker = format!("{MARKER_PREFIX}{id} -->");
@@ -273,8 +247,7 @@ fn every_plugin_protocol_example_block_is_one_json_object() {
 #[test]
 fn the_plugin_protocol_examples_carry_the_fields_the_core_reads() {
     // PARITY, field by field, against what the shipped hosts send and accept.
-    // These are the objects the hosts BUILD or READ: a renamed field here is a
-    // doc that lies about the wire.
+    // These are the objects the hosts BUILD or READ: a renamed field here is a doc that lies about the wire.
     let text = read_plugin_protocol_doc();
 
     // The `probe` pair: the core always sends `kind`
@@ -399,9 +372,8 @@ fn the_plugin_protocol_examples_carry_the_fields_the_core_reads() {
     // The `analyses` pair of issue #14 (the listing verb): the request
     // carries NOTHING but `v` and `cmd` — and the request the host actually
     // builds (`analysis_host::analyses_request_line`) carries the same SET of
-    // keys as the doc example. The response is ONE line, the `analyses`
-    // event; its `end` terminator is the very line the `analyse` example
-    // shows, named in the doc's prose, so the block holds only the event.
+    // keys as the doc example.
+    // The response is ONE line, the `analyses` event; its `end` terminator is the very line the `analyse` example shows, named in the doc's prose, so the block holds only the event.
     let analyses_request = one_object(
         &fenced_block_after(
             &text,
@@ -482,11 +454,8 @@ fn the_plugin_protocol_examples_carry_the_fields_the_core_reads() {
 
 #[test]
 fn the_plugin_analyse_response_example_decodes_through_the_table_codec() {
-    // SEMANTICS: the table the plugin sends must survive the core's OWN table
-    // codec, `analysis_host::table_of_json`, with the column kinds the example
-    // declares and the amounts still integer minor units. A doc example the
-    // codec refuses is a doc that shows a plugin succeeding at the core's own
-    // table reader while that reader would refuse it.
+    // SEMANTICS: the table the plugin sends must survive the core's OWN table codec, `analysis_host::table_of_json`, with the column kinds the example declares and the amounts still integer minor units.
+    // A doc example the codec refuses is a doc that shows a plugin succeeding at the core's own table reader while that reader would refuse it.
     let text = read_plugin_protocol_doc();
     let block = fenced_block_after(
         &text,

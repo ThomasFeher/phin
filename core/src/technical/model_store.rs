@@ -1,23 +1,10 @@
 //! The download-and-cache machine of the decision model (issue #16, D24/D29).
 //!
-//! T1's `models/` section of `doc/architecture/data-files.md` fixes the shape
-//! of the cache: `<data dir>/models/<registry-id>` holds EXACTLY the files of
-//! the registry entry, written atomically (`fs_atomic`) and sha256-verified
-//! against the pinned digest of [`crate::technical::model_registry`] before a
-//! single byte lands. This module is only the CACHE and the FETCHER — the
-//! inference that reads these files is T5, and nothing here ever interprets a
-//! byte.
+//! T1's `models/` section of `doc/architecture/data-files.md` fixes the shape of the cache: `<data dir>/models/<registry-id>` holds EXACTLY the files of the registry entry, written atomically (`fs_atomic`) and sha256-verified against the pinned digest of [`crate::technical::model_registry`] before a single byte lands.
+//! This module is only the CACHE and the FETCHER — the inference that reads these files is T5, and nothing here ever interprets a byte.
 //!
-//! The two fetchers are the point of the split: [`ensure_model`] is the
-//! production one (ureq over HTTPS, the only HTTP in the workspace), and
-//! [`ensure_model_with`] takes the fetch as a parameter so every interesting
-//! behaviour — skip-when-verified, repair-when-corrupt, refuse-when-mismatched
-//! — is unit-tested WITHOUT a network. The verification rule is the same in
-//! both: the sha256 is computed over the EXACT bytes the fetch handed, a
-//! mismatch leaves the old file byte-for-byte untouched, and a match goes
-//! through [`crate::technical::fs_atomic::write_atomic_bytes`] (temporary file
-//! plus rename, the previous version kept as `.bak` — machine state,
-//! regenerable, never facts, exactly as `models/` of `data-files.md` says).
+//! The two fetchers are the point of the split: [`ensure_model`] is the production one (ureq over HTTPS, the only HTTP in the workspace), and [`ensure_model_with`] takes the fetch as a parameter so every interesting behaviour — skip-when-verified, repair-when-corrupt, refuse-when-mismatched — is unit-tested WITHOUT a network.
+//! The verification rule is the same in both: the sha256 is computed over the EXACT bytes the fetch handed, a mismatch leaves the old file byte-for-byte untouched, and a match goes through [`crate::technical::fs_atomic::write_atomic_bytes`] (temporary file plus rename, the previous version kept as `.bak` — machine state, regenerable, never facts, exactly as `models/` of `data-files.md` says).
 
 use crate::technical::model_registry::ModelSpec;
 use std::io::Read;
@@ -162,14 +149,8 @@ pub(crate) fn ureq_fetch(url: &str) -> Result<(Option<u64>, Box<dyn Read + Send>
     }
 }
 
-/// What one download reports as it happens (issue #21, D3-A/D14-A): a
-/// per-file MILESTONE line (the text shape [`ensure_model`] keeps for its
-/// text-only callers) and the THROTTLED byte counters of a file whose size
-/// the server promised. `done`/`total` of a `Bytes` event are cumulative and
-/// monotonic per file, the final one carrying `done == total` exactly; no
-/// `Bytes` event is ever emitted when the fetch carried no `Content-Length`
-/// (the milestone lines are then the whole report, the fallback the brief
-/// sanctions).
+/// What one download reports as it happens (issue #21, D3-A/D14-A): a per-file MILESTONE line (the text shape [`ensure_model`] keeps for its text-only callers) and the THROTTLED byte counters of a file whose size the server promised.
+/// `done`/`total` of a `Bytes` event are cumulative and monotonic per file, the final one carrying `done == total` exactly; no `Bytes` event is ever emitted when the fetch carried no `Content-Length` (the milestone lines are then the whole report, the fallback the brief sanctions).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DownloadEvent {
     /// One milestone text: the line BEFORE a file's fetch and the line
@@ -205,13 +186,8 @@ pub fn ensure_model(
     return ensure_model_with(data_dir, spec, &mut milestone_only, &ureq_fetch);
 }
 
-/// Progress is a [`DownloadEvent::Milestone`] line per fetched file, BEFORE
-/// the fetch and after the verification; a skipped, already-verified file
-/// says nothing. While a fetch runs, a THROTTLED stream of
-/// [`DownloadEvent::Bytes`] events rides the same callback whenever the
-/// server promised a `Content-Length` (issue #21, D14-A: at most one event
-/// per 1% of the promised bytes, plus the final `done == total` event);
-/// a fetch that promised NO size emits milestone lines alone.
+/// Progress is a [`DownloadEvent::Milestone`] line per fetched file, BEFORE the fetch and after the verification; a skipped, already-verified file says nothing.
+/// While a fetch runs, a THROTTLED stream of [`DownloadEvent::Bytes`] events rides the same callback whenever the server promised a `Content-Length` (issue #21, D14-A: at most one event per 1% of the promised bytes, plus the final `done == total` event); a fetch that promised NO size emits milestone lines alone.
 pub fn ensure_model_with(
     data_dir: &Path,
     spec: &ModelSpec,
@@ -245,12 +221,8 @@ pub fn ensure_model_with(
                 let mut hasher = <sha2::Sha256 as sha2::Digest>::new();
                 let mut bytes = Vec::<u8>::new();
                 let mut buffer = [0u8; 8 * 1024];
-                // The byte accounting of issue #21 (D14-A): one event per
-                // crossed 1% of the promised size, NEVER one per read. A
-                // fetch that promised no size counts nothing at all — the
-                // milestone lines are its whole report (the fallback the
-                // brief sanctions; no `Bytes` event can promise a total the
-                // server never promised).
+                // The byte accounting of issue #21 (D14-A): one event per crossed 1% of the promised size, NEVER one per read.
+                // A fetch that promised no size counts nothing at all — the milestone lines are its whole report (the fallback the brief sanctions; no `Bytes` event can promise a total the server never promised).
                 let step: u64 = match content_length {
                     Some(promised) => {
                         let hundredth = promised / 100;
@@ -347,10 +319,8 @@ pub fn ensure_model_with(
 #[cfg(test)]
 const SCRATCH_PARENT: &str = "test-scratch-model-store";
 
-/// The scratch root of one test process: `p<pid>` below the parent — the
-/// segment that makes two concurrent `cargo test` runs of this workspace
-/// (GitHub issue #11) unable to collide on one directory. The machinery
-/// below is this module's OWN copy, as every technical module carries.
+/// The scratch root of one test process: `p<pid>` below the parent — the segment that makes two concurrent `cargo test` runs of this workspace (GitHub issue #11) unable to collide on one directory.
+/// The machinery below is this module's OWN copy, as every technical module carries.
 #[cfg(test)]
 fn scratch_root() -> std::path::PathBuf {
     return std::path::PathBuf::from(SCRATCH_PARENT).join(format!("p{}", std::process::id()));
@@ -1045,10 +1015,9 @@ fn second_ensure_is_noop() {
     remove_scratch(scratch_below_root("second_ensure_is_noop"));
 }
 
-/// This module's production route against the REAL registry, fetching the
-/// real ~470 MB default model into the cache. IGNORED on purpose (T4's
-/// brief): the workspace gate never touches the network. Run it manually
-/// ONCE PER MACHINE with `cargo test --workspace -- --ignored`.
+/// This module's production route against the REAL registry, fetching the real ~470 MB default model into the cache.
+/// IGNORED on purpose (T4's brief): the workspace gate never touches the network.
+/// Run it manually ONCE PER MACHINE with `cargo test --workspace -- --ignored`.
 #[test]
 #[ignore]
 fn downloads_and_verifies_the_default_model() {

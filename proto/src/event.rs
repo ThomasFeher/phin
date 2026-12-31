@@ -1,19 +1,10 @@
 //! The events the core daemon writes to the interface process.
 //!
-//! The vocabulary is exactly `doc/architecture/core-protocol.md` ("Events"):
-//! the interface consumes `result`, `progress`, `log`, `error` and
-//! `cancelled`, the core answers a command with exactly one `result` (or
-//! `error` / `cancelled`), and `progress` / `log` may appear any number of
-//! times in between. The handshake answer `hello` is also an event — it is the
-//! daemon's reply to the `version` command
-//! (`doc/architecture/core-protocol.md`, "Handshake").
+//! The vocabulary is exactly `doc/architecture/core-protocol.md` ("Events"): the interface consumes `result`, `progress`, `log`, `error` and `cancelled`, the core answers a command with exactly one `result` (or `error` / `cancelled`), and `progress` / `log` may appear any number of times in between.
+//! The handshake answer `hello` is also an event — it is the daemon's reply to the `version` command (`doc/architecture/core-protocol.md`, "Handshake").
 //!
-//! [`Event`] is the typed form of one decoded event line; [`event_kind`] and
-//! [`event_fields`] feed the encoder ([`crate::codec::encode_frame`]) and
-//! [`event_from_fields`] is called by [`crate::codec::decode_line`] once `v`
-//! and `event` have been split off. An event name outside that set is the
-//! typed error [`crate::codec::CodecError::UnknownEvent`], never a panic, and
-//! fields the doc does not mention are ignored.
+//! [`Event`] is the typed form of one decoded event line; [`event_kind`] and [`event_fields`] feed the encoder ([`crate::codec::encode_frame`]) and [`event_from_fields`] is called by [`crate::codec::decode_line`] once `v` and `event` have been split off.
+//! An event name outside that set is the typed error [`crate::codec::CodecError::UnknownEvent`], never a panic, and fields the doc does not mention are ignored.
 //!
 //! There is no I/O here: emitting the lines to a stream is the event writer of
 //! plan item 3.3 in the core (`core/src/protocol/writer.rs`).
@@ -31,26 +22,15 @@ use crate::codec::take_text;
 /// One event line, decoded.
 #[derive(Debug, Eq, PartialEq)]
 pub enum Event {
-    /// `hello` — the daemon's handshake answer: `nonce` echoes the nonce the
-    /// interface sent, `session` names this daemon instance (informational),
-    /// `version` is the protocol version the daemon speaks and `store` is the
-    /// daemon's STORE IDENTITY token (`store` of `doc/architecture/
-    /// core-protocol.md` "Handshake": lowercase hex SHA-256 of the store
-    /// directory path, the rule of decision I5, computed in the CORE, not in
-    /// `proto`). `None` is the token of a daemon that REPORTS NO IDENTITY — an
-    /// older build whose answer line carries no `store` field — not a token of
-    /// any shape; the interface then refuses with the typed "reports no store
-    /// identity" outcome of `crate::handshake::HandshakeCheck`. The version
-    /// comparison itself belongs to the interpreter of plan item 3.5.
+    /// `hello` — the daemon's handshake answer: `nonce` echoes the nonce the interface sent, `session` names this daemon instance (informational), `version` is the protocol version the daemon speaks and `store` is the daemon's STORE IDENTITY token (`store` of `doc/architecture/ core-protocol.md` "Handshake": lowercase hex SHA-256 of the store directory path, the rule of decision I5, computed in the CORE, not in `proto`).
+    /// `None` is the token of a daemon that REPORTS NO IDENTITY — an older build whose answer line carries no `store` field — not a token of any shape; the interface then refuses with the typed "reports no store identity" outcome of `crate::handshake::HandshakeCheck`.
+    /// The version comparison itself belongs to the interpreter of plan item 3.5.
     Hello(String, String, i64, Option<String>),
     /// `progress` — `cmd` of the command running, `done` of `total` items, and
     /// the `file` currently worked on when the command processes files.
     ///
-    /// The optional `unit` (issue #21, D3-A) says WHAT `done`/`total` COUNT:
-    /// `Some("bytes")` for a byte-counted phase (the model download streams
-    /// bytes, not items), `None` for the item-counted phases it has always
-    /// described. A phase of one command is independent of every other phase,
-    /// each with its own `total`; `unit` never changes the event kind.
+    /// The optional `unit` (issue #21, D3-A) says WHAT `done`/`total` COUNT: `Some("bytes")` for a byte-counted phase (the model download streams bytes, not items), `None` for the item-counted phases it has always described.
+    /// A phase of one command is independent of every other phase, each with its own `total`; `unit` never changes the event kind.
     Progress(String, i64, i64, Option<String>, Option<String>),
     /// `log` — `level` (`info`, `warn`, `error`, …) and the `text` shown to the
     /// user; may appear any number of times while a command runs.
@@ -72,11 +52,8 @@ pub enum Event {
 
 /// The `code` of an `error` event.
 ///
-/// The values are the draft list of `doc/architecture/core-protocol.md`
-/// ("Events"): `unknown-command`, `plugin-failed`, `converter-missing`, `io`,
-/// `busy`. A code the doc does not name is kept verbatim in
-/// [`ErrorReason::Other`] so that a newer core is still readable by an older
-/// interface instead of being rejected.
+/// The values are the draft list of `doc/architecture/core-protocol.md` ("Events"): `unknown-command`, `plugin-failed`, `converter-missing`, `io`, `busy`.
+/// A code the doc does not name is kept verbatim in [`ErrorReason::Other`] so that a newer core is still readable by an older interface instead of being rejected.
 #[derive(Debug, Eq, PartialEq)]
 pub enum ErrorReason {
     /// The command name is not in the command table.
@@ -156,10 +133,8 @@ pub fn event_fields(event: &Event) -> Map<String, Value> {
             put_text(&mut fields, "nonce", nonce);
             put_text(&mut fields, "session", session);
             put_number(&mut fields, "version", *version);
-            // The OPTIONAL `store` identity token (decision I5): written only
-            // when the daemon HAS one to report, exactly as the optional
-            // `file` of a `progress` line is written only when it carries a
-            // value. An older build's answer carries NO `store` key at all.
+            // The OPTIONAL `store` identity token (decision I5): written only when the daemon HAS one to report, exactly as the optional `file` of a `progress` line is written only when it carries a value.
+            // An older build's answer carries NO `store` key at all.
             if let Some(token) = store {
                 put_text(&mut fields, "store", token);
             }
@@ -207,12 +182,8 @@ pub fn event_fields(event: &Event) -> Map<String, Value> {
 
 /// Decode the parameter fields of the event named `name`.
 ///
-/// A required parameter that is missing is [`crate::codec::CodecError::MissingField`]
-/// and one of the wrong JSON type
-/// [`crate::codec::CodecError::WrongType`]; an event name outside the set the
-/// doc lists is [`crate::codec::CodecError::UnknownEvent`]. For a `result` event
-/// every field that is not `cmd` becomes the payload, so re-encoding the
-/// event writes them again unchanged.
+/// A required parameter that is missing is [`crate::codec::CodecError::MissingField`] and one of the wrong JSON type [`crate::codec::CodecError::WrongType`]; an event name outside the set the doc lists is [`crate::codec::CodecError::UnknownEvent`].
+/// For a `result` event every field that is not `cmd` becomes the payload, so re-encoding the event writes them again unchanged.
 pub fn event_from_fields(name: &str, fields: &mut Map<String, Value>) -> Result<Event, CodecError> {
     match name {
         "hello" => {
@@ -220,11 +191,7 @@ pub fn event_from_fields(name: &str, fields: &mut Map<String, Value>) -> Result<
                 take_text(fields, "nonce")?,
                 take_text(fields, "session")?,
                 take_int(fields, "version")?,
-                // The `store` identity token is OPTIONAL on the wire (decision
-                // I5): a MISSING key is `None` — the listener reports no store
-                // identity — and is NOT a decode failure, because refusing it
-                // here would make an older daemon's line unreadable instead of
-                // the typed no-identity refusal the handshake checker reports.
+                // The `store` identity token is OPTIONAL on the wire (decision I5): a MISSING key is `None` — the listener reports no store identity — and is NOT a decode failure, because refusing it here would make an older daemon's line unreadable instead of the typed no-identity refusal the handshake checker reports.
                 // Its SHAPE and its COMPARISON live in `crate::handshake`.
                 take_optional_text(fields, "store")?,
             ));

@@ -14,22 +14,13 @@
 //! name ([`probe_refusal`] again NAMES the plugin, the way Phase 4 pinned its
 //! importer-side refusals).
 //!
-//! The module also carries the LISTING verb `analyses`
-//! ([`list_plugin_analyses`], issue #14): the plugin binary ITSELF states
-//! which analysis NAMES it provides. Listing is ADVISORY — the declaration
-//! never routes dispatch, planning decision 22 stays exactly as it was: the
-//! `analyse` verb still goes to EVERY plugin and a decline is still a bare
-//! `end`.
+//! The module also carries the LISTING verb `analyses` ([`list_plugin_analyses`], issue #14): the plugin binary ITSELF states which analysis NAMES it provides.
+//! Listing is ADVISORY — the declaration never routes dispatch, planning decision 22 stays exactly as it was: the `analyse` verb still goes to EVERY plugin and a decline is still a bare `end`.
 //!
 //! Two rules of plan item 5.5 hold this module together:
 //!
-//! * **A plugin failure is never fatal.** Every warning is collected and the
-//!   built-in analyses and the other plugins still run
-//!   (`plugin-protocol.md`: "a failing importer must not break the whole run",
-//!   read the same way for analyses). A plugin table and a built-in table for
-//!   the same analysis are BOTH handed to the caller (planning decision 30):
-//!   the host never deduplicates and never name-matches, each table appears
-//!   exactly once per plugin per requested name.
+//! * **A plugin failure is never fatal.** Every warning is collected and the built-in analyses and the other plugins still run (`plugin-protocol.md`: "a failing importer must not break the whole run", read the same way for analyses).
+//!   A plugin table and a built-in table for the same analysis are BOTH handed to the caller (planning decision 30): the host never deduplicates and never name-matches, each table appears exactly once per plugin per requested name.
 //! * **Amounts cross the wire as INTEGER MINOR UNITS in both directions**
 //!   (`plugin-protocol.md`: "amount is an integer in minor units"), never a
 //!   float and never re-scaled — [`json_of_table`] and [`table_of_json`] are
@@ -37,13 +28,8 @@
 //!   of the plan's 5.5 acceptance criterion (`plugin_table_equals_the_builtin_table`)
 //!   compare two full [`Table`] values instead of two string renderings.
 //!
-//! The typed column kinds of `crate::domain::result` are unrepresentable in the
-//! doc's original `columns`-of-strings form, so the protocol amended that form
-//! with an optional `column_types` list (user decision D-D): one type name per
-//! column, `money` / `count` / `date` / `text`, and when it is ABSENT the core
-//! infers the kind from the column name ([`inferred_kind`], the exact table the
-//! amended doc pins). [`json_of_table`] always emits `column_types`, so the
-//! round trip is loss-free.
+//! The typed column kinds of `crate::domain::result` are unrepresentable in the doc's original `columns`-of-strings form, so the protocol amended that form with an optional `column_types` list (user decision D-D): one type name per column, `money` / `count` / `date` / `text`, and when it is ABSENT the core infers the kind from the column name ([`inferred_kind`], the exact table the amended doc pins).
+//! [`json_of_table`] always emits `column_types`, so the round trip is loss-free.
 //!
 //! The process plumbing is the shared [`crate::technical::plugin_proc`] (one
 //! total timeout budget per child, continuous stderr/stdin pumps — the analysis
@@ -78,12 +64,8 @@ use crate::technical::transport_cfg::plugin_program_issue;
 use crate::technical::transport_cfg::plugin_program_path;
 use crate::technical::view;
 
-/// The plugin timeout default of `doc/architecture/plugin-protocol.md` ("the
-/// core kills a plugin after a configurable timeout (default 60 s)") for an
-/// ANALYSIS plugin; [`analysis_plugins_from_config`] hands it to every plugin
-/// discovered from `phin.toml`, while a test [`AnalysisPlugin`] carries 1 or 30
-/// seconds instead. It is the SAME documented default as the importer host's
-/// `DEFAULT_PLUGIN_TIMEOUT_SECS` — one doc sentence, two hosts.
+/// The plugin timeout default of `doc/architecture/plugin-protocol.md` ("the core kills a plugin after a configurable timeout (default 60 s)") for an ANALYSIS plugin; [`analysis_plugins_from_config`] hands it to every plugin discovered from `phin.toml`, while a test [`AnalysisPlugin`] carries 1 or 30 seconds instead.
+/// It is the SAME documented default as the importer host's `DEFAULT_PLUGIN_TIMEOUT_SECS` — one doc sentence, two hosts.
 pub const DEFAULT_ANALYSIS_TIMEOUT_SECS: u64 = 60;
 
 /// Every wire line carries the version integer `v` of the plugin protocol.
@@ -93,11 +75,9 @@ const WIRE_VERSION: i64 = 1;
 /// analyses").
 const CMD_ANALYSE: &str = "analyse";
 
-/// The LISTING verb of an analysis plugin (`plugin-protocol.md`:
-/// "`analyses` (analysis plugin)"): it asks which analysis names the plugin
-/// provides. Answering it is listing-only (issue #14) — it never grants or
-/// refuses anything, dispatch stays with decision 22. Public for the
-/// core/GUI side that assembles the list of analysable names.
+/// The LISTING verb of an analysis plugin (`plugin-protocol.md`: "`analyses` (analysis plugin)"): it asks which analysis names the plugin provides.
+/// Answering it is listing-only (issue #14) — it never grants or refuses anything, dispatch stays with decision 22.
+/// Public for the core/GUI side that assembles the list of analysable names.
 pub const CMD_ANALYSES: &str = "analyses";
 
 /// Plugin events of the `analyse` conversation.
@@ -142,14 +122,8 @@ pub struct AnalysisPlugin {
 ///   [`crate::technical::transport_cfg::analysis_plugins_from_config`] with an
 ///   EMPTY plugin list — nothing is handed out from a half-read list — and a
 ///   missing key or file is the plugin-less run with NO complaint.
-/// * A configured entry that cannot be started is the typed
-///   [`ConfigIssue::PluginNotFound`] (missing, or a directory) or
-///   [`ConfigIssue::PluginNotExecutable`] (mode carries no executable bit,
-///   upstream issue #2) naming the CONFIGURED path — the shared
-///   [`plugin_program_issue`] check of planning decision 29, so the two
-///   plugin keys cannot disagree about what an executable is. The entries that
-///   pass are still handed out, so one broken path never costs the run the
-///   other plugins.
+/// * A configured entry that cannot be started is the typed [`ConfigIssue::PluginNotFound`] (missing, or a directory) or [`ConfigIssue::PluginNotExecutable`] (mode carries no executable bit, upstream issue #2) naming the CONFIGURED path — the shared [`plugin_program_issue`] check of planning decision 29, so the two plugin keys cannot disagree about what an executable is.
+///   The entries that pass are still handed out, so one broken path never costs the run the other plugins.
 /// * The name of a plugin is the CONFIGURED path string; the timeout is
 ///   [`DEFAULT_ANALYSIS_TIMEOUT_SECS`].
 pub fn analysis_plugins_from_config(data_dir: &Path) -> (Vec<AnalysisPlugin>, Vec<ConfigIssue>) {
@@ -181,25 +155,15 @@ pub fn analysis_plugins_from_config(data_dir: &Path) -> (Vec<AnalysisPlugin>, Ve
 /// `{"parent":"","name":"food"}` pairs, and `year` `null` when the caller asked
 /// for no year, i.e. for the whole dataset.
 ///
-/// The keys are inserted in the doc example's order — `v`, `cmd`, `name`,
-/// `transactions`, `categories`, `year` — and the transaction objects carry
-/// exactly the doc's field set (`date, amount, currency, description,
-/// counterparty, source, category`), `category` being the DERIVED classification
-/// of the merge-on-read view and the string `unknown` for
-/// [`Classification::Unknown`] (the spelling [`crate::technical::analyse_categories`]
-/// groups those under). `id` is NOT sent: `plugin-protocol.md` fixes that the
-/// core computes it and plugins do not need it.
+/// The keys are inserted in the doc example's order — `v`, `cmd`, `name`, `transactions`, `categories`, `year` — and the transaction objects carry exactly the doc's field set (`date, amount, currency, description, counterparty, source, category`), `category` being the DERIVED classification of the merge-on-read view and the string `unknown` for [`Classification::Unknown`] (the spelling [`crate::technical::analyse_categories`] groups those under).
+/// `id` is NOT sent: `plugin-protocol.md` fixes that the core computes it and plugins do not need it.
 ///
 /// Amounts go out as the stored INTEGER minor units, untouched — this function
 /// does not scale, round or format anything (Q1).
 ///
-/// The categories travel in the tree's walk order — root first, then each
-/// subtree in file order — because the pinned signature carries the
-/// [`category::Tree`], whose node list is private (its accessors are `roots`
-/// and `children`), while `store_sidefiles::read_categories` would need the raw
-/// `categories.csv` text this host is not given. That is the order the doc's own
-/// example shows (a parent directly before its child); the SET of pairs is the
-/// same either way. See the handoff notes of plan item 5.5.
+/// The categories travel in the tree's walk order — root first, then each subtree in file order — because the pinned signature carries the [`category::Tree`], whose node list is private (its accessors are `roots` and `children`), while `store_sidefiles::read_categories` would need the raw `categories.csv` text this host is not given.
+/// That is the order the doc's own example shows (a parent directly before its child); the SET of pairs is the same either way.
+/// See the handoff notes of plan item 5.5.
 pub fn analyse_request_line(
     name: &str,
     entries: &[view::Entry],
@@ -232,12 +196,8 @@ pub fn analyse_request_line(
     return Value::Object(request).to_string();
 }
 
-/// The `analyses` request of `doc/architecture/plugin-protocol.md` as one
-/// wire line: the LISTING verb that asks which analysis names the plugin
-/// provides, carrying NOTHING but `v` and `cmd` — no dataset, no name, no
-/// year. Same key-order caveat as [`analyse_request_line`]: the map writes
-/// `cmd` before `v`, the doc example shows the doc's reading order, and the
-/// wire is matched by KEY.
+/// The `analyses` request of `doc/architecture/plugin-protocol.md` as one wire line: the LISTING verb that asks which analysis names the plugin provides, carrying NOTHING but `v` and `cmd` — no dataset, no name, no year.
+/// Same key-order caveat as [`analyse_request_line`]: the map writes `cmd` before `v`, the doc example shows the doc's reading order, and the wire is matched by KEY.
 pub fn analyses_request_line() -> String {
     let mut request = Map::<String, Value>::new();
     request.insert("v".to_string(), Value::from(WIRE_VERSION));
@@ -284,16 +244,9 @@ pub fn json_of_table(table: &Table) -> Value {
 /// Decode the plugin protocol's table object into a typed [`Table`], the exact
 /// inverse of [`json_of_table`].
 ///
-/// `column_types` is OPTIONAL (user decision D-D): absent, the kind of a column
-/// comes from its name ([`inferred_kind`]); present, it must hold ONE entry per
-/// column and each entry names a kind through [`result::kind_of_name`] (an
-/// unknown word is `text`, the least assuming reading of a column whose type
-/// was mis-named). A plugin that LIES about its table is reported, never
-/// guessed around: a length mismatch, a non-integer under a `money`/`count`
-/// column, or a non-string under a `date`/`text` column is a typed error
-/// naming the column or the row. A STRING under a `date` column IS TRUSTED as
-/// it arrives: this host validates no canonical `YYYY-MM-DD` shape here (no
-/// validation in this phase), and the renderer renders such a cell as-is.
+/// `column_types` is OPTIONAL (user decision D-D): absent, the kind of a column comes from its name ([`inferred_kind`]); present, it must hold ONE entry per column and each entry names a kind through [`result::kind_of_name`] (an unknown word is `text`, the least assuming reading of a column whose type was mis-named).
+/// A plugin that LIES about its table is reported, never guessed around: a length mismatch, a non-integer under a `money`/`count` column, or a non-string under a `date`/`text` column is a typed error naming the column or the row.
+/// A STRING under a `date` column IS TRUSTED as it arrives: this host validates no canonical `YYYY-MM-DD` shape here (no validation in this phase), and the renderer renders such a cell as-is.
 pub fn table_of_json(held: &Value) -> Result<Table, String> {
     let name = match held.get("name").and_then(Value::as_str) {
         None => {
@@ -507,12 +460,8 @@ fn run_one_plugin(
             }
         }
     }
-    // The run ends here: the child is killed and reaped exactly like the
-    // importer host does at its terminator, and its exit status is NOT read —
-    // a plugin still waiting on its stdin is killed BY THE CORE, so every
-    // plugin that stays alive would otherwise be a false report. A plugin that
-    // dies on its own is caught on the `Closed`/`Io` branch above, where the
-    // status and the stderr text ARE named.
+    // The run ends here: the child is killed and reaped exactly like the importer host does at its terminator, and its exit status is NOT read — a plugin still waiting on its stdin is killed BY THE CORE, so every plugin that stays alive would otherwise be a false report.
+    // A plugin that dies on its own is caught on the `Closed`/`Io` branch above, where the status and the stderr text ARE named.
     let _ = process.finish();
     return (tables, None);
 }
@@ -630,17 +579,11 @@ fn ask_one(
     }
 }
 
-/// The core's OWN listing pass over the analysis plugins (issue #14, user
-/// decision on names): every plugin is asked — through a child of its own —
-/// which analysis names it provides, via the `analyses` request of
-/// `plugin-protocol.md` ([`analyses_request_line`]). The declared names come
-/// back in CONFIGURATION order, each plugin's own declaration order kept.
+/// The core's OWN listing pass over the analysis plugins (issue #14, user decision on names): every plugin is asked — through a child of its own — which analysis names it provides, via the `analyses` request of `plugin-protocol.md` ([`analyses_request_line`]).
+/// The declared names come back in CONFIGURATION order, each plugin's own declaration order kept.
 ///
-/// Listing is ADVISORY: a declared name only JOINS THE LIST of analysable
-/// names. Dispatch stays exactly as decision 22 has it — every requested
-/// name still goes to every plugin, and a plugin that never answers the
-/// `analyses` request (an old plugin's `error unknown-command`, or a timeout)
-/// simply declares nothing and loses nothing.
+/// Listing is ADVISORY: a declared name only JOINS THE LIST of analysable names.
+/// Dispatch stays exactly as decision 22 has it — every requested name still goes to every plugin, and a plugin that never answers the `analyses` request (an old plugin's `error unknown-command`, or a timeout) simply declares nothing and loses nothing.
 ///
 /// Every warning NAMES its plugin and never stops the listing: the next
 /// plugin still gets its turn, no branch panics or retries, and every child
@@ -655,12 +598,8 @@ pub fn list_plugin_analyses(plugins: &[AnalysisPlugin]) -> (Vec<String>, Vec<Str
     return (names, warnings);
 }
 
-/// One plugin's listing turn: start its child, send the ONE `analyses`
-/// request line, and read its answer until the `end` terminator — the
-/// declared names are APPENDED to `names`, and the returned [`Vec`] holds
-/// this plugin's warnings (empty when it declared cleanly). A non-string
-/// entry of the `names` array is SKIPPED with a warning of its own; the
-/// answer is then read to its terminator (partial collection is allowed).
+/// One plugin's listing turn: start its child, send the ONE `analyses` request line, and read its answer until the `end` terminator — the declared names are APPENDED to `names`, and the returned [`Vec`] holds this plugin's warnings (empty when it declared cleanly).
+/// A non-string entry of the `names` array is SKIPPED with a warning of its own; the answer is then read to its terminator (partial collection is allowed).
 ///
 /// Every branch ends the child through [`ProcessHandle::finish`], the one
 /// exit path of every child; the timeout is the plugin's OWN window, no new
@@ -936,9 +875,8 @@ fn categories_of(tree: &category::Tree) -> Vec<Value> {
     return found;
 }
 
-/// Append the node `name` (child of `parent`, empty for a root) and then its
-/// children, in the tree's file order. A `Tree` cannot hold a cycle
-/// ([`category::from_csv`] rejects one), so this walk terminates.
+/// Append the node `name` (child of `parent`, empty for a root) and then its children, in the tree's file order.
+/// A `Tree` cannot hold a cycle ([`category::from_csv`] rejects one), so this walk terminates.
 fn push_category(tree: &category::Tree, name: &str, parent: &str, found: &mut Vec<Value>) {
     let mut held = Map::<String, Value>::new();
     held.insert("parent".to_string(), Value::String(parent.to_string()));
@@ -962,10 +900,8 @@ fn inferred_kind(name: &str) -> Kind {
     };
 }
 
-/// A `money` / `count` cell as an INTEGER number of minor units. A number that
-/// is not an integer (a float, however it is spelled) is the pinned "is not an
-/// integer" case, named apart from a cell of the wrong JSON TYPE — a `1.5`
-/// money cell must not read as if it were a text problem.
+/// A `money` / `count` cell as an INTEGER number of minor units.
+/// A number that is not an integer (a float, however it is spelled) is the pinned "is not an integer" case, named apart from a cell of the wrong JSON TYPE — a `1.5` money cell must not read as if it were a text problem.
 fn integer_of_cell(cell: &Value, column: &str, number: usize) -> Result<i64, String> {
     match cell.as_i64() {
         Some(value) => {
@@ -1053,9 +989,8 @@ mod tests {
     /// proof: `cargo test` runs the test binary with the PACKAGE directory as
     /// its working directory, so TWO concurrent `cargo test` runs of this
     /// workspace (GitHub issue #11) read and write the SAME scratch store;
-    /// the PROCESS ID segment is what no other run can name. It sits BELOW
-    /// the module's own parent, so the module-private-parent rule and the
-    /// hygiene gate both hold.
+    /// the PROCESS ID segment is what no other run can name.
+    /// It sits BELOW the module's own parent, so the module-private-parent rule and the hygiene gate both hold.
     fn scratch_root() -> std::path::PathBuf {
         return std::path::PathBuf::from(SCRATCH_PARENT).join(format!("p{}", std::process::id()));
     }
@@ -1067,31 +1002,19 @@ mod tests {
     /// the cycle-2 review reproduced under genuinely concurrent
     /// `cargo test --workspace` runs of GitHub issue #11.
 
-    /// How many times [`create_scratch_dir`] tries to build its directory, and
-    /// how many milliseconds it waits between two attempts. The retry SHAPE is
-    /// the one `transport_cfg.rs`'s `scratch_dir` proved against the
-    /// parent-level race of the review of plan item 3.6b; the VERIFICATION of
-    /// the leaf after every attempt and the fail-loud at the end are what the
-    /// cycle-2 review of GitHub issue #11 added. FIVE attempts BOUND the loop
-    /// so a genuine failure cannot spin, and the sleep sits ONLY between two
-    /// attempts.
+    /// How many times [`create_scratch_dir`] tries to build its directory, and how many milliseconds it waits between two attempts.
+    /// The retry SHAPE is the one `transport_cfg.rs`'s `scratch_dir` proved against the parent-level race of the review of plan item 3.6b; the VERIFICATION of the leaf after every attempt and the fail-loud at the end are what the cycle-2 review of GitHub issue #11 added.
+    /// FIVE attempts BOUND the loop so a genuine failure cannot spin, and the sleep sits ONLY between two attempts.
     const SCRATCH_CREATE_ATTEMPTS: u64 = 5;
 
     /// Milliseconds [`create_scratch_dir`] waits before it retries.
     const SCRATCH_CREATE_SLEEP_MS: u64 = 20;
 
-    /// Sweep this module's scratch PARENT down to the `p<pid>` segments of
-    /// processes that are GONE (GitHub issue #11, cycle-2 review). A run that
-    /// crashed or was killed never runs its own cleanup, so its whole segment
-    /// stays below the parent forever and the hygiene gate (`find . -name
-    /// 'test-scratch*'` reads EMPTY) remains broken until someone deletes the
-    /// residue by hand. The sweep therefore runs at the entry of EVERY creation
-    /// of this module. It removes NOTHING but an entry whose WHOLE name is
-    /// `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before
-    /// the removal, so the segment of a LIVE process (another concurrent
-    /// `cargo test` run of this workspace, or this very process's own segment)
-    /// is never reachable. If `/proc` cannot be read at all, liveness cannot be
-    /// told and the sweep does NOTHING rather than guess.
+    /// Sweep this module's scratch PARENT down to the `p<pid>` segments of processes that are GONE (GitHub issue #11, cycle-2 review).
+    /// A run that crashed or was killed never runs its own cleanup, so its whole segment stays below the parent forever and the hygiene gate (`find . -name 'test-scratch*'` reads EMPTY) remains broken until someone deletes the residue by hand.
+    /// The sweep therefore runs at the entry of EVERY creation of this module.
+    /// It removes NOTHING but an entry whose WHOLE name is `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before the removal, so the segment of a LIVE process (another concurrent `cargo test` run of this workspace, or this very process's own segment) is never reachable.
+    /// If `/proc` cannot be read at all, liveness cannot be told and the sweep does NOTHING rather than guess.
     fn sweep_dead_scratch_segments() {
         match std::fs::metadata("/proc") {
             Err(_) => return,
@@ -1133,14 +1056,8 @@ mod tests {
             if pid == std::process::id() {
                 continue;
             }
-            // `/proc/<pid>` read again IMMEDIATELY before the removal: only a
-            // pid with NO entry ANY MORE counts as dead. The window in
-            // which the kernel hands that exact pid NUMBER to a new process
-            // between this check and the removal cannot be closed from user
-            // space and is inherited by any pid-based sweep on Linux — which
-            // is exactly why this sweep is a HYGIENE mechanism (reclaiming
-            // crash residue) and NEVER something a test's correctness
-            // depends on.
+            // `/proc/<pid>` read again IMMEDIATELY before the removal: only a pid with NO entry ANY MORE counts as dead.
+            // The window in which the kernel hands that exact pid NUMBER to a new process between this check and the removal cannot be closed from user space and is inherited by any pid-based sweep on Linux — which is exactly why this sweep is a HYGIENE mechanism (reclaiming crash residue) and NEVER something a test's correctness depends on.
             match std::fs::metadata(format!("/proc/{pid}")) {
                 Ok(_) => continue,
                 Err(_) => {}
@@ -1378,11 +1295,8 @@ f9aeec83dc;2024-04-26;-2999;EUR;"TAXI AIRPORT; NIGHT";TAXI BERLIN;mail_paypal.mb
         };
     }
 
-    /// The `doc/architecture/plugin-protocol.md` text, with the two path
-    /// candidates `proto`'s own reader uses (workspace root, then `core/`).
-    /// The FIRST core-side reader of a doc other than the core protocol: the
-    /// consolidation rule of Phase 3 concerns the CORE-PROTOCOL reader inside
-    /// `proto`, and this one reads a different file for a different contract.
+    /// The `doc/architecture/plugin-protocol.md` text, with the two path candidates `proto`'s own reader uses (workspace root, then `core/`).
+    /// The FIRST core-side reader of a doc other than the core protocol: the consolidation rule of Phase 3 concerns the CORE-PROTOCOL reader inside `proto`, and this one reads a different file for a different contract.
     fn read_plugin_protocol_doc() -> String {
         match std::fs::read_to_string("doc/architecture/plugin-protocol.md") {
             Ok(text) => {
@@ -1612,11 +1526,8 @@ f9aeec83dc;2024-04-26;-2999;EUR;"TAXI AIRPORT; NIGHT";TAXI BERLIN;mail_paypal.mb
 
     #[test]
     fn analyses_lister_collects_declared_names() {
-        // The new listing pass (issue #14): a plugin that answers the
-        // `analyses` request with its names and the `end` terminator hands
-        // back exactly those names, in the ORDER it declared them, and a
-        // clean answer warns nothing. No store is needed: listing never
-        // touches the dataset.
+        // The new listing pass (issue #14): a plugin that answers the `analyses` request with its names and the `end` terminator hands back exactly those names, in the ORDER it declared them, and a clean answer warns nothing.
+        // No store is needed: listing never touches the dataset.
         let plugins = vec![fake_plugin("analyses-answer", "./fake-declares", 30)];
         let (names, warnings) = list_plugin_analyses(&plugins);
         assert!(
@@ -1677,11 +1588,8 @@ f9aeec83dc;2024-04-26;-2999;EUR;"TAXI AIRPORT; NIGHT";TAXI BERLIN;mail_paypal.mb
 
     #[test]
     fn request_line_carries_the_documented_shape() {
-        // The amended doc stays TRUE: the request the host builds has the same
-        // SET of top-level keys and the same transaction keys as the doc
-        // example `plugin-analyse-request`. (Key ORDER cannot be asserted: the
-        // repo writes `serde_json` maps without `preserve_order`, i.e. in
-        // lexicographic order.)
+        // The amended doc stays TRUE: the request the host builds has the same SET of top-level keys and the same transaction keys as the doc example `plugin-analyse-request`.
+        // (Key ORDER cannot be asserted: the repo writes `serde_json` maps without `preserve_order`, i.e. in lexicographic order.)
         let store = make_store("doc_shape");
         fill_fixture_store(&store);
         let view = crate::technical::view::read_view(&store);
@@ -1922,7 +1830,8 @@ f9aeec83dc;2024-04-26;-2999;EUR;"TAXI AIRPORT; NIGHT";TAXI BERLIN;mail_paypal.mb
             "the complaint names the KEY, not the entry: {issues:?}"
         );
 
-        // The 0o644 file: there, but not runnable. Typed, and no plugin.
+        // The 0o644 file: there, but not runnable.
+        // Typed, and no plugin.
         write_file(&dir, "an", "#!/usr/bin/env python3\n");
         #[cfg(unix)]
         {
@@ -2099,10 +2008,8 @@ f9aeec83dc;2024-04-26;-2999;EUR;"TAXI AIRPORT; NIGHT";TAXI BERLIN;mail_paypal.mb
 
     #[test]
     fn a_plugin_that_answers_probe_is_refused_by_name() {
-        // The pinned edge case of this task: `probe` is an IMPORTER verb, and a
-        // plugin answering it is not an analysis plugin. The refusal text is
-        // the pinned literal of the brief, held by ONE function so the host
-        // and the test cannot drift apart.
+        // The pinned edge case of this task: `probe` is an IMPORTER verb, and a plugin answering it is not an analysis plugin.
+        // The refusal text is the pinned literal of the brief, held by ONE function so the host and the test cannot drift apart.
         let store = make_store("probe_refusal");
         fill_fixture_store(&store);
         let view = crate::technical::view::read_view(&store);

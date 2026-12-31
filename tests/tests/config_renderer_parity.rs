@@ -9,29 +9,16 @@
 //   * `config_issue_text` in `core/src/protocol/analysis_work.rs` — the analysis stream,
 //   * `config_issue_text` in `cli/src/session.rs` — the interface's own stderr.
 //
-// Each of those four files pins ITS OWN sentences, and each pin proves only its
-// own file. Four pins therefore do not prove the four AGREE: if one renderer's
-// wording drifts, its own pin travels with the drift and stays green while the
-// three unchanged renderers keep the old wording. That gap is what this suite
-// closes: ONE test that reads the four SOURCE FILES, pulls the `format!` sentence
-// each renderer holds for each `ConfigIssue` variant — WITH the arguments that
-// fill that sentence in — and fails on any mismatch.
+// Each of those four files pins ITS OWN sentences, and each pin proves only its own file.
+// Four pins therefore do not prove the four AGREE: if one renderer's wording drifts, its own pin travels with the drift and stays green while the three unchanged renderers keep the old wording.
+// That gap is what this suite closes: ONE test that reads the four SOURCE FILES, pulls the `format!` sentence each renderer holds for each `ConfigIssue` variant — WITH the arguments that fill that sentence in — and fails on any mismatch.
 //
-// WHY A SOURCE SCAN AND NOT A CALL: all four renderers are private functions of
-// their modules, and `main.rs` belongs to the `core` BINARY, which an
-// integration test can never call at all. The only way to compare the four is
-// through their text, so this suite scans text. It adds NO visibility, renames
-// NOTHING, and moves NOTHING: the renderers are untouched.
+// WHY A SOURCE SCAN AND NOT A CALL: all four renderers are private functions of their modules, and `main.rs` belongs to the `core` BINARY, which an integration test can never call at all.
+// The only way to compare the four is through their text, so this suite scans text.
+// It adds NO visibility, renames NOTHING, and moves NOTHING: the renderers are untouched.
 //
-// WHY KEYING OFF `format!` AND NOT OFF A HARDCODED EXPECTED SENTENCE LIST: a list
-// of expected sentences in this file would compare the four renderers against a
-// FIFTH copy of themselves — four agreeing renderers plus a stale list here
-// would fail loudly, but so would a rename that changes all five together, and a
-// renderer that lost its sentence entirely could be hidden by the list. Instead
-// the assertion is RELATIONAL: the sentence of renderer N is what renderer N's
-// `format!` literal says, and the only expectation this file holds is the set of
-// VARIANTS, which it reads out of the `ConfigIssue` enum itself, so the suite
-// cannot pass vacuously and cannot miss a new variant.
+// WHY KEYING OFF `format!` AND NOT OFF A HARDCODED EXPECTED SENTENCE LIST: a list of expected sentences in this file would compare the four renderers against a FIFTH copy of themselves — four agreeing renderers plus a stale list here would fail loudly, but so would a rename that changes all five together, and a renderer that lost its sentence entirely could be hidden by the list.
+// Instead the assertion is RELATIONAL: the sentence of renderer N is what renderer N's `format!` literal says, and the only expectation this file holds is the set of VARIANTS, which it reads out of the `ConfigIssue` enum itself, so the suite cannot pass vacuously and cannot miss a new variant.
 //
 // THE VACUITY GUARDS, each of which FAILS LOUDLY rather than skipping:
 //
@@ -52,10 +39,8 @@
 //      expression it is fed`, must agree across the four renderers too — a
 //      sentence whose argument drifts is a different text shown to the user.
 //
-// A COMMENT CANNOT MAKE THIS PASS: comments are removed by the scanner before
-// anything is matched, and no assertion reads a comment. Editing prose in a
-// renderer changes nothing here; editing a renderer's `format!` literal is the
-// only way to move its sentence.
+// A COMMENT CANNOT MAKE THIS PASS: comments are removed by the scanner before anything is matched, and no assertion reads a comment.
+// Editing prose in a renderer changes nothing here; editing a renderer's `format!` literal is the only way to move its sentence.
 //
 // WHAT THIS SUITE DOES NOT PROVE: that a renderer is ever CALLED, and that a
 // sentence is ever seen by a user — the per-renderer pins and the lifecycle
@@ -71,8 +56,8 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-/// The four renderers as `(repo-relative file, function name)`, in the order the
-/// table above spells them. A fifth renderer means adding a row here.
+/// The four renderers as `(repo-relative file, function name)`, in the order the table above spells them.
+/// A fifth renderer means adding a row here.
 const RENDERERS: [(&str, &str); 4] = [
     ("core/src/main.rs", "config_refusal_text"),
     ("core/src/protocol/import_work.rs", "config_issue_text"),
@@ -110,8 +95,8 @@ fn the_four_config_renderers_agree_word_for_word() {
         readings.push((file, arms));
     }
 
-    // The table: variant x renderer, one row per variant of the enum. BOTH the
-    // sentence and the arguments that fill it in must be the same everywhere.
+    // The table: variant x renderer, one row per variant of the enum.
+    // BOTH the sentence and the arguments that fill it in must be the same everywhere.
     let mut failures: Vec<String> = Vec::new();
     let mut compared = 0usize;
     for variant in variants.iter() {
@@ -172,9 +157,8 @@ fn the_four_config_renderers_agree_word_for_word() {
 // The scanner: text -> the sentences the text renders
 // ----------------------------------------------------------------------------
 
-/// The code of `file` with every comment REMOVED and every string, char and raw
-/// string kept exactly as written. Comments are what would otherwise let an edit
-/// of prose move an assertion, so they are gone before anything is matched.
+/// The code of `file` with every comment REMOVED and every string, char and raw string kept exactly as written.
+/// Comments are what would otherwise let an edit of prose move an assertion, so they are gone before anything is matched.
 fn code_only(text: &str) -> Vec<char> {
     let input: Vec<char> = text.chars().collect();
     let mut out: Vec<char> = Vec::new();
@@ -220,9 +204,8 @@ fn code_only(text: &str) -> Vec<char> {
     out
 }
 
-/// If `code[start]` starts a string, char or raw string literal, the index of
-/// its LAST character; `None` otherwise. Used to keep the scanners of this suite
-/// out of the text inside literals and out of lifetimes.
+/// If `code[start]` starts a string, char or raw string literal, the index of its LAST character; `None` otherwise.
+/// Used to keep the scanners of this suite out of the text inside literals and out of lifetimes.
 fn literal_span(code: &[char], start: usize) -> Option<usize> {
     let n = code.len();
     if start >= n {
@@ -265,12 +248,8 @@ fn literal_span(code: &[char], start: usize) -> Option<usize> {
         return None;
     }
     if code[start] == '\'' {
-        // A CHAR LITERAL is `'x'`, `'\x'` (which covers `'\''`, `'\\'` and
-        // `'\n'`) or a unicode escape `'\u{...}'`; anything that starts with a
-        // quote and does not read like one is a LIFETIME, which is NOT a
-        // literal and must not swallow the text after it. The unicode form is
-        // handled because its `}` would otherwise be counted as a brace by
-        // `first_brace` and `closing_brace` and would mis-slice a scanned body.
+        // A CHAR LITERAL is `'x'`, `'\x'` (which covers `'\''`, `'\\'` and `'\n'`) or a unicode escape `'\u{...}'`; anything that starts with a quote and does not read like one is a LIFETIME, which is NOT a literal and must not swallow the text after it.
+        // The unicode form is handled because its `}` would otherwise be counted as a brace by `first_brace` and `closing_brace` and would mis-slice a scanned body.
         let two = if n > start + 1 {
             code[start + 1]
         } else {
@@ -400,10 +379,8 @@ fn function_body(file: &str, function: &str) -> Vec<char> {
     code[open + 1..close].to_vec()
 }
 
-/// One arm of one renderer: the format string it fills in, AND the expression
-/// each placeholder of that string is fed. Both halves are compared across the
-/// four renderers, because a sentence that agrees while its arguments differ
-/// still shows the user different text for the same issue.
+/// One arm of one renderer: the format string it fills in, AND the expression each placeholder of that string is fed.
+/// Both halves are compared across the four renderers, because a sentence that agrees while its arguments differ still shows the user different text for the same issue.
 struct Arm {
     sentence: String,
     arguments: BTreeMap<String, String>,
@@ -426,9 +403,8 @@ impl Arm {
     }
 }
 
-/// The arm each variant of `ConfigIssue` gets in `fn function(..)` of `file`,
-/// keyed by the variant the arm matches. Keyed to `variants`, the complete set:
-/// every variant must be handled exactly once, and nothing else may be handled.
+/// The arm each variant of `ConfigIssue` gets in `fn function(..)` of `file`, keyed by the variant the arm matches.
+/// Keyed to `variants`, the complete set: every variant must be handled exactly once, and nothing else may be handled.
 fn renderer_arms(file: &str, function: &str, variants: &[String]) -> BTreeMap<String, Arm> {
     let body = function_body(file, function);
     let arms = find_needle(&body, ISSUE_PATH);
@@ -470,8 +446,8 @@ fn renderer_arms(file: &str, function: &str, variants: &[String]) -> BTreeMap<St
         }
     }
 
-    // Guard 3: the renderer handles EXACTLY the variants of the enum. A lost arm
-    // and a variant that reached no renderer both stop the run here.
+    // Guard 3: the renderer handles EXACTLY the variants of the enum.
+    // A lost arm and a variant that reached no renderer both stop the run here.
     for variant in variants.iter() {
         if !held.contains_key(variant) {
             panic!(
@@ -492,8 +468,7 @@ fn renderer_arms(file: &str, function: &str, variants: &[String]) -> BTreeMap<St
 }
 
 /// What one arm renders: its format string and the arguments that fill it in.
-/// The arm must carry `=>`, exactly one `format!`, and exactly one string
-/// literal right after that `format!(`.
+/// The arm must carry `=>`, exactly one `format!`, and exactly one string literal right after that `format!(`.
 fn arm_of_renderer(file: &str, function: &str, variant: &str, arm: &[char]) -> Arm {
     if find_needle(arm, "=>").is_empty() {
         panic!("the `ConfigIssue::{variant}` arm of `{function}` of {file} has no `=>`");
@@ -798,9 +773,8 @@ fn closing_paren(code: &[char], open: usize) -> Option<usize> {
     None
 }
 
-/// The text inside the string literal that starts at `start`, and the index just
-/// past it. Escape sequences are kept as written, since this suite compares the
-/// FORMAT STRING, placeholders included.
+/// The text inside the string literal that starts at `start`, and the index just past it.
+/// Escape sequences are kept as written, since this suite compares the FORMAT STRING, placeholders included.
 fn read_literal(code: &[char], start: usize) -> Option<(String, usize)> {
     let n = code.len();
     if start >= n {
@@ -947,8 +921,8 @@ fn read_file(when: &str) -> String {
     }
 }
 
-/// `<workspace root>/<when>`: this package is `tests/`, so its parent is the
-/// workspace root. Never a path relative to the working directory.
+/// `<workspace root>/<when>`: this package is `tests/`, so its parent is the workspace root.
+/// Never a path relative to the working directory.
 fn repo_path(when: &str) -> PathBuf {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     match manifest.parent() {

@@ -9,13 +9,8 @@
 //! still no I/O — it appends one rendered line to the file text and never
 //! touches the bytes before it.
 //!
-//! The contract applied here is the "`transactions.csv`" section of
-//! `doc/architecture/data-files.md` ("facts, never edited in place"): the fixed
-//! column set `id;date;amount;currency;description;counterparty;source`,
-//! `amount` as an `i64` count of minor units, `date` already canonical
-//! `YYYY-MM-DD`. Comment lines (`#`, e.g. the `# columns:` preamble) and
-//! empty/whitespace-only lines are skipped, as the "CSV codec (all `.csv`
-//! files)" section of `doc/architecture/data-files.md` requires.
+//! The contract applied here is the "`transactions.csv`" section of `doc/architecture/data-files.md` ("facts, never edited in place"): the fixed column set `id;date;amount;currency;description;counterparty;source`, `amount` as an `i64` count of minor units, `date` already canonical `YYYY-MM-DD`.
+//! Comment lines (`#`, e.g. the `# columns:` preamble) and empty/whitespace-only lines are skipped, as the "CSV codec (all `.csv` files)" section of `doc/architecture/data-files.md` requires.
 //!
 //! A corrupt line must NOT abort the read: [`read`] returns the rows that
 //! parsed successfully AND one typed [`ReadError`] per line that did not,
@@ -45,10 +40,8 @@ const COLUMN_COUNT: usize = 7;
 
 /// Why one line of `transactions.csv` could not become a row.
 ///
-/// Every variant carries the 1-BASED line number of the offending line, so
-/// the caller can report corruption to the user with the position they would
-/// see in an editor. The underlying codec or constructor reason is carried
-/// through unchanged.
+/// Every variant carries the 1-BASED line number of the offending line, so the caller can report corruption to the user with the position they would see in an editor.
+/// The underlying codec or constructor reason is carried through unchanged.
 #[derive(Debug)]
 pub enum ReadError {
     /// [`super::csv::parse_record`] rejected the line; the reason is the
@@ -71,13 +64,9 @@ pub enum ReadError {
 
 /// Read the whole text of a `transactions.csv` file into rows and typed errors.
 ///
-/// Lines are counted 1-based, as an editor would number them. A line that is
-/// empty or whitespace-only is ignored, a line starting with `#` is a comment
-/// and ignored (the `# columns:` preamble and hand-written notes survive in
-/// the file, they simply produce no row). Every other line is decoded by
-/// [`super::csv::parse_record`], and a line the codec rejects becomes the
-/// typed error [`ReadError::MalformedLine`] carrying the codec's reason —
-/// reading never aborts on corruption.
+/// Lines are counted 1-based, as an editor would number them.
+/// A line that is empty or whitespace-only is ignored, a line starting with `#` is a comment and ignored (the `# columns:` preamble and hand-written notes survive in the file, they simply produce no row).
+/// Every other line is decoded by [`super::csv::parse_record`], and a line the codec rejects becomes the typed error [`ReadError::MalformedLine`] carrying the codec's reason — reading never aborts on corruption.
 ///
 /// Lines are cut on `\n`; one trailing `\r` is dropped per line, tolerating a
 /// CRLF file while the codec writes LF (`doc/architecture/data-files.md`,
@@ -86,11 +75,8 @@ pub enum ReadError {
 /// [`super::csv::parse_record`] rejects it as
 /// [`super::csv::CodecError::NewlineInField`] — corruption, not a line ending.
 ///
-/// Each record must hold exactly [`COLUMN_COUNT`] fields; the fields are
-/// handed to [`crate::domain::transaction::from_stored`] in contract column
-/// order, with the `amount` field converted to the stored `i64` minor-unit
-/// count as-is. A rejected line never aborts the read: the successfully
-/// parsed rows are returned together with one [`ReadError`] per bad line.
+/// Each record must hold exactly [`COLUMN_COUNT`] fields; the fields are handed to [`crate::domain::transaction::from_stored`] in contract column order, with the `amount` field converted to the stored `i64` minor-unit count as-is.
+/// A rejected line never aborts the read: the successfully parsed rows are returned together with one [`ReadError`] per bad line.
 pub fn read(text: &str) -> (Vec<Transaction>, Vec<ReadError>) {
     let mut rows = Vec::<Transaction>::new();
     let mut errors = Vec::<ReadError>::new();
@@ -179,16 +165,9 @@ pub enum AppendOutcome {
 /// part of plan item 2.5 that opens the file and does the atomic
 /// write-temporary-then-rename stays with the caller.
 ///
-/// The id of the appended line is NOT taken from `tx.id` but recomputed
-/// from the stored fields with [`super::id::transaction_base_id`], so a
-/// candidate an importer built fresh lands on the same id as the row
-/// already on file if it describes the same fact. The candidate is SKIPPED
-/// when that base id is already known: any stored id that matches the base
-/// ([`super::id::matches_base`] — the bare base or one of its occurrence-
-/// suffixed forms `base#N`) counts as known, which is what keeps a re-
-/// import from duplicating rows. The known ids are read back out of the
-/// file text with [`read`]; rows that failed to parse carry no usable id
-/// and cannot block a candidate.
+/// The id of the appended line is NOT taken from `tx.id` but recomputed from the stored fields with [`super::id::transaction_base_id`], so a candidate an importer built fresh lands on the same id as the row already on file if it describes the same fact.
+/// The candidate is SKIPPED when that base id is already known: any stored id that matches the base ([`super::id::matches_base`] — the bare base or one of its occurrence- suffixed forms `base#N`) counts as known, which is what keeps a re- import from duplicating rows.
+/// The known ids are read back out of the file text with [`read`]; rows that failed to parse carry no usable id and cannot block a candidate.
 ///
 /// The existing text is never touched: the line is rendered by
 /// [`super::csv::render_record`] over the contract column order
@@ -232,10 +211,8 @@ pub fn append(text: &str, tx: &Transaction) -> Result<(String, AppendOutcome), C
     }
 }
 
-/// The verbatim text of `testdata/transactions.csv`: the four `#` preamble
-/// comment lines, then the 22 real rows (lines 5-26), each line ending with
-/// LF. Embedded verbatim so the fixture test does not depend on the file
-/// being present at the test's working directory.
+/// The verbatim text of `testdata/transactions.csv`: the four `#` preamble comment lines, then the 22 real rows (lines 5-26), each line ending with LF.
+/// Embedded verbatim so the fixture test does not depend on the file being present at the test's working directory.
 #[cfg(test)]
 const FIXTURE_TEXT: &str = r#"# Phin transactions -- append-only facts, never edited in place.
 # columns: id;date;amount;currency;description;counterparty;source
@@ -296,9 +273,8 @@ fn fixture_of_twenty_two_real_rows_parses_without_errors() {
 
 #[test]
 fn corrupt_line_in_the_middle_yields_a_typed_error_with_its_line_number() {
-    // Deliberately corrupt the file after line 15 (CAFETARIA): an
-    // unterminated quote on the NEW line 16. The 22 real rows sit on lines
-    // 5-26, so the rows before and after the corrupt line must still parse.
+    // Deliberately corrupt the file after line 15 (CAFETARIA): an unterminated quote on the NEW line 16.
+    // The 22 real rows sit on lines 5-26, so the rows before and after the corrupt line must still parse.
     let broken = FIXTURE_TEXT.replace(
         "58ed99aa4c;2024-03-02;-1590;EUR;CAFETARIA;CAFETARIA;bank_b2.pdf\n",
         "58ed99aa4c;2024-03-02;-1590;EUR;CAFETARIA;CAFETARIA;bank_b2.pdf\n80c63211a8;\"never closed\n",
@@ -336,9 +312,8 @@ fn comment_and_blank_lines_are_skipped() {
 
 #[test]
 fn append_skips_candidates_whose_id_is_already_on_file() {
-    // Same content as fixture line 5 -> same base id -> skipped, text
-    // unchanged byte for byte. The candidate's own `id` field is irrelevant:
-    // the id is recomputed from the stored fields.
+    // Same content as fixture line 5 -> same base id -> skipped, text unchanged byte for byte.
+    // The candidate's own `id` field is irrelevant: the id is recomputed from the stored fields.
     let duplicate = crate::domain::transaction::from_stored(
         "whatever-the-importer-set",
         "2024-01-03",

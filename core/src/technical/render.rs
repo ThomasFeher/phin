@@ -4,18 +4,12 @@
 //! delegates PDF and
 //! ODS to the external converters").
 //!
-//! The module is ONE contract: a [`crate::domain::result::Table`] in, a text
-//! format out. It performs no I/O, reads no store, calls no clock — a table
-//! renders identically for as long as it exists (Q1). Which table to analyse
-//! and where the text goes are the callers' business (plan 5.7 and 5.8); this
-//! side never parses anything either, so the module is a pure `Table → String`
-//! mapping in both directions of thought.
+//! The module is ONE contract: a [`crate::domain::result::Table`] in, a text format out.
+//! It performs no I/O, reads no store, calls no clock — a table renders identically for as long as it exists (Q1).
+//! Which table to analyse and where the text goes are the callers' business (plan 5.7 and 5.8); this side never parses anything either, so the module is a pure `Table → String` mapping in both directions of thought.
 //!
-//! MONEY NEVER RENDERS HERE: a [`crate::domain::result::Cell::Money`] cell
-//! holds `i64` minor units and is formatted by exactly one function,
-//! [`crate::domain::money::print_with_currency`] (planning decision 11; plan 5.6: "long
-//! numbers formatted per the currency format of 1.1"). Counts render as their
-//! digits, dates and text verbatim apart from the escaping rules below.
+//! MONEY NEVER RENDERS HERE: a [`crate::domain::result::Cell::Money`] cell holds `i64` minor units and is formatted by exactly one function, [`crate::domain::money::print_with_currency`] (planning decision 11; plan 5.6: "long numbers formatted per the currency format of 1.1").
+//! Counts render as their digits, dates and text verbatim apart from the escaping rules below.
 //!
 //! ESCAPING, both formats, is the load-bearing part:
 //! - Markdown cell text is ONE table cell of one row, so `\r` and `\n` become
@@ -36,29 +30,18 @@
 //!   HTML), so markup in a cell stays data (test
 //!   `html_escapes_angle_and_ampersand`).
 //!
-//! A table with no rows renders its header only, in both formats: the Markdown
-//! header row plus the `|---|` delimiter row and nothing else, the HTML
-//! fragment with `<thead>` and no `<tbody>` (plan 5.1 "header only"). A
-//! document title is an H1 (Markdown) or `<title>` plus `<h1>` (HTML); each
-//! table names itself with its own `name` as an H2 / `<h2>`, because a
-//! document can hold several tables and they must stay distinguishable.
+//! A table with no rows renders its header only, in both formats: the Markdown header row plus the `|---|` delimiter row and nothing else, the HTML fragment with `<thead>` and no `<tbody>` (plan 5.1 "header only").
+//! A document title is an H1 (Markdown) or `<title>` plus `<h1>` (HTML); each table names itself with its own `name` as an H2 / `<h2>`, because a document can hold several tables and they must stay distinguishable.
 //!
-//! The HTML document form is a COMPLETE document (`<!DOCTYPE html>` …
-//! `</html>`), because plan 5.7 hands it to LibreOffice when converting to
-//! PDF/ODS. Which dev-dependencies verify all of this, and why they are
-//! test-only, is recorded in the commit that added them (planning decision 23;
-//! Phase-5 decision D-F: parsing the output with `pulldown-cmark` and
-//! `quick-xml` beats a hand-rolled checker).
+//! The HTML document form is a COMPLETE document (`<!DOCTYPE html>` … `</html>`), because plan 5.7 hands it to LibreOffice when converting to PDF/ODS.
+//! Which dev-dependencies verify all of this, and why they are test-only, is recorded in the commit that added them (planning decision 23; Phase-5 decision D-F: parsing the output with `pulldown-cmark` and `quick-xml` beats a hand-rolled checker).
 
 use crate::domain::money;
 use crate::domain::result;
 use crate::domain::result::Cell;
 
-/// The text of one cell, the shared rendering of every cell kind under both
-/// output formats: money is [`crate::domain::money::print_with_currency`] and
-/// nothing else (planning decision 11), a count is its decimal digits, a date
-/// and any other text are carried verbatim. The format-specific escaping is
-/// applied on top by the renderers, never here.
+/// The text of one cell, the shared rendering of every cell kind under both output formats: money is [`crate::domain::money::print_with_currency`] and nothing else (planning decision 11), a count is its decimal digits, a date and any other text are carried verbatim.
+/// The format-specific escaping is applied on top by the renderers, never here.
 fn cell_text(cell: &Cell) -> String {
     return match cell {
         Cell::Money(amount) => money::print_with_currency(*amount, "EUR"),
@@ -68,16 +51,11 @@ fn cell_text(cell: &Cell) -> String {
     };
 }
 
-/// Make a piece of text one safe Markdown table-cell segment. The escaping is
-/// the WHOLE contract and it is limited: `|`, `\` and the newlines are
-/// neutralized, NOTHING else — other markdown inline syntax (backtick, `*`
-/// and `_` emphasis, `[](...)` links) passes through and may re-parse
-/// differently in the rendered cell (see the module doc).
+/// Make a piece of text one safe Markdown table-cell segment.
+/// The escaping is the WHOLE contract and it is limited: `|`, `\` and the newlines are neutralized, NOTHING else — other markdown inline syntax (backtick, `*` and `_` emphasis, `[](...)` links) passes through and may re-parse differently in the rendered cell (see the module doc).
 ///
-/// In order: `\r\n` (and any lone `\r` or `\n`) become a single space — a
-/// newline inside a cell must not split the row — then every literal `\` is
-/// doubled, then every literal `|` is backslash-escaped. The order matters:
-/// escaping `|` first would double the escaping backslash afterwards.
+/// In order: `\r\n` (and any lone `\r` or `\n`) become a single space — a newline inside a cell must not split the row — then every literal `\` is doubled, then every literal `|` is backslash-escaped.
+/// The order matters: escaping `|` first would double the escaping backslash afterwards.
 fn escape_markdown(text: &str) -> String {
     let one_line = text
         .replace("\r\n", " ")
@@ -126,9 +104,8 @@ pub fn markdown(table: &result::Table) -> String {
     return out;
 }
 
-/// Render one table as an HTML `<table>` fragment: `<thead>` over the header,
-/// then — only when the table has rows — a `<tbody>` of `<tr><td>` cells, and
-/// `</table>`. A header-only table omits `<tbody>` entirely.
+/// Render one table as an HTML `<table>` fragment: `<thead>` over the header, then — only when the table has rows — a `<tbody>` of `<tr><td>` cells, and `</table>`.
+/// A header-only table omits `<tbody>` entirely.
 pub fn html(table: &result::Table) -> String {
     let mut out = String::from("<table>\n");
     out.push_str("<thead><tr>");
@@ -155,10 +132,8 @@ pub fn html(table: &result::Table) -> String {
     return out;
 }
 
-/// A Markdown document: the title as a level-1 heading, then one level-2
-/// heading per table — the table's OWN [`result::Table::name`], while the
-/// `title` argument names only the document — followed by [`markdown`] of
-/// that table. An empty table list is the title line alone.
+/// A Markdown document: the title as a level-1 heading, then one level-2 heading per table — the table's OWN [`result::Table::name`], while the `title` argument names only the document — followed by [`markdown`] of that table.
+/// An empty table list is the title line alone.
 pub fn markdown_document(title: &str, tables: &[&result::Table]) -> String {
     let mut out = format!("# {title}\n\n");
     for table in tables {
@@ -198,18 +173,16 @@ mod tests {
     use quick_xml::events::Event as XmlEvent;
     use quick_xml::reader::Reader;
 
-    /// One Markdown table as parsed back: the header cells, then one Vec of
-    /// cells per body row. Cell text concatenates the text events inside one
-    /// cell, because a Markdown escape like `\|` can arrive in pieces.
+    /// One Markdown table as parsed back: the header cells, then one Vec of cells per body row.
+    /// Cell text concatenates the text events inside one cell, because a Markdown escape like `\|` can arrive in pieces.
     #[derive(Debug, Default)]
     struct ParsedTable {
         header: Vec<String>,
         body: Vec<Vec<String>>,
     }
 
-    /// Parse `md` with table support enabled, collecting every heading text
-    /// and every pipe table in order. A single-table fragment yields a
-    /// one-element `tables` list.
+    /// Parse `md` with table support enabled, collecting every heading text and every pipe table in order.
+    /// A single-table fragment yields a one-element `tables` list.
     struct MarkdownParse {
         headings: Vec<String>,
         tables: Vec<ParsedTable>,
@@ -272,9 +245,8 @@ mod tests {
                     }
                 }
                 Event::Text(text) | Event::Html(text) | Event::InlineHtml(text) => {
-                    // A heading name like `biggest <spendings>` comes back in
-                    // pieces: plain text plus an inline-HTML event for the
-                    // angle-bracket run. The heading text is the concatenation.
+                    // A heading name like `biggest <spendings>` comes back in pieces: plain text plus an inline-HTML event for the angle-bracket run.
+                    // The heading text is the concatenation.
                     if in_heading {
                         heading.push_str(&text);
                     } else {
@@ -287,10 +259,8 @@ mod tests {
         return parsed;
     }
 
-    /// Decode the character data of one `<td>` from a reader positioned just
-    /// past its start event, consuming through its end tag. quick-xml 0.42
-    /// reports `&amp;`-style references as their own events, so text events
-    /// and reference events alike decode into one string.
+    /// Decode the character data of one `<td>` from a reader positioned just past its start event, consuming through its end tag.
+    /// quick-xml 0.42 reports `&amp;`-style references as their own events, so text events and reference events alike decode into one string.
     fn read_html_cell(reader: &mut Reader<&[u8]>) -> String {
         let mut text = String::new();
         loop {
@@ -323,11 +293,8 @@ mod tests {
         }
     }
 
-    /// Assert that every start tag of `document` has a matching end tag (a
-    /// stack check), and return the decoded character data of every `<td>`.
-    /// `<meta>` is an HTML void element — XML would demand `</meta>`, the one
-    /// pinned line of the document shape cannot change — so it is the only
-    /// start tag never pushed.
+    /// Assert that every start tag of `document` has a matching end tag (a stack check), and return the decoded character data of every `<td>`.
+    /// `<meta>` is an HTML void element — XML would demand `</meta>`, the one pinned line of the document shape cannot change — so it is the only start tag never pushed.
     fn html_td_texts(document: &str) -> Vec<String> {
         let mut reader = Reader::from_str(document);
         // <meta> is an HTML void element and the pinned document shape writes

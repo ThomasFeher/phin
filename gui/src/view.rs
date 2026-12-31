@@ -23,13 +23,9 @@ use crate::model::UiModel;
 pub fn draw(ui: &mut Ui, model: &UiModel, inputs: &mut Inputs, data_dir: &str) {
     egui::CentralPanel::default().show(ui, |ui| {
         ui.label(format!("status: {}", model.status));
-        // The progress bar (T2, D3-A), directly under the status line: the
-        // latest-phase fraction of the model's retained snapshot, labeled with
-        // the shared CLI renderer (`render_progress` — the GUI re-implements no
-        // line shape). Busy WITHOUT a fraction is the animated indeterminate
-        // `working…` bar; idle with no snapshot draws NOTHING. A snapshot with
-        // `total <= 0` cannot occur (T1 stores `None` for it) and would fall
-        // through to the busy branch — the division below never runs on it.
+        // The progress bar (T2, D3-A), directly under the status line: the latest-phase fraction of the model's retained snapshot, labeled with the shared CLI renderer (`render_progress` — the GUI re-implements no line shape).
+        // Busy WITHOUT a fraction is the animated indeterminate `working…` bar; idle with no snapshot draws NOTHING.
+        // A snapshot with `total <= 0` cannot occur (T1 stores `None` for it) and would fall through to the busy branch — the division below never runs on it.
         match &model.progress {
             Some(p) if p.total > 0 => {
                 let frac = (p.done as f32 / p.total as f32).clamp(0.0, 1.0);
@@ -120,9 +116,8 @@ pub fn draw(ui: &mut Ui, model: &UiModel, inputs: &mut Inputs, data_dir: &str) {
     });
 }
 
-/// One verb row: its label, its single text field, its button. The button
-/// assigns the frame's requested flag — the model decides whether the field
-/// is enough for a command.
+/// One verb row: its label, its single text field, its button.
+/// The button assigns the frame's requested flag — the model decides whether the field is enough for a command.
 #[allow(
     dead_code,
     reason = "the import row grew its own row fn (the browse button); the other rows build their blocks inline — the helper stays as the pattern for the next single-field verb row"
@@ -135,14 +130,9 @@ fn verb_field(ui: &mut Ui, label: &str, field: &mut String, hint: &str, requeste
     });
 }
 
-/// The import row, [`verb_field`] extended with the `browse` button: the
-/// text field stays free-typed (pinned decision 2) and the `import` button
-/// assigns the frame's requested flag EXACTLY as [`verb_field`] did, so an
-/// empty field with a clicked button is still no command (the model's rule,
-/// untouched). The `browse` button only opens the popup — it never touches
-/// `requested` — and starts the browsing at [`crate::browser::start_dir`]
-/// (the typed value's directory, else `data_dir`, pinned decision 7). The
-/// `listed_dir` sentinel `""` forces the popup's first frame to list.
+/// The import row, [`verb_field`] extended with the `browse` button: the text field stays free-typed (pinned decision 2) and the `import` button assigns the frame's requested flag EXACTLY as [`verb_field`] did, so an empty field with a clicked button is still no command (the model's rule, untouched).
+/// The `browse` button only opens the popup — it never touches `requested` — and starts the browsing at [`crate::browser::start_dir`] (the typed value's directory, else `data_dir`, pinned decision 7).
+/// The `listed_dir` sentinel `""` forces the popup's first frame to list.
 fn import_field(
     ui: &mut Ui,
     field: &mut String,
@@ -166,15 +156,10 @@ fn import_field(
     });
 }
 
-/// The `browse` popup: an egui-drawn file/directory browser (no native
-/// dialog, no new dependency). The listing is computed ONLY when `dir`
-/// differs from `listed_dir` — a state transition (a click, a navigation),
-/// never per frame (the immediate-mode rule of 6.5). Clicking a directory
-/// navigates into it (and `..` steps up); picking the browsed directory
-/// itself is the `use this directory` button's one job (pinned decision 6),
-/// and clicking a file fills the absolute path and closes the popup. A
-/// failed listing shows one error row and the popup stays (the user can
-/// `..` out).
+/// The `browse` popup: an egui-drawn file/directory browser (no native dialog, no new dependency).
+/// The listing is computed ONLY when `dir` differs from `listed_dir` — a state transition (a click, a navigation), never per frame (the immediate-mode rule of 6.5).
+/// Clicking a directory navigates into it (and `..` steps up); picking the browsed directory itself is the `use this directory` button's one job (pinned decision 6), and clicking a file fills the absolute path and closes the popup.
+/// A failed listing shows one error row and the popup stays (the user can `..` out).
 ///
 /// (The egui 0.38 borrow of `.open(&mut bool)` lives across the whole
 /// `show`, so the state is destructured into disjoint field references and
@@ -259,16 +244,8 @@ fn browse_popup(ui: &mut Ui, field: &mut String, browse: &mut BrowseState) {
 /// picked-entry detail pane.
 const ENTRY_LABEL_MAX_DESCRIPTION_CHARS: usize = 40;
 
-/// The `assign categories` window (D20): the unclassified entries as a
-/// clickable left column, the selected entry's fields on the right, the
-/// existing categories as clickable buttons (their `parent:name` display
-/// path), and one text field plus an `add category` button for a NEW name
-/// (empty name keeps the button disabled — the model refuses an empty field
-/// outright, and the view keeps the rule visible). Clicking an entry row
-/// marks `assign_pick`, clicking a category `assign_choose`, clicking the
-/// button marks `assign_new_submit`; the model's dispatch turns the markers
-/// into commands and consumes them (one state transition per click, never a
-/// per-frame decision — the immediate-mode rule of 6.5).
+/// The `assign categories` window (D20): the unclassified entries as a clickable left column, the selected entry's fields on the right, the existing categories as clickable buttons (their `parent:name` display path), and one text field plus an `add category` button for a NEW name (empty name keeps the button disabled — the model refuses an empty field outright, and the view keeps the rule visible).
+/// Clicking an entry row marks `assign_pick`, clicking a category `assign_choose`, clicking the button marks `assign_new_submit`; the model's dispatch turns the markers into commands and consumes them (one state transition per click, never a per-frame decision — the immediate-mode rule of 6.5).
 ///
 /// The open mechanism is the pinned [`browse_popup`] one: `.open(&mut bool)`
 /// across the whole `show`, with the X handled through the frame state —
@@ -279,10 +256,8 @@ fn assign_window(ui: &mut Ui, model: &UiModel, inputs: &mut Inputs) {
     let mut open = model.assign.open;
     egui::Window::new("assign categories")
         .id(egui::Id::unique("phin-assign-window"))
-        // The entries list holds up to hundreds of rows (T3): the window
-        // opens TALL enough to show many of them at once. The size is the
-        // OUTER one (title bar and frame included) and stays inside the
-        // 860x640 viewport; the window stays resizable (the egui default).
+        // The entries list holds up to hundreds of rows (T3): the window opens TALL enough to show many of them at once.
+        // The size is the OUTER one (title bar and frame included) and stays inside the 860x640 viewport; the window stays resizable (the egui default).
         .default_size([800.0, 580.0])
         .open(&mut open)
         .show(ui, |ui| {
@@ -304,14 +279,8 @@ fn assign_window(ui: &mut Ui, model: &UiModel, inputs: &mut Inputs) {
                         // the list is long.
                         egui::ScrollArea::vertical().show(ui, |ui| {
                             for (at, entry) in model.assign.entries.iter().enumerate() {
-                                // The DESCRIPTION leads the label (T3):
-                                // the old label led with the content-hash
-                                // id, which a human cannot read — the id
-                                // stays in the model (the picked-entry
-                                // re-anchoring needs it) and in the detail
-                                // pane, never in the label. The context
-                                // keeps the old order: date, amount +
-                                // currency, counterparty.
+                                // The DESCRIPTION leads the label (T3): the old label led with the content-hash id, which a human cannot read — the id stays in the model (the picked-entry re-anchoring needs it) and in the detail pane, never in the label.
+                                // The context keeps the old order: date, amount + currency, counterparty.
                                 let label = format!(
                                     "{} | {} | {} | {}",
                                     graph::truncate_label(
@@ -382,14 +351,9 @@ fn assign_window(ui: &mut Ui, model: &UiModel, inputs: &mut Inputs) {
     }
 }
 
-/// The analyze row: the analysis name comes from the drop-down the daemon's
-/// `list-analyses` answer fed (built-ins and plugin-declared names in two
-/// labeled sections, so the distinction is clear at drop-down time), NOT
-/// from free text — the free-text field is replaced outright. The button
-/// assigns the frame's requested flag exactly as [`verb_field`] did; an
-/// empty field with a clicked button stays no command (the model's rule).
-/// A `field` holding a name outside the listed choices (a stale default) is
-/// shown by the combo regardless — harmless.
+/// The analyze row: the analysis name comes from the drop-down the daemon's `list-analyses` answer fed (built-ins and plugin-declared names in two labeled sections, so the distinction is clear at drop-down time), NOT from free text — the free-text field is replaced outright.
+/// The button assigns the frame's requested flag exactly as [`verb_field`] did; an empty field with a clicked button stays no command (the model's rule).
+/// A `field` holding a name outside the listed choices (a stale default) is shown by the combo regardless — harmless.
 fn analyze_field(
     ui: &mut Ui,
     choices: &[AnalysisChoice],
@@ -422,15 +386,9 @@ fn analyze_field(
     });
 }
 
-/// The tables of the last `analyze`, as plain rows: the name of the table,
-/// its columns, and one row per row — no markdown machinery; money-typed
-/// cells render through the canonical printer (T5), every other cell
-/// exactly as the JSON says.
-/// Each table whose wire shape matches a known analysis (plan T2, D4=A)
-/// additionally renders its graph beside the rows (side-by-side), with a
-/// small toggle button flipping the table's mode in `inputs.graph_toggles`
-/// (positional: one entry per table, session-only). Unknown tables get no
-/// graph and no toggle — plain rows only.
+/// The tables of the last `analyze`, as plain rows: the name of the table, its columns, and one row per row — no markdown machinery; money-typed cells render through the canonical printer (T5), every other cell exactly as the JSON says.
+/// Each table whose wire shape matches a known analysis (plan T2, D4=A) additionally renders its graph beside the rows (side-by-side), with a small toggle button flipping the table's mode in `inputs.graph_toggles` (positional: one entry per table, session-only).
+/// Unknown tables get no graph and no toggle — plain rows only.
 fn draw_tables(ui: &mut Ui, model: &UiModel, inputs: &mut Inputs) {
     let table_count = match &model.last_tables {
         Some(serde_json::Value::Array(tables)) => tables.len(),
@@ -447,29 +405,13 @@ fn draw_tables(ui: &mut Ui, model: &UiModel, inputs: &mut Inputs) {
             match tables {
                 serde_json::Value::Array(tables) => {
                     for (index, table) in tables.iter().enumerate() {
-                        // `horizontal_top`, NOT `horizontal` (AGENTS.md):
-                        // the plain band allocates its child band only
-                        // `spacing().interact_size.y` (~20 px) tall, which
-                        // would collapse the rows' ScrollArea to its floor
-                        // no matter how tall the window is; `horizontal_top`
-                        // gives both columns the FULL available height (the
-                        // assign-window precedent). Only the band's height
-                        // allocation changes — the RIGHT column keeps its
-                        // exact content.
+                        // `horizontal_top`, NOT `horizontal` (AGENTS.md): the plain band allocates its child band only `spacing().interact_size.y` (~20 px) tall, which would collapse the rows' ScrollArea to its floor no matter how tall the window is; `horizontal_top` gives both columns the FULL available height (the assign-window precedent).
+                        // Only the band's height allocation changes — the RIGHT column keeps its exact content.
                         ui.horizontal_top(|ui| {
                             ui.vertical(|ui| {
                                 ui.label(text_of(table.get("name")));
-                                // The header + rows are height-capped and
-                                // SCROLLABLE (issue #34): the cap is a
-                                // fraction of the height available at the
-                                // block's position (D1 — `graph::tables_cap`),
-                                // so a long table scrolls INSIDE its block
-                                // instead of filling the viewport and pushing
-                                // every other control out of reach. The
-                                // table's name stays OUTSIDE the scroll area;
-                                // the block shrinks to the content when the
-                                // table is short (the egui `auto_shrink`
-                                // default) and caps + scrolls when long.
+                                // The header + rows are height-capped and SCROLLABLE (issue #34): the cap is a fraction of the height available at the block's position (D1 — `graph::tables_cap`), so a long table scrolls INSIDE its block instead of filling the viewport and pushing every other control out of reach.
+                                // The table's name stays OUTSIDE the scroll area; the block shrinks to the content when the table is short (the egui `auto_shrink` default) and caps + scrolls when long.
                                 let cap = graph::tables_cap(ui.available_height());
                                 egui::ScrollArea::vertical().max_height(cap).show(ui, |ui| {
                                     ui.label(join_cells(table.get("columns")));
@@ -507,12 +449,8 @@ fn draw_tables(ui: &mut Ui, model: &UiModel, inputs: &mut Inputs) {
                                 let (default_label, alternate_label) =
                                     graph::mode_labels(spec.kind);
                                 let toggled = inputs.graph_toggles[index];
-                                // The button offers the mode the click
-                                // switches TO: the default label while the
-                                // table is in its alternate mode, the
-                                // alternate label while it is in the default
-                                // one. One click flips the entry once (the
-                                // immediate-mode rule — never per frame).
+                                // The button offers the mode the click switches TO: the default label while the table is in its alternate mode, the alternate label while it is in the default one.
+                                // One click flips the entry once (the immediate-mode rule — never per frame).
                                 let offered = if toggled {
                                     default_label
                                 } else {
@@ -525,9 +463,8 @@ fn draw_tables(ui: &mut Ui, model: &UiModel, inputs: &mut Inputs) {
                                 // a frame-local one-shot flag — clicking it
                                 // resets THIS graph to the default framing
                                 // for this frame only (the immediate-mode
-                                // rule, same as the toggle button; never per
-                                // frame without a click). It never touches
-                                // the mode toggle's state.
+                                // rule, same as the toggle button; never per frame without a click).
+                                // It never touches the mode toggle's state.
                                 let mut reset_view = false;
                                 if ui.small_button("reset view").clicked() {
                                     reset_view = true;

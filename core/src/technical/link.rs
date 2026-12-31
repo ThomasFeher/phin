@@ -29,16 +29,9 @@
 //! `Pending` carries are sorted ascending, so the whole result is
 //! deterministic (the review focus of the task).
 //!
-//! Date math is the private civil-days algorithm of decision 21: both sides
-//! carry the canonical `YYYY-MM-DD` form, converted to integer day counts by
-//! proleptic civil-date math; `core` has no date crate and this module adds
-//! none. A fact whose date is not canonical (the empty date
-//! [`crate::technical::mail_annotate`] documents for a message without a
-//! usable `Date:` header, or any other non-canonical text) can NEVER match:
-//! it degrades to an orphan, never to a panic. Transaction dates are already
-//! canonical — `domain::transaction::from_stored` guarantees it — but the
-//! guard on the transaction side is kept anyway, and a non-canonical one
-//! would simply never be a candidate.
+//! Date math is the private civil-days algorithm of decision 21: both sides carry the canonical `YYYY-MM-DD` form, converted to integer day counts by proleptic civil-date math; `core` has no date crate and this module adds none.
+//! A fact whose date is not canonical (the empty date [`crate::technical::mail_annotate`] documents for a message without a usable `Date:` header, or any other non-canonical text) can NEVER match: it degrades to an orphan, never to a panic.
+//! Transaction dates are already canonical — `domain::transaction::from_stored` guarantees it — but the guard on the transaction side is kept anyway, and a non-canonical one would simply never be a candidate.
 
 use crate::domain::annotation::Annotation;
 use crate::domain::annotation::clamp_confidence;
@@ -83,11 +76,8 @@ pub enum LinkStatus {
 /// confidence assigned, plus how the link was decided.
 #[derive(Debug)]
 pub struct LinkedMail {
-    /// The annotation of the mail fact, with `ref` and `confidence` assigned
-    /// by the link outcome: [`CONF_LINKED`] with the candidate's id when
-    /// [`LinkStatus::Linked`], [`CONF_PENDING`] or [`CONF_ORPHAN`] with `ref`
-    /// left EMPTY otherwise. All other fields (id, text, items, source) are
-    /// unchanged from the extraction.
+    /// The annotation of the mail fact, with `ref` and `confidence` assigned by the link outcome: [`CONF_LINKED`] with the candidate's id when [`LinkStatus::Linked`], [`CONF_PENDING`] or [`CONF_ORPHAN`] with `ref` left EMPTY otherwise.
+    /// All other fields (id, text, items, source) are unchanged from the extraction.
     pub annotation: Annotation,
     /// The link outcome — see [`LinkStatus`].
     pub status: LinkStatus,
@@ -183,9 +173,8 @@ fn is_candidate(fact: &AnnotatedMail, transaction: &Transaction, fact_days: i64)
 
 /// The counterparty check of decision 5: the fact's `counterparty_hint` is a
 /// substring (case-INSENSITIVE, i.e. compared after ASCII-and-Unicode
-/// lower-casing) of the annotation's `text` or of any of its `items`. An
-/// EMPTY hint passes VACUOUSLY — such a fact (e.g. a receipt without a
-/// `Grund:` line) is matched on date and amount alone.
+/// lower-casing) of the annotation's `text` or of any of its `items`.
+/// An EMPTY hint passes VACUOUSLY — such a fact (e.g. a receipt without a `Grund:` line) is matched on date and amount alone.
 fn hint_satisfied(fact: &AnnotatedMail) -> bool {
     let hint = fact.counterparty_hint.to_lowercase();
     if hint.len() == 0 {
@@ -320,12 +309,9 @@ fn days_in_month(year: i64, month: i64) -> i64 {
 }
 
 // ---------------------------------------------------------------------------
-// Tests. Everything is built INLINE from `domain::transaction::from_stored`
-// and inline AnnotatedMail values: this module performs no I/O, so it must
-// not create a scratch directory or read testdata/ (the pinned fixture pair
-// 80c63211a8 / 80c63211a8#2 is reproduced field by field from the plan
-// context, not read from disk). Amounts follow amendment A5: mail fact
-// amounts keep the printed sign — no blanket negation anywhere.
+// Tests.
+// Everything is built INLINE from `domain::transaction::from_stored` and inline AnnotatedMail values: this module performs no I/O, so it must not create a scratch directory or read testdata/ (the pinned fixture pair 80c63211a8 / 80c63211a8#2 is reproduced field by field from the plan context, not read from disk).
+// Amounts follow amendment A5: mail fact amounts keep the printed sign — no blanket negation anywhere.
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
@@ -413,9 +399,8 @@ mod tests {
 
     #[test]
     fn unique_match_high_confidence() {
-        // A paypal-shaped fact: date 2024-01-03, amount -3999 (A5: printed
-        // negative sign), hint REWE MARKET. Exactly one transaction matches;
-        // the second row is off by amount, the third by 10 days of date.
+        // A paypal-shaped fact: date 2024-01-03, amount -3999 (A5: printed negative sign), hint REWE MARKET.
+        // Exactly one transaction matches; the second row is off by amount, the third by 10 days of date.
         let mails = [mail(
             "a0a0a0a001",
             "2024-01-03",
@@ -475,10 +460,9 @@ mod tests {
 
     #[test]
     fn two_candidates_lower_confidence_both_recorded() {
-        // The bank_b2 duplicate PAIR — two distinct ids, identical fields
-        // (80c63211a8 and 80c63211a8#2). They are TWO candidates even though
-        // every field but the id is equal. Given in reverse order on purpose:
-        // the Pending payload is sorted ascending, not input order.
+        // The bank_b2 duplicate PAIR — two distinct ids, identical fields (80c63211a8 and 80c63211a8#2).
+        // They are TWO candidates even though every field but the id is equal.
+        // Given in reverse order on purpose: the Pending payload is sorted ascending, not input order.
         let mails = [mail(
             "b1b1b1b101",
             "2024-03-05",
@@ -555,10 +539,9 @@ mod tests {
 
     #[test]
     fn window_boundaries() {
-        // 2024 is a leap year: Feb 28 -> Mar 2 are 3 days (Feb 29 exists),
-        // Feb 27 -> Mar 2 are 4. The window is inclusive at ±3, and ±4 is
-        // outside. In leap-year terms this one test also proves the civil-days
-        // math counts the extra day.
+        // 2024 is a leap year: Feb 28 -> Mar 2 are 3 days (Feb 29 exists), Feb 27 -> Mar 2 are 4.
+        // The window is inclusive at ±3, and ±4 is outside.
+        // In leap-year terms this one test also proves the civil-days math counts the extra day.
         let mails = [
             mail(
                 "d3d3d3d301",
@@ -608,10 +591,8 @@ mod tests {
 
     #[test]
     fn unique_match_on_2024_02_29_vs_2024_02_27() {
-        // The leap-year window math the task pins: fact 2024-02-26,
-        // transaction 2024-02-29 ⇒ exactly 3 days ⇒ match. The same fact one
-        // day earlier (2024-02-25 ⇒ 4 days) must NOT match — without counting
-        // Feb 29, both would land on the wrong side of the boundary.
+        // The leap-year window math the task pins: fact 2024-02-26, transaction 2024-02-29 ⇒ exactly 3 days ⇒ match.
+        // The same fact one day earlier (2024-02-25 ⇒ 4 days) must NOT match — without counting Feb 29, both would land on the wrong side of the boundary.
         let mails = [
             mail(
                 "e4e4e4e401",
@@ -818,9 +799,8 @@ mod tests {
 
     #[test]
     fn deterministic_output_order() {
-        // Same LENGTH AND ORDER as the input, and identical repeated runs:
-        // no clock, no counter, no file participates. The Pending payload is
-        // sorted, so even the candidate order from the store cannot leak in.
+        // Same LENGTH AND ORDER as the input, and identical repeated runs: no clock, no counter, no file participates.
+        // The Pending payload is sorted, so even the candidate order from the store cannot leak in.
         let mails = [
             mail(
                 "b9b9b9b901",
@@ -885,10 +865,8 @@ mod tests {
             format!("{first:?}") == format!("{second:?}"),
             "a repeated run is identical"
         );
-        // A reversed transaction order changes nothing, not even the
-        // ascending Pending payload. (Built literal-first: Transaction is
-        // not Clone, and hand-building it is exactly what the store reader
-        // does anyway.)
+        // A reversed transaction order changes nothing, not even the ascending Pending payload.
+        // (Built literal-first: Transaction is not Clone, and hand-building it is exactly what the store reader does anyway.)
         let reversed = [
             stored_tx(
                 "80c63211a8",
@@ -919,10 +897,8 @@ mod tests {
         // signature — inputs by shared borrow, so it cannot capture or write
         // anything outside its arguments.
         let _: fn(&[AnnotatedMail], &[Transaction]) -> Vec<LinkedMail> = auto_link;
-        // The assert-by-absence: the module's OWN source (embedded at
-        // compile time by include_str!, so this test itself performs no I/O)
-        // names no file-system module. The search keys are built at RUN TIME
-        // so the scan target never appears in the scanned source.
+        // The assert-by-absence: the module's OWN source (embedded at compile time by include_str!, so this test itself performs no I/O) names no file-system module.
+        // The search keys are built at RUN TIME so the scan target never appears in the scanned source.
         let source = super::module_source();
         let forbidden = [
             format!("{}::{}", "std", "fs"),

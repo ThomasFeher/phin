@@ -4,25 +4,16 @@
 //! I/O) and out of the immediate-mode draw of [`crate::view`] (a listing runs
 //! on a state transition — a click or a navigation — never per frame).
 //!
-//! The three facts this module owns: what a directory holds ([`list_dir`],
-//! sorted directories-first then files, each group ascending by `name`, hidden
-//! files included, entries whose name or full path is not valid UTF-8 skipped,
-//! any `read_dir` error collapsed to the unit error the view shows as an error
-//! row), the parent of a path ([`parent_of`]), and where the popup starts
-//! ([`start_dir`]). A symlinked directory entry is listed as a FILE (no
-//! symlink is followed, so no traversal escapes via a link); unreadable
-//! subdirectories are just entries — their listing is attempted only when the
-//! popup navigates into one.
+//! The three facts this module owns: what a directory holds ([`list_dir`], sorted directories-first then files, each group ascending by `name`, hidden files included, entries whose name or full path is not valid UTF-8 skipped, any `read_dir` error collapsed to the unit error the view shows as an error row), the parent of a path ([`parent_of`]), and where the popup starts ([`start_dir`]).
+//! A symlinked directory entry is listed as a FILE (no symlink is followed, so no traversal escapes via a link); unreadable subdirectories are just entries — their listing is attempted only when the popup navigates into one.
 
 use std::path::Path;
 
 use crate::model::BrowseEntry;
 
-/// The entries of `dir`, in the pinned listing order: directories first, then
-/// files, each group ascending by `name` byte order. Any failure to read `dir`
-/// at all (missing, not a directory, permission denied) is the unit error —
-/// the view draws it as the error row. An empty string argument fails the
-/// same way (`read_dir` fails).
+/// The entries of `dir`, in the pinned listing order: directories first, then files, each group ascending by `name` byte order.
+/// Any failure to read `dir` at all (missing, not a directory, permission denied) is the unit error — the view draws it as the error row.
+/// An empty string argument fails the same way (`read_dir` fails).
 pub fn list_dir(dir: &str) -> Result<Vec<BrowseEntry>, ()> {
     let held = match std::fs::read_dir(dir) {
         Ok(held) => held,
@@ -73,10 +64,8 @@ pub fn list_dir(dir: &str) -> Result<Vec<BrowseEntry>, ()> {
     return Ok(entries);
 }
 
-/// The parent directory of `path` in Linux path semantics ONLY: the trailing
-/// separators are stripped (the root keeps its one separator), a remainder
-/// with no separator has its parent "." — a bare relative name — and the cut
-/// prefix of "/x" is the root "/". The pinned table lives in the tests.
+/// The parent directory of `path` in Linux path semantics ONLY: the trailing separators are stripped (the root keeps its one separator), a remainder with no separator has its parent "." — a bare relative name — and the cut prefix of "/x" is the root "/".
+/// The pinned table lives in the tests.
 pub fn parent_of(path: &str) -> String {
     let trimmed = path.trim_end_matches('/');
     if trimmed.is_empty() {
@@ -113,10 +102,8 @@ pub fn start_dir(import_value: &str, data_dir: &str) -> String {
 mod tests {
     use super::*;
 
-    /// A private temp directory under [`std::env::temp_dir`], named with the
-    /// process id and a nanosecond stamp so a crashed earlier run's leftover
-    /// is never mixed in (the start-of-test `remove_dir_all` drops it). The
-    /// `tag` keeps the tests of one nanosecond apart from colliding.
+    /// A private temp directory under [`std::env::temp_dir`], named with the process id and a nanosecond stamp so a crashed earlier run's leftover is never mixed in (the start-of-test `remove_dir_all` drops it).
+    /// The `tag` keeps the tests of one nanosecond apart from colliding.
     fn temp_dir(tag: &str) -> std::path::PathBuf {
         let ns = match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
             Ok(held) => held.as_nanos(),
@@ -197,8 +184,8 @@ mod tests {
 
     #[test]
     fn root_dir_listing_paths_have_no_double_slash() {
-        // A child of "/" must read "/root/x", never "//root/x". A root no
-        // process may read is simply skipped (the permission is tolerated).
+        // A child of "/" must read "/root/x", never "//root/x".
+        // A root no process may read is simply skipped (the permission is tolerated).
         match list_dir("/") {
             Ok(entries) => {
                 for entry in &entries {

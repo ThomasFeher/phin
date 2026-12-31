@@ -5,20 +5,12 @@
 //! The startup command line holds ONLY the two global flags of D2 —
 //! `--data-dir=PATH` and `--core-executable=PATH`, hand-rolled here and nowhere
 //! else (D11), with the same defaults and the same `--flag=value` spelling
-//! `cli::args` documents: the data directory falls back to the current
-//! directory, the daemon executable to the sibling `phin-core` of this
-//! program, else the bare `phin-core` from PATH. Anything else on the startup
-//! line is a usage
-//! error: the whole table on stderr, exit code 2 (the 2 of D3).
+//! `cli::args` documents: the data directory falls back to the current directory, the daemon executable to the sibling `phin-core` of this program, else the bare `phin-core` from PATH.
+//! Anything else on the startup line is a usage error: the whole table on stderr, exit code 2 (the 2 of D3).
 //!
-//! The TTY gate (T9, pinned): when BOTH stdin and stdout are terminals this
-//! binary runs the real TUI — raw mode plus alternate screen, the two panes,
-//! key events through `tui::app::TuiApp` and commands through the SAME
-//! `tui::model::SessionModel`. Otherwise (piped or scripted stdin, a
-//! redirected stdout) it runs the LEGACY line REPL of 6.4, [`repl_loop`],
-//! verbatim: one line of stdin in, the model's fresh `out` entries printed
-//! once each. That fallback is the compatibility net the scripted
-//! real-process test of `tui_lifecycle.rs` keeps green UNCHANGED.
+//! The TTY gate (T9, pinned): when BOTH stdin and stdout are terminals this binary runs the real TUI — raw mode plus alternate screen, the two panes, key events through `tui::app::TuiApp` and commands through the SAME `tui::model::SessionModel`.
+//! Otherwise (piped or scripted stdin, a redirected stdout) it runs the LEGACY line REPL of 6.4, [`repl_loop`], verbatim: one line of stdin in, the model's fresh `out` entries printed once each.
+//! That fallback is the compatibility net the scripted real-process test of `tui_lifecycle.rs` keeps green UNCHANGED.
 //!
 //! Both interfaces end the same way (D9): the local `exit` / `quit` and EOF
 //! (or Ctrl-D / Ctrl-C on an empty line) end the interface with exit code 0
@@ -64,18 +56,9 @@ use tui::model::TuiError;
 /// T4 (D4-A, the de-blocking of the TUI): ONE session worker thread (the
 /// threading precedent of `core::technical::plugin_proc`) owns the client
 /// for the life of the interface; the main thread only SENDS commands over
-/// a `std::sync::mpsc` channel and drains the session's activity back
-/// without ever blocking the screen. The client NEVER crosses the thread
-/// boundary — `cli::session::Client` is NOT `Send` (it holds
-/// `core::technical::transport::SharedClock`, an `Rc` clock), so the review
-/// focus "no `Rc` leaks across threads" is held by CONSTRUCTION: the client
-/// is opened, used and dropped ON the worker, and only owned copies of the
-/// plain `proto` frames ([`owned_event`]) travel the channel. One command
-/// at a time reaches the worker (the screen ignores submits while busy and
-/// the seam refuses a second start), and the client survives BETWEEN the
-/// worker's commands — one connection, one `hello`, many commands, the
-/// reuse-and-reopen rule of the old main-thread runner, lived by the
-/// worker.
+/// a `std::sync::mpsc` channel and drains the session's activity back without ever blocking the screen.
+/// The client NEVER crosses the thread boundary — `cli::session::Client` is NOT `Send` (it holds `core::technical::transport::SharedClock`, an `Rc` clock), so the review focus "no `Rc` leaks across threads" is held by CONSTRUCTION: the client is opened, used and dropped ON the worker, and only owned copies of the plain `proto` frames ([`owned_event`]) travel the channel.
+/// One command at a time reaches the worker (the screen ignores submits while busy and the seam refuses a second start), and the client survives BETWEEN the worker's commands — one connection, one `hello`, many commands, the reuse-and-reopen rule of the old main-thread runner, lived by the worker.
 struct Daemon {
     /// The resolved `--data-dir` (D2: the current directory when absent).
     data_dir: PathBuf,
@@ -100,9 +83,8 @@ struct Daemon {
     in_flight: bool,
 }
 
-/// One piece of the worker's report: an event it read, or the end of the
-/// command. (The client itself is NEVER reported — it stays on the worker
-/// thread, `Send`-free by construction.)
+/// One piece of the worker's report: an event it read, or the end of the command.
+/// (The client itself is NEVER reported — it stays on the worker thread, `Send`-free by construction.)
 enum WorkerMessage {
     /// One event of the session, copied out of the client's read loop by
     /// [`owned_event`] (the frames are not `Clone` and the read loop hands
@@ -135,14 +117,8 @@ impl CommandRunner for Daemon {
                 // thread boundary.
                 let mut client = Option::<session::Client>::None;
                 while let Ok(command) = commands.recv() {
-                    // The transparent re-open, ON THE WORKER: `Client::open`
-                    // follows the whole D2 discovery rule (connect through a
-                    // readable lock, else spawn), and its failure text
-                    // already names the configured address
-                    // (`architecture.md`, "Interface start-up (connect or
-                    // spawn)"). A failed open leaves no client behind, so the
-                    // NEXT command tries again — the interface never dies on
-                    // one unreachable daemon.
+                    // The transparent re-open, ON THE WORKER: `Client::open` follows the whole D2 discovery rule (connect through a readable lock, else spawn), and its failure text already names the configured address (`architecture.md`, "Interface start-up (connect or spawn)").
+                    // A failed open leaves no client behind, so the NEXT command tries again — the interface never dies on one unreachable daemon.
                     let mut held = match client.take() {
                         Some(old) => old,
                         None => match session::Client::open(&data_dir, core_executable.as_str()) {
@@ -345,20 +321,14 @@ fn repl_loop(daemon: &mut Daemon) {
             break;
         }
     }
-    // EOF and the local `exit`/`quit` share this end: exit code 0 (the D3
-    // codes belong to a COMMAND's outcome, which the model has shown; the REPL
-    // itself leaves cleanly). The daemon is left running (D9).
+    // EOF and the local `exit`/`quit` share this end: exit code 0 (the D3 codes belong to a COMMAND's outcome, which the model has shown; the REPL itself leaves cleanly).
+    // The daemon is left running (D9).
     std::process::exit(0);
 }
 
-/// The real terminal UI (D27): ratatui over the crossterm backend, raw mode
-/// plus alternate screen, one key event at a time through `tui::app`. The
-/// EXIT PATHS (T9's review focus): `ratatui::try_init` installs a panic hook
-/// that leaves raw mode / alternate screen BEFORE any panic unwinds, and
-/// every return path of this function runs [`ratatui::try_restore`] — the
-/// explicit leave of the raw mode and the alternate screen — before the exit
-/// code reaches `main`. The whole loop is [`app_loop`], whose error paths
-/// still land in this `restore`.
+/// The real terminal UI (D27): ratatui over the crossterm backend, raw mode plus alternate screen, one key event at a time through `tui::app`.
+/// The EXIT PATHS (T9's review focus): `ratatui::try_init` installs a panic hook that leaves raw mode / alternate screen BEFORE any panic unwinds, and every return path of this function runs [`ratatui::try_restore`] — the explicit leave of the raw mode and the alternate screen — before the exit code reaches `main`.
+/// The whole loop is [`app_loop`], whose error paths still land in this `restore`.
 fn run_terminal(daemon: &mut Daemon) -> i32 {
     let mut terminal = match ratatui::try_init() {
         Err(reason) => {
@@ -380,23 +350,11 @@ fn run_terminal(daemon: &mut Daemon) -> i32 {
     return code;
 }
 
-/// The TUI event loop (T4's poll-driven shape, D4-A): draw the two panes,
-/// wait AT MOST [`INPUT_POLL_TIMEOUT_MS`] for the next key (`event::poll`
-/// never blocks the loop for longer than that), translate the key into
-/// [`KeyInfo`], and let `tui::app::TuiApp` decide what it changes (Enter
-/// STARTS the input line through the SAME `SessionModel` and answers at
-/// once — the command keeps running on the `Daemon`'s worker thread while
-/// the screen lives on); a local quit answers [`Control::Break`], never a
-/// `shutdown` — D9). AFTER every turn of the loop the worker's channel is
-/// drained WITHOUT blocking, each piece through [`TuiApp::apply_activity`]
-/// into the log — a command's progress therefore shows up as it arrives,
-/// and the `working…` state turns its spinner on every activity and every
-/// timeout. A redraw happens when a key was handled or any activity
-/// arrived; a poll-timeout-only turn redraws only while a command runs (the
-/// spinner). A resize only updates the page height; the redraw on the next
-/// turn of the loop picks up the new size (ratatui's rule). A draw, poll or
-/// read error ends the loop with code 1; a [`Control::Break`] ends it with
-/// 0.
+/// The TUI event loop (T4's poll-driven shape, D4-A): draw the two panes, wait AT MOST [`INPUT_POLL_TIMEOUT_MS`] for the next key (`event::poll` never blocks the loop for longer than that), translate the key into [`KeyInfo`], and let `tui::app::TuiApp` decide what it changes (Enter STARTS the input line through the SAME `SessionModel` and answers at once — the command keeps running on the `Daemon`'s worker thread while the screen lives on); a local quit answers [`Control::Break`], never a `shutdown` — D9).
+/// AFTER every turn of the loop the worker's channel is drained WITHOUT blocking, each piece through [`TuiApp::apply_activity`] into the log — a command's progress therefore shows up as it arrives, and the `working…` state turns its spinner on every activity and every timeout.
+/// A redraw happens when a key was handled or any activity arrived; a poll-timeout-only turn redraws only while a command runs (the spinner).
+/// A resize only updates the page height; the redraw on the next turn of the loop picks up the new size (ratatui's rule).
+/// A draw, poll or read error ends the loop with code 1; a [`Control::Break`] ends it with 0.
 fn app_loop(terminal: &mut ratatui::DefaultTerminal, daemon: &mut Daemon) -> i32 {
     let mut model = SessionModel { out: Vec::new() };
     let mut app = TuiApp::new();
@@ -511,13 +469,8 @@ const DATA_DIR_FLAG: &str = "--data-dir";
 /// `--core-executable=PATH`.
 const CORE_EXECUTABLE_FLAG: &str = "--core-executable";
 
-/// The two global startup flags (D2, hand-rolled for D11): their values, with
-/// last-occurrence-wins, the `--flag=VALUE` spelling only, the empty value
-/// refused, and the same defaults `cli::args::parse_invocation` documents
-/// (current directory; the sibling `phin-core` of this program, else PATH
-/// `phin-core`).
-/// `Err(())` is anything the startup line is not: an unknown word or flag, or
-/// an empty value — the caller shows the usage table and exits 2.
+/// The two global startup flags (D2, hand-rolled for D11): their values, with last-occurrence-wins, the `--flag=VALUE` spelling only, the empty value refused, and the same defaults `cli::args::parse_invocation` documents (current directory; the sibling `phin-core` of this program, else PATH `phin-core`).
+/// `Err(())` is anything the startup line is not: an unknown word or flag, or an empty value — the caller shows the usage table and exits 2.
 fn startup(argv: &[String]) -> Result<(PathBuf, String), ()> {
     let mut data_dir: Option<String> = None;
     let mut core_executable: Option<String> = None;

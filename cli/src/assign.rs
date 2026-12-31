@@ -1,15 +1,9 @@
 //! The interactive category prompt of the CLI — planning decision D20, issue
 //! #16: "CLI could make a similar prompt as the GUI".
 //!
-//! This is NOT a protocol command: nothing here builds a frame (D1). The
-//! prompt is a CLIENT-SIDE loop over the plain commands of T6 — `list-
-//! unclassified` and `list-categories` to open the prompt, then per entry the
-//! `add-category` / `set-category` pair that corrects one transaction — and it
-//! is the reason `main` dispatches the `assign-categories` verb of
-//! [`crate::args::Verb::AssignCategories`] here before the generic command
-//! send. The ordering rule of T6 is pinned: `add-category` BEFORE
-//! `set-category`, and the D12 reason is [`crate::args::SET_CATEGORY_REASON`]
-//! ("user"), never a text the user chooses.
+//! This is NOT a protocol command: nothing here builds a frame (D1).
+//! The prompt is a CLIENT-SIDE loop over the plain commands of T6 — `list- unclassified` and `list-categories` to open the prompt, then per entry the `add-category` / `set-category` pair that corrects one transaction — and it is the reason `main` dispatches the `assign-categories` verb of [`crate::args::Verb::AssignCategories`] here before the generic command send.
+//! The ordering rule of T6 is pinned: `add-category` BEFORE `set-category`, and the D12 reason is [`crate::args::SET_CATEGORY_REASON`] ("user"), never a text the user chooses.
 //!
 //! The loop, entry by entry:
 //!
@@ -84,10 +78,8 @@ pub enum ParsedAnswer {
 /// Read the prompt of D20 over `client`, asking the user for a category for
 /// every unclassified transaction, and answering nothing but the summary.
 ///
-/// The two listing commands OPEN the prompt; either failing is `Err` with
-/// that command's text (the caller prints it and chooses the exit code — the
-/// error path of D3). Inside the loop, a command error prints `error: {text}`
-/// on `out` and the entry at fault is left skipped; the loop CONTINUES.
+/// The two listing commands OPEN the prompt; either failing is `Err` with that command's text (the caller prints it and chooses the exit code — the error path of D3).
+/// Inside the loop, a command error prints `error: {text}` on `out` and the entry at fault is left skipped; the loop CONTINUES.
 pub fn assign_interactive(
     client: &mut session::Client,
     out: &mut impl Write,
@@ -104,11 +96,8 @@ pub fn assign_interactive(
             total: 0,
         });
     }
-    // (b) The tree, as `list-categories` reads it: file order, `parent:name`
-    // joined, and NOTHING re-fetched per entry — the user sees one stable
-    // numbered list, and the entry it names is the entry on screen.
-    // A category the listing does not know any more is exactly the
-    // concurrent-removal edge of `set-category` below.
+    // (b) The tree, as `list-categories` reads it: file order, `parent:name` joined, and NOTHING re-fetched per entry — the user sees one stable numbered list, and the entry it names is the entry on screen.
+    // A category the listing does not know any more is exactly the concurrent-removal edge of `set-category` below.
     let categories_payload = run_command(client, out, Command::ListCategories)?;
     let categories = category_rows(&categories_payload)?;
 
@@ -209,10 +198,8 @@ pub fn assign_interactive(
     return Ok(summary);
 }
 
-/// The answer word of one prompt line, read with `category_count` as the
-/// printed list's length (`0` names no category at all): trimmed, and `q`/`s`
-/// and the leading `n` of a new name are case-insensitive. The pure half of
-/// the prompt, so the pinned vocabulary answers without a daemon.
+/// The answer word of one prompt line, read with `category_count` as the printed list's length (`0` names no category at all): trimmed, and `q`/`s` and the leading `n` of a new name are case-insensitive.
+/// The pure half of the prompt, so the pinned vocabulary answers without a daemon.
 pub fn parse_assignment_answer(answer: &str, category_count: usize) -> ParsedAnswer {
     let text = answer.trim();
     if text.len() == 0 {
@@ -244,9 +231,8 @@ pub fn parse_assignment_answer(answer: &str, category_count: usize) -> ParsedAns
         && (text.as_bytes()[0] == b'n' || text.as_bytes()[0] == b'N')
         && (text.as_bytes()[1] == b' ' || text.as_bytes()[1] == b'\t')
     {
-        // `n <name>`: the new name follows the answer word (space-mandated
-        // so words like `no` cannot invent a category). A bare `n` (or an
-        // `n` with only blanks after it) names nothing.
+        // `n <name>`: the new name follows the answer word (space-mandated so words like `no` cannot invent a category).
+        // A bare `n` (or an `n` with only blanks after it) names nothing.
         let name = match text[1..].trim() {
             "" => {
                 return ParsedAnswer::Invalid;
@@ -258,11 +244,8 @@ pub fn parse_assignment_answer(answer: &str, category_count: usize) -> ParsedAns
     return ParsedAnswer::Invalid;
 }
 
-/// One stdin line of the prompt, [`None`] at the end of stdin. A FRESH
-/// `read_line` per prompt — never a shared `Lines` iterator across entries:
-/// the bytes after the answer the prompt read are the NEXT answer's bytes,
-/// exactly as the user typed them, which is what makes the scripted tests
-/// (one line per entry) and an interactive terminal behave the same.
+/// One stdin line of the prompt, [`None`] at the end of stdin.
+/// A FRESH `read_line` per prompt — never a shared `Lines` iterator across entries: the bytes after the answer the prompt read are the NEXT answer's bytes, exactly as the user typed them, which is what makes the scripted tests (one line per entry) and an interactive terminal behave the same.
 fn read_answer_line() -> Option<String> {
     let mut guard = std::io::stdin().lock();
     let mut line = String::new();
@@ -280,12 +263,8 @@ fn read_answer_line() -> Option<String> {
     }
 }
 
-/// One unclassified entry, as the prompt line prints it: every column of the
-/// daemon's table, decoded by the render's own inverse codec. The amount is
-/// the currency-aware text of the row's own currency cell — EUR (or an empty
-/// cell) renders the ` €` default, any other code the code itself (decision
-/// D3) — formatted by [`core::domain::money::print_with_currency`] and never
-/// re-read from digits.
+/// One unclassified entry, as the prompt line prints it: every column of the daemon's table, decoded by the render's own inverse codec.
+/// The amount is the currency-aware text of the row's own currency cell — EUR (or an empty cell) renders the ` €` default, any other code the code itself (decision D3) — formatted by [`core::domain::money::print_with_currency`] and never re-read from digits.
 struct PromptEntry {
     id: String,
     date: String,
@@ -317,9 +296,8 @@ struct CategoryRow {
     path: String,
 }
 
-/// The daemon's `unclassified` table of a `list-unclassified` payload. A
-/// payload without decodable tables, or without the named table, is the
-/// `Err` text this run answers with — never a guess.
+/// The daemon's `unclassified` table of a `list-unclassified` payload.
+/// A payload without decodable tables, or without the named table, is the `Err` text this run answers with — never a guess.
 fn prompt_entries(payload: &Map<String, Value>) -> Result<Vec<PromptEntry>, String> {
     let tables = match render::tables_of(payload) {
         None => {
@@ -427,14 +405,9 @@ fn cell_text(cell: &Cell) -> String {
     }
 }
 
-/// The prompt's amount token of one row (decision D3): the `amount` column's
-/// `Cell::Money` minor-unit count printed through
-/// [`core::domain::money::print_with_currency`] with the row's `currency`
-/// column as its unit — EUR (or an empty cell) renders the ` €` default, any
-/// other code the code itself. The count is NEVER re-read from digits: it
-/// comes from the wire's typed cell, and both columns are looked up BY NAME.
-/// A malformed wire — an amount cell that is not a money cell — falls back to
-/// the plain [`cell_text`] rendering, never a panic.
+/// The prompt's amount token of one row (decision D3): the `amount` column's `Cell::Money` minor-unit count printed through [`core::domain::money::print_with_currency`] with the row's `currency` column as its unit — EUR (or an empty cell) renders the ` €` default, any other code the code itself.
+/// The count is NEVER re-read from digits: it comes from the wire's typed cell, and both columns are looked up BY NAME.
+/// A malformed wire — an amount cell that is not a money cell — falls back to the plain [`cell_text`] rendering, never a panic.
 fn prompt_amount(table: &Table, row: &[Cell]) -> String {
     match cell_of(table, row, "amount") {
         Some(Cell::Money(minor)) => {
@@ -534,9 +507,8 @@ fn run_command(
 }
 
 // ============================================================================
-// Tests — T8-prompt: the PURE half of the answer words. The prompt's I/O is
-// pinned by the integration suite `cli/tests/assign_lifecycle.rs`, which runs
-// the REAL client with a scripted stdin against a REAL daemon.
+// Tests — T8-prompt: the PURE half of the answer words.
+// The prompt's I/O is pinned by the integration suite `cli/tests/assign_lifecycle.rs`, which runs the REAL client with a scripted stdin against a REAL daemon.
 // ============================================================================
 
 #[cfg(test)]
@@ -545,8 +517,8 @@ mod tests {
 
     #[test]
     fn t8_parse_assignment_answer_skip_and_quit_words_are_both_cases() {
-        // `s` / the empty line are the skip, `q` BOTH cases the quit — and so
-        // is `S`. Trimmed first, always.
+        // `s` / the empty line are the skip, `q` BOTH cases the quit — and so is `S`.
+        // Trimmed first, always.
         assert_eq!(parse_assignment_answer("s", 3), ParsedAnswer::Skip);
         assert_eq!(parse_assignment_answer("S", 3), ParsedAnswer::Skip);
         assert_eq!(parse_assignment_answer("", 3), ParsedAnswer::Skip);
@@ -561,9 +533,8 @@ mod tests {
         assert_eq!(parse_assignment_answer("1", 7), ParsedAnswer::Pick(1));
         assert_eq!(parse_assignment_answer("7", 7), ParsedAnswer::Pick(7));
         assert_eq!(parse_assignment_answer(" 2 ", 3), ParsedAnswer::Pick(2));
-        // `0` names no line of the printed list, and the line above the
-        // count — 42 under 7 — is no answer either. An empty tree answers no
-        // number at all.
+        // `0` names no line of the printed list, and the line above the count — 42 under 7 — is no answer either.
+        // An empty tree answers no number at all.
         assert_eq!(parse_assignment_answer("0", 7), ParsedAnswer::Invalid);
         assert_eq!(parse_assignment_answer("42", 7), ParsedAnswer::Invalid);
         assert_eq!(parse_assignment_answer("8", 7), ParsedAnswer::Invalid);
@@ -604,10 +575,8 @@ mod tests {
     fn t6_prompt_line_renders_one_currency_aware_amount_token() {
         // The `list-unclassified` wire shape (core-protocol.md): columns
         // id(text), date(date), amount(money), currency(text), description
-        // (text), counterparty(text). The prompt line carries ONE amount
-        // token with the record's own unit on it — EUR renders ` €`, any
-        // other code the code itself (decision D3) — and the separate
-        // currency token is gone.
+        // (text), counterparty(text).
+        // The prompt line carries ONE amount token with the record's own unit on it — EUR renders ` €`, any other code the code itself (decision D3) — and the separate currency token is gone.
         let payload: Map<String, Value> = serde_json::from_str(
             r#"{"tables":[{"name":"unclassified","columns":["id","date","amount","currency","description","counterparty"],"column_types":["text","date","money","text","text","text"],"rows":[["a1","2024-01-24",-123456,"EUR","MEGA MART","MEGA MART"],["a2","2024-02-02",250,"USD","p","q"]]}]}"#,
         )

@@ -1,24 +1,11 @@
-//! The store reader/writer of `annotations.csv`, `overrides.csv` and
-//! `categories.csv` — plan item 2.4. Read/append for each, text in / text out.
+//! The store reader/writer of `annotations.csv`, `overrides.csv` and `categories.csv` — plan item 2.4.
+//! Read/append for each, text in / text out.
 //!
-//! The contract is `doc/architecture/data-files.md`: the `annotations.csv`
-//! section's columns `id;ref;text;items;source;confidence` with `items`
-//! `|`-separated, and the `overrides.csv` section's columns
-//! `id;category;reason`.
-//! Rows are built through the domain constructors —
-//! [`crate::domain::annotation::from_parts`] (which splits/trims `items` and
-//! clamps `confidence`) and [`crate::domain::classify::Override`], the type
-//! [`crate::domain::classify::classify`] consumes.
+//! The contract is `doc/architecture/data-files.md`: the `annotations.csv` section's columns `id;ref;text;items;source;confidence` with `items` `|`-separated, and the `overrides.csv` section's columns `id;category;reason`.
+//! Rows are built through the domain constructors — [`crate::domain::annotation::from_parts`] (which splits/trims `items` and clamps `confidence`) and [`crate::domain::classify::Override`], the type [`crate::domain::classify::classify`] consumes.
 //!
-//! Style and rules follow the sibling [`crate::technical::store_transactions`]:
-//! text in, text out, NO I/O; `#` and blank lines are skipped; a corrupt line
-//! never aborts the read but becomes a typed [`ReadError`] carrying its 1-BASED
-//! line number; append leaves the existing bytes untouched and skips a record
-//! already known. Orphan reporting is a typed return value (decision 10):
-//! [`read_overrides`] takes the known transaction ids and returns the
-//! overrides whose `id` matches none of them — `doc/architecture/data-files.md`,
-//! section "`overrides.csv`" ("An override for an unknown id is stored and
-//! reported as an orphan on read").
+//! Style and rules follow the sibling [`crate::technical::store_transactions`]: text in, text out, NO I/O; `#` and blank lines are skipped; a corrupt line never aborts the read but becomes a typed [`ReadError`] carrying its 1-BASED line number; append leaves the existing bytes untouched and skips a record already known.
+//! Orphan reporting is a typed return value (decision 10): [`read_overrides`] takes the known transaction ids and returns the overrides whose `id` matches none of them — `doc/architecture/data-files.md`, section "`overrides.csv`" ("An override for an unknown id is stored and reported as an orphan on read").
 
 use super::csv::CodecError;
 use super::csv::Line;
@@ -82,10 +69,8 @@ pub enum ReplaceOutcome {
     /// The LAST stored row for the base id re-renders byte-identically to the
     /// candidate: the text is returned unchanged, byte for byte.
     Skipped,
-    /// NO stored row holds an id belonging to the candidate's base
-    /// ([`super::id::matches_base`]): the candidate replaces nothing, and the
-    /// text is returned unchanged. A caller that read the file moments ago
-    /// reports this as the annotation being gone (a race), not as a write.
+    /// NO stored row holds an id belonging to the candidate's base ([`super::id::matches_base`]): the candidate replaces nothing, and the text is returned unchanged.
+    /// A caller that read the file moments ago reports this as the annotation being gone (a race), not as a write.
     Unknown,
 }
 
@@ -109,15 +94,9 @@ fn is_blank(line: &str) -> bool {
 
 /// Read the whole text of an `annotations.csv` file into rows and typed errors.
 ///
-/// `#`/blank lines are skipped, every other line is decoded by
-/// [`super::csv::parse_record`] and must hold [`ANNOTATION_COLUMN_COUNT`]
-/// fields, handed to [`crate::domain::annotation::from_parts`] in contract
-/// column order `id;ref;text;items;source;confidence`. The `confidence` field
-/// is parsed to `f64` first (a non-decimal becomes
-/// [`ReadError::InvalidConfidenceNumber`]); range clamping is the domain's
-/// [`crate::domain::annotation::clamp_confidence`]. Reading never aborts on
-/// corruption: rows that parsed and one [`ReadError`] per bad line are both
-/// returned.
+/// `#`/blank lines are skipped, every other line is decoded by [`super::csv::parse_record`] and must hold [`ANNOTATION_COLUMN_COUNT`] fields, handed to [`crate::domain::annotation::from_parts`] in contract column order `id;ref;text;items;source;confidence`.
+/// The `confidence` field is parsed to `f64` first (a non-decimal becomes [`ReadError::InvalidConfidenceNumber`]); range clamping is the domain's [`crate::domain::annotation::clamp_confidence`].
+/// Reading never aborts on corruption: rows that parsed and one [`ReadError`] per bad line are both returned.
 pub fn read_annotations(text: &str) -> (Vec<Annotation>, Vec<ReadError>) {
     let mut rows = Vec::<Annotation>::new();
     let mut errors = Vec::<ReadError>::new();
@@ -164,10 +143,8 @@ pub fn read_annotations(text: &str) -> (Vec<Annotation>, Vec<ReadError>) {
 /// Read the whole text of an `overrides.csv` file into rows, orphans and typed
 /// errors.
 ///
-/// `#`/blank lines are skipped, every other line must decode into
-/// [`OVERRIDE_COLUMN_COUNT`] fields `id;category;reason`, built into
-/// [`crate::domain::classify::Override`]. A corrupt line becomes a typed
-/// [`ReadError`] with its 1-based line number and never aborts the read.
+/// `#`/blank lines are skipped, every other line must decode into [`OVERRIDE_COLUMN_COUNT`] fields `id;category;reason`, built into [`crate::domain::classify::Override`].
+/// A corrupt line becomes a typed [`ReadError`] with its 1-based line number and never aborts the read.
 ///
 /// ORPHANS (decision 10, typed return value): an override whose `id` equals
 /// none of `known_ids` (the ids of the transactions on file, as read by
@@ -226,19 +203,13 @@ pub fn read_overrides(
 
 /// Append one annotation line to the text of an `annotations.csv` file.
 ///
-/// Text in, text out — no I/O. The existing text is never touched: the line is
-/// rendered by [`super::csv::render_record`] over the contract column order
-/// `id;ref;text;items;source;confidence` (items joined back with `|` by
-/// [`crate::domain::annotation::items_to_text`], confidence rendered from its
-/// clamped `f64`) and appended after the existing text, with one LF added
-/// first if the file did not end with a line ending.
+/// Text in, text out — no I/O.
+/// The existing text is never touched: the line is rendered by [`super::csv::render_record`] over the contract column order `id;ref;text;items;source;confidence` (items joined back with `|` by [`crate::domain::annotation::items_to_text`], confidence rendered from its clamped `f64`) and appended after the existing text, with one LF added first if the file did not end with a line ending.
 ///
 /// The candidate is SKIPPED when its id is already known: the candidate's
 /// base ([`super::id::base_id_of_id`]) matches any stored annotation id
-/// ([`super::id::matches_base`] — the bare base or one of its `#N` occurrence
-/// forms), which is the annotation analogue of the idempotence rule of
-/// `doc/architecture/data-files.md`. A field the codec cannot render — a line
-/// break inside `text` — is the codec's own [`super::csv::CodecError::NewlineInField`].
+/// ([`super::id::matches_base`] — the bare base or one of its `#N` occurrence forms), which is the annotation analogue of the idempotence rule of `doc/architecture/data-files.md`.
+/// A field the codec cannot render — a line break inside `text` — is the codec's own [`super::csv::CodecError::NewlineInField`].
 pub fn append_annotation(
     text: &str,
     annotation: &Annotation,
@@ -260,11 +231,8 @@ pub fn append_annotation(
     }
 }
 
-/// Render one annotation as the annotations.csv line over the contract column
-/// order `id;ref;text;items;source;confidence` (items joined back by
-/// [`crate::domain::annotation::items_to_text`], confidence rendered from its
-/// clamped `f64`). ONE rendering path for both [`append_annotation`] and
-/// [`replace_annotation`], so the two can never drift.
+/// Render one annotation as the annotations.csv line over the contract column order `id;ref;text;items;source;confidence` (items joined back by [`crate::domain::annotation::items_to_text`], confidence rendered from its clamped `f64`).
+/// ONE rendering path for both [`append_annotation`] and [`replace_annotation`], so the two can never drift.
 fn render_annotation_line(annotation: &Annotation) -> Result<String, CodecError> {
     let mut fields = Vec::<String>::new();
     fields.push(annotation.id.to_string());
@@ -293,11 +261,9 @@ fn append_rendered_line(text: &str, line: &str) -> String {
 /// `doc/architecture/data-files.md`, "Append-only rule" ("a superseded entry
 /// stays in the file, the last entry for an id wins").
 ///
-/// Text in, text out — no I/O. The candidate is rendered by the SAME
-/// [`render_annotation_line`] as [`append_annotation`] and appended after the
-/// existing text, which never loses a byte. Unlike an APPEND (which skips a
-/// candidate whose base id is on file at all), this helper EXISTS to write a
-/// NEWER row for an id already on file:
+/// Text in, text out — no I/O.
+/// The candidate is rendered by the SAME [`render_annotation_line`] as [`append_annotation`] and appended after the existing text, which never loses a byte.
+/// Unlike an APPEND (which skips a candidate whose base id is on file at all), this helper EXISTS to write a NEWER row for an id already on file:
 /// * [`ReplaceOutcome::Unknown`] when NO stored row holds an id belonging to
 ///   the candidate's base ([`super::id::matches_base`]: the bare base or one
 ///   of its `#N` occurrence forms) — nothing to replace, nothing written;
@@ -308,11 +274,8 @@ fn append_rendered_line(text: &str, line: &str) -> String {
 /// * [`ReplaceOutcome::Replaced`] otherwise — the candidate line is appended
 ///   and is now the last row for the id, winning every read.
 ///
-/// The comparison is the RENDER of the last stored row (parsed and
-/// re-rendered through the same helper), not its raw bytes, so a stored row
-/// that quotes or spaces a field differently still reads as the same row.
-/// A field the codec cannot renders is the codec's own [`CodecError`] (see
-/// [`append_annotation`]).
+/// The comparison is the RENDER of the last stored row (parsed and re-rendered through the same helper), not its raw bytes, so a stored row that quotes or spaces a field differently still reads as the same row.
+/// A field the codec cannot renders is the codec's own [`CodecError`] (see [`append_annotation`]).
 pub fn replace_annotation(
     text: &str,
     annotation: &Annotation,
@@ -353,14 +316,8 @@ pub fn replace_annotation(
     ));
 }
 
-/// Fold a list of annotation rows read by [`read_annotations`] by the
-/// append-only last-wins rule of `doc/architecture/data-files.md` (the
-/// "Append-only rule" section): one
-/// row per base id ([`super::id::base_id_of_id`] — the row's own id, `#N`
-/// occurrence suffix included, is what two rows share when their BASES are
-/// the same), keeping the LAST row of that base and dropping every earlier
-/// one. The output keeps the SURVIVING rows' positions in the input, so a
-/// caller listing annotations stays in file order without re-sorting.
+/// Fold a list of annotation rows read by [`read_annotations`] by the append-only last-wins rule of `doc/architecture/data-files.md` (the "Append-only rule" section): one row per base id ([`super::id::base_id_of_id`] — the row's own id, `#N` occurrence suffix included, is what two rows share when their BASES are the same), keeping the LAST row of that base and dropping every earlier one.
+/// The output keeps the SURVIVING rows' positions in the input, so a caller listing annotations stays in file order without re-sorting.
 ///
 /// This is what every reader of `annotations.csv` must apply before judging
 /// a row: [`read_annotations`] itself never folds (it returns ALL rows, no
@@ -468,11 +425,8 @@ pub struct Category {
     name: String,
 }
 
-/// The row of `categories.csv` named by `parent` and `name`: an empty `parent`
-/// marks a root row (see [`Category`]). The ONE constructor of the type: the
-/// fields stay private so that a caller cannot build a row whose `name` is
-/// empty, which `category::from_csv` refuses as a malformed row and
-/// [`append_category`] would therefore never write.
+/// The row of `categories.csv` named by `parent` and `name`: an empty `parent` marks a root row (see [`Category`]).
+/// The ONE constructor of the type: the fields stay private so that a caller cannot build a row whose `name` is empty, which `category::from_csv` refuses as a malformed row and [`append_category`] would therefore never write.
 pub fn category(parent: &str, name: &str) -> Category {
     return Category {
         parent: parent.to_string(),
@@ -496,15 +450,8 @@ impl Category {
 /// Read the whole text of a `categories.csv` file into document lines, rows
 /// and typed errors.
 ///
-/// Unlike the annotation/override readers this one ALSO returns the
-/// [`super::csv::Line`] document: `categories.csv` is edited by hand and
-/// "Order in the file is the display order and is preserved"
-/// (`doc/architecture/data-files.md`, section "`categories.csv`"), so the
-/// reader keeps comment lines verbatim IN POSITION and every row in file order — [`super::csv::write_document`]
-/// over the returned lines reproduces the file byte for byte (see
-/// [`write_categories`]). Blank lines are the one shape NOT kept: the codec's
-/// document has no blank-line variant, matching the guarantee documented on
-/// [`super::csv::write_document`] for the `testdata/` fixture shape.
+/// Unlike the annotation/override readers this one ALSO returns the [`super::csv::Line`] document: `categories.csv` is edited by hand and "Order in the file is the display order and is preserved" (`doc/architecture/data-files.md`, section "`categories.csv`"), so the reader keeps comment lines verbatim IN POSITION and every row in file order — [`super::csv::write_document`] over the returned lines reproduces the file byte for byte (see [`write_categories`]).
+/// Blank lines are the one shape NOT kept: the codec's document has no blank-line variant, matching the guarantee documented on [`super::csv::write_document`] for the `testdata/` fixture shape.
 ///
 /// A corrupt line never aborts the read: it becomes a typed [`ReadError`]
 /// carrying its 1-BASED line number ([`ReadError::WrongColumnCount`] when the
@@ -546,10 +493,8 @@ pub fn read_categories(text: &str) -> (Vec<Line>, Vec<Category>, Vec<ReadError>)
     return (lines, rows, errors);
 }
 
-/// Render document lines read by [`read_categories`] back into `categories.csv`
-/// text: comments verbatim, records encoded by [`super::csv::render_record`],
-/// every line LF-terminated. Delegates to [`super::csv::write_document`]; a
-/// round trip over text in the fixture shape is byte-identical.
+/// Render document lines read by [`read_categories`] back into `categories.csv` text: comments verbatim, records encoded by [`super::csv::render_record`], every line LF-terminated.
+/// Delegates to [`super::csv::write_document`]; a round trip over text in the fixture shape is byte-identical.
 pub fn write_categories(lines: &Vec<Line>) -> Result<String, CodecError> {
     return write_document(lines);
 }
@@ -775,11 +720,8 @@ fn append_skips_an_annotation_whose_id_is_already_on_file() {
 
 #[test]
 fn replace_annotation_replaces_by_appending_and_the_last_wins_fold_sees_the_new_row() {
-    // The replacement mechanism the "Append-only rule" of `data-files.md` fixes:
-    // the OLD row stays in the file, the candidate is APPENDED, and the fold
-    // keeps the new one.
-    // This is the opposite of `append_annotation`'s skip — the base id IS on
-    // file here, and that is exactly what `replace_annotation` replies to.
+    // The replacement mechanism the "Append-only rule" of `data-files.md` fixes: the OLD row stays in the file, the candidate is APPENDED, and the fold keeps the new one.
+    // This is the opposite of `append_annotation`'s skip — the base id IS on file here, and that is exactly what `replace_annotation` replies to.
     let linked = make_annotation("ann00000002", "39945b2fed", "unlinked PayPal note", 0.9);
     let (text, outcome) = replace_annotation(ANNOTATION_FIXTURE, &linked).unwrap();
     assert!(outcome == ReplaceOutcome::Replaced);
@@ -837,11 +779,8 @@ fn replace_annotation_unknown_names_no_base_match_and_skips_the_byte_identical_l
     let (same_text, same_outcome) = replace_annotation(ANNOTATION_FIXTURE, &same).unwrap();
     assert!(same_outcome == ReplaceOutcome::Skipped);
     assert!(same_text == ANNOTATION_FIXTURE);
-    // An occurrence-suffixed candidate belongs to the base on file: the bare
-    // stored id `ann00000002` matches the candidate id `ann00000002#2` — but
-    // byte identity is the WHOLE render, id included, so this candidate is a
-    // replacement, not a skip. (An identical re-confirm sends the SAME id it
-    // got from `list-pending`, which is the stored row's id, and skips.)
+    // An occurrence-suffixed candidate belongs to the base on file: the bare stored id `ann00000002` matches the candidate id `ann00000002#2` — but byte identity is the WHOLE render, id included, so this candidate is a replacement, not a skip.
+    // (An identical re-confirm sends the SAME id it got from `list-pending`, which is the stored row's id, and skips.)
     let suffixed = from_parts(
         "ann00000002#2".to_string(),
         "".to_string(),

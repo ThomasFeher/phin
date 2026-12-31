@@ -2,47 +2,25 @@
 //! built-in analysis of requirement 005 (`doc/architecture/architecture.md`,
 //! "Analysis").
 //!
-//! An analysis does NOT read a store on its own: [`income_expense_by_category`]
-//! takes the entries [`crate::technical::view::read_view`] already derived and
-//! the category tree, and hands back one [`crate::domain::result::Table`] — the
-//! typed value plan 5.1 defines. It performs no I/O and writes nothing: the
-//! category is derived on read (R003, "Classification is Derived, never
-//! Stored"), so two runs over the same store return the same numbers (Q1).
-//! [`category_tree_at`] is the ONE function here that touches the file system,
-//! because `read_view` never reads `categories.csv`
-//! ([`crate::technical::view::read_view`] reads transactions, annotations,
-//! overrides and rules only) and the tree has to come from somewhere.
+//! An analysis does NOT read a store on its own: [`income_expense_by_category`] takes the entries [`crate::technical::view::read_view`] already derived and the category tree, and hands back one [`crate::domain::result::Table`] — the typed value plan 5.1 defines.
+//! It performs no I/O and writes nothing: the category is derived on read (R003, "Classification is Derived, never Stored"), so two runs over the same store return the same numbers (Q1).
+//! [`category_tree_at`] is the ONE function here that touches the file system, because `read_view` never reads `categories.csv` ([`crate::technical::view::read_view`] reads transactions, annotations, overrides and rules only) and the tree has to come from somewhere.
 //!
-//! ROLL-UP (planning decision 12): a parent row covers that category AND every
-//! descendant, and a transaction lands in a parent's numbers exactly ONCE —
-//! each transaction is attached to the deepest category it names and then
-//! folded up the tree one level at a time, so `finance:expense:transport`
-//! contributes to `finance:expense:transport`, to `finance:expense` and to
-//! `finance`, never twice to the same row. A category (or a whole subtree) that
-//! no transaction of the year reaches is OMITTED, which keeps a printed report
-//! readable; `finance:expense:utilities` therefore usually has no row.
+//! ROLL-UP (planning decision 12): a parent row covers that category AND every descendant, and a transaction lands in a parent's numbers exactly ONCE — each transaction is attached to the deepest category it names and then folded up the tree one level at a time, so `finance:expense:transport` contributes to `finance:expense:transport`, to `finance:expense` and to `finance`, never twice to the same row.
+//! A category (or a whole subtree) that no transaction of the year reaches is OMITTED, which keeps a printed report readable; `finance:expense:utilities` therefore usually has no row.
 //!
-//! THE `unknown` ROW (planning decision 12, plan 5.2 "unknown category grouped
-//! separately"): `Classification::Unknown` and a rule category the tree does
-//! not know share the LAST row, whose category cell is [`UNKNOWN_LABEL`].
-//! Those rules are user error and must surface, not vanish into a category the
-//! user never defined — [`unknown_category_paths`] hands exactly those paths to
-//! the caller (plan 5.8 logs them as a warning). A store without
-//! `categories.csv` has an empty tree, so EVERY classified path is unknown and
-//! the whole store collapses into that one row.
+//! THE `unknown` ROW (planning decision 12, plan 5.2 "unknown category grouped separately"): `Classification::Unknown` and a rule category the tree does not know share the LAST row, whose category cell is [`UNKNOWN_LABEL`].
+//! Those rules are user error and must surface, not vanish into a category the user never defined — [`unknown_category_paths`] hands exactly those paths to the caller (plan 5.8 logs them as a warning).
+//! A store without `categories.csv` has an empty tree, so EVERY classified path is unknown and the whole store collapses into that one row.
 //!
 //! YEAR FILTER (planning decision 10): [`belongs_to_year`] is the single year
 //! filter of this phase, the four-digit prefix of the canonical `YYYY-MM-DD`
 //! date [`crate::domain::transaction`] stores; the plan pins that later
 //! analyses reuse it rather than each inventing its own.
 //!
-//! OVERFLOW (Q1 exactness): every sum uses [`i64`::checked_add]. If a
-//! category's income, expense or net did not fit, the row for THAT category
-//! carries three [`crate::domain::result::Cell::Text`] `"overflow"` markers
-//! instead of numbers — no row is dropped, no number is silently wrapped
-//! around, and the caller (plan 5.8) logs a warning. A table holding such a
-//! marker row refuses [`crate::domain::result::money_sum`]
-//! (`NotMoney`), which is how the caller notices.
+//! OVERFLOW (Q1 exactness): every sum uses [`i64`::checked_add].
+//! If a category's income, expense or net did not fit, the row for THAT category carries three [`crate::domain::result::Cell::Text`] `"overflow"` markers instead of numbers — no row is dropped, no number is silently wrapped around, and the caller (plan 5.8) logs a warning.
+//! A table holding such a marker row refuses [`crate::domain::result::money_sum`] (`NotMoney`), which is how the caller notices.
 
 use super::fs_atomic;
 use super::view;
@@ -67,15 +45,9 @@ pub const UNKNOWN_LABEL: &str = "unknown";
 /// `categories.csv` of the data directory, the only file this module reads.
 const CATEGORIES_FILE: &str = "categories.csv";
 
-/// The starter category tree (D15, D31) written when a fresh store has no
-/// `categories.csv` at all — see [`ensure_categories_csv`]. The nine roots
-/// (`income`, `housing`, `food`, `transport`, `utilities`, `health`,
-/// `leisure`, `insurance`, `gifts`) and the two-level children are the
-/// pinned list of plan D31; the tree gives the analysis and the decision
-/// model of a fresh store something to score against. The text is a valid
-/// `categories.csv` by `category::from_csv` (`#` comments are kept and
-/// ignored), and the user edits it freely: nothing here is special past the
-/// seeding of [`ensure_categories_csv`].
+/// The starter category tree (D15, D31) written when a fresh store has no `categories.csv` at all — see [`ensure_categories_csv`].
+/// The nine roots (`income`, `housing`, `food`, `transport`, `utilities`, `health`, `leisure`, `insurance`, `gifts`) and the two-level children are the pinned list of plan D31; the tree gives the analysis and the decision model of a fresh store something to score against.
+/// The text is a valid `categories.csv` by `category::from_csv` (`#` comments are kept and ignored), and the user edits it freely: nothing here is special past the seeding of [`ensure_categories_csv`].
 pub const STARTER_CATEGORIES: &str = r#"# columns: parent;name
 # starter category tree — edit freely, order is display order
 ;income
@@ -131,16 +103,9 @@ pub fn category_tree_at(data_dir: &std::path::Path) -> (category::Tree, Vec<Stri
             complaints.push(format!(
                 "categories.csv is not a valid category tree: {reason:?}"
             ));
-            // A tree that does not parse is NO tree: the analysis runs on the
-            // empty one, i.e. everything ends up in the `unknown` row.
-            // `category::from_csv` rejects content lines and nothing else, and
-            // the empty text carries no line at all, so building the empty
-            // tree cannot fail: the invariant is established by the `if` below
-            // and the value then taken, the checked-`unwrap` shape this repo
-            // already uses in `crate::technical::state::decide`.
-            // A `Tree` is only ever produced by `from_csv`, so handing back a
-            // different value here is not possible, and this module must not
-            // panic on a caller who merely asked to read a store.
+            // A tree that does not parse is NO tree: the analysis runs on the empty one, i.e. everything ends up in the `unknown` row.
+            // `category::from_csv` rejects content lines and nothing else, and the empty text carries no line at all, so building the empty tree cannot fail: the invariant is established by the `if` below and the value then taken, the checked-`unwrap` shape this repo already uses in `crate::technical::state::decide`.
+            // A `Tree` is only ever produced by `from_csv`, so handing back a different value here is not possible, and this module must not panic on a caller who merely asked to read a store.
             let empty = category::from_csv(EMPTY_CATEGORIES_TEXT);
             if empty.is_err() {
                 complaints.push(format!("categories.csv is not a valid category tree: even the empty tree was rejected: {EMPTY_CATEGORIES_TEXT:?}"));
@@ -150,15 +115,8 @@ pub fn category_tree_at(data_dir: &std::path::Path) -> (category::Tree, Vec<Stri
     }
 }
 
-/// Seed `categories.csv` below `data_dir` when — and only when — the file is
-/// ABSENT (D15, D28): `Ok(true)` means the file was just created from
-/// [`STARTER_CATEGORIES`], `Ok(false)` means it already existed and was
-/// touched by NOTHING — a PRESENT-BUT-EMPTY file is respected (D28) and the
-/// corrupt/empty path stays the warning-and-collapse path of
-/// [`category_tree_at`]. A write failure travels back as an `std::io::Error`
-/// carrying the `fs_atomic` reason; the caller warns and CONTINUES, because
-/// seeding is worth nothing to a store that cannot be written and the read
-/// path of [`category_tree_at`] warns about the missing file as today.
+/// Seed `categories.csv` below `data_dir` when — and only when — the file is ABSENT (D15, D28): `Ok(true)` means the file was just created from [`STARTER_CATEGORIES`], `Ok(false)` means it already existed and was touched by NOTHING — a PRESENT-BUT-EMPTY file is respected (D28) and the corrupt/empty path stays the warning-and-collapse path of [`category_tree_at`].
+/// A write failure travels back as an `std::io::Error` carrying the `fs_atomic` reason; the caller warns and CONTINUES, because seeding is worth nothing to a store that cannot be written and the read path of [`category_tree_at`] warns about the missing file as today.
 ///
 /// The write goes through [`fs_atomic::write_atomic`], so a missing data
 /// directory is CREATED (mirroring the lock-file creation of the daemon) and
@@ -180,12 +138,9 @@ pub fn ensure_categories_csv(data_dir: &std::path::Path) -> std::io::Result<bool
 
 /// Whether a stored `date` belongs to `year`.
 ///
-/// `None` means "no year was asked for", so every date passes. `Some(y)` is
-/// the four-digit prefix of the canonical `YYYY-MM-DD` form
-/// ([`crate::domain::transaction`]'s stored dates): the first four code points
-/// equal `y` rendered as four digits and the fifth character is `-`. A date in
-/// a shape that is not canonical therefore passes no year, and a year outside
-/// the four-digit range (e.g. `Some(10000)`) selects nothing.
+/// `None` means "no year was asked for", so every date passes.
+/// `Some(y)` is the four-digit prefix of the canonical `YYYY-MM-DD` form ([`crate::domain::transaction`]'s stored dates): the first four code points equal `y` rendered as four digits and the fifth character is `-`.
+/// A date in a shape that is not canonical therefore passes no year, and a year outside the four-digit range (e.g. `Some(10000)`) selects nothing.
 ///
 /// `Option::<i64>` because the protocol's `year` parameter is a
 /// `ValueKind::Integer` (`proto/src/commands.rs`).
@@ -222,19 +177,11 @@ pub fn belongs_to_year(date: &str, year: Option<i64>) -> bool {
 
 /// The income/expense/net table per category of the store.
 ///
-/// The buckets: an entry of the year (its date passes [`belongs_to_year`])
-/// falls into its own category path when the tree knows it, into
-/// [`UNKNOWN_LABEL`] when it is `Unknown` or the tree does not know the path
-/// (decision 12). Income is the sum of the positive amounts, expense the sum of
-/// the negative ones (kept NEGATIVE), net `income + expense` — every sum of
-/// minor units, exact, never a float (planning decision 11).
+/// The buckets: an entry of the year (its date passes [`belongs_to_year`]) falls into its own category path when the tree knows it, into [`UNKNOWN_LABEL`] when it is `Unknown` or the tree does not know the path (decision 12).
+/// Income is the sum of the positive amounts, expense the sum of the negative ones (kept NEGATIVE), net `income + expense` — every sum of minor units, exact, never a float (planning decision 11).
 ///
-/// A category's row covers that category AND every descendant, each
-/// transaction exactly once (see the module doc), and the row is emitted only
-/// when that roll-up holds at least one transaction. Rows come in depth-first
-/// pre-order over the tree in file order ([`category::roots`] then
-/// [`category::children`]), so a parent appears directly before its children;
-/// the `unknown` row, when it holds anything, is LAST.
+/// A category's row covers that category AND every descendant, each transaction exactly once (see the module doc), and the row is emitted only when that roll-up holds at least one transaction.
+/// Rows come in depth-first pre-order over the tree in file order ([`category::roots`] then [`category::children`]), so a parent appears directly before its children; the `unknown` row, when it holds anything, is LAST.
 ///
 /// The table name carries the year when one was given, e.g.
 /// `"income and expenses by category 2024"` (planning decision 16).
@@ -285,11 +232,8 @@ pub fn income_expense_by_category(
 /// The distinct `Classification::Category` paths that the tree does not know,
 /// sorted ascending and deduplicated.
 ///
-/// A rule may name a category the user never defined (`travel:taxi` without a
-/// `travel` node); such a transaction still lands in the `unknown` row, and
-/// this is how the caller can name the rule that produced it (plan 5.8 logs the
-/// list as a warning). `Classification::Unknown` itself is not reported: no
-/// rule is at fault there.
+/// A rule may name a category the user never defined (`travel:taxi` without a `travel` node); such a transaction still lands in the `unknown` row, and this is how the caller can name the rule that produced it (plan 5.8 logs the list as a warning).
+/// `Classification::Unknown` itself is not reported: no rule is at fault there.
 pub fn unknown_category_paths(entries: &[view::Entry], tree: &category::Tree) -> Vec<String> {
     let mut found = Vec::<String>::new();
     for entry in entries.iter() {
@@ -477,11 +421,8 @@ fn push_row(table: &mut Table, path: &str, totals: &Totals) {
             Cell::Text(OVERFLOW_MARKER.to_string()),
             Cell::Text(OVERFLOW_MARKER.to_string()),
         ];
-        // The marker REPLACES the three money cells of this row, so the row
-        // cannot pass through [`add_row`] (which checks the kinds): it enters
-        // through the table's public `rows` field instead, and the whole
-        // column's [`money_sum`] then refuses with `NotMoney` — the exact
-        // signal plan 5.8 logs as a warning. No number is dropped or wrapped.
+        // The marker REPLACES the three money cells of this row, so the row cannot pass through [`add_row`] (which checks the kinds): it enters through the table's public `rows` field instead, and the whole column's [`money_sum`] then refuses with `NotMoney` — the exact signal plan 5.8 logs as a warning.
+        // No number is dropped or wrapped.
         table.rows.push(row);
         return;
     }
@@ -491,21 +432,15 @@ fn push_row(table: &mut Table, path: &str, totals: &Totals) {
         Cell::Money(totals.expense),
         Cell::Money(net),
     ];
-    // Four cells, one per column, of the four pinned kinds: the check inside
-    // `add_row` cannot fail here, and there is nothing else an analysis that
-    // returns a table could do with the typed rejection. The call runs in
-    // EVERY build (it is the row's ONE entry), only the assertion is debug: a
-    // debug build PANICS on the impossible row that would name a bug at THIS
-    // call site, a release build adds the row and discards the outcome —
-    // exactly what the swallowed `match` did.
+    // Four cells, one per column, of the four pinned kinds: the check inside `add_row` cannot fail here, and there is nothing else an analysis that returns a table could do with the typed rejection.
+    // The call runs in EVERY build (it is the row's ONE entry), only the assertion is debug: a debug build PANICS on the impossible row that would name a bug at THIS call site, a release build adds the row and discards the outcome — exactly what the swallowed `match` did.
     let outcome = add_row(table, row);
     debug_assert_eq!(outcome, Ok(()));
 }
 
 // ============================================================================
-// Tests: a scratch store the test builds and removes. The fixture texts are
-// copied HERE (the consts of `view.rs` are `#[cfg(test)]`-private to that
-// module and cannot be reused), verbatim from `testdata/`.
+// Tests: a scratch store the test builds and removes.
+// The fixture texts are copied HERE (the consts of `view.rs` are `#[cfg(test)]`-private to that module and cannot be reused), verbatim from `testdata/`.
 // ============================================================================
 
 /// The SCRATCH PARENT of THIS module, module-private like every other module's
@@ -514,13 +449,9 @@ fn push_row(table: &mut Table, path: &str, totals: &Totals) {
 #[cfg(test)]
 const SCRATCH_PARENT: &str = "test-scratch-analyse-categories";
 
-/// The scratch ROOT of one test PROCESS: `test-scratch-analyse-categories
-/// /p<process id>`. The module-private parent alone is NOT collision-proof:
-/// `cargo test` runs the test binary with the PACKAGE directory as its
-/// working directory, so TWO concurrent `cargo test` runs of this workspace
-/// (GitHub issue #11) read and write the SAME scratch store; the PROCESS ID
-/// segment is what no other run can name. It sits BELOW the module's own
-/// parent, so the module-private-parent rule and the hygiene gate both hold.
+/// The scratch ROOT of one test PROCESS: `test-scratch-analyse-categories /p<process id>`.
+/// The module-private parent alone is NOT collision-proof: `cargo test` runs the test binary with the PACKAGE directory as its working directory, so TWO concurrent `cargo test` runs of this workspace (GitHub issue #11) read and write the SAME scratch store; the PROCESS ID segment is what no other run can name.
+/// It sits BELOW the module's own parent, so the module-private-parent rule and the hygiene gate both hold.
 #[cfg(test)]
 fn scratch_root() -> std::path::PathBuf {
     return std::path::PathBuf::from(SCRATCH_PARENT).join(format!("p{}", std::process::id()));
@@ -533,14 +464,9 @@ fn scratch_root() -> std::path::PathBuf {
 /// the cycle-2 review reproduced under genuinely concurrent
 /// `cargo test --workspace` runs of GitHub issue #11.
 
-/// How many times [`create_scratch_dir`] tries to build its directory, and
-/// how many milliseconds it waits between two attempts. The retry SHAPE is
-/// the one `transport_cfg.rs`'s `scratch_dir` proved against the
-/// parent-level race of the review of plan item 3.6b; the VERIFICATION of
-/// the leaf after every attempt and the fail-loud at the end are what the
-/// cycle-2 review of GitHub issue #11 added. FIVE attempts BOUND the loop
-/// so a genuine failure cannot spin, and the sleep sits ONLY between two
-/// attempts.
+/// How many times [`create_scratch_dir`] tries to build its directory, and how many milliseconds it waits between two attempts.
+/// The retry SHAPE is the one `transport_cfg.rs`'s `scratch_dir` proved against the parent-level race of the review of plan item 3.6b; the VERIFICATION of the leaf after every attempt and the fail-loud at the end are what the cycle-2 review of GitHub issue #11 added.
+/// FIVE attempts BOUND the loop so a genuine failure cannot spin, and the sleep sits ONLY between two attempts.
 #[cfg(test)]
 const SCRATCH_CREATE_ATTEMPTS: u64 = 5;
 
@@ -548,18 +474,11 @@ const SCRATCH_CREATE_ATTEMPTS: u64 = 5;
 #[cfg(test)]
 const SCRATCH_CREATE_SLEEP_MS: u64 = 20;
 
-/// Sweep this module's scratch PARENT down to the `p<pid>` segments of
-/// processes that are GONE (GitHub issue #11, cycle-2 review). A run that
-/// crashed or was killed never runs its own cleanup, so its whole segment
-/// stays below the parent forever and the hygiene gate (`find . -name
-/// 'test-scratch*'` reads EMPTY) remains broken until someone deletes the
-/// residue by hand. The sweep therefore runs at the entry of EVERY creation
-/// of this module. It removes NOTHING but an entry whose WHOLE name is
-/// `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before
-/// the removal, so the segment of a LIVE process (another concurrent
-/// `cargo test` run of this workspace, or this very process's own segment)
-/// is never reachable. If `/proc` cannot be read at all, liveness cannot be
-/// told and the sweep does NOTHING rather than guess.
+/// Sweep this module's scratch PARENT down to the `p<pid>` segments of processes that are GONE (GitHub issue #11, cycle-2 review).
+/// A run that crashed or was killed never runs its own cleanup, so its whole segment stays below the parent forever and the hygiene gate (`find . -name 'test-scratch*'` reads EMPTY) remains broken until someone deletes the residue by hand.
+/// The sweep therefore runs at the entry of EVERY creation of this module.
+/// It removes NOTHING but an entry whose WHOLE name is `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before the removal, so the segment of a LIVE process (another concurrent `cargo test` run of this workspace, or this very process's own segment) is never reachable.
+/// If `/proc` cannot be read at all, liveness cannot be told and the sweep does NOTHING rather than guess.
 #[cfg(test)]
 fn sweep_dead_scratch_segments() {
     match std::fs::metadata("/proc") {
@@ -602,14 +521,8 @@ fn sweep_dead_scratch_segments() {
         if pid == std::process::id() {
             continue;
         }
-        // `/proc/<pid>` read again IMMEDIATELY before the removal: only a
-        // pid with NO entry ANY MORE counts as dead. The window in
-        // which the kernel hands that exact pid NUMBER to a new process
-        // between this check and the removal cannot be closed from user
-        // space and is inherited by any pid-based sweep on Linux — which
-        // is exactly why this sweep is a HYGIENE mechanism (reclaiming
-        // crash residue) and NEVER something a test's correctness
-        // depends on.
+        // `/proc/<pid>` read again IMMEDIATELY before the removal: only a pid with NO entry ANY MORE counts as dead.
+        // The window in which the kernel hands that exact pid NUMBER to a new process between this check and the removal cannot be closed from user space and is inherited by any pid-based sweep on Linux — which is exactly why this sweep is a HYGIENE mechanism (reclaiming crash residue) and NEVER something a test's correctness depends on.
         match std::fs::metadata(format!("/proc/{pid}")) {
             Ok(_) => continue,
             Err(_) => {}
@@ -803,10 +716,8 @@ fn fill_fixture_store(store: &std::path::PathBuf) {
     write_file(store, "categories.csv", FIXTURE_CATEGORIES_TEXT);
 }
 
-/// The rows of a table as `(category, income, expense, net)`, the four pinned
-/// cells of every row of this analysis. Money cells are read as the minor
-/// units the table holds; a marker row fails the test rather than being
-/// silently read as a number.
+/// The rows of a table as `(category, income, expense, net)`, the four pinned cells of every row of this analysis.
+/// Money cells are read as the minor units the table holds; a marker row fails the test rather than being silently read as a number.
 #[cfg(test)]
 fn rows_of(table: &Table) -> Vec<(String, i64, i64, i64)> {
     let mut found = Vec::<(String, i64, i64, i64)>::new();

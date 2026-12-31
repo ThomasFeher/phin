@@ -1,29 +1,20 @@
 //! Money: amounts in the single settlement currency (EUR) as `i64` minor units.
 //!
-//! An amount is a count of cents, never a floating point number: this module
-//! contains no floating point literals or conversions. Parsing accepts the two
-//! layouts the fixture bank statements use — layout A writes `1.234,56 €` (dot
-//! thousands separator, comma decimal separator) and layout B writes `-1234.56
-//! EUR` (dot decimal separator, no thousands separator). The rule that
-//! disambiguates a lone dot is documented on [`parse`]; every input that does
-//! not fit it yields a typed error rather than a panic.
+//! An amount is a count of cents, never a floating point number: this module contains no floating point literals or conversions.
+//! Parsing accepts the two layouts the fixture bank statements use — layout A writes `1.234,56 €` (dot thousands separator, comma decimal separator) and layout B writes `-1234.56 EUR` (dot decimal separator, no thousands separator).
+//! The rule that disambiguates a lone dot is documented on [`parse`]; every input that does not fit it yields a typed error rather than a panic.
 
-/// A money value: an integer minor-unit amount together with the record's
-/// ISO-4217 currency code. The settlement currency is EUR (see the module
-/// doc), but the code is carried per record. This is the domain model behind
-/// gate decision D1 (ADR: money-domain-model): `Transaction` holds it and
-/// display sites construct it from wire rows. The type is inert — it neither
-/// formats nor parses; [`print`] and [`parse`] remain the canonical
-/// conversions. Equality covers both fields: the currency is part of a money
-/// value's identity, mirroring the content-hash semantics, under which a USD
-/// record hashes differently than its EUR twin.
+/// A money value: an integer minor-unit amount together with the record's ISO-4217 currency code.
+/// The settlement currency is EUR (see the module doc), but the code is carried per record.
+/// This is the domain model behind gate decision D1 (ADR: money-domain-model): `Transaction` holds it and display sites construct it from wire rows.
+/// The type is inert — it neither formats nor parses; [`print`] and [`parse`] remain the canonical conversions.
+/// Equality covers both fields: the currency is part of a money value's identity, mirroring the content-hash semantics, under which a USD record hashes differently than its EUR twin.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Money {
     /// The amount in minor units (cents), never a floating point number.
     pub amount: i64,
     /// ISO-4217 code of the currency the amount is counted in (e.g. `EUR`).
-    /// Carried per record even though only one settlement currency is
-    /// supported; the code is stored as given, without validation.
+    /// Carried per record even though only one settlement currency is supported; the code is stored as given, without validation.
     pub currency: String,
 }
 
@@ -56,11 +47,9 @@ pub enum ParseError {
 /// separator: `"1.234,56 €"` → `123456`, `"-12,00"` → `-1200`, `"0,00"` → `0`,
 /// `"1.000"` → `100000`.
 ///
-/// A comma, when present, is always the decimal separator (layout A). Without a
-/// comma, dots are thousands separators only when they split the digits into
-/// valid groups of three; otherwise the last dot is the decimal separator,
-/// which is how layout B's `-1234.56 EUR` is read as `-123456`. `"1.000"`
-/// therefore means one thousand euros, not one euro.
+/// A comma, when present, is always the decimal separator (layout A).
+/// Without a comma, dots are thousands separators only when they split the digits into valid groups of three; otherwise the last dot is the decimal separator, which is how layout B's `-1234.56 EUR` is read as `-123456`.
+/// `"1.000"` therefore means one thousand euros, not one euro.
 pub fn parse(text: &str) -> Result<i64, ParseError> {
     let stripped = strip_currency(text.trim());
     let body = stripped.as_str();
@@ -130,12 +119,8 @@ pub fn parse(text: &str) -> Result<i64, ParseError> {
     }
 }
 
-/// Render minor units into the canonical value-only numeric form, e.g.
-/// `-123456` → `"-1.234,56"` — no currency marker; [`print_with_currency`]
-/// appends the unit for display. Printing then parsing is the identity: the
-/// value-only output is marker-less layout A, which [`parse`] accepts (the
-/// `parses_layout_a_vectors` golden), so the production round-trip
-/// (parsers → `from_parts` → `parse`) is unaffected.
+/// Render minor units into the canonical value-only numeric form, e.g. `-123456` → `"-1.234,56"` — no currency marker; [`print_with_currency`] appends the unit for display.
+/// Printing then parsing is the identity: the value-only output is marker-less layout A, which [`parse`] accepts (the `parses_layout_a_vectors` golden), so the production round-trip (parsers → `from_parts` → `parse`) is unaffected.
 pub fn print(amount: i64) -> String {
     return value_text(amount);
 }
@@ -143,11 +128,7 @@ pub fn print(amount: i64) -> String {
 /// Render minor units as value plus an explicit currency unit: the settlement
 /// currency (`"EUR"`, or an empty code) renders the ` €` form
 /// (`"-1.234,56 €"`), any other code renders as given (`"12,34 USD"`).
-/// Currency-aware display form; DISPLAY-ONLY — [`parse`] does not read this
-/// output; the value-only [`print`] output remains parseable (marker-less
-/// layout A, the `parses_layout_a_vectors` golden), keeping the production
-/// round-trip invariant (the `from_parts` INVARIANT of
-/// [`crate::domain::transaction`]) intact.
+/// Currency-aware display form; DISPLAY-ONLY — [`parse`] does not read this output; the value-only [`print`] output remains parseable (marker-less layout A, the `parses_layout_a_vectors` golden), keeping the production round-trip invariant (the `from_parts` INVARIANT of [`crate::domain::transaction`]) intact.
 pub fn print_with_currency(amount: i64, currency: &str) -> String {
     if currency == "EUR" || currency.len() == 0 {
         return format!("{} €", print(amount));
@@ -155,10 +136,8 @@ pub fn print_with_currency(amount: i64, currency: &str) -> String {
     return format!("{} {}", print(amount), currency);
 }
 
-/// The canonical value-only digits `{sign}{grouped},{cents}` — the ONE source
-/// of the numeric form, used by [`print`] and through it by
-/// [`print_with_currency`], so the two layouts cannot drift. `i64::MIN` goes
-/// through the same `wrapping_sub` magnitude path as every amount: no panic.
+/// The canonical value-only digits `{sign}{grouped},{cents}` — the ONE source of the numeric form, used by [`print`] and through it by [`print_with_currency`], so the two layouts cannot drift.
+/// `i64::MIN` goes through the same `wrapping_sub` magnitude path as every amount: no panic.
 fn value_text(amount: i64) -> String {
     let negative = amount < 0;
     let magnitude = if negative {
@@ -206,8 +185,8 @@ fn is_digit(byte: u8) -> bool {
     return byte >= b'0' && byte <= b'9';
 }
 
-/// Validate the dot thousands grouping: a leading group of one to three digits
-/// followed by groups of exactly three digits. Dot-free digits are valid.
+/// Validate the dot thousands grouping: a leading group of one to three digits followed by groups of exactly three digits.
+/// Dot-free digits are valid.
 fn groups_are_valid(text: &str) -> bool {
     if text.len() == 0 || !all_digits(text, true) {
         return false;

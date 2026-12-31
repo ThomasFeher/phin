@@ -2,14 +2,11 @@
 
 ## Description
 
-Phin is an accounting software for personal finance management. It imports
-bank statements from PDF files and mail notifications from mbox files, then
-stores the resulting transactions in plain, human-editable CSV files. Categories
-are derived on every read from rule files and per-transaction overrides, never
-stored as a fixed enumeration in code. A single core daemon holds the pipeline
-and talks to user interfaces over a JSON-Lines protocol on a local TCP address.
-Everything is idempotent: the data directory is the full state, and re-running
-an import produces the same result.
+Phin is an accounting software for personal finance management.
+It imports bank statements from PDF files and mail notifications from mbox files, then stores the resulting transactions in plain, human-editable CSV files.
+Categories are derived on every read from rule files and per-transaction overrides, never stored as a fixed enumeration in code.
+A single core daemon holds the pipeline and talks to user interfaces over a JSON-Lines protocol on a local TCP address.
+Everything is idempotent: the data directory is the full state, and re-running an import produces the same result.
 
 ## Interfaces
 
@@ -30,25 +27,17 @@ cargo build --workspace
 cargo test --workspace
 ```
 
-The workspace contains the packages `proto`, `core`, `cli`, `tui`, `gui`, the
-two example plugin packages `plugins/importer-rust` and
-`plugins/analysis-rust`, and the integration-test package `tests`. The Python
-example under `plugins/importer-python/` is not a Cargo package and is not
-built. `cargo test --workspace` is the gate every change has to pass.
+The workspace contains the packages `proto`, `core`, `cli`, `tui`, `gui`, the two example plugin packages `plugins/importer-rust` and `plugins/analysis-rust`, and the integration-test package `tests`.
+The Python example under `plugins/importer-python/` is not a Cargo package and is not built.
+`cargo test --workspace` is the gate every change has to pass.
 
 ## Running the daemon + CLI
 
-You normally do not start the daemon by hand: the CLI, the TUI and the GUI all
-connect to a running daemon or spawn one, finding it through the lock file
-`state/core.lock` inside the data directory. An idle daemon exits on its own
-after 15 minutes without commands (the `core.idle_timeout` key, default `900`
-seconds); the interfaces spawn a new one when they find no lock file.
+You normally do not start the daemon by hand: the CLI, the TUI and the GUI all connect to a running daemon or spawn one, finding it through the lock file `state/core.lock` inside the data directory.
+An idle daemon exits on its own after 15 minutes without commands (the `core.idle_timeout` key, default `900` seconds); the interfaces spawn a new one when they find no lock file.
 
-Every interface takes the same two global flags ahead of the command, and only
-`--flag=value` is accepted (`--data-dir=PATH` also selects the data directory
-the daemon works in). This is the usage text `cli/src/args.rs` prints, verbatim
-— the header names the program `phin`, while the binaries actually built are
-`phin-cli`, `phin-tui`, `phin-gui` and `phin-core`:
+Every interface takes the same two global flags ahead of the command, and only `--flag=value` is accepted (`--data-dir=PATH` also selects the data directory the daemon works in).
+This is the usage text `cli/src/args.rs` prints, verbatim — the header names the program `phin`, while the binaries actually built are `phin-cli`, `phin-tui`, `phin-gui` and `phin-core`:
 
 ```text
 usage: phin [GLOBAL FLAGS] COMMAND [ARGUMENTS]
@@ -84,9 +73,8 @@ One session, from an empty data directory to a rendered document:
 ./target/debug/phin-cli --data-dir=/tmp/phin-demo shutdown
 ```
 
-The report writes `/tmp/phin-demo/report/all.md` (the `report/` directory of
-the data directory). The `phin-tui` and `phin-gui` binaries reach the same
-daemon over the same connection-and-spawn path.
+The report writes `/tmp/phin-demo/report/all.md` (the `report/` directory of the data directory).
+The `phin-tui` and `phin-gui` binaries reach the same daemon over the same connection-and-spawn path.
 
 The daemon's own flags (`--serve`, `--address=`, `--port=`, `--data-dir=`,
 `--idle-timeout=`) are normally not needed: the interfaces hand them to the
@@ -95,19 +83,17 @@ child they spawn, and the default address is `127.0.0.1:47623` (the
 
 ## Mail as annotations (matching expenses to purchases)
 
-A main feature: mail refines the expense record without ever creating a
-transaction (requirement R002 — `doc/architecture/architecture.md`, "Mail as
-annotation"). Importing a mailbox file yields *annotations*: a merchant hint
-from a PayPal receipt, the purchased items of an attached invoice. Every
-annotation is matched against the imported transactions automatically.
+A main feature: mail refines the expense record without ever creating a transaction (requirement R002 — `doc/architecture/architecture.md`, "Mail as annotation").
+Importing a mailbox file yields *annotations*: a merchant hint from a PayPal receipt, the purchased items of an attached invoice.
+Every annotation is matched against the imported transactions automatically.
 
 The importer claims a file named `*.mbox` (case-insensitive), or an
 extension-less file that starts with the mbox separator `From ` — the layout
 a Thunderbird profile stores its folders in (`ImapMail/<server>/<Folder>`),
 which phin reads in place and never modifies.
 
-Import the bank statements first — annotations link onto existing transactions —
-then the mailbox. With the bundled fixtures:
+Import the bank statements first — annotations link onto existing transactions — then the mailbox.
+With the bundled fixtures:
 
 ```sh
 ./target/debug/phin-cli --data-dir=/tmp/phin-mail-demo import "$PWD/testdata/bank_a.pdf"
@@ -116,9 +102,7 @@ then the mailbox. With the bundled fixtures:
 # import: added=0; annotations=9; linked=1
 ```
 
-A transaction is a candidate for a mail fact when its amount equals the fact's
-amount, its date lies within ±3 days of the message's `Date:` header, and the
-fact's counterparty hint (if any) appears in the annotation's text or items.
+A transaction is a candidate for a mail fact when its amount equals the fact's amount, its date lies within ±3 days of the message's `Date:` header, and the fact's counterparty hint (if any) appears in the annotation's text or items.
 The outcome decides what happens next:
 
 - exactly one candidate — the annotation links automatically (confidence 0.9);
@@ -141,34 +125,22 @@ that step runs through the CLI.
 
 What the mbox importer extracts:
 
-- **PayPal receipts** — `Subject:` exactly `Your PayPal payment receipt`, with
-  a `Betrag:` line (the amount, printed sign kept) and a `Grund:` line (the
-  counterparty hint). Any other message is ignored unless it carries an
-  attachment.
-- **PDF attachments** — their statement rows are parsed and flattened into the
-  annotation's items (e.g. `2024-02-24 REWE MARKT 12 -34,56 €`); the fact
-  amount is the sum of the rows. Extraction needs poppler's `pdftotext`
-  installed; an attachment that fails to parse still yields the annotation,
-  with empty items.
+- **PayPal receipts** — `Subject:` exactly `Your PayPal payment receipt`, with a `Betrag:` line (the amount, printed sign kept) and a `Grund:` line (the counterparty hint).
+  Any other message is ignored unless it carries an attachment.
+- **PDF attachments** — their statement rows are parsed and flattened into the annotation's items (e.g. `2024-02-24 REWE MARKT 12 -34,56 €`); the fact amount is the sum of the rows.
+  Extraction needs poppler's `pdftotext` installed; an attachment that fails to parse still yields the annotation, with empty items.
 
-The log warning `mail importers never yield transactions (R002)` is expected,
-not an error. Annotations live in `annotations.csv`
-(`id;ref;text;items;source;confidence`) with the mbox they came from as
-provenance; re-importing a mailbox is idempotent — the reader resumes from
-`state/markers.csv`.
+The log warning `mail importers never yield transactions (R002)` is expected, not an error.
+Annotations live in `annotations.csv` (`id;ref;text;items;source;confidence`) with the mbox they came from as provenance; re-importing a mailbox is idempotent — the reader resumes from `state/markers.csv`.
 
 ## Data files
 
-All state lives in the data directory (default: the current working directory,
-configurable): `transactions.csv`, `annotations.csv`, `overrides.csv`,
-`categories.csv`, `rules/*.rules` plus the core-appended `rules/90-learned.txt`
-and `state/` (import markers, `core.lock`). `report/` holds the rendered
-documents the `report` command writes: output, not facts — they are rewritten
-in place and never read back. Storage is append-only CSV; deleting the data
-directory loses everything, copying it to another machine is a full backup.
+All state lives in the data directory (default: the current working directory, configurable): `transactions.csv`, `annotations.csv`, `overrides.csv`, `categories.csv`, `rules/*.rules` plus the core-appended `rules/90-learned.txt` and `state/` (import markers, `core.lock`).
+`report/` holds the rendered documents the `report` command writes: output, not facts — they are rewritten in place and never read back.
+Storage is append-only CSV; deleting the data directory loses everything, copying it to another machine is a full backup.
 
-Test fixtures live in `testdata/` (transactions/categories CSVs, sample rules,
-bank-statement PDFs, mbox files). They are generated, never edited by hand:
+Test fixtures live in `testdata/` (transactions/categories CSVs, sample rules, bank-statement PDFs, mbox files).
+They are generated, never edited by hand:
 
 ```sh
 python3 testdata/generate.py [target-dir]   # defaults to testdata/
@@ -178,15 +150,10 @@ See `testdata/README.md` for what each fixture simulates.
 
 ## Plugins
 
-A plugin is a separate program speaking the Plugin Protocol (JSON-Lines) with
-the core as its only customer. Plugins are configured in `<data dir>/phin.toml`
-by two keys, `plugins` (importers) and `analysis_plugins` (analyses), each an
-array of executable path strings. A relative path resolves against the data
-directory, an absolute path is kept as given; an entry must be executable, and
-the configured path is the ONLY argv element of the plugin process, so a plugin
-that needs arguments is configured through a wrapper script. The core reports
-bad plugin configuration as a configuration problem instead of concluding "no
-plugins are configured".
+A plugin is a separate program speaking the Plugin Protocol (JSON-Lines) with the core as its only customer.
+Plugins are configured in `<data dir>/phin.toml` by two keys, `plugins` (importers) and `analysis_plugins` (analyses), each an array of executable path strings.
+A relative path resolves against the data directory, an absolute path is kept as given; an entry must be executable, and the configured path is the ONLY argv element of the plugin process, so a plugin that needs arguments is configured through a wrapper script.
+The core reports bad plugin configuration as a configuration problem instead of concluding "no plugins are configured".
 
 Three worked examples ship in the repository, each with its own `README.md`:
 

@@ -2,40 +2,16 @@
 // Plan item 6.3 — `list-pending` + `confirm-annotation` THROUGH THE DAEMON
 // (requirement R002, GitHub issue #9's dependency).
 //
-// `core/src/protocol/annotation_work.rs` wires the pair: `list-pending` folds
-// `annotations.csv` by the append-only last-wins rule and lists the rows whose
-// `ref` is EMPTY and whose confidence is exactly `link::CONF_PENDING`, and
-// `confirm-annotation` replaces such a row through the replacement-append of
-// `store_sidefiles::replace_annotation` (link -> target `ref` +
-// `link::CONF_LINKED`; reject -> EMPTY `ref` + `link::CONF_ORPHAN`), the
-// superseded row staying in the file. What THIS file pins is the pair across
-// a PROCESS boundary: a real daemon child (`CARGO_BIN_EXE_phin-core`, the spawn
-// seam's executable AS DATA), a real TCP session behind a real handshake, and
-// real store files under a scratch data directory. That the chain of decision
-// D5 (`RefineWork → AnnotationWork → AnalysisWork → ImportWork →
-// interpret::WiredNowhere`) is what the DAEMON actually runs — both
-// production sites of `core/src/main.rs` — is only checkable here.
+// `core/src/protocol/annotation_work.rs` wires the pair: `list-pending` folds `annotations.csv` by the append-only last-wins rule and lists the rows whose `ref` is EMPTY and whose confidence is exactly `link::CONF_PENDING`, and `confirm-annotation` replaces such a row through the replacement-append of `store_sidefiles::replace_annotation` (link -> target `ref` + `link::CONF_LINKED`; reject -> EMPTY `ref` + `link::CONF_ORPHAN`), the superseded row staying in the file.
+// What THIS file pins is the pair across a PROCESS boundary: a real daemon child (`CARGO_BIN_EXE_phin-core`, the spawn seam's executable AS DATA), a real TCP session behind a real handshake, and real store files under a scratch data directory.
+// That the chain of decision D5 (`RefineWork → AnnotationWork → AnalysisWork → ImportWork → interpret::WiredNowhere`) is what the DAEMON actually runs — both production sites of `core/src/main.rs` — is only checkable here.
 //
-// WHY the store is HAND-BUILT instead of copied from `testdata/`: no fixture
-// produces a PENDING link (the issue #9 message links at once, and the other
-// mail facts match nothing), so the pending row this scenario needs is built
-// through `store_sidefiles::append_annotation` — the very helper the import
-// path uses — and written to the scratch data directory. The fixtures stay
-// READ-ONLY (`plan.md:20-21`, their own `README.md`) and untouched here.
+// WHY the store is HAND-BUILT instead of copied from `testdata/`: no fixture produces a PENDING link (the issue #9 message links at once, and the other mail facts match nothing), so the pending row this scenario needs is built through `store_sidefiles::append_annotation` — the very helper the import path uses — and written to the scratch data directory.
+// The fixtures stay READ-ONLY (`plan.md:20-21`, their own `README.md`) and untouched here.
 //
-// Scratch dirs live under the MODULE-PRIVATE parent
-// `test-scratch-annotation-lifecycle` (the pattern of `view.rs`,
-// `tests/import_lifecycle.rs` and `tests/set_category_lifecycle.rs`: no
-// shared parent, so no test's cleanup can delete another module's tree), AND
-// below the PER-PROCESS segment `p<pid>` under that parent (GitHub issue #11,
-// the pattern of `core/src/technical/fs_atomic.rs`): two concurrent
-// `cargo test --workspace` runs share even the module-private parent, so the
-// process id is what no other run can name or remove. EVERY wait is BOUNDED
-// — a socket deadline on every read, a budgeted `try_wait` poll on every
-// child — and `teardown` runs on EVERY path, so no daemon child outlives its
-// test and no scratch dir is left behind. The free ports are OS-chosen
-// (`bind` on port `0`, read back), so no fixed base range can collide with
-// the other lifecycle files' ports OR another concurrent run's probes.
+// Scratch dirs live under the MODULE-PRIVATE parent `test-scratch-annotation-lifecycle` (the pattern of `view.rs`, `tests/import_lifecycle.rs` and `tests/set_category_lifecycle.rs`: no shared parent, so no test's cleanup can delete another module's tree), AND below the PER-PROCESS segment `p<pid>` under that parent (GitHub issue #11, the pattern of `core/src/technical/fs_atomic.rs`): two concurrent `cargo test --workspace` runs share even the module-private parent, so the process id is what no other run can name or remove.
+// EVERY wait is BOUNDED — a socket deadline on every read, a budgeted `try_wait` poll on every child — and `teardown` runs on EVERY path, so no daemon child outlives its test and no scratch dir is left behind.
+// The free ports are OS-chosen (`bind` on port `0`, read back), so no fixed base range can collide with the other lifecycle files' ports OR another concurrent run's probes.
 // ============================================================================
 
 use std::io::BufRead;
@@ -60,9 +36,7 @@ use proto::event::event_kind;
 use proto::event::reason_name;
 
 /// The event frames of one session, read as far as the session has answered.
-/// Every frame is DECODED with `proto` (`decode_line`), never compared as
-/// bytes: `serde_json` writes the keys of a line in lexicographic order, so a
-/// byte comparison against a doc example would be wrong on both sides.
+/// Every frame is DECODED with `proto` (`decode_line`), never compared as bytes: `serde_json` writes the keys of a line in lexicographic order, so a byte comparison against a doc example would be wrong on both sides.
 #[cfg(test)]
 struct Session {
     /// The read side, with a deadline set at connect time so no read can wait
@@ -94,14 +68,9 @@ fn scratch_root() -> PathBuf {
 /// the cycle-2 review reproduced under genuinely concurrent
 /// `cargo test --workspace` runs of GitHub issue #11.
 
-/// How many times [`create_scratch_dir`] tries to build its directory, and
-/// how many milliseconds it waits between two attempts. The retry SHAPE is
-/// the one `transport_cfg.rs`'s `scratch_dir` proved against the
-/// parent-level race of the review of plan item 3.6b; the VERIFICATION of
-/// the leaf after every attempt and the fail-loud at the end are what the
-/// cycle-2 review of GitHub issue #11 added. FIVE attempts BOUND the loop
-/// so a genuine failure cannot spin, and the sleep sits ONLY between two
-/// attempts.
+/// How many times [`create_scratch_dir`] tries to build its directory, and how many milliseconds it waits between two attempts.
+/// The retry SHAPE is the one `transport_cfg.rs`'s `scratch_dir` proved against the parent-level race of the review of plan item 3.6b; the VERIFICATION of the leaf after every attempt and the fail-loud at the end are what the cycle-2 review of GitHub issue #11 added.
+/// FIVE attempts BOUND the loop so a genuine failure cannot spin, and the sleep sits ONLY between two attempts.
 #[cfg(test)]
 const SCRATCH_CREATE_ATTEMPTS: u64 = 5;
 
@@ -109,18 +78,11 @@ const SCRATCH_CREATE_ATTEMPTS: u64 = 5;
 #[cfg(test)]
 const SCRATCH_CREATE_SLEEP_MS: u64 = 20;
 
-/// Sweep this module's scratch PARENT down to the `p<pid>` segments of
-/// processes that are GONE (GitHub issue #11, cycle-2 review). A run that
-/// crashed or was killed never runs its own cleanup, so its whole segment
-/// stays below the parent forever and the hygiene gate (`find . -name
-/// 'test-scratch*'` reads EMPTY) remains broken until someone deletes the
-/// residue by hand. The sweep therefore runs at the entry of EVERY creation
-/// of this module. It removes NOTHING but an entry whose WHOLE name is
-/// `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before
-/// the removal, so the segment of a LIVE process (another concurrent
-/// `cargo test` run of this workspace, or this very process's own segment)
-/// is never reachable. If `/proc` cannot be read at all, liveness cannot be
-/// told and the sweep does NOTHING rather than guess.
+/// Sweep this module's scratch PARENT down to the `p<pid>` segments of processes that are GONE (GitHub issue #11, cycle-2 review).
+/// A run that crashed or was killed never runs its own cleanup, so its whole segment stays below the parent forever and the hygiene gate (`find . -name 'test-scratch*'` reads EMPTY) remains broken until someone deletes the residue by hand.
+/// The sweep therefore runs at the entry of EVERY creation of this module.
+/// It removes NOTHING but an entry whose WHOLE name is `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before the removal, so the segment of a LIVE process (another concurrent `cargo test` run of this workspace, or this very process's own segment) is never reachable.
+/// If `/proc` cannot be read at all, liveness cannot be told and the sweep does NOTHING rather than guess.
 #[cfg(test)]
 fn sweep_dead_scratch_segments() {
     match std::fs::metadata("/proc") {
@@ -162,14 +124,8 @@ fn sweep_dead_scratch_segments() {
         if pid == std::process::id() {
             continue;
         }
-        // `/proc/<pid>` read again IMMEDIATELY before the removal: only a
-        // pid with NO entry ANY MORE counts as dead. The window in
-        // which the kernel hands that exact pid NUMBER to a new process
-        // between this check and the removal cannot be closed from user
-        // space and is inherited by any pid-based sweep on Linux — which
-        // is exactly why this sweep is a HYGIENE mechanism (reclaiming
-        // crash residue) and NEVER something a test's correctness
-        // depends on.
+        // `/proc/<pid>` read again IMMEDIATELY before the removal: only a pid with NO entry ANY MORE counts as dead.
+        // The window in which the kernel hands that exact pid NUMBER to a new process between this check and the removal cannot be closed from user space and is inherited by any pid-based sweep on Linux — which is exactly why this sweep is a HYGIENE mechanism (reclaiming crash residue) and NEVER something a test's correctness depends on.
         match std::fs::metadata(format!("/proc/{pid}")) {
             Ok(_) => continue,
             Err(_) => {}
@@ -299,9 +255,8 @@ fn free_port() -> i64 {
 
 #[cfg(test)]
 fn executable_path() -> String {
-    // `CARGO_BIN_EXE_phin-core`: the executable of the spawn seam AS DATA (this
-    // toolchain has no `std::process::self_exe_path`). A MISSING variable is an
-    // empty string here, and every caller asserts on the child IT produces.
+    // `CARGO_BIN_EXE_phin-core`: the executable of the spawn seam AS DATA (this toolchain has no `std::process::self_exe_path`).
+    // A MISSING variable is an empty string here, and every caller asserts on the child IT produces.
     match std::env::var("CARGO_BIN_EXE_phin-core") {
         Err(_) => {
             return String::new();
@@ -320,13 +275,8 @@ struct DaemonChild {
     pub nonce: String,
 }
 
-/// Start a REAL daemon child for one scratch data directory: the `phin.toml`
-/// points at the host and the FREE port given, the argv is the one
-/// [`transport::spawn_arguments`] itself builds (so this file pins that
-/// `main.rs`'s `daemon_settings` AGREES on every flag), and the readiness
-/// signal is the daemon's OWN `state/core.lock`, polled through the
-/// transport's OWN `read_lock`. The poll is BOUNDED: a child that never came
-/// up hands back an empty nonce, and every caller asserts on it.
+/// Start a REAL daemon child for one scratch data directory: the `phin.toml` points at the host and the FREE port given, the argv is the one [`transport::spawn_arguments`] itself builds (so this file pins that `main.rs`'s `daemon_settings` AGREES on every flag), and the readiness signal is the daemon's OWN `state/core.lock`, polled through the transport's OWN `read_lock`.
+/// The poll is BOUNDED: a child that never came up hands back an empty nonce, and every caller asserts on it.
 #[cfg(test)]
 fn start_daemon(dir: &PathBuf, host: String, port: i64, idle_seconds: i64) -> DaemonChild {
     match std::fs::write(
@@ -418,13 +368,8 @@ fn daemon_exited(child: &mut std::process::Child) -> bool {
     return false;
 }
 
-/// The ONE teardown every test runs on every path: the child is gone (exited
-/// politely after a `shutdown`, or KILLED as the failure path), the wait for
-/// it stayed bounded, `state/core.lock` is gone when the scenario asked for
-/// the documented exit, and the scratch dir is removed. `complaint` is the
-/// scenario's own failure text, or `None` when the scenario had none — the
-/// teardown never LOSES it, which is what makes a failing assertion still
-/// clean up.
+/// The ONE teardown every test runs on every path: the child is gone (exited politely after a `shutdown`, or KILLED as the failure path), the wait for it stayed bounded, `state/core.lock` is gone when the scenario asked for the documented exit, and the scratch dir is removed.
+/// `complaint` is the scenario's own failure text, or `None` when the scenario had none — the teardown never LOSES it, which is what makes a failing assertion still clean up.
 #[cfg(test)]
 fn teardown(
     daemon: &mut DaemonChild,
@@ -495,13 +440,8 @@ fn read_text(path: &PathBuf) -> String {
     }
 }
 
-/// The pending annotation id the scenario seeds, and the one transaction id
-/// it confirms to: both built through the store's OWN append helpers, exactly
-/// the way the import path builds the store, and written to the scratch data
-/// directory — `annotations.csv` holds EXACTLY one pending row (empty ref,
-/// confidence `link::CONF_PENDING`), and `transactions.csv` EXACTLY one row.
-/// The annotation id is derived from the fixture text like the import's ids,
-/// a stable content hash the daemon's fold must find.
+/// The pending annotation id the scenario seeds, and the one transaction id it confirms to: both built through the store's OWN append helpers, exactly the way the import path builds the store, and written to the scratch data directory — `annotations.csv` holds EXACTLY one pending row (empty ref, confidence `link::CONF_PENDING`), and `transactions.csv` EXACTLY one row.
+/// The annotation id is derived from the fixture text like the import's ids, a stable content hash the daemon's fold must find.
 #[cfg(test)]
 const ANNOTATION_ID: &str = "ann0000iss9";
 
@@ -773,11 +713,8 @@ fn error_code_of(events: &Vec<Event>) -> String {
     return String::new();
 }
 
-/// The `pending` list of the LAST `result` event of a session as
-/// `(annotation, text, source, confidence)` tuples; an empty vec names an
-/// empty list — and NEVER a missing key, which the caller cannot tell apart.
-/// An entry without the pinned shape is a hard failure of THIS helper, so no
-/// scenario can silently read an empty list off a malformed payload.
+/// The `pending` list of the LAST `result` event of a session as `(annotation, text, source, confidence)` tuples; an empty vec names an empty list — and NEVER a missing key, which the caller cannot tell apart.
+/// An entry without the pinned shape is a hard failure of THIS helper, so no scenario can silently read an empty list off a malformed payload.
 #[cfg(test)]
 fn pending_last(events: &Vec<Event>) -> Option<Vec<(String, String, String, f64)>> {
     for index in (0..events.len()).rev() {

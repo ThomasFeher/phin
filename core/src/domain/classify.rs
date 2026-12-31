@@ -1,46 +1,27 @@
 //! Classification: deriving a category for one transaction from rules and
 //! overrides — the pure heart of plan item 1.6.
 //!
-//! Everything this function needs arrives as already-parsed DATA: the
-//! [`transaction::Transaction`] and the [`rule::Rule`] list come from the
-//! technical layer, which reads `transactions.csv` and the `rules/` files; the
-//! [`Override`] list is
-//! the parsed content of `overrides.csv` (planning decision 11: the domain
-//! never reads a file). The category is therefore a pure function of data,
-//! never of the clock, the environment or a hash seed.
+//! Everything this function needs arrives as already-parsed DATA: the [`transaction::Transaction`] and the [`rule::Rule`] list come from the technical layer, which reads `transactions.csv` and the `rules/` files; the [`Override`] list is the parsed content of `overrides.csv` (planning decision 11: the domain never reads a file).
+//! The category is therefore a pure function of data, never of the clock, the environment or a hash seed.
 //!
 //! PRECEDENCE (planning decision 11, run decision 26 "later beats earlier"):
 //! 1. An [`Override`] whose `id` equals the transaction's `id` wins over EVERY
 //!    rule. If several overrides name the same id, the LAST one in the list
 //!    wins, because `overrides.csv` is append-only and a superseded entry stays
 //!    in the file (doc/interfaces/data-files.md).
-//! 2. Otherwise the LAST matching [`rule::Rule`] in list order wins. A caller that
-//!    passes the built-in rules first and the learned rules last therefore gets
-//!    learned > built-in, exactly as plan item 1.6 requires, without this module
-//!    knowing anything about rule files or their numeric filename prefixes.
+//! 2. Otherwise the LAST matching [`rule::Rule`] in list order wins.
+//!    A caller that passes the built-in rules first and the learned rules last therefore gets learned > built-in, exactly as plan item 1.6 requires, without this module knowing anything about rule files or their numeric filename prefixes.
 //! 3. Nothing matched → [`Classification::Unknown`].
 //!
-//! MATCHING is against `transaction.description` ONLY — the merchant text the
-//! plan's "merchant/description pattern" wording and plan item 1.8 build on.
-//! [`rule::PatternKind::Literal`] is a substring test, [`rule::PatternKind::Words`] needs
-//! EVERY listed word to be present, [`rule::PatternKind::Regex`] is
-//! `regex::Regex::is_match`. Word presence is a plain substring test, so
-//! `words:NIGHT` also matches `MIDNIGHT`; tokenizing on punctuation is left to
-//! the pattern author, who can use a `regex:` rule with `\b` instead.
-//! Case handling is documented on [`classify`]:
-//! Literal and Words are ASCII case-INSENSITIVE (fixture descriptions and rule
-//! patterns are UPPER-case while user rules are usually lower-case), Regex is
-//! applied EXACTLY as written, so a regex stays case-sensitive unless its own
-//! pattern says otherwise (e.g. `regex:(?i)rewe`). Regex patterns are left
-//! alone because silently prefixing `(?i)` would change a pattern the user
-//! wrote and validated in plan item 1.5.
+//! MATCHING is against `transaction.description` ONLY — the merchant text the plan's "merchant/description pattern" wording and plan item 1.8 build on.
+//! [`rule::PatternKind::Literal`] is a substring test, [`rule::PatternKind::Words`] needs EVERY listed word to be present, [`rule::PatternKind::Regex`] is `regex::Regex::is_match`.
+//! Word presence is a plain substring test, so `words:NIGHT` also matches `MIDNIGHT`; tokenizing on punctuation is left to the pattern author, who can use a `regex:` rule with `\b` instead.
+//! Case handling is documented on [`classify`]: Literal and Words are ASCII case-INSENSITIVE (fixture descriptions and rule patterns are UPPER-case while user rules are usually lower-case), Regex is applied EXACTLY as written, so a regex stays case-sensitive unless its own pattern says otherwise (e.g. `regex:(?i)rewe`).
+//! Regex patterns are left alone because silently prefixing `(?i)` would change a pattern the user wrote and validated in plan item 1.5.
 //!
-//! REGEX INPUT GUARD: a description longer than [`MAX_REGEX_INPUT`] code points
-//! is never handed to the regular-expression engine, so a pathological pattern
-//! such as `(a+)+b` cannot be driven into catastrophic backtracking by an
-//! arbitrarily long OCR description. Such a transaction can still match
-//! Literal and Words rules; only its Regex rules are skipped. The guard is a
-//! length limit, not a timeout, so it is deterministic and pure.
+//! REGEX INPUT GUARD: a description longer than [`MAX_REGEX_INPUT`] code points is never handed to the regular-expression engine, so a pathological pattern such as `(a+)+b` cannot be driven into catastrophic backtracking by an arbitrarily long OCR description.
+//! Such a transaction can still match Literal and Words rules; only its Regex rules are skipped.
+//! The guard is a length limit, not a timeout, so it is deterministic and pure.
 
 use crate::domain::rule;
 use crate::domain::transaction;
@@ -50,9 +31,8 @@ use crate::domain::transaction;
 /// rule (see the module doc for why).
 pub const MAX_REGEX_INPUT: usize = 512;
 
-/// One parsed `overrides.csv` record: the columns are `id;category;reason`
-/// (doc/interfaces/data-files.md), so the struct mirrors them exactly. It is
-/// built by the technical layer from the CSV line; this module only reads it.
+/// One parsed `overrides.csv` record: the columns are `id;category;reason` (doc/interfaces/data-files.md), so the struct mirrors them exactly.
+/// It is built by the technical layer from the CSV line; this module only reads it.
 #[derive(Debug, Eq, PartialEq)]
 pub struct Override {
     /// The transaction whose classification this record fixes.
@@ -79,11 +59,8 @@ pub enum Classification {
 /// beats every rule, otherwise the LAST matching [`rule::Rule`] in list order wins,
 /// otherwise [`Classification::Unknown`].
 ///
-/// Matching reads `transaction.description` only. Literal and Words patterns
-/// are ASCII case-INSENSITIVE; a Regex pattern is applied exactly as written
-/// and only when the description is at most [`MAX_REGEX_INPUT`] code points
-/// long, which keeps a catastrophic pattern such as `(a+)+b` from ever seeing
-/// an unbounded input.
+/// Matching reads `transaction.description` only.
+/// Literal and Words patterns are ASCII case-INSENSITIVE; a Regex pattern is applied exactly as written and only when the description is at most [`MAX_REGEX_INPUT`] code points long, which keeps a catastrophic pattern such as `(a+)+b` from ever seeing an unbounded input.
 pub fn classify(
     transaction: &transaction::Transaction,
     rules: &Vec<rule::Rule>,
@@ -105,10 +82,8 @@ pub fn classify(
 
 /// Does one rule match the description, honouring the regex length guard?
 ///
-/// `false` for a [`crate::domain::rule::PatternKind::Regex`] rule when `regex_allowed` is false. A
-/// Regex rule whose pattern fails to compile is treated as not matching rather
-/// than a panic; [`crate::domain::rule::parse_rules`] already rejects such
-/// patterns, so this is only defensive.
+/// `false` for a [`crate::domain::rule::PatternKind::Regex`] rule when `regex_allowed` is false.
+/// A Regex rule whose pattern fails to compile is treated as not matching rather than a panic; [`crate::domain::rule::parse_rules`] already rejects such patterns, so this is only defensive.
 fn matches(rule: &rule::Rule, description: &str, regex_allowed: bool) -> bool {
     match rule.kind {
         rule::PatternKind::Literal => {
@@ -144,8 +119,7 @@ fn matches(rule: &rule::Rule, description: &str, regex_allowed: bool) -> bool {
 /// Case-insensitive substring test on ASCII only.
 ///
 /// Non-ASCII code points are compared as-is; only `A`-`Z` fold to `a`-`z`.
-/// An empty needle matches, which cannot happen for rules that
-/// [`crate::domain::rule::parse_rules`] produced.
+/// An empty needle matches, which cannot happen for rules that [`crate::domain::rule::parse_rules`] produced.
 fn contains_ignore_case(description: &str, needle: &str) -> bool {
     let haystack = fold_ascii(description);
     let needle_folded = fold_ascii(needle);

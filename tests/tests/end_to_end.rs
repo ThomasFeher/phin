@@ -1,17 +1,8 @@
 // ============================================================================
 // Plan item 7.4 — THE WHOLE CLI JOURNEY ON THE FIXTURES, END TO END.
 //
-// This file is the ONE journey test of decision D9: ONE scripted user journey
-// (`import` → correct one category → confirm one pending link → analyze →
-// report → run the whole thing a second time) through the `cli` executable and
-// the `core` daemon it spawns, on the READ-ONLY `testdata/` fixtures. Every
-// individual leg of this journey has its own lifecycle test already
-// (`core/tests/{import,set_category,annotation,transport}_lifecycle.rs`,
-// `cli/tests/cli_lifecycle.rs`); what THIS file pins is the SEQUENCE — the
-// plan's Definition-of-Done line "requirements 001-005 demonstrable through the
-// CLI alone, on fixtures" — and above all the second run, which no single-leg
-// test can see: the same commands over the same data directory leave the store
-// BYTE-IDENTICAL.
+// This file is the ONE journey test of decision D9: ONE scripted user journey (`import` → correct one category → confirm one pending link → analyze → report → run the whole thing a second time) through the `cli` executable and the `core` daemon it spawns, on the READ-ONLY `testdata/` fixtures.
+// Every individual leg of this journey has its own lifecycle test already (`core/tests/{import,set_category,annotation,transport}_lifecycle.rs`, `cli/tests/cli_lifecycle.rs`); what THIS file pins is the SEQUENCE — the plan's Definition-of-Done line "requirements 001-005 demonstrable through the CLI alone, on fixtures" — and above all the second run, which no single-leg test can see: the same commands over the same data directory leave the store BYTE-IDENTICAL.
 //
 // WHY THE ASSERTIONS ARE STORE AND LIBRARY ASSERTIONS (decision D10): the CLI
 // is asserted on only for what it RENDERS — the `key=value` result lines and the
@@ -33,16 +24,9 @@
 // records; a FILE the client's own descriptor was created into is no longer held
 // once the client exits.
 //
-// THE SCRATCH DATA DIRECTORY IS the daemon's data directory, below the
-// MODULE-PRIVATE parent `test-scratch-end-to-end` inside this package dir and
-// below the PER-PROCESS segment `p<pid>` (GitHub issue #11: two concurrent
-// `cargo test --workspace` runs share even the module-private parent). The
-// hygiene gate `find . -name 'test-scratch*'` must read EMPTY afterwards, which
-// is why the teardown below runs on EVERY path — including the path where the
-// scenario panicked inside a harness helper, which [`catch_unwind`] converts
-// into an ordinary complaint so the `shutdown` verb (never a kill) and the
-// `cleanup` always happen. Paths are canonicalized because the daemon child
-// resolves the `--data-dir` and the import path through its OWN process.
+// THE SCRATCH DATA DIRECTORY IS the daemon's data directory, below the MODULE-PRIVATE parent `test-scratch-end-to-end` inside this package dir and below the PER-PROCESS segment `p<pid>` (GitHub issue #11: two concurrent `cargo test --workspace` runs share even the module-private parent).
+// The hygiene gate `find . -name 'test-scratch*'` must read EMPTY afterwards, which is why the teardown below runs on EVERY path — including the path where the scenario panicked inside a harness helper, which [`catch_unwind`] converts into an ordinary complaint so the `shutdown` verb (never a kill) and the `cleanup` always happen.
+// Paths are canonicalized because the daemon child resolves the `--data-dir` and the import path through its OWN process.
 //
 // `testdata/` IS THE IMPORT SOURCE AND IS NEVER WRITTEN (`plan.md:20-21`, its
 // own README): the scratch dir is where the daemon writes; the fixture store
@@ -100,9 +84,8 @@ const SCRATCH_CREATE_ATTEMPTS: u64 = 5;
 /// Milliseconds [`create_scratch_dir`] waits before it retries.
 const SCRATCH_CREATE_SLEEP_MS: u64 = 20;
 
-/// The correction's target category, PINNED by the task. Step (b) asserts it IS
-/// a node of the tree `categories.csv` builds, so the literal never names a node
-/// the fixture does not define.
+/// The correction's target category, PINNED by the task.
+/// Step (b) asserts it IS a node of the tree `categories.csv` builds, so the literal never names a node the fixture does not define.
 const TARGET_CATEGORY: &str = "food:supermarket";
 
 /// The ONE file the core appends learned rules to (`data-files.md`): written by
@@ -122,12 +105,8 @@ fn scratch_root() -> PathBuf {
     return PathBuf::from(SCRATCH_PARENT).join(format!("p{}", std::process::id()));
 }
 
-/// Sweep this module's scratch PARENT down to the `p<pid>` segments of processes
-/// that are GONE (GitHub issue #11): a run that crashed leaves its whole segment
-/// behind and would break the hygiene gate forever. Only an entry whose WHOLE
-/// name is `p<digits>` and whose `/proc/<pid>` entry is gone IMMEDIATELY before
-/// the removal is touched; if `/proc` cannot be read at all, liveness cannot be
-/// told and the sweep does NOTHING rather than guess.
+/// Sweep this module's scratch PARENT down to the `p<pid>` segments of processes that are GONE (GitHub issue #11): a run that crashed leaves its whole segment behind and would break the hygiene gate forever.
+/// Only an entry whose WHOLE name is `p<digits>` and whose `/proc/<pid>` entry is gone IMMEDIATELY before the removal is touched; if `/proc` cannot be read at all, liveness cannot be told and the sweep does NOTHING rather than guess.
 fn sweep_dead_scratch_segments() {
     match std::fs::metadata("/proc") {
         Err(_) => {
@@ -252,13 +231,9 @@ fn cleanup(dir: &PathBuf) {
     }
 }
 
-/// The configuration of the scratch data directory: the endpoint the daemon
-/// binds, and the idle timeout the client hands the SPAWNED child. The idle
-/// timeout is 30 SECONDS so the leaked daemon of a FAILED test is gone in half a
-/// minute instead of holding the documented 15 minutes — and far too long to end
-/// the daemon between two calls of this journey. It is NEVER rewritten
-/// mid-journey: the byte-identity of `state/markers.csv` needs the very same
-/// configuration the first call read.
+/// The configuration of the scratch data directory: the endpoint the daemon binds, and the idle timeout the client hands the SPAWNED child.
+/// The idle timeout is 30 SECONDS so the leaked daemon of a FAILED test is gone in half a minute instead of holding the documented 15 minutes — and far too long to end the daemon between two calls of this journey.
+/// It is NEVER rewritten mid-journey: the byte-identity of `state/markers.csv` needs the very same configuration the first call read.
 fn write_data_config(dir: &PathBuf, port: i64) {
     let text = format!(
         "core.address = \"127.0.0.1:{at}\"\ncore.idle_timeout = 30\n",
@@ -304,15 +279,9 @@ fn free_port() -> i64 {
     return last;
 }
 
-/// The sibling rule of decision D5 for one executable of this build:
-/// `<dir of current_exe()'s directory>/../<name>`, tried at EVERY successive
-/// ancestor of that directory. This package owns NO bin target, so
-/// `CARGO_BIN_EXE_*` is unset here and this rule is the one that applies;
-/// walking the executable's OWN ancestors keeps the rule exactly the sibling
-/// rule while assuming NOTHING else about the `target/` layout — this cargo
-/// places an integration-test executable below `build/<pkg>/<hash>/out/` rather
-/// than beside `deps/`, so the one-step rule would not reach the binaries
-/// (accepted addendum I1). The FIRST ancestor tried is the one D5 names.
+/// The sibling rule of decision D5 for one executable of this build: `<dir of current_exe()'s directory>/../<name>`, tried at EVERY successive ancestor of that directory.
+/// This package owns NO bin target, so `CARGO_BIN_EXE_*` is unset here and this rule is the one that applies; walking the executable's OWN ancestors keeps the rule exactly the sibling rule while assuming NOTHING else about the `target/` layout — this cargo places an integration-test executable below `build/<pkg>/<hash>/out/` rather than beside `deps/`, so the one-step rule would not reach the binaries (accepted addendum I1).
+/// The FIRST ancestor tried is the one D5 names.
 fn exe_sibling(name: &str) -> PathBuf {
     let own = match std::env::current_exe() {
         Err(reason) => {
@@ -386,11 +355,8 @@ fn core_bin() -> PathBuf {
     return exe_sibling("phin-core");
 }
 
-/// The READ-ONLY `testdata/` fixture directory as an ABSOLUTE path: the daemon
-/// child reads the import path through its OWN process, and the fixture
-/// directory is the journey's SOURCE, never a place it writes. Integration tests
-/// run with the package dir as their working directory, so the repo file is
-/// found by walking up the parents.
+/// The READ-ONLY `testdata/` fixture directory as an ABSOLUTE path: the daemon child reads the import path through its OWN process, and the fixture directory is the journey's SOURCE, never a place it writes.
+/// Integration tests run with the package dir as their working directory, so the repo file is found by walking up the parents.
 fn fixture_dir() -> PathBuf {
     let mut dir = match std::env::current_dir() {
         Err(reason) => {
@@ -517,14 +483,9 @@ fn global_flags(dir: &PathBuf) -> Vec<String> {
     .to_vec();
 }
 
-/// Copy the two store files the journey starts ON into the daemon's data
-/// directory: `transactions.csv` and `categories.csv` of the READ-ONLY
-/// `testdata/` fixtures — the very two-name list of
-/// `core/tests/set_category_lifecycle.rs::copy_store`. The COPIED
-/// `transactions.csv` is the seeded store the correction targets; the copied
-/// `categories.csv` is what makes `food:supermarket` a node of the tree. Nothing
-/// here copies a rule file: the journey's pre-state is a store with NO rules at
-/// all, which is what step (b) asserts.
+/// Copy the two store files the journey starts ON into the daemon's data directory: `transactions.csv` and `categories.csv` of the READ-ONLY `testdata/` fixtures — the very two-name list of `core/tests/set_category_lifecycle.rs::copy_store`.
+/// The COPIED `transactions.csv` is the seeded store the correction targets; the copied `categories.csv` is what makes `food:supermarket` a node of the tree.
+/// Nothing here copies a rule file: the journey's pre-state is a store with NO rules at all, which is what step (b) asserts.
 fn copy_store(fixtures: &PathBuf, dir: &PathBuf) -> Vec<String> {
     let mut complaints = Vec::<String>::new();
     for name in ["transactions.csv", "categories.csv"].iter() {
@@ -579,12 +540,9 @@ fn lock_is_present(dir: &PathBuf) -> bool {
 /// way an interface ends a daemon (no interface ever KILLS one), followed by the
 /// bounded poll that shows the child left.
 ///
-/// THE POLL: the daemon child of this journey is the CLI's child, never a child
-/// of THIS test, so there is no handle for a `try_wait`. The bounded poll is
-/// therefore taken on the two things the daemon itself does when it leaves: it
-/// removes its OWN lock file (the rule that no interface ever removes a lock),
-/// and it releases the endpoint it held — proven by naming that very address
-/// again. Both are BOUNDED (100 polls of 100 ms).
+/// THE POLL: the daemon child of this journey is the CLI's child, never a child of THIS test, so there is no handle for a `try_wait`.
+/// The bounded poll is therefore taken on the two things the daemon itself does when it leaves: it removes its OWN lock file (the rule that no interface ever removes a lock), and it releases the endpoint it held — proven by naming that very address again.
+/// Both are BOUNDED (100 polls of 100 ms).
 fn shutdown_daemon(dir: &PathBuf, port: i64) -> Vec<String> {
     let mut complaints = Vec::<String>::new();
     let mut words = global_flags(dir);
@@ -621,11 +579,9 @@ fn shutdown_daemon(dir: &PathBuf, port: i64) -> Vec<String> {
     return complaints;
 }
 
-/// The integer a rendered `result` line carries for `key`: the payload pairs of
-/// a `result` event are `key=value` segments joined by `; ` AFTER the `<cmd>: `
-/// header, so the value of a key reaches to the next `; ` separator or the end of
-/// the line. The header is cut off FIRST — the first payload pair sits right
-/// behind it. `None` names a key that is absent, or a value that is no integer.
+/// The integer a rendered `result` line carries for `key`: the payload pairs of a `result` event are `key=value` segments joined by `; ` AFTER the `<cmd>: ` header, so the value of a key reaches to the next `; ` separator or the end of the line.
+/// The header is cut off FIRST — the first payload pair sits right behind it.
+/// `None` names a key that is absent, or a value that is no integer.
 fn rendered_value(line: &str, key: &str) -> Option<i64> {
     let payload = match line.find(": ") {
         None => line,
@@ -730,12 +686,8 @@ fn last_wins_overrides(rows: &[Override]) -> Vec<&Override> {
     return kept;
 }
 
-/// The net cell of the row that names `path`, `None` when the row is there but
-/// its net cell is not money. An ABSENT category row is the [`result::Cell`]
-/// default of a fresh bucket: a category holding no transaction holds no row at
-/// all, and its income, expense and net are all 0 — so the comparison below
-/// reads the missing row as 0, which is how the `food:supermarket` row of the
-/// BEFORE table enters the comparison (it IS new in the after table).
+/// The net cell of the row that names `path`, `None` when the row is there but its net cell is not money.
+/// An ABSENT category row is the [`result::Cell`] default of a fresh bucket: a category holding no transaction holds no row at all, and its income, expense and net are all 0 — so the comparison below reads the missing row as 0, which is how the `food:supermarket` row of the BEFORE table enters the comparison (it IS new in the after table).
 fn net_of(
     table: &result::Table,
     path: &str,
@@ -768,13 +720,8 @@ fn net_of(
 /// The sum of the `net` column OVER THE ROWS THAT PARTITION THE STORE: the rows
 /// naming a ROOT of the tree plus the grouped `unknown` row.
 ///
-/// WHY NOT OVER EVERY ROW: a category's row covers that category AND every
-/// descendant, each transaction exactly ONCE (the roll-up of
-/// `analyse_categories`), so summing EVERY row of the table counts a transaction
-/// once per ancestor row. The correction therefore moves the whole-column sum by
-/// the moved amount for each extra ancestor row the moved transactions gained —
-/// pinned below as its own assertion — and the CONSERVATION of the store's money
-/// is taken over the partition, which holds each transaction exactly once.
+/// WHY NOT OVER EVERY ROW: a category's row covers that category AND every descendant, each transaction exactly ONCE (the roll-up of `analyse_categories`), so summing EVERY row of the table counts a transaction once per ancestor row.
+/// The correction therefore moves the whole-column sum by the moved amount for each extra ancestor row the moved transactions gained — pinned below as its own assertion — and the CONSERVATION of the store's money is taken over the partition, which holds each transaction exactly once.
 fn net_over_partition(table: &result::Table, tree: &Tree, net_column: usize) -> Option<i64> {
     let mut total: i64 = 0;
     for row in table.rows.iter() {
@@ -806,9 +753,8 @@ fn net_over_partition(table: &result::Table, tree: &Tree, net_column: usize) -> 
     return Some(total);
 }
 
-/// The whole journey, with the complaints COLLECTED so the caller can still end
-/// the daemon and clean the scratch dir when a step failed. Every message names
-/// its STEP LETTER and quotes what the CLI's own output FILES held.
+/// The whole journey, with the complaints COLLECTED so the caller can still end the daemon and clean the scratch dir when a step failed.
+/// Every message names its STEP LETTER and quotes what the CLI's own output FILES held.
 fn journey(dir: &PathBuf, port: &i64) -> Vec<String> {
     let mut complaints = Vec::<String>::new();
     let fixtures = fixture_dir();
@@ -946,14 +892,8 @@ fn journey(dir: &PathBuf, port: &i64) -> Vec<String> {
     let nonce_of_the_journey = lock_nonce(dir);
 
     // ---- step (b): the PRE-STATE of the analysis, read through the library.
-    // Entries come in `transactions.csv` order, so the first entry the view
-    // cannot classify is the target — and the correction's TRANSACTION id is
-    // taken from the VIEW, never scraped from the CLI's text. The task brief's
-    // parenthetical "(there are 6)" counts the unknowns of a store that ALSO
-    // carries the fixture `rules/sample.rules` (`core/src/technical/view.rs`'s
-    // own fixture test); this journey copies NO rule file, so every stored
-    // transaction is unknown before the correction — the very evidence that a
-    // category is derived, not stored.
+    // Entries come in `transactions.csv` order, so the first entry the view cannot classify is the target — and the correction's TRANSACTION id is taken from the VIEW, never scraped from the CLI's text.
+    // The task brief's parenthetical "(there are 6)" counts the unknowns of a store that ALSO carries the fixture `rules/sample.rules` (`core/src/technical/view.rs`'s own fixture test); this journey copies NO rule file, so every stored transaction is unknown before the correction — the very evidence that a category is derived, not stored.
     let (tree, tree_complaints) = analyse_categories::category_tree_at(dir);
     for complaint in tree_complaints.iter() {
         complaints.push(format!("step (b): categories.csv: {complaint}"));
@@ -1054,9 +994,8 @@ fn journey(dir: &PathBuf, port: &i64) -> Vec<String> {
         ));
     }
 
-    // ---- step (d): THE CORRECTION: a TRANSACTION id from the view, the pinned
-    // category, the fixed reason `user`. The store side is the override plus the
-    // learned rule, and the view shows the result because it DERIVES it.
+    // ---- step (d): THE CORRECTION: a TRANSACTION id from the view, the pinned category, the fixed reason `user`.
+    // The store side is the override plus the learned rule, and the view shows the result because it DERIVES it.
     let transactions_path = dir.join("transactions.csv");
     let transactions_before = read_bytes(&transactions_path);
     let mut words = global_flags(dir);
@@ -1132,10 +1071,8 @@ fn journey(dir: &PathBuf, port: &i64) -> Vec<String> {
         ));
         return complaints;
     }
-    // R004's second half, and the reviewer's question "what if a category were
-    // STORED per transaction?": the correction appended `overrides.csv` and one
-    // learned rule and touched NOT ONE BYTE of `transactions.csv`. A stored
-    // category column would have rewritten the fact file.
+    // R004's second half, and the reviewer's question "what if a category were STORED per transaction?": the correction appended `overrides.csv` and one learned rule and touched NOT ONE BYTE of `transactions.csv`.
+    // A stored category column would have rewritten the fact file.
     if read_bytes(&transactions_path) != transactions_before {
         complaints.push(
             "step (d): transactions.csv changed bytes, although the correction only appends overrides.csv and one learned rule".to_string(),
@@ -1363,9 +1300,8 @@ fn journey(dir: &PathBuf, port: &i64) -> Vec<String> {
             "step (e): the net of the store's partition rows went from {before_partition} to {after_partition} although the correction merely reclassified"
         ));
     }
-    // The WHOLE-COLUMN sum, by contrast, moves by exactly the moved total — the
-    // one extra roll-up row the moved transactions gained (`food`). Pinned so no
-    // reader can mistake the partition sum for the column sum.
+    // The WHOLE-COLUMN sum, by contrast, moves by exactly the moved total — the one extra roll-up row the moved transactions gained (`food`).
+    // Pinned so no reader can mistake the partition sum for the column sum.
     if after_all - before_all != moved_total {
         complaints.push(format!(
             "step (e): the whole net column moved by {}, the roll-up of the moved transactions adds exactly one ancestor row ({moved_total})",
@@ -1531,9 +1467,8 @@ fn journey(dir: &PathBuf, port: &i64) -> Vec<String> {
             ));
         }
     }
-    // The SECOND write of the SAME document: the very same bytes, and the
-    // previous document kept in the plain-append `.bak` the `fs_atomic` contract
-    // promises. The `.bak` is EXPECTED here, it is no leftover.
+    // The SECOND write of the SAME document: the very same bytes, and the previous document kept in the plain-append `.bak` the `fs_atomic` contract promises.
+    // The `.bak` is EXPECTED here, it is no leftover.
     let mut words = global_flags(dir);
     words.push("report".to_string());
     words.push("markdown".to_string());
@@ -1571,9 +1506,8 @@ fn journey(dir: &PathBuf, port: &i64) -> Vec<String> {
         }
     }
 
-    // ---- step (i): THE NO-OP SECOND RUN. Five store files are snapshotted as
-    // BYTES, the same commands run again, and the assertion is the BYTE
-    // COMPARISON — "the CLI said added=0" is the side evidence, never the point.
+    // ---- step (i): THE NO-OP SECOND RUN.
+    // Five store files are snapshotted as BYTES, the same commands run again, and the assertion is the BYTE COMPARISON — "the CLI said added=0" is the side evidence, never the point.
     let snapshot_files: [(&str, PathBuf); 5] = [
         ("transactions.csv", dir.join("transactions.csv")),
         ("annotations.csv", dir.join("annotations.csv")),
@@ -1708,11 +1642,8 @@ fn journey(dir: &PathBuf, port: &i64) -> Vec<String> {
         }
     }
 
-    // ---- step (j): ONE daemon served the whole journey. The nonce is taken
-    // right AFTER the first call (before it there is no lock file at all — that
-    // very first call is what spawns the daemon) and compared at the end: a
-    // SPAWNED daemon writes a FRESH nonce, so the equal nonce proves no second
-    // daemon was started.
+    // ---- step (j): ONE daemon served the whole journey.
+    // The nonce is taken right AFTER the first call (before it there is no lock file at all — that very first call is what spawns the daemon) and compared at the end: a SPAWNED daemon writes a FRESH nonce, so the equal nonce proves no second daemon was started.
     let at_the_end = lock_nonce(dir);
     if nonce_of_the_journey != at_the_end {
         complaints.push(format!(

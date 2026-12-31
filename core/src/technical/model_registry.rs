@@ -1,11 +1,7 @@
 //! The built-in, hash-pinned decision-model registry (issue #16, D24/D29).
 //!
-//! A configured `classifier.model` names a registry id, and the registry is
-//! the ONLY place a model can come from: no arbitrary URL, no discovery. Every
-//! file of every entry carries a pinned sha256 digest, so the download of
-//! [`crate::technical::model_store`] can verify the EXACT bytes it got before
-//! they are written into the cache, and an id the registry does not list is a
-//! warning that turns the classifier off, never a fetch of something else.
+//! A configured `classifier.model` names a registry id, and the registry is the ONLY place a model can come from: no arbitrary URL, no discovery.
+//! Every file of every entry carries a pinned sha256 digest, so the download of [`crate::technical::model_store`] can verify the EXACT bytes it got before they are written into the cache, and an id the registry does not list is a warning that turns the classifier off, never a fetch of something else.
 //!
 //! The three digests below were produced by downloading the three files once
 //! from the `https://huggingface.co/<id>/resolve/main/<file>` URLs and running
@@ -18,19 +14,13 @@
 /// `doc/architecture/data-files.md`.
 pub const DEFAULT_MODEL_ID: &str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2";
 
-/// The base URL the three registry URLs below sit on — the shape of
-/// `resolve/main/<file>` a browser opens for the model card. Every spelled-out
-/// URL of [`DEFAULT_MODEL_FILES`] begins with this base; the test
-/// [`the_registry_entries_are_the_default_model_alone`] checks it, hence the
-/// `cfg(test)` (the URLs themselves are spelled out in production, the base
-/// only names them for the check).
+/// The base URL the three registry URLs below sit on — the shape of `resolve/main/<file>` a browser opens for the model card.
+/// Every spelled-out URL of [`DEFAULT_MODEL_FILES`] begins with this base; the test [`the_registry_entries_are_the_default_model_alone`] checks it, hence the `cfg(test)` (the URLs themselves are spelled out in production, the base only names them for the check).
 #[cfg(test)]
 const MODEL_URL_BASE: &str = "https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2/resolve/main/";
 
-/// One file of a registry entry: the file name inside the cache directory,
-/// the URL it comes from, and the lowercase hex sha256 the downloaded bytes
-/// MUST have. The digest is part of the pin (D24): a byte that differs from
-/// it means the file is not this model, and the download is refused.
+/// One file of a registry entry: the file name inside the cache directory, the URL it comes from, and the lowercase hex sha256 the downloaded bytes MUST have.
+/// The digest is part of the pin (D24): a byte that differs from it means the file is not this model, and the download is refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ModelFileSpec {
     /// The file name of this file inside the model's cache directory.
@@ -100,9 +90,8 @@ pub fn lookup(id: &str) -> Option<&'static ModelSpec> {
 
 #[test]
 fn lookup_unknown_id_returns_none() {
-    // An id the registry does not list resolves to NOTHING: not a guess, not
-    // the closest entry, not the default one. The empty id and the near-miss
-    // of the pinned id are misses too.
+    // An id the registry does not list resolves to NOTHING: not a guess, not the closest entry, not the default one.
+    // The empty id and the near-miss of the pinned id are misses too.
     assert!(lookup("some/other-model").is_none());
     assert!(lookup("").is_none());
     assert!(lookup("sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2-x").is_none());

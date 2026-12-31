@@ -1,14 +1,6 @@
 // ============================================================================
-// T10 — `main_open_assign`: the LOCAL token `assign-categories` is
-// intercepted before `cli::args::parse_verb` can refuse it (the line never
-// becomes a wire command, and the log shows no "unknown command" complaint),
-// and opening the screen FETCHES both listings through the
-// [`CommandRunner`] seam — the fixture `result` payloads of this very test
-// carry the doc's `list-unclassified` / `list-categories` tables, decoded
-// with `cli::render::tables_of` exactly like the real binary's runner would
-// be handed. From there the mutations chain `add-category` BEFORE
-// `set-category` (reason `user`) and the refresh re-fetches and CLAMPS the
-// pick onto the row that took the placed entry's place.
+// T10 — `main_open_assign`: the LOCAL token `assign-categories` is intercepted before `cli::args::parse_verb` can refuse it (the line never becomes a wire command, and the log shows no "unknown command" complaint), and opening the screen FETCHES both listings through the [`CommandRunner`] seam — the fixture `result` payloads of this very test carry the doc's `list-unclassified` / `list-categories` tables, decoded with `cli::render::tables_of` exactly like the real binary's runner would be handed.
+// From there the mutations chain `add-category` BEFORE `set-category` (reason `user`) and the refresh re-fetches and CLAMPS the pick onto the row that took the placed entry's place.
 // ============================================================================
 
 use std::collections::VecDeque;

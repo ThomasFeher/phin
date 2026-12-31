@@ -8,12 +8,8 @@
 //! press DOES. It imports no terminal-event crate and reaches for no streams:
 //! the binary (`main`) translates the concrete key events of the terminal
 //! crate into [`KeyInfo`] values, feeds them to [`TuiApp::handle_key`], and
-//! hands the [`Control`] answer to its event loop; the rendering is the pure
-//! [`TuiApp::draw`], which takes a ratatui `Frame` and renders two panes —
-//! the scrollable log and the `phin>` input line. That split is what lets
-//! `tests/app_purity.rs` gate the module's headlessness (the mirror of the
-//! GUI's `model_headless` gate) and lets [`TuiApp::draw`] be asserted against
-//! ratatui's `TestBackend` right in this module's own tests.
+//! hands the [`Control`] answer to its event loop; the rendering is the pure [`TuiApp::draw`], which takes a ratatui `Frame` and renders two panes — the scrollable log and the `phin>` input line.
+//! That split is what lets `tests/app_purity.rs` gate the module's headlessness (the mirror of the GUI's `model_headless` gate) and lets [`TuiApp::draw`] be asserted against ratatui's `TestBackend` right in this module's own tests.
 //!
 //! The commands themselves are NOT re-implemented here: every flushed input
 //! line goes through the SAME [`crate::model::SessionModel`] the REPL uses
@@ -78,8 +74,8 @@ use ratatui::widgets::Paragraph;
 
 /// What a key press left the event loop with to do: keep running, or end the
 /// interface (the local `quit`/`exit`, or Ctrl-C / Ctrl-D on an empty input
-/// line). Ending the TUI NEVER sends `shutdown` (D9) — that is exactly the
-/// command [`SessionModel::handle_line`] never runs for a local end.
+/// line).
+/// Ending the TUI NEVER sends `shutdown` (D9) — that is exactly the command [`SessionModel::handle_line`] never runs for a local end.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Control {
     /// Keep the event loop running.
@@ -88,11 +84,8 @@ pub enum Control {
     Break,
 }
 
-/// The key facts [`TuiApp`] cares about, in the app's OWN vocabulary: the
-/// binary translates the concrete key events of the terminal crate into
-/// these, so THIS module imports nothing from that crate (the purity gate
-/// pins it). Any key the app does not know arrives as [`KeyInfo::Other`] and
-/// changes nothing.
+/// The key facts [`TuiApp`] cares about, in the app's OWN vocabulary: the binary translates the concrete key events of the terminal crate into these, so THIS module imports nothing from that crate (the purity gate pins it).
+/// Any key the app does not know arrives as [`KeyInfo::Other`] and changes nothing.
 #[derive(Debug, PartialEq, Eq)]
 pub enum KeyInfo {
     /// A printable character: inserted at the cursor.
@@ -144,13 +137,8 @@ pub enum Mode {
     Assign(AssignScreen),
 }
 
-/// The latest-phase fraction of the in-flight command (T3, issue #22): the
-/// most recent `progress` frame AS THE WIRE CARRIED IT — the wire carries no
-/// phase identity, so "latest phase" IS the most recent frame. The shape
-/// mirrors the GUI's `ProgressSnapshot` (a separate crate-local type: `gui`
-/// is not a `tui` dependency); the view clamps `done` when it draws (the raw
-/// counters may exceed `total` or be negative — the model stores and never
-/// panics).
+/// The latest-phase fraction of the in-flight command (T3, issue #22): the most recent `progress` frame AS THE WIRE CARRIED IT — the wire carries no phase identity, so "latest phase" IS the most recent frame.
+/// The shape mirrors the GUI's `ProgressSnapshot` (a separate crate-local type: `gui` is not a `tui` dependency); the view clamps `done` when it draws (the raw counters may exceed `total` or be negative — the model stores and never panics).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProgressState {
     /// The command the frame names, as the wire's `cmd` carried it.
@@ -168,9 +156,8 @@ pub struct ProgressState {
     pub unit: Option<String>,
 }
 
-/// The state of the TUI: the log shown, the input line with its cursor, and
-/// the mode. No streams, no terminal crate, no sockets — see the module's
-/// purity gate.
+/// The state of the TUI: the log shown, the input line with its cursor, and the mode.
+/// No streams, no terminal crate, no sockets — see the module's purity gate.
 #[derive(Debug)]
 pub struct TuiApp {
     /// The input line, as characters, with the cursor BETWEEN them (index
@@ -178,26 +165,19 @@ pub struct TuiApp {
     pub input: Vec<char>,
     /// The cursor index into `input`.
     pub cursor: usize,
-    /// Everything the interface has shown, oldest first, ONE entry per
-    /// `SessionModel::out` entry (a multi-line entry stays one entry and is
-    /// split into display rows only when drawn). The log is capped at
-    /// [`LOG_MAX_LINES`] entries, oldest dropped.
+    /// Everything the interface has shown, oldest first, ONE entry per `SessionModel::out` entry (a multi-line entry stays one entry and is split into display rows only when drawn).
+    /// The log is capped at [`LOG_MAX_LINES`] entries, oldest dropped.
     pub log: Vec<String>,
     /// The screen mode: [`Mode::Prompt`] of T9 or [`Mode::Assign`] of T10.
     pub mode: Mode,
-    /// The rows a [`KeyInfo::PageUp`] / [`KeyInfo::PageDown`] scrolls by:
-    /// the log-pane height the binary knows (terminal height minus the
-    /// input row). `draw` never needs it; the scroll keys do.
+    /// The rows a [`KeyInfo::PageUp`] / [`KeyInfo::PageDown`] scrolls by: the log-pane height the binary knows (terminal height minus the input row).
+    /// `draw` never needs it; the scroll keys do.
     pub page_height: usize,
-    /// How many rows the log is scrolled BACK from its bottom. `0` means
-    /// "stuck to the bottom" (the smart scroll: new entries keep the bottom
-    /// view while this is `0`, and a scrolled-back reader is not yanked).
+    /// How many rows the log is scrolled BACK from its bottom.
+    /// `0` means "stuck to the bottom" (the smart scroll: new entries keep the bottom view while this is `0`, and a scrolled-back reader is not yanked).
     scrollback: usize,
-    /// A command started through the [`CommandRunner`] seam is RUNNING (T4,
-    /// the live state): while set, the prompt log carries a `working…` row,
-    /// the assign screen's status row names it, and new submits are ignored
-    /// (the pinned choice of T4: no cancel exists). The binary clears it on
-    /// the command's [`Activity::Outcome`] through [`TuiApp::apply_activity`].
+    /// A command started through the [`CommandRunner`] seam is RUNNING (T4, the live state): while set, the prompt log carries a `working…` row, the assign screen's status row names it, and new submits are ignored (the pinned choice of T4: no cancel exists).
+    /// The binary clears it on the command's [`Activity::Outcome`] through [`TuiApp::apply_activity`].
     pub busy: bool,
     /// The kind of the in-flight command, [`None`] while idle: decides what
     /// the arriving events mean to the fold ( [`CommandKind`]).
@@ -227,11 +207,8 @@ pub struct TuiApp {
     staged_categories: Option<Vec<CategoryRow>>,
 }
 
-/// The hard cap of [`TuiApp::log`]: at most this many entries are kept, the
-/// oldest dropped when a new entry pushes past it (the edge case of T9:
-/// "huge logs — cap at 10k lines, drop oldest"). A session of a few tens of
-/// thousands of event lines is a scrollback viewer's problem, not a memory
-/// problem; the boundary is this constant.
+/// The hard cap of [`TuiApp::log`]: at most this many entries are kept, the oldest dropped when a new entry pushes past it (the edge case of T9: "huge logs — cap at 10k lines, drop oldest").
+/// A session of a few tens of thousands of event lines is a scrollback viewer's problem, not a memory problem; the boundary is this constant.
 pub const LOG_MAX_LINES: usize = 10_000;
 
 /// The prompt prefix of the input row (plus one space): what the user types
@@ -325,9 +302,8 @@ pub const SPINNER_GLYPHS: [char; 4] = ['|', '/', '-', '\\'];
 /// fetch listed, the picked row of each, which list the arrows move, the
 /// optional new-category name input, and the busy mirror of the app's live
 /// state (T4: the status row says `working…` while a screen command runs and
-/// the keys answer nothing). [`AssignScreen::handle`] is the PURE state
-/// machine: one key press answers the [`ScreenAction`]s it means; the app
-/// runs them through the [`CommandRunner`] seam one at a time and re-fetches.
+/// the keys answer nothing).
+/// [`AssignScreen::handle`] is the PURE state machine: one key press answers the [`ScreenAction`]s it means; the app runs them through the [`CommandRunner`] seam one at a time and re-fetches.
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub struct AssignScreen {
     pub entries: Vec<UnclassifiedRow>,
@@ -358,13 +334,8 @@ impl AssignScreen {
 
     /// One key press on the screen, PURE: the arrows move within the focused
     /// list (the indices never leave the lists they index), `Tab` switches
-    /// focus, `Enter` picks (entry list → category list, category list →
-    /// [`ScreenAction::SetCategory`]), `n` opens the name input, `Enter` in
-    /// the input emits [`ScreenAction::AddCategoryNew`] with the typed name
-    /// (the EMPTY name emits NO command, the GUI T7 rule), `Esc` in the input
-    /// closes it. Leaving the screen (`Esc`/`q` outside the input) is the
-    /// APP's doing — it owns the [`Mode`] — so `handle` answers nothing for
-    /// those keys.
+    /// focus, `Enter` picks (entry list → category list, category list → [`ScreenAction::SetCategory`]), `n` opens the name input, `Enter` in the input emits [`ScreenAction::AddCategoryNew`] with the typed name (the EMPTY name emits NO command, the GUI T7 rule), `Esc` in the input closes it.
+    /// Leaving the screen (`Esc`/`q` outside the input) is the APP's doing — it owns the [`Mode`] — so `handle` answers nothing for those keys.
     pub fn handle(&mut self, key: KeyInfo) -> Vec<ScreenAction> {
         if self.focus == Focus::NameInput {
             return self.handle_name_key(key);
@@ -505,14 +476,9 @@ impl AssignScreen {
         return Vec::new();
     }
 
-    /// The three regions of the screen: the entry list with the picked row
-    /// marked `>`, the picked entry's details on one row, the category list
-    /// (plus the optional name-input row below it), and the status row of
-    /// key hints. An EMPTY entry list is the screen's `nothing unclassified`
-    /// row — the list Enter/Esc leaves from. `progress` is the app's
-    /// latest-phase fraction (T3): while a screen command runs, the busy
-    /// status row APPENDS the fraction text when it is set (D4-A — no new
-    /// row, no layout change here).
+    /// The three regions of the screen: the entry list with the picked row marked `>`, the picked entry's details on one row, the category list (plus the optional name-input row below it), and the status row of key hints.
+    /// An EMPTY entry list is the screen's `nothing unclassified` row — the list Enter/Esc leaves from.
+    /// `progress` is the app's latest-phase fraction (T3): while a screen command runs, the busy status row APPENDS the fraction text when it is set (D4-A — no new row, no layout change here).
     fn draw(&self, frame: &mut Frame, progress: Option<&ProgressState>) {
         let area = frame.area();
         let layout = Layout::vertical([
@@ -855,20 +821,16 @@ impl TuiApp {
                 self.cursor = 0;
                 let words = split_words(line.as_str());
                 if self.busy {
-                    // The pinned choice of T4: while a command runs, new
-                    // submits are IGNORED (the status says `working…`; no
-                    // cancel exists). The local ends still end the interface
-                    // — the running command is abandoned with the process.
+                    // The pinned choice of T4: while a command runs, new submits are IGNORED (the status says `working…`; no cancel exists).
+                    // The local ends still end the interface — the running command is abandoned with the process.
                     if words.len() == 1 && (words[0] == "exit" || words[0] == "quit") {
                         return Control::Break;
                     }
                     return Control::Continue;
                 }
                 if local_screen_command(&words) == Some(ScreenCommand::Assign) {
-                    // The assign screen opens with a FRESH pair of listings
-                    // QUEUED (always fetch on OPEN: a re-entry without a
-                    // fetch would show a stale list). The screen starts
-                    // EMPTY and ingests each half on its fetch outcome.
+                    // The assign screen opens with a FRESH pair of listings QUEUED (always fetch on OPEN: a re-entry without a fetch would show a stale list).
+                    // The screen starts EMPTY and ingests each half on its fetch outcome.
                     self.mode = Mode::Assign(AssignScreen::new(Vec::new(), Vec::new()));
                     self.queue_assign_fetches();
                     self.pump_queue(model, runner);
@@ -968,10 +930,8 @@ impl TuiApp {
         });
     }
 
-    /// Start QUEUED screen commands as the runner takes them: ONE at a time
-    /// (two commands never overlap the single session), in the order the
-    /// screen asked. A refused start appends the `lost:` line the model
-    /// appends for a refused command and moves on to the next queued one.
+    /// Start QUEUED screen commands as the runner takes them: ONE at a time (two commands never overlap the single session), in the order the screen asked.
+    /// A refused start appends the `lost:` line the model appends for a refused command and moves on to the next queued one.
     fn pump_queue(&mut self, model: &mut SessionModel, runner: &mut dyn CommandRunner) {
         while !self.busy {
             let Some(next) = self.pending.pop_front() else {
@@ -999,26 +959,16 @@ impl TuiApp {
         }
     }
 
-    /// Drain EVERYTHING the runner has to hand right now — never blocking,
-    /// the binary calls this after every key and every poll timeout of its
-    /// event loop. Against a scripted fake that releases at once this drains
-    /// a whole command; against the real runner it is the activity the
-    /// worker thread already read from the socket.
+    /// Drain EVERYTHING the runner has to hand right now — never blocking, the binary calls this after every key and every poll timeout of its event loop.
+    /// Against a scripted fake that releases at once this drains a whole command; against the real runner it is the activity the worker thread already read from the socket.
     pub fn pump(&mut self, runner: &mut dyn CommandRunner, model: &mut SessionModel) {
         while let Some(activity) = runner.poll() {
             self.apply_activity(activity, model, runner);
         }
     }
 
-    /// Apply ONE piece of the in-flight command's activity (the fold the
-    /// binary drives as its runner hands it out): the spinner turns, an
-    /// event renders into the model's `out` — or, for a listing the assign
-    /// screen asked, STAGES its `result` table — and the outcome clears the
-    /// busy state, appends the outcome line through the model's own fold
-    /// (the very entries [`SessionModel::handle_line`] produces), commits a
-    /// staged listing into the screen that asked for it, and lets the next
-    /// queued screen command run. A screen left while its fetch ran drops
-    /// the staged rows (the stale rule of T10: nothing stale is shown).
+    /// Apply ONE piece of the in-flight command's activity (the fold the binary drives as its runner hands it out): the spinner turns, an event renders into the model's `out` — or, for a listing the assign screen asked, STAGES its `result` table — and the outcome clears the busy state, appends the outcome line through the model's own fold (the very entries [`SessionModel::handle_line`] produces), commits a staged listing into the screen that asked for it, and lets the next queued screen command run.
+    /// A screen left while its fetch ran drops the staged rows (the stale rule of T10: nothing stale is shown).
     pub fn apply_activity(
         &mut self,
         activity: Activity,
@@ -1057,12 +1007,8 @@ impl TuiApp {
                             }
                         }
                     }
-                    // The progress frame is the ONE event that renders NO
-                    // log line on the live path (the D2-A trim, issue #22):
-                    // it becomes the gauge's fraction — the most recent frame
-                    // wins, and a frame with `total <= 0` is indeterminate
-                    // (the spinner row IS the TUI's indeterminate state), so
-                    // it clears the gauge. Every other event keeps the push.
+                    // The progress frame is the ONE event that renders NO log line on the live path (the D2-A trim, issue #22): it becomes the gauge's fraction — the most recent frame wins, and a frame with `total <= 0` is indeterminate (the spinner row IS the TUI's indeterminate state), so it clears the gauge.
+                    // Every other event keeps the push.
                     (_, Event::Progress(cmd, done, total, file, unit)) => {
                         self.progress = if *total > 0 {
                             Some(ProgressState {
@@ -1117,13 +1063,8 @@ impl TuiApp {
         self.spinner = self.spinner.wrapping_add(1);
     }
 
-    /// Render the two panes: the log filling everything above the input row,
-    /// bottom-aligned (the smart scroll: the newest rows unless the reader
-    /// scrolled back with PageUp), and the input row below with the cursor
-    /// positioned inside it. In [`Mode::Assign`] the three regions drawn by
-    /// [`AssignScreen::draw`] show instead of the prompt panes (the assign
-    /// screen's draw lives in this pure module too — the purity gate covers
-    /// the file end to end).
+    /// Render the two panes: the log filling everything above the input row, bottom-aligned (the smart scroll: the newest rows unless the reader scrolled back with PageUp), and the input row below with the cursor positioned inside it.
+    /// In [`Mode::Assign`] the three regions drawn by [`AssignScreen::draw`] show instead of the prompt panes (the assign screen's draw lives in this pure module too — the purity gate covers the file end to end).
     pub fn draw(&self, frame: &mut Frame) {
         match &self.mode {
             Mode::Prompt => {
@@ -1155,9 +1096,7 @@ impl TuiApp {
         ]);
         let [log_area, gauge_area, input_area] = layout.areas(area);
 
-        // The log pane: the display rows of the entries (a multi-line entry
-        // splits into rows here), the visible window of `scrollback` rows
-        // from the bottom, padded on top so a short log sits BOTTOM-aligned.
+        // The log pane: the display rows of the entries (a multi-line entry splits into rows here), the visible window of `scrollback` rows from the bottom, padded on top so a short log sits BOTTOM-aligned.
         // While busy, the transient working row rides below the newest entry.
         let working = if self.busy {
             let verb = if self.busy_verb.is_empty() {
@@ -1186,11 +1125,8 @@ impl TuiApp {
         );
         frame.render_widget(Paragraph::new(text), log_area);
 
-        // The gauge row (T3): the latest-phase fraction, labeled with the
-        // SHARED CLI renderer (`render_progress` — D3-A, no line shape
-        // re-implemented here) and the same `{pct}% {line}` wording as the
-        // GUI's bar. The percent is clamped into the widget's 0..=100 range
-        // (the `Gauge` PANICS outside it).
+        // The gauge row (T3): the latest-phase fraction, labeled with the SHARED CLI renderer (`render_progress` — D3-A, no line shape re-implemented here) and the same `{pct}% {line}` wording as the GUI's bar.
+        // The percent is clamped into the widget's 0..=100 range (the `Gauge` PANICS outside it).
         if let Some(p) = self.progress.as_ref() {
             let pct = gauge_percent(p.done, p.total);
             let label = format!(
@@ -1243,12 +1179,8 @@ impl TuiApp {
     }
 }
 
-/// The gauge's percentage of one progress frame (T3): `floor(done*100/total)`
-/// clamped to 0..=100 — the ratatui `Gauge` PANICS outside that range, so the
-/// clamp is the only defence against a `done < 0` or `done > total` frame
-/// (`done <= 0` reads 0%, `done >= total` reads 100%). A `total <= 0` frame
-/// never reaches the gauge (the apply_activity arm stores `None` for it);
-/// the guard keeps the division safe even so.
+/// The gauge's percentage of one progress frame (T3): `floor(done*100/total)` clamped to 0..=100 — the ratatui `Gauge` PANICS outside that range, so the clamp is the only defence against a `done < 0` or `done > total` frame (`done <= 0` reads 0%, `done >= total` reads 100%).
+/// A `total <= 0` frame never reaches the gauge (the apply_activity arm stores `None` for it); the guard keeps the division safe even so.
 fn gauge_percent(done: i64, total: i64) -> u16 {
     if done <= 0 || total <= 0 {
         return 0;
@@ -1258,10 +1190,8 @@ fn gauge_percent(done: i64, total: i64) -> u16 {
 }
 
 // ----------------------------------------------------------------------------
-// The app's OWN tests: the editing keys, the Enter flush and its Break
-// mapping, the log cap, and the two-pane draw against ratatui's
-// `TestBackend` ("test the renderer, not the terminal"). No terminal crate,
-// no streams: the same purity the gate pins, kept inside the module.
+// The app's OWN tests: the editing keys, the Enter flush and its Break mapping, the log cap, and the two-pane draw against ratatui's `TestBackend` ("test the renderer, not the terminal").
+// No terminal crate, no streams: the same purity the gate pins, kept inside the module.
 // ----------------------------------------------------------------------------
 
 #[cfg(test)]
@@ -1589,10 +1519,8 @@ mod tests {
 
     #[test]
     fn draw_clamps_the_gauge_percent_into_the_widget_range() {
-        // The `Gauge` widget PANICS outside 0..=100, so the clamp is
-        // mandatory: done == total reads 100%, done > total clamps to 100%
-        // (no panic), done < 0 clamps to 0% (no panic). The draw itself is
-        // the pin — a panic here fails the test.
+        // The `Gauge` widget PANICS outside 0..=100, so the clamp is mandatory: done == total reads 100%, done > total clamps to 100% (no panic), done < 0 clamps to 0% (no panic).
+        // The draw itself is the pin — a panic here fails the test.
         let frames = [
             (30, "100% progress import 30/30"),
             (45, "100% progress import 45/30"),

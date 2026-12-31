@@ -229,9 +229,8 @@ esac
 
 if [ -n "$body" ]; then
 	body_first=${body%%"$nl"*}
-	# an empty or whitespace-only first body line IS the blank separator;
-	# anything else means the body is glued to the heading. (An empty
-	# body_first must short-circuit: grep on empty input matches nothing.)
+	# an empty or whitespace-only first body line IS the blank separator; anything else means the body is glued to the heading.
+	# (An empty body_first must short-circuit: grep on empty input matches nothing.)
 	if [ -n "$body_first" ] && ! printf '%s' "$body_first" | grep -q '^[[:space:]]*$'; then
 		printf 'body not separated by a blank line\n' >&2
 		exit 1

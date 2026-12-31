@@ -1,16 +1,14 @@
 # Phin test fixtures
 
-All files in this directory (except `README.md` and `generate.py`) are
-generated. Do not edit them by hand; regenerate instead:
+All files in this directory (except `README.md` and `generate.py`) are generated.
+Do not edit them by hand; regenerate instead:
 
 ```sh
 python3 testdata/generate.py [target-dir]   # target-dir defaults to "testdata"
 ```
 
-The generator uses only the Python standard library, contains no timestamps
-and no randomness, so two runs produce byte-identical files. Determinism is
-checked by running it into two directories and comparing `sha256sum`
-manifests.
+The generator uses only the Python standard library, contains no timestamps and no randomness, so two runs produce byte-identical files.
+Determinism is checked by running it into two directories and comparing `sha256sum` manifests.
 
 ## Files
 
@@ -27,7 +25,9 @@ manifests.
 | `categories.csv` | Example category tree (`parent;name`, exactly two columns, roots have an empty parent); deeper paths are built by chaining immediate parents, e.g. the 3-level branch `finance:expense:transport` is the rows `finance;expense` plus `expense;transport`. Order and comments must survive a round-trip. |
 | `rules/sample.rules` | Sample rule file: one rule per line `pattern -> category`, `#` comments, empty lines, file order = precedence. Shows literal patterns and one explicitly marked `regex:` pattern. The final pattern syntax is fixed in plan item 1.5; this sample is provisional. |
 
-Message total across the two mbox files: 20. All `Date:` headers use the RFC 53222 / US-ASCII form (`31 Mar 2024 18:45:20 +0100`), as do the `From ` separator lines. `From `-starting body lines are escaped to `>From ` (exactly one such line exists, in `mail_with_pdf.mbox`), and only the `From ` envelope line of each message sits at column 0 — so a reader splits at column-0 `From ` lines and un-escapes the `>From ` body line.
+Message total across the two mbox files: 20.
+All `Date:` headers use the RFC 53222 / US-ASCII form (`31 Mar 2024 18:45:20 +0100`), as do the `From ` separator lines.
+`From `-starting body lines are escaped to `>From ` (exactly one such line exists, in `mail_with_pdf.mbox`), and only the `From ` envelope line of each message sits at column 0 — so a reader splits at column-0 `From ` lines and un-escapes the `>From ` body line.
 
 ## Regenerating
 

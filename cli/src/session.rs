@@ -3,13 +3,8 @@
 //! spawn)": an interface connects to the daemon or starts it, handshakes,
 //! sends ONE command, renders the events, and leaves.
 //!
-//! [`Client`] wraps the client-side transport of
-//! [`core::technical::transport`] — [`transport::connect_or_spawn`] already
-//! implements the discovery rule (a readable `state/core.lock` means CONNECT and
-//! HANDSHAKE, no lock means SPAWN and connect, an unreadable lock is a typed
-//! refusal that starts nothing) and the handshake itself, so this module adds
-//! NOTHING about sessions, nonces or framing. What it adds is the ONE thing the
-//! interface owns:
+//! [`Client`] wraps the client-side transport of [`core::technical::transport`] — [`transport::connect_or_spawn`] already implements the discovery rule (a readable `state/core.lock` means CONNECT and HANDSHAKE, no lock means SPAWN and connect, an unreadable lock is a typed refusal that starts nothing) and the handshake itself, so this module adds NOTHING about sessions, nonces or framing.
+//! What it adds is the ONE thing the interface owns:
 //!
 //! * exactly ONE command per [`Client::run`] call, and the block until the
 //!   terminal event (`core-protocol.md`, "Events": one command, exactly one
@@ -33,11 +28,8 @@
 //!   closed its side) and `Unreadable` (the read failed) both end the loop, the
 //!   first of them with [`Outcome::Lost`] because no terminal event arrived.
 //!
-//! The event LINES this module hands to the caller's closure are rendered by
-//! [`crate::render::render_event`] (D4: the TUI and the GUI share that renderer).
-//! The ONE thing printed here is the seeding warning of [`Client::open`] (T13):
-//! a default configuration that cannot be written is named on stderr once and
-//! the open continues; nothing else in this module prints.
+//! The event LINES this module hands to the caller's closure are rendered by [`crate::render::render_event`] (D4: the TUI and the GUI share that renderer).
+//! The ONE thing printed here is the seeding warning of [`Client::open`] (T13): a default configuration that cannot be written is named on stderr once and the open continues; nothing else in this module prints.
 
 use core::protocol::interpret::TextInput;
 use core::protocol::interpret::TextRead;
@@ -71,17 +63,12 @@ pub enum Outcome {
     Done(Event),
     /// The terminal event was an `error`: exit code 1.
     Error(Event),
-    /// The command was `shutdown`, which `core-protocol.md` ("Shutdown") answers
-    /// with NOTHING: "the daemon does not answer the `shutdown` command; the
-    /// closed stream is the signal". There IS no terminal event to hand the
-    /// caller, which is why this variant carries none — and the session is not
-    /// lost: the daemon left, `state/core.lock` with it. Exit code 0, which is
-    /// what the plan's own acceptance test pins for a CLI `shutdown`.
+    /// The command was `shutdown`, which `core-protocol.md` ("Shutdown") answers with NOTHING: "the daemon does not answer the `shutdown` command; the closed stream is the signal".
+    /// There IS no terminal event to hand the caller, which is why this variant carries none — and the session is not lost: the daemon left, `state/core.lock` with it.
+    /// Exit code 0, which is what the plan's own acceptance test pins for a CLI `shutdown`.
     Ended,
-    /// No terminal event ever arrived, and the command was not a `shutdown`
-    /// whose end-of-stream is the answer — the connection ended, broke, or sent
-    /// a line the protocol cannot read; exit code 1. The text says what
-    /// happened.
+    /// No terminal event ever arrived, and the command was not a `shutdown` whose end-of-stream is the answer — the connection ended, broke, or sent a line the protocol cannot read; exit code 1.
+    /// The text says what happened.
     Lost(String),
 }
 
@@ -90,17 +77,9 @@ impl Client {
     /// `core_executable` is what to spawn when no daemon runs; the caller's
     /// `args::parse_invocation` already resolved its default).
     ///
-    /// T13 (plan 2026-12-15, amendment C8) adds the STORE-SEEDING step to this
-    /// single choke point every interface passes through: a data directory that
-    /// holds NO `phin.toml` gets the default configuration of
-    /// [`default_config_text`] seeded BEFORE the first value of the
-    /// configuration is read below — the daemon this open spawns reads its
-    /// configuration at start, so the seed must already be on disk when the
-    /// spawn happens, exactly as the `categories.csv` seed the core applies
-    /// before it serves a command. An EXISTING `phin.toml` is never rewritten.
-    /// A seed that cannot be written warns on stderr and is CONTINUED on: an
-    /// unwritable store still opens, and the classifier keeps the documented
-    /// `absent ⇒ off` semantics there.
+    /// T13 (plan 2026-12-15, amendment C8) adds the STORE-SEEDING step to this single choke point every interface passes through: a data directory that holds NO `phin.toml` gets the default configuration of [`default_config_text`] seeded BEFORE the first value of the configuration is read below — the daemon this open spawns reads its configuration at start, so the seed must already be on disk when the spawn happens, exactly as the `categories.csv` seed the core applies before it serves a command.
+    /// An EXISTING `phin.toml` is never rewritten.
+    /// A seed that cannot be written warns on stderr and is CONTINUED on: an unwritable store still opens, and the classifier keeps the documented `absent ⇒ off` semantics there.
     ///
     /// The values are the ones `architecture.md` fixes for a daemon an
     /// interface starts ("Interface start-up (connect or spawn)"; the idle
@@ -110,10 +89,8 @@ impl Client {
     /// when the key is absent), and the handshake and spawn waits are
     /// transport's own constants.
     ///
-    /// `Err` is the human-readable text of every reason transport gave: each of
-    /// them already names the configured address, and the join says so one
-    /// after the other. Nothing here removes a lock file, so a failed open
-    /// leaves a running daemon exactly as it was (D9).
+    /// `Err` is the human-readable text of every reason transport gave: each of them already names the configured address, and the join says so one after the other.
+    /// Nothing here removes a lock file, so a failed open leaves a running daemon exactly as it was (D9).
     pub fn open(data_dir: &std::path::Path, core_executable: &str) -> Result<Client, String> {
         return Client::open_with_spawner(
             data_dir,
@@ -122,13 +99,8 @@ impl Client {
         );
     }
 
-    /// [`Client::open`] with the daemon spawner as DATA: the production open
-    /// hands [`transport::SpawnByArgv`], a test hands a spawner that RECORDS the
-    /// state of the data directory AT THE MOMENT of the spawn — which is how
-    /// T13 pins the ORDERING (the seed already on disk when the daemon this
-    /// open spawns is started, in the store that spawn names in its own argv).
-    /// The seeding, the reads and the refusal texts are the SAME code either
-    /// way.
+    /// [`Client::open`] with the daemon spawner as DATA: the production open hands [`transport::SpawnByArgv`], a test hands a spawner that RECORDS the state of the data directory AT THE MOMENT of the spawn — which is how T13 pins the ORDERING (the seed already on disk when the daemon this open spawns is started, in the store that spawn names in its own argv).
+    /// The seeding, the reads and the refusal texts are the SAME code either way.
     ///
     /// PRIVATE to this module, which is NARROWER than `pub(crate)`: the seam
     /// exists for the tests of this module and widens nothing for a caller —
@@ -182,12 +154,8 @@ impl Client {
     /// (D18): every event on the way is handed to `on_event`, in the order the
     /// daemon wrote it.
     ///
-    /// The command is OWNED, because the frames of `proto` are: `proto`'s
-    /// `Command`/`Event`/`Message` carry no `Clone`, so a reference cannot
-    /// become a frame and the interface that parsed the command line keeps
-    /// nothing back. An undecodable line is [`Outcome::Lost`]: the protocol
-    /// says nothing can be trusted after a line it cannot read (no rule of
-    /// `core-protocol.md` reaches the client's side of such a line).
+    /// The command is OWNED, because the frames of `proto` are: `proto`'s `Command`/`Event`/`Message` carry no `Clone`, so a reference cannot become a frame and the interface that parsed the command line keeps nothing back.
+    /// An undecodable line is [`Outcome::Lost`]: the protocol says nothing can be trusted after a line it cannot read (no rule of `core-protocol.md` reaches the client's side of such a line).
     pub fn run(&mut self, command: Command, on_event: &mut dyn FnMut(&Event)) -> Outcome {
         // Which command it was stays KNOWN before it becomes a frame, because
         // the end of the stream means something DIFFERENT for `shutdown` (see
@@ -239,10 +207,8 @@ impl Client {
                         };
                         on_event(&event);
                         match event {
-                            // D3: `result` and `cancelled` are DONE, an `error`
-                            // event is the failure. `hello` is a handshake the
-                            // interface already made, and every other event is
-                            // progress: the loop keeps going.
+                            // D3: `result` and `cancelled` are DONE, an `error` event is the failure.
+                            // `hello` is a handshake the interface already made, and every other event is progress: the loop keeps going.
                             Event::Result(_, _) | Event::Cancelled(_) => {
                                 return Outcome::Done(event);
                             }
@@ -254,12 +220,9 @@ impl Client {
                     }
                 }
                 TextRead::Done => {
-                    // The peer closed its side WITHOUT a terminal event. For
-                    // every other command the daemon answers ONE terminal
-                    // event and only then closes, so reaching the end of the
-                    // stream without one is a broken session — never a success.
-                    // For `shutdown` the closed stream IS the answer
-                    // (`core-protocol.md`, "Shutdown").
+                    // The peer closed its side WITHOUT a terminal event.
+                    // For every other command the daemon answers ONE terminal event and only then closes, so reaching the end of the stream without one is a broken session — never a success.
+                    // For `shutdown` the closed stream IS the answer (`core-protocol.md`, "Shutdown").
                     if shutdown_asked {
                         return Outcome::Ended;
                     }
@@ -300,15 +263,8 @@ fn ensure_default_config(data_dir: &std::path::Path) -> std::io::Result<bool> {
     }
 }
 
-/// The default configuration T13 seeds: ONLY KNOWN keys of `data-files.md`
-/// ("Configuration (TOML)"), so the strict readers of `transport_cfg` take the
-/// file as written and the classifier comes out ON with the registry's own
-/// default id ([`model_registry::DEFAULT_MODEL_ID`], reused rather than
-/// duplicated) and the documented default gate
-/// ([`transport_cfg::DEFAULT_THRESHOLD`]). A store that had no configuration at
-/// all therefore stops being dead: the classifier is configured, and the
-/// `absent ⇒ off` reading of D17 is now reached only through a file that names
-/// no model, or through a seed that failed.
+/// The default configuration T13 seeds: ONLY KNOWN keys of `data-files.md` ("Configuration (TOML)"), so the strict readers of `transport_cfg` take the file as written and the classifier comes out ON with the registry's own default id ([`model_registry::DEFAULT_MODEL_ID`], reused rather than duplicated) and the documented default gate ([`transport_cfg::DEFAULT_THRESHOLD`]).
+/// A store that had no configuration at all therefore stops being dead: the classifier is configured, and the `absent ⇒ off` reading of D17 is now reached only through a file that names no model, or through a seed that failed.
 ///
 /// The comments state what each key does and where the download happens, so a
 /// first-time user reads about the one-time download BEFORE the first analysis
@@ -337,10 +293,8 @@ fn default_config_text() -> String {
     );
 }
 
-/// The exit code of one outcome (D3): 0 for a terminal `result` or `cancelled`
-/// and for the closed-stream end of a `shutdown`, 1 for an `error` event or a
-/// lost connection. The usage error that maps to 2 is a bad command line,
-/// which never reaches an outcome.
+/// The exit code of one outcome (D3): 0 for a terminal `result` or `cancelled` and for the closed-stream end of a `shutdown`, 1 for an `error` event or a lost connection.
+/// The usage error that maps to 2 is a bad command line, which never reaches an outcome.
 pub fn exit_code(outcome: &Outcome) -> i32 {
     match outcome {
         Outcome::Done(_event) => {
@@ -464,12 +418,8 @@ fn config_issue_text(issue: &transport_cfg::ConfigIssue) -> String {
 // ============================================================================
 // Tests — T2-session
 //
-// The I/O of this module is pinned by the integration suite
-// `cli/tests/cli_lifecycle.rs`, which runs the REAL client against a REAL
-// daemon. What runs HERE is what needs no process: the exit-code table of D3,
-// the text of a refused session, and the T13 store-seeding half of
-// `Client::open` (a spawner seam records what the data directory looked like
-// at the moment of the spawn, so no port is bound and no daemon is started).
+// The I/O of this module is pinned by the integration suite `cli/tests/cli_lifecycle.rs`, which runs the REAL client against a REAL daemon.
+// What runs HERE is what needs no process: the exit-code table of D3, the text of a refused session, and the T13 store-seeding half of `Client::open` (a spawner seam records what the data directory looked like at the moment of the spawn, so no port is bound and no daemon is started).
 // ============================================================================
 
 #[cfg(test)]
@@ -638,11 +588,9 @@ mod tests {
         // The sentence below is what the client prints for one
         // `transport_cfg::ConfigIssue::NotReadable`, the SAME rendering the core
         // gives (`main.rs`, `import_work.rs`, `analysis_work.rs`), so the whole
-        // text is pinned here. `NotReadable` carries the OS's OWN message for a
-        // configuration file that EXISTS but cannot be READ (that variant's doc);
-        // the text below is the SHAPE of that message, not a literal any producer
-        // contains. Mutating this renderer's `NotReadable` sentence fails this
-        // test.
+        // text is pinned here.
+        // `NotReadable` carries the OS's OWN message for a configuration file that EXISTS but cannot be READ (that variant's doc); the text below is the SHAPE of that message, not a literal any producer contains.
+        // Mutating this renderer's `NotReadable` sentence fails this test.
         assert_eq!(
             config_issue_text(&transport_cfg::ConfigIssue::NotReadable(
                 "Is a directory (os error 21)".to_string()
@@ -653,13 +601,8 @@ mod tests {
 
     #[test]
     fn t2_not_toml_refusal_text_is_pinned_in_full() {
-        // One `transport_cfg::ConfigIssue::NotTOML` carries `basic_toml`'s OWN
-        // message, which names its line and column in the PARSER'S OWN, 1-based
-        // wording and carries NO second location (that variant's doc: the
-        // producers append nothing). The text below is VERBATIM out of the
-        // producer for a `phin.toml` reading `bareword`; the PRODUCER's own text
-        // is pinned in `transport_cfg::the_not_toml_text_carries_the_parser_message_alone`,
-        // and what THIS test pins is the renderer's sentence: mutating it fails.
+        // One `transport_cfg::ConfigIssue::NotTOML` carries `basic_toml`'s OWN message, which names its line and column in the PARSER'S OWN, 1-based wording and carries NO second location (that variant's doc: the producers append nothing).
+        // The text below is VERBATIM out of the producer for a `phin.toml` reading `bareword`; the PRODUCER's own text is pinned in `transport_cfg::the_not_toml_text_carries_the_parser_message_alone`, and what THIS test pins is the renderer's sentence: mutating it fails.
         assert_eq!(
             config_issue_text(&transport_cfg::ConfigIssue::NotTOML(
                 "expected an equals, found a newline at line 1 column 9".to_string()
@@ -670,12 +613,9 @@ mod tests {
 
     #[test]
     fn t2_port_out_of_range_refusal_text_is_pinned_in_full() {
-        // `transport_cfg::ConfigIssue::PortOutOfRange` carries THE PORT ITSELF
-        // (an `i64`, not a complaint text) and exists exactly because this
-        // rendering must not be bypassed by a `WrongType` mapping. BOTH refused
-        // edges of the range rule (`int_of`: below ZERO, above 65_535) are
-        // pinned, since the value is the whole payload and the sentence must
-        // show it. Mutating this renderer's port sentence fails this test.
+        // `transport_cfg::ConfigIssue::PortOutOfRange` carries THE PORT ITSELF (an `i64`, not a complaint text) and exists exactly because this rendering must not be bypassed by a `WrongType` mapping.
+        // BOTH refused edges of the range rule (`int_of`: below ZERO, above 65_535) are pinned, since the value is the whole payload and the sentence must show it.
+        // Mutating this renderer's port sentence fails this test.
         assert_eq!(
             config_issue_text(&transport_cfg::ConfigIssue::PortOutOfRange(70_000)),
             "the configured port 70000 cannot be bound"
@@ -688,13 +628,8 @@ mod tests {
 
     #[test]
     fn t2_plugins_not_strings_refusal_text_is_pinned_in_full() {
-        // One `transport_cfg::ConfigIssue::PluginsNotStrings` names WHICH plugin
-        // key is at fault and WHICH shape rule it broke — BOTH plugin keys of
-        // `data-files.md` ("Configuration (TOML)") and BOTH shape refusals (not
-        // an ARRAY at all, an ENTRY that is not a STRING) ride in this one
-        // variant, and the carried texts below are verbatim out of the producers
-        // of `transport_cfg`. Mutating this renderer's plugin-list sentence fails
-        // this test.
+        // One `transport_cfg::ConfigIssue::PluginsNotStrings` names WHICH plugin key is at fault and WHICH shape rule it broke — BOTH plugin keys of `data-files.md` ("Configuration (TOML)") and BOTH shape refusals (not an ARRAY at all, an ENTRY that is not a STRING) ride in this one variant, and the carried texts below are verbatim out of the producers of `transport_cfg`.
+        // Mutating this renderer's plugin-list sentence fails this test.
         assert_eq!(
             config_issue_text(&transport_cfg::ConfigIssue::PluginsNotStrings(
                 "plugins is not an array of executable path strings".to_string()
@@ -711,12 +646,9 @@ mod tests {
 
     #[test]
     fn t2_plugin_not_found_refusal_text_is_pinned_in_full() {
-        // One `transport_cfg::ConfigIssue::PluginNotFound` carries the CONFIGured
-        // path exactly as `data-files.md` spelled it (`plugin_program_issue`: the
-        // resolved path cannot be METADATA'd, or exists but is not a FILE). The
-        // sentence puts that path in BRACKETS, so the brackets are part of the
-        // user-facing text and are pinned with it. Mutating this renderer's
-        // missing-plugin sentence fails this test.
+        // One `transport_cfg::ConfigIssue::PluginNotFound` carries the CONFIGured path exactly as `data-files.md` spelled it (`plugin_program_issue`: the resolved path cannot be METADATA'd, or exists but is not a FILE).
+        // The sentence puts that path in BRACKETS, so the brackets are part of the user-facing text and are pinned with it.
+        // Mutating this renderer's missing-plugin sentence fails this test.
         assert_eq!(
             config_issue_text(&transport_cfg::ConfigIssue::PluginNotFound(
                 "./importers/bank-x".to_string()
@@ -727,12 +659,9 @@ mod tests {
 
     #[test]
     fn t2_plugin_not_executable_refusal_text_is_pinned_in_full() {
-        // One `transport_cfg::ConfigIssue::PluginNotExecutable` carries the
-        // CONFIGURED path of a file that EXISTS but whose mode carries no bit of
-        // `0o111` (upstream issue #2, planning decision 29). Distinct from
-        // `PluginNotFound` above: the file is THERE, it cannot be RUN, and the
-        // sentence says so. Mutating this renderer's unrunnable-plugin sentence
-        // fails this test.
+        // One `transport_cfg::ConfigIssue::PluginNotExecutable` carries the CONFIGURED path of a file that EXISTS but whose mode carries no bit of `0o111` (upstream issue #2, planning decision 29).
+        // Distinct from `PluginNotFound` above: the file is THERE, it cannot be RUN, and the sentence says so.
+        // Mutating this renderer's unrunnable-plugin sentence fails this test.
         assert_eq!(
             config_issue_text(&transport_cfg::ConfigIssue::PluginNotExecutable(
                 "./importers/unrunnable".to_string()
@@ -779,10 +708,8 @@ mod tests {
     /// Milliseconds [`create_scratch_dir`] waits before it retries.
     const SCRATCH_CREATE_SLEEP_MS: u64 = 20;
 
-    /// Sweep this module's scratch PARENT down to the `p<pid>` segments of
-    /// processes that are GONE: the residue of a crashed run reclaims itself
-    /// instead of breaking the hygiene gate forever. Nothing else is removed,
-    /// and a segment whose `/proc/<pid>` entry still exists is left alone.
+    /// Sweep this module's scratch PARENT down to the `p<pid>` segments of processes that are GONE: the residue of a crashed run reclaims itself instead of breaking the hygiene gate forever.
+    /// Nothing else is removed, and a segment whose `/proc/<pid>` entry still exists is left alone.
     fn sweep_dead_scratch_segments() {
         match std::fs::metadata("/proc") {
             Err(_reason) => {
@@ -988,12 +915,8 @@ mod tests {
         }
     }
 
-    /// The whole seeded file, pinned BYTES: what an interface seeds into a
-    /// store that has no configuration is exactly this text — the header
-    /// comment, then ONLY the two `[classifier]` keys of `data-files.md`
-    /// ("Configuration (TOML)"), the registry's default id and the documented
-    /// default gate. Mutating the seeded text fails this test (and the parse
-    /// tests below fail if a key is ever renamed or an UNKNOWN key added).
+    /// The whole seeded file, pinned BYTES: what an interface seeds into a store that has no configuration is exactly this text — the header comment, then ONLY the two `[classifier]` keys of `data-files.md` ("Configuration (TOML)"), the registry's default id and the documented default gate.
+    /// Mutating the seeded text fails this test (and the parse tests below fail if a key is ever renamed or an UNKNOWN key added).
     const SEEDED_FILE: &str = r#"# phin configuration of this data directory — your file, edit it freely.
 #
 # The interface wrote these defaults because the store had no `phin.toml`.
@@ -1157,10 +1080,8 @@ threshold = 0.4
             }
             Ok(true) => {}
         }
-        // The seeded keys are the KNOWN ones and NOTHING else: the root holds
-        // exactly one table, `classifier`, and that table exactly the two keys
-        // of `data-files.md` ("Configuration (TOML)"). This is the strict
-        // grammar's "known keys only" rule of the brief.
+        // The seeded keys are the KNOWN ones and NOTHING else: the root holds exactly one table, `classifier`, and that table exactly the two keys of `data-files.md` ("Configuration (TOML)").
+        // This is the strict grammar's "known keys only" rule of the brief.
         let text = match std::fs::read_to_string(dir.join(transport_cfg::CONFIG_FILE_NAME)) {
             Err(reason) => {
                 panic!("cannot read the seeded configuration: {reason}");
@@ -1255,8 +1176,7 @@ threshold = 0.4
 
     #[test]
     fn t13_an_unseedable_store_warns_and_the_open_continues() {
-        // A store directory that CANNOT hold the file: the data directory is a
-        // regular FILE here, so `write_atomic` refuses at the directory step.
+        // A store directory that CANNOT hold the file: the data directory is a regular FILE here, so `write_atomic` refuses at the directory step.
         // (No chmod: a chmod-shaped test would run as no-op for a root run.)
         let blocked = scratch_root().join("seed-blocked-store");
         // The parent chain first: this test never creates the store directory

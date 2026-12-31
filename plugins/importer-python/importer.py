@@ -59,8 +59,8 @@ MAGIC = "# phin-simple-statement v1"
 # skipped, never parsed.
 HEADER = "date;amount;currency;description;counterparty"
 
-# The name this example plugin reports in its own answers. The CORE's identity
-# for the plugin is the configured `phin.toml` path, never this.
+# The name this example plugin reports in its own answers.
+# The CORE's identity for the plugin is the configured `phin.toml` path, never this.
 PLUGIN = "importer-python"
 
 # The dialect this plugin recognizes and the kind the core echoes back on the
@@ -275,10 +275,8 @@ def rows_of(text):
     expected = 1
     for number, raw in enumerate(text.split("\n"), 1):
         line = raw.removesuffix("\r")
-        # The magic marker is a `#` line, so it is recognized BEFORE the
-        # comment skip. An empty line and any other `#` comment carry no row of
-        # their own; the number named by a `bad-row` answer is a LINE number of
-        # the file, so it counts every line, empty ones included.
+        # The magic marker is a `#` line, so it is recognized BEFORE the comment skip.
+        # An empty line and any other `#` comment carry no row of their own; the number named by a `bad-row` answer is a LINE number of the file, so it counts every line, empty ones included.
         if line == MAGIC:
             expected = 2
             continue

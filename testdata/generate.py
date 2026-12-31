@@ -42,24 +42,14 @@ BANK_B2 = [
 ]
 
 # ---------------------------------------------------------------------------
-# GLS Kontokorrent statement (gls.pdf): the layout of GLS Gemeinschaftsbank
-# eG monthly statements -- dates DD.MM. ONLY (the year is inferred by the
-# reader from the statement period), amounts "1.234,56" with a trailing "S"
-# (debit/Soll) or "H" (credit/Haben), and recipient/usage text wrapped over
-# several continuation lines under every row. EVERY value below is INVENTED
-# for this fixture (fake account number and IBAN, made-up balances, made-up
-# EREF/PN tokens, invented merchant and payer names); no line is transcribed
-# from any real statement, and no real bank data occurs anywhere.
+# GLS Kontokorrent statement (gls.pdf): the layout of GLS Gemeinschaftsbank eG monthly statements -- dates DD.MM.
+# ONLY (the year is inferred by the reader from the statement period), amounts "1.234,56" with a trailing "S" (debit/Soll) or "H" (credit/Haben), and recipient/usage text wrapped over several continuation lines under every row.
+# EVERY value below is INVENTED for this fixture (fake account number and IBAN, made-up balances, made-up EREF/PN tokens, invented merchant and payer names); no line is transcribed from any real statement, and no real bank data occurs anywhere.
 #
-# The statement is the January 2025 one: opening balance "alter Kontostand
-# vom 30.12.2024", created "erstellt am 31.01.2025". The December rows sit
-# INSIDE that January statement and exercise the year-roll rule (they land
-# in 2024); the amount_text "FOO,BAR" row exercises the row-level warning.
-# The three balances are computed so the statement adds up (opening minus
-# the page-1 debits is the running total, plus the page-2 rows the closing
-# balance) -- the reader parses none of them, it only never loses them.
-# Rows: (bu_tag, wert, vorgang, pn, amount_minor, direction, amount_text,
-#        [continuation lines]); direction is "S" (debit) or "H" (credit).
+# The statement is the January 2025 one: opening balance "alter Kontostand vom 30.12.2024", created "erstellt am 31.01.2025".
+# The December rows sit INSIDE that January statement and exercise the year-roll rule (they land in 2024); the amount_text "FOO,BAR" row exercises the row-level warning.
+# The three balances are computed so the statement adds up (opening minus the page-1 debits is the running total, plus the page-2 rows the closing balance) -- the reader parses none of them, it only never loses them.
+# Rows: (bu_tag, wert, vorgang, pn, amount_minor, direction, amount_text, [continuation lines]); direction is "S" (debit) or "H" (credit).
 # ---------------------------------------------------------------------------
 
 GLS_ROWS = [
@@ -105,15 +95,9 @@ def fmt_amount_gls(minor):
 
 
 # ---------------------------------------------------------------------------
-# GLS Kontokorrent statement with a LETTER-SPACED text layer
-# (gls_spaced.pdf): the synthetic twin of the real-world observation behind
-# task T16 — some GLS statements print (some) words as spaced-out glyphs, so
-# pdftotext -layout emits "G LS G e m e in s c h a f ts b a n k e G"-style
-# lines where the anchor words carry meaningless-looking spaces. Only the
-# header/footer words are spaced; the ROW lines (the date pair, the amount
-# token and the S/H letter) stay clean, exactly as the real spaced-out
-# statements do. EVERY value below is INVENTED for this fixture; no real
-# bank data occurs anywhere.
+# GLS Kontokorrent statement with a LETTER-SPACED text layer (gls_spaced.pdf): the synthetic twin of the real-world observation behind task T16 — some GLS statements print (some) words as spaced-out glyphs, so pdftotext -layout emits "G LS G e m e in s c h a f ts b a n k e G"-style lines where the anchor words carry meaningless-looking spaces.
+# Only the header/footer words are spaced; the ROW lines (the date pair, the amount token and the S/H letter) stay clean, exactly as the real spaced-out statements do.
+# EVERY value below is INVENTED for this fixture; no real bank data occurs anywhere.
 # Rows: (bu_tag, wert, vorgang, pn, amount_minor, direction, [continuations])
 # ---------------------------------------------------------------------------
 
@@ -262,27 +246,19 @@ PAYPAL = [
     ("2024-04-26", -2999, "TAXI AIRPORT; NIGHT", "TAXI BERLIN"),
 ]
 
-# GitHub issue #9 -- ONE January receipt that links. Its date AND amount fall
-# inside the +-3-day window of the 2024-01-03 "REWE MARKT 12" bank row (bank_a
-# layout) and no other stored row shares that amount, so exactly ONE candidate
-# transaction matches: the link comes out LinkStatus::Linked with confidence
-# 0.9, which gives plan item 6.3's `import` a real `linked == 1` end-to-end
-# case. This feeds mail_paypal.mbox ONLY: it is deliberately NOT part of
-# `all_tx` below, because mail never creates a transaction (R002) and
-# `transactions.csv` stays byte-identical -- the message matches an EXISTING
-# bank row.
+# GitHub issue #9 -- ONE January receipt that links.
+# Its date AND amount fall inside the +-3-day window of the 2024-01-03 "REWE MARKT 12" bank row (bank_a layout) and no other stored row shares that amount, so exactly ONE candidate transaction matches: the link comes out LinkStatus::Linked with confidence 0.9, which gives plan item 6.3's `import` a real `linked == 1` end-to-end case.
+# This feeds mail_paypal.mbox ONLY: it is deliberately NOT part of `all_tx` below, because mail never creates a transaction (R002) and `transactions.csv` stays byte-identical -- the message matches an EXISTING bank row.
 PAYPAL_LINKED = [
     ("2024-01-05", -3999, "REWE MARKT 12", "REWE MARKET"),
 ]
 
 # Index (0-based) of the plain message whose body carries a raw "From " line.
-# build_mbox() escapes that line to ">From ", which is what the mbox reader
-# (plan item 4.5) must un-escape WITHOUT treating it as a message separator.
+# build_mbox() escapes that line to ">From ", which is what the mbox reader (plan item 4.5) must un-escape WITHOUT treating it as a message separator.
 ESCAPED_FROM_MESSAGE = 5
 
-# Index (0-based) of the PayPal message stored as UNREAD (X-Mozilla-Status
-# 0001); every other PayPal message is stored as read (0000). Thunderbird's
-# per-message flags, read by the mbox reader in plan item 4.5.
+# Index (0-based) of the PayPal message stored as UNREAD (X-Mozilla-Status 0001); every other PayPal message is stored as read (0000).
+# Thunderbird's per-message flags, read by the mbox reader in plan item 4.5.
 UNREAD_PAYPAL_MESSAGE = 2
 
 # Plain mail thread around the PDF attachment (mail_with_pdf.mbox)
@@ -359,10 +335,8 @@ def pdf_build(pages):
             y = TOP - i * LEAD
             parts.append(f"BT\n1 0 0 1 {MARGIN} {y} Tm\n/F1 10 Tf\n"
                          f"({esc(line)}) Tj\nET")
-        # latin-1, not ascii: the font is /WinAnsiEncoding, so the German
-        # umlauts of the GLS fixture land as the one byte WinAnsi (and hence
-        # latin-1) code for them. Pure-ASCII pages encode byte-identically,
-        # so the bank A / bank B fixtures stay byte-identical too.
+        # latin-1, not ascii: the font is /WinAnsiEncoding, so the German umlauts of the GLS fixture land as the one byte WinAnsi (and hence latin-1) code for them.
+        # Pure-ASCII pages encode byte-identically, so the bank A / bank B fixtures stay byte-identical too.
         stream = "\n".join(parts).encode("latin-1")
         return (f"<< /Length {len(stream)} >>\nstream\n".encode("ascii")
                 + stream + b"\nendstream")

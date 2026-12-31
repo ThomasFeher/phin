@@ -15,15 +15,11 @@
 //! which is why [`ConvertError::ConverterMissing`] carries the human
 //! [`converter_hint`] text the caller logs.
 //!
-//! Converter precedence is the frozen decision D-E of the Phase-5 plan: PDF
-//! comes from `pandoc` when it is installed and otherwise from LibreOffice
-//! reading the rendered HTML; ODS comes from LibreOffice only. No converter
-//! configuration key exists in this phase.
+//! Converter precedence is the frozen decision D-E of the Phase-5 plan: PDF comes from `pandoc` when it is installed and otherwise from LibreOffice reading the rendered HTML; ODS comes from LibreOffice only.
+//! No converter configuration key exists in this phase.
 //!
-//! THE VERIFIED COMMAND LINES — run by hand against LibreOffice 26.2.7.3 before
-//! this file was written, and the exact arguments this module passes.
-//! `<workspace>` is the canonical per-run workspace directory of decision 19
-//! (`<parent-of-target>/.phin-export-<pid>`):
+//! THE VERIFIED COMMAND LINES — run by hand against LibreOffice 26.2.7.3 before this file was written, and the exact arguments this module passes.
+//! `<workspace>` is the canonical per-run workspace directory of decision 19 (`<parent-of-target>/.phin-export-<pid>`):
 //!
 //! ```text
 //! libreoffice --headless "-env:UserInstallation=file://<workspace>/lo-profile" \
@@ -31,15 +27,8 @@
 //!   --outdir <workspace> <workspace>/report.html
 //! ```
 //!
-//! → `convert <workspace>/report.html as a Calc document ->
-//! <workspace>/report.ods using filter : calc8`, exit status 0; the produced
-//! file is a real OpenDocument spreadsheet (`PK\x03\x04` ZIP magic) whose
-//! `content.xml` holds an `<office:spreadsheet>` with the rendered cells. The
-//! `--infilter` string is load-bearing and pinned, not guessed: WITHOUT it the
-//! same LibreOffice imports the HTML as a Writer/Web document, finds no ODS
-//! export filter for that document kind and exits 1 with
-//! `Error: no export filter for <workspace>/report.ods found, aborting.` —
-//! verified on the same machine.
+//! → `convert <workspace>/report.html as a Calc document -> <workspace>/report.ods using filter : calc8`, exit status 0; the produced file is a real OpenDocument spreadsheet (`PK\x03\x04` ZIP magic) whose `content.xml` holds an `<office:spreadsheet>` with the rendered cells.
+//! The `--infilter` string is load-bearing and pinned, not guessed: WITHOUT it the same LibreOffice imports the HTML as a Writer/Web document, finds no ODS export filter for that document kind and exits 1 with `Error: no export filter for <workspace>/report.ods found, aborting.` — verified on the same machine.
 //!
 //! ```text
 //! libreoffice --headless "-env:UserInstallation=file://<workspace>/lo-profile" \
@@ -54,19 +43,11 @@
 //! pandoc <workspace>/report.md -o <workspace>/report.pdf
 //! ```
 //!
-//! is the PDF path tried FIRST (decision D-E). `pandoc` is NOT installed on the
-//! machine this phase was developed on, so the LibreOffice fallback is the
-//! normal, exercised case.
+//! is the PDF path tried FIRST (decision D-E).
+//! `pandoc` is NOT installed on the machine this phase was developed on, so the LibreOffice fallback is the normal, exercised case.
 //!
-//! The `-env:UserInstallation=…` argument points LibreOffice at a profile
-//! directory inside this run's workspace instead of the shared
-//! `~/.config/libreoffice` profile (decision 19): two exports — or an export and
-//! a desktop LibreOffice — then never fight over one profile lock. Because a
-//! converter is started for export only (`architecture.md`: "converter
-//! processes are started for export only") and is bounded by the process itself,
-//! `Command::output()` is used directly, exactly like
-//! [`crate::technical::pdf_text::extract_text_with`]; a converter timeout is out
-//! of scope for this phase (planning decision 26).
+//! The `-env:UserInstallation=…` argument points LibreOffice at a profile directory inside this run's workspace instead of the shared `~/.config/libreoffice` profile (decision 19): two exports — or an export and a desktop LibreOffice — then never fight over one profile lock.
+//! Because a converter is started for export only (`architecture.md`: "converter processes are started for export only") and is bounded by the process itself, `Command::output()` is used directly, exactly like [`crate::technical::pdf_text::extract_text_with`]; a converter timeout is out of scope for this phase (planning decision 26).
 //!
 //! Presence of a converter is decided by ATTEMPTING THE SPAWN and mapping
 //! `ErrorKind::NotFound` (planning decision 20, the `pdf_text` precedent): there
@@ -101,18 +82,17 @@ pub enum ConvertError {
     /// is the captured stderr, i.e. LibreOffice's or pandoc's own explanation) or
     /// a successful run that left no output file behind.
     Failed(String),
-    /// The plumbing around the conversion failed (writing an intermediate,
-    /// reaching the workspace, reading the produced file). The string is the OS
-    /// error's own text.
+    /// The plumbing around the conversion failed (writing an intermediate, reaching the workspace, reading the produced file).
+    /// The string is the OS error's own text.
     Io(String),
 }
 
-/// The program name tried first for PDF export (decision D-E). Named once here
-/// so [`converter_hint`] and the two branches have a single place to change.
+/// The program name tried first for PDF export (decision D-E).
+/// Named once here so [`converter_hint`] and the two branches have a single place to change.
 pub const PANDOC_PROGRAM: &str = "pandoc";
 
-/// The program name used for ODS export and for the PDF fallback. Named once
-/// here for the same reason `pdf_text` names `pdftotext` once.
+/// The program name used for ODS export and for the PDF fallback.
+/// Named once here for the same reason `pdf_text` names `pdftotext` once.
 pub const OFFICE_PROGRAM: &str = "libreoffice";
 
 /// The intermediate Markdown file a conversion writes into the workspace.
@@ -121,14 +101,12 @@ const MARKDOWN_FILE: &str = "report.md";
 /// The intermediate HTML file a conversion writes into the workspace.
 const HTML_FILE: &str = "report.html";
 
-/// The LibreOffice profile directory below the workspace (decision 19). A
-/// per-run profile keeps another instance — a second export or a desktop
-/// LibreOffice — from holding the only lock.
+/// The LibreOffice profile directory below the workspace (decision 19).
+/// A per-run profile keeps another instance — a second export or a desktop LibreOffice — from holding the only lock.
 const PROFILE_DIR: &str = "lo-profile";
 
-/// The LibreOffice HTML import filter that makes an HTML table land in a Calc
-/// sheet instead of a Writer document. Verified by hand (see the module doc):
-/// without it `--convert-to ods` refuses the document.
+/// The LibreOffice HTML import filter that makes an HTML table land in a Calc sheet instead of a Writer document.
+/// Verified by hand (see the module doc): without it `--convert-to ods` refuses the document.
 const HTML_INFILTER: &str = "HTML (StarCalc)";
 
 /// The file a converter produces below the workspace, named after the input
@@ -156,10 +134,8 @@ pub fn converter_hint(target: Target) -> String {
     };
 }
 
-/// How one `Command::output()` run ended, before it is mapped into a
-/// [`ConvertError`]. Telling the spawn-attempt failures apart is what makes
-/// "converter missing" a spawn RESULT rather than a `PATH` search (planning
-/// decision 20).
+/// How one `Command::output()` run ended, before it is mapped into a [`ConvertError`].
+/// Telling the spawn-attempt failures apart is what makes "converter missing" a spawn RESULT rather than a `PATH` search (planning decision 20).
 enum Run {
     /// The program started and exited with status 0.
     Ran,
@@ -196,9 +172,8 @@ fn run(program: &str, args: &[String]) -> Run {
     }
 }
 
-/// The [`ConvertError`] a converter run that did not succeed deserves. The
-/// `NotFound` case becomes the hint-carrying [`ConvertError::ConverterMissing`],
-/// a non-zero exit status the program's own stderr.
+/// The [`ConvertError`] a converter run that did not succeed deserves.
+/// The `NotFound` case becomes the hint-carrying [`ConvertError::ConverterMissing`], a non-zero exit status the program's own stderr.
 ///
 /// [`Run::Ran`] is never reached through this helper (the caller only asks after
 /// a run that failed); it is mapped to a typed failure rather than a panic.
@@ -213,10 +188,8 @@ fn failure_of(outcome: Run, target: Target) -> ConvertError {
     };
 }
 
-/// Remove, best effort (`let _ =`), exactly what this conversion created inside
-/// `workspace`: the two intermediates, the produced file, and the profile
-/// directory LibreOffice filled in. The workspace directory itself belongs to
-/// the caller and stays.
+/// Remove, best effort (`let _ =`), exactly what this conversion created inside `workspace`: the two intermediates, the produced file, and the profile directory LibreOffice filled in.
+/// The workspace directory itself belongs to the caller and stays.
 fn clean_up(workspace: &Path, produced: &Path) {
     let _ = std::fs::remove_file(workspace.join(MARKDOWN_FILE));
     let _ = std::fs::remove_file(workspace.join(HTML_FILE));
@@ -260,11 +233,8 @@ pub fn convert(
 /// - [`Target::Ods`]: LibreOffice, the HTML read in through the
 ///   [`HTML_INFILTER`] filter, the profile below the workspace, output
 ///   `report.ods`.
-/// - [`Target::Pdf`]: `pandoc report.md -o report.pdf` FIRST; when that spawn
-///   reports `NotFound` (pandoc absent — this machine's normal state) the
-///   fallback is LibreOffice reading `report.html` into `report.pdf`. When BOTH
-///   spawns report `NotFound` the result is
-///   `ConverterMissing(converter_hint(target))`, and no output exists anywhere.
+/// - [`Target::Pdf`]: `pandoc report.md -o report.pdf` FIRST; when that spawn reports `NotFound` (pandoc absent — this machine's normal state) the fallback is LibreOffice reading `report.html` into `report.pdf`.
+///   When BOTH spawns report `NotFound` the result is `ConverterMissing(converter_hint(target))`, and no output exists anywhere.
 ///
 /// The produced file's bytes are then read and returned; every intermediate this
 /// call created is removed best-effort, on the failure paths as well, so a
@@ -380,11 +350,8 @@ pub fn convert_with(
     return Ok(bytes);
 }
 
-/// The LibreOffice arguments of one conversion: headless, the per-run profile
-/// below `dir` (decision 19), `--norestore`, the HTML import filter when the
-/// output is a spreadsheet (`to_ods`), and the `--convert-to`/`--outdir`/input
-/// triple that makes LibreOffice write `<dir>/report.<kind>`. The exact strings
-/// are pinned in the module doc from a hand-run of the same line.
+/// The LibreOffice arguments of one conversion: headless, the per-run profile below `dir` (decision 19), `--norestore`, the HTML import filter when the output is a spreadsheet (`to_ods`), and the `--convert-to`/`--outdir`/input triple that makes LibreOffice write `<dir>/report.<kind>`.
+/// The exact strings are pinned in the module doc from a hand-run of the same line.
 fn office_args(dir: &Path, kind: &str, to_ods: bool) -> Vec<String> {
     let profile_url = format!(
         "-env:UserInstallation=file://{}",
@@ -422,13 +389,9 @@ mod tests {
     /// cleanup can ever delete another module's scratch tree.
     const SCRATCH_PARENT: &str = "test-scratch-export";
 
-    /// The scratch ROOT of one test PROCESS: `test-scratch-export/p<process
-    /// id>`. The module-private parent alone is NOT collision-proof: two
-    /// concurrent `cargo test` runs of this workspace (GitHub issue #11)
-    /// share even the module-private parent, so the per-process segment is
-    /// what keeps two runs from colliding on one test's directory (the
-    /// pattern of `fs_atomic.rs`). It sits BELOW the module's own parent, so
-    /// the module-private-parent rule and the hygiene gate both hold.
+    /// The scratch ROOT of one test PROCESS: `test-scratch-export/p<process id>`.
+    /// The module-private parent alone is NOT collision-proof: two concurrent `cargo test` runs of this workspace (GitHub issue #11) share even the module-private parent, so the per-process segment is what keeps two runs from colliding on one test's directory (the pattern of `fs_atomic.rs`).
+    /// It sits BELOW the module's own parent, so the module-private-parent rule and the hygiene gate both hold.
     fn scratch_root() -> PathBuf {
         return PathBuf::from(SCRATCH_PARENT).join(format!("p{}", std::process::id()));
     }
@@ -440,31 +403,19 @@ mod tests {
     /// the cycle-2 review reproduced under genuinely concurrent
     /// `cargo test --workspace` runs of GitHub issue #11.
 
-    /// How many times [`create_scratch_dir`] tries to build its directory, and
-    /// how many milliseconds it waits between two attempts. The retry SHAPE is
-    /// the one `transport_cfg.rs`'s `scratch_dir` proved against the
-    /// parent-level race of the review of plan item 3.6b; the VERIFICATION of
-    /// the leaf after every attempt and the fail-loud at the end are what the
-    /// cycle-2 review of GitHub issue #11 added. FIVE attempts BOUND the loop
-    /// so a genuine failure cannot spin, and the sleep sits ONLY between two
-    /// attempts.
+    /// How many times [`create_scratch_dir`] tries to build its directory, and how many milliseconds it waits between two attempts.
+    /// The retry SHAPE is the one `transport_cfg.rs`'s `scratch_dir` proved against the parent-level race of the review of plan item 3.6b; the VERIFICATION of the leaf after every attempt and the fail-loud at the end are what the cycle-2 review of GitHub issue #11 added.
+    /// FIVE attempts BOUND the loop so a genuine failure cannot spin, and the sleep sits ONLY between two attempts.
     const SCRATCH_CREATE_ATTEMPTS: u64 = 5;
 
     /// Milliseconds [`create_scratch_dir`] waits before it retries.
     const SCRATCH_CREATE_SLEEP_MS: u64 = 20;
 
-    /// Sweep this module's scratch PARENT down to the `p<pid>` segments of
-    /// processes that are GONE (GitHub issue #11, cycle-2 review). A run that
-    /// crashed or was killed never runs its own cleanup, so its whole segment
-    /// stays below the parent forever and the hygiene gate (`find . -name
-    /// 'test-scratch*'` reads EMPTY) remains broken until someone deletes the
-    /// residue by hand. The sweep therefore runs at the entry of EVERY creation
-    /// of this module. It removes NOTHING but an entry whose WHOLE name is
-    /// `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before
-    /// the removal, so the segment of a LIVE process (another concurrent
-    /// `cargo test` run of this workspace, or this very process's own segment)
-    /// is never reachable. If `/proc` cannot be read at all, liveness cannot be
-    /// told and the sweep does NOTHING rather than guess.
+    /// Sweep this module's scratch PARENT down to the `p<pid>` segments of processes that are GONE (GitHub issue #11, cycle-2 review).
+    /// A run that crashed or was killed never runs its own cleanup, so its whole segment stays below the parent forever and the hygiene gate (`find . -name 'test-scratch*'` reads EMPTY) remains broken until someone deletes the residue by hand.
+    /// The sweep therefore runs at the entry of EVERY creation of this module.
+    /// It removes NOTHING but an entry whose WHOLE name is `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before the removal, so the segment of a LIVE process (another concurrent `cargo test` run of this workspace, or this very process's own segment) is never reachable.
+    /// If `/proc` cannot be read at all, liveness cannot be told and the sweep does NOTHING rather than guess.
     fn sweep_dead_scratch_segments() {
         match std::fs::metadata("/proc") {
             Err(_) => return,
@@ -506,14 +457,8 @@ mod tests {
             if pid == std::process::id() {
                 continue;
             }
-            // `/proc/<pid>` read again IMMEDIATELY before the removal: only a
-            // pid with NO entry ANY MORE counts as dead. The window in
-            // which the kernel hands that exact pid NUMBER to a new process
-            // between this check and the removal cannot be closed from user
-            // space and is inherited by any pid-based sweep on Linux — which
-            // is exactly why this sweep is a HYGIENE mechanism (reclaiming
-            // crash residue) and NEVER something a test's correctness
-            // depends on.
+            // `/proc/<pid>` read again IMMEDIATELY before the removal: only a pid with NO entry ANY MORE counts as dead.
+            // The window in which the kernel hands that exact pid NUMBER to a new process between this check and the removal cannot be closed from user space and is inherited by any pid-based sweep on Linux — which is exactly why this sweep is a HYGIENE mechanism (reclaiming crash residue) and NEVER something a test's correctness depends on.
             match std::fs::metadata(format!("/proc/{pid}")) {
                 Ok(_) => continue,
                 Err(_) => {}
@@ -632,8 +577,8 @@ mod tests {
         return PathBuf::from((path.to_string_lossy().to_string() + ".phiptmp").to_string());
     }
 
-    /// A two-table rendered document: the input of every conversion. The values
-    /// are hand-pinned, never read back from the code under test (decision D-I).
+    /// A two-table rendered document: the input of every conversion.
+    /// The values are hand-pinned, never read back from the code under test (decision D-I).
     fn sample_document() -> (String, String) {
         let mut categories = result::table(
             "income and expenses by category",
@@ -729,9 +674,8 @@ mod tests {
                 assert!(std::fs::read(backup_of(&target)).unwrap() == bytes);
             }
             Err(ConvertError::ConverterMissing(hint)) => {
-                // The absent-tool branch: asserted, never skipped, never
-                // `#[ignore]`d. This machine has LibreOffice, so the branch
-                // above is the one taken here.
+                // The absent-tool branch: asserted, never skipped, never `#[ignore]`d.
+                // This machine has LibreOffice, so the branch above is the one taken here.
                 assert!(hint.contains(OFFICE_PROGRAM), "{hint}");
             }
             Err(reason) => {
@@ -768,9 +712,8 @@ mod tests {
             }
         }
 
-        // The real entry point: whichever converter is installed must produce a
-        // PDF. On this machine that is the fallback branch just above; a machine
-        // with pandoc takes the pandoc branch instead.
+        // The real entry point: whichever converter is installed must produce a PDF.
+        // On this machine that is the fallback branch just above; a machine with pandoc takes the pandoc branch instead.
         let real = make_workspace("pdf-real");
         match convert(Target::Pdf, &markdown, &html, &real) {
             Ok(bytes) => {
@@ -881,11 +824,8 @@ mod tests {
 
     #[test]
     fn intermediates_are_named_report_md_and_report_html() {
-        // DOCUMENTED CHOICE: the cleanup runs on the failure paths as well, so
-        // the intermediates are gone whichever way the conversion went. The
-        // pinned assertion below is therefore "gone after a successful
-        // conversion"; the fallback arm pins only a typed failure and a target
-        // this module never wrote.
+        // DOCUMENTED CHOICE: the cleanup runs on the failure paths as well, so the intermediates are gone whichever way the conversion went.
+        // The pinned assertion below is therefore "gone after a successful conversion"; the fallback arm pins only a typed failure and a target this module never wrote.
         let workspace = make_workspace("cleanup");
         let (markdown, html) = sample_document();
         match convert(Target::Ods, &markdown, &html, &workspace) {
@@ -905,9 +845,8 @@ mod tests {
                 );
             }
             Err(ConvertError::ConverterMissing(_)) | Err(ConvertError::Failed(_)) => {
-                // LibreOffice absent or refusing: the intermediates may remain,
-                // but no target exists — this module never writes one. The arm's
-                // pattern IS the assertion that the failure is typed.
+                // LibreOffice absent or refusing: the intermediates may remain, but no target exists — this module never writes one.
+                // The arm's pattern IS the assertion that the failure is typed.
             }
             Err(reason) => {
                 panic!("the ODS conversion failed for an unexpected reason: {reason:?}");

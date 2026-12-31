@@ -1,7 +1,5 @@
-//! The EXAMPLE plugin importer of plan item 7.1: a shipped, runnable
-//! `simple-csv` statement reader spoken to over the JSON-Lines framing of
-//! `doc/architecture/plugin-protocol.md`. It is an EXAMPLE — it parses the one
-//! documented sample format, never a real bank's format.
+//! The EXAMPLE plugin importer of plan item 7.1: a shipped, runnable `simple-csv` statement reader spoken to over the JSON-Lines framing of `doc/architecture/plugin-protocol.md`.
+//! It is an EXAMPLE — it parses the one documented sample format, never a real bank's format.
 //!
 //! The whole point of the example is that the SAME contract the built-in
 //! importers pass (`core/tests/plugin_contract.rs`) proves it, so its
@@ -58,8 +56,8 @@ const MAGIC: &str = "# phin-simple-statement v1";
 /// skipped, never parsed.
 const HEADER: &str = "date;amount;currency;description;counterparty";
 
-/// The name this example plugin reports in its own answers. The CORE's
-/// identity for the plugin is the configured `phin.toml` path, never this.
+/// The name this example plugin reports in its own answers.
+/// The CORE's identity for the plugin is the configured `phin.toml` path, never this.
 const PLUGIN: &str = "importer-rust";
 
 /// The dialect this plugin recognizes and the kind the core echoes back on the
@@ -100,10 +98,8 @@ enum Reading {
     BadRow(usize),
 }
 
-/// The `error` answer line of the pinned shape
-/// `{"v":1,"event":"error","plugin":...,"code":...,"text":...}`
-/// (`plugin-protocol.md`, the error example). `code` and `text` are the
-/// caller's; the plugin's own name is put in the `plugin` slot.
+/// The `error` answer line of the pinned shape `{"v":1,"event":"error","plugin":...,"code":...,"text":...}` (`plugin-protocol.md`, the error example).
+/// `code` and `text` are the caller's; the plugin's own name is put in the `plugin` slot.
 fn error_line(code: &str, text: &str) -> Value {
     let mut fields = serde_json::Map::new();
     fields.insert("v".to_string(), Value::from(PROTOCOL));
@@ -140,11 +136,8 @@ fn end_line() -> Value {
     return Value::Object(fields);
 }
 
-/// One `transactions` answer line of the wire shape of
-/// `plugin-protocol.md` ("Transactions on the wire"): `date`, `amount` as an
-/// INTEGER of minor units, `currency`, `description`, `counterparty`,
-/// `source`. Deliberately NO `id` field: the core computes the content-hash
-/// id, which is what the contract harness asserts.
+/// One `transactions` answer line of the wire shape of `plugin-protocol.md` ("Transactions on the wire"): `date`, `amount` as an INTEGER of minor units, `currency`, `description`, `counterparty`, `source`.
+/// Deliberately NO `id` field: the core computes the content-hash id, which is what the contract harness asserts.
 fn transaction_line(row: &Row, source: &str) -> Value {
     let mut fields = serde_json::Map::new();
     fields.insert("v".to_string(), Value::from(PROTOCOL));
@@ -164,9 +157,8 @@ fn transaction_line(row: &Row, source: &str) -> Value {
     return Value::Object(fields);
 }
 
-/// The text of a request's `file` slot, [`None`] when the request has no
-/// path-like `file` string. The path is carried as TEXT: the core writes the
-/// lossy text of its own path and the plugin never re-parses it.
+/// The text of a request's `file` slot, [`None`] when the request has no path-like `file` string.
+/// The path is carried as TEXT: the core writes the lossy text of its own path and the plugin never re-parses it.
 fn request_file(request: &Value) -> Option<String> {
     return match request.get("file") {
         None => None,
@@ -187,8 +179,8 @@ fn basename(path: &str) -> String {
     };
 }
 
-/// The whole text of `path` as LOSSY text, [`None`] when the file cannot be
-/// read at all. Never panics: the probe contract forbids a failing probe.
+/// The whole text of `path` as LOSSY text, [`None`] when the file cannot be read at all.
+/// Never panics: the probe contract forbids a failing probe.
 fn read_lossy(path: &Path) -> Option<String> {
     return match std::fs::read(path) {
         Err(_reason) => None,
@@ -311,10 +303,8 @@ fn rows_of(text: &str) -> Reading {
     for (number, raw) in text.split('\n').enumerate() {
         let line: &str = raw.strip_suffix('\r').unwrap_or(raw);
         let line_number: usize = number + 1;
-        // The magic marker is a `#` line, so it is recognized BEFORE the
-        // comment skip. An empty line and any other `#` comment carry no row
-        // of their own; the number named by a `bad-row` answer is a LINE
-        // number of the file, so it counts every line, empty ones included.
+        // The magic marker is a `#` line, so it is recognized BEFORE the comment skip.
+        // An empty line and any other `#` comment carry no row of their own; the number named by a `bad-row` answer is a LINE number of the file, so it counts every line, empty ones included.
         if line == MAGIC {
             expected = 2;
             continue;
@@ -355,9 +345,8 @@ fn reading_of(path: &Path) -> Reading {
     return rows_of(&text);
 }
 
-/// The answer to a `probe` request: `supported: true` and the pinned kind for
-/// a `simple-csv` statement, a plain decline for anything else. The probe
-/// NEVER answers an error line — the probe cannot fail.
+/// The answer to a `probe` request: `supported: true` and the pinned kind for a `simple-csv` statement, a plain decline for anything else.
+/// The probe NEVER answers an error line — the probe cannot fail.
 fn answer_probe(request: &Value) -> Vec<Value> {
     let supported = match request_file(request) {
         None => false,

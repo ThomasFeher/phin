@@ -1,19 +1,8 @@
 //! The command interpreter of the core daemon — plan item 3.4, and the
 //! handshake of plan item 3.5.
 //!
-//! `doc/architecture/core-protocol.md` ("Commands", "Events", "Unknown input")
-//! is implemented here on the reading side of the stream: [`run`] and
-//! [`run_session`] take an abstract
-//! INPUT stream and the [`writer::EventSink`] of plan item 3.3, keeps the `\n`
-//! framing of plan item 3.1 ([`proto::codec::feed`], [`proto::codec::Framing`]) so
-//! a chunk that stops in the middle of a line stays pending instead of being
-//! decoded or dropped, decodes each line with
-//! [`proto::codec::decode_line`] — which validates it against the command table of
-//! plan item 3.2 and reads its `v` field — and answers every line the interface
-//! sends with the ONE terminal event of plan item 3.3, while the loop carries on.
-//! The `version` command of the table is answered the way the doc's "Handshake"
-//! section writes it, with the `hello` event of plan item 3.5 (see
-//! [`answer_version`]).
+//! `doc/architecture/core-protocol.md` ("Commands", "Events", "Unknown input") is implemented here on the reading side of the stream: [`run`] and [`run_session`] take an abstract INPUT stream and the [`writer::EventSink`] of plan item 3.3, keeps the `\n` framing of plan item 3.1 ([`proto::codec::feed`], [`proto::codec::Framing`]) so a chunk that stops in the middle of a line stays pending instead of being decoded or dropped, decodes each line with [`proto::codec::decode_line`] — which validates it against the command table of plan item 3.2 and reads its `v` field — and answers every line the interface sends with the ONE terminal event of plan item 3.3, while the loop carries on.
+//! The `version` command of the table is answered the way the doc's "Handshake" section writes it, with the `hello` event of plan item 3.5 (see [`answer_version`]).
 //!
 //! What the interpreter does with each kind of line, which is the whole of its
 //! contract:
@@ -57,16 +46,8 @@
 //!
 //! ## The `code` of every refusal, and why
 //!
-//! `doc/architecture/core-protocol.md` ("Events") names six FIXED codes:
-//! `unknown-command`, `plugin-failed`, `converter-missing`, `io`, `busy`,
-//! `handshake-required` — plus command-specific codes for single commands
-//! (`unknown-transaction`, `unknown-category`, `invalid-parameter` for
-//! `set-category`; `unknown-annotation`, `unknown-transaction` for
-//! `confirm-annotation`). The doc is the source of truth and is not edited
-//! by this item, so a refusal only ever answers with one of the doc's
-//! codes, never with a code of this module's invention
-//! ([`proto::event::ErrorReason`] keeps such a code verbatim in `Other`, which is
-//! how an OLDER interface reads a NEWER core, not a licence to invent one here):
+//! `doc/architecture/core-protocol.md` ("Events") names six FIXED codes: `unknown-command`, `plugin-failed`, `converter-missing`, `io`, `busy`, `handshake-required` — plus command-specific codes for single commands (`unknown-transaction`, `unknown-category`, `invalid-parameter` for `set-category`; `unknown-annotation`, `unknown-transaction` for `confirm-annotation`).
+//! The doc is the source of truth and is not edited by this item, so a refusal only ever answers with one of the doc's codes, never with a code of this module's invention ([`proto::event::ErrorReason`] keeps such a code verbatim in `Other`, which is how an OLDER interface reads a NEWER core, not a licence to invent one here):
 //!
 //! | line received | `code` | `cmd` |
 //! |---|---|---|
@@ -88,13 +69,8 @@
 //! doc says `cmd` is the command "when it is known". A malformed parameter of a
 //! KNOWN verb is the one case where that code is a stretch: the doc names no code
 //! for a bad parameter, so the message carries the precise complaint and a later
-//! item that amends the doc may sharpen the code. A `version` line of a version this
-//! build does not speak is the second stretch of that code: "Versioning" of the doc
-//! requires an `error` event for such a line and names no code for it either, so this
-//! build keeps the ONE code it already uses for a line whose `v` it cannot read —
-//! `unknown-command`, "this line is not a command this daemon can run" — and states
-//! the two versions in the `text`, where the version of a `hello` answer also comes from
-//! [`proto::commands::PROTOCOL_VERSION`] instead of a number written here.
+//! item that amends the doc may sharpen the code.
+//! A `version` line of a version this build does not speak is the second stretch of that code: "Versioning" of the doc requires an `error` event for such a line and names no code for it either, so this build keeps the ONE code it already uses for a line whose `v` it cannot read — `unknown-command`, "this line is not a command this daemon can run" — and states the two versions in the `text`, where the version of a `hello` answer also comes from [`proto::commands::PROTOCOL_VERSION`] instead of a number written here.
 
 use super::writer;
 use super::writer::EventSink;
@@ -117,23 +93,15 @@ use serde_json::Value;
 /// One read of the interface's side of the stream.
 #[derive(Debug, Eq, PartialEq)]
 pub enum TextRead {
-    /// Text the stream handed out. It is not cut at line ends here on purpose:
-    /// [`proto::codec::feed`] of plan 3.1 decides where the line ends are, which
-    /// is what lets a chunk that stops in the middle of a line leave its first
-    /// half pending ("Unknown input": the stream never resynchronizes on a
-    /// partial line, it waits for the rest of it).
+    /// Text the stream handed out.
+    /// It is not cut at line ends here on purpose: [`proto::codec::feed`] of plan 3.1 decides where the line ends are, which is what lets a chunk that stops in the middle of a line leave its first half pending ("Unknown input": the stream never resynchronizes on a partial line, it waits for the rest of it).
     Text(String),
-    /// The stream has no more text: end of file, closed connection, a script
-    /// used up. It is its own variant, so "nothing more to read" is never confused
-    /// with an empty chunk (which is possible and says nothing at all).
+    /// The stream has no more text: end of file, closed connection, a script used up.
+    /// It is its own variant, so "nothing more to read" is never confused with an empty chunk (which is possible and says nothing at all).
     Done,
     /// The stream itself could not be read; the text is the message for the user.
-    /// An unreadable stream is not an event: nothing can be answered for it, so
-    /// [`run`] answers the FAILURE by stopping with [`Stop::StreamBroken`]. The
-    /// SCRIPTED [`StringInput`] below never produces it — a script cannot fail
-    /// to be read, only run out — but a REAL stream does: the stdin of
-    /// `core/src/main.rs` reports a failed read here, which is why the variant
-    /// is live in this build and not merely constructible.
+    /// An unreadable stream is not an event: nothing can be answered for it, so [`run`] answers the FAILURE by stopping with [`Stop::StreamBroken`].
+    /// The SCRIPTED [`StringInput`] below never produces it — a script cannot fail to be read, only run out — but a REAL stream does: the stdin of `core/src/main.rs` reports a failed read here, which is why the variant is live in this build and not merely constructible.
     Unreadable(String),
 }
 
@@ -154,9 +122,8 @@ pub trait TextInput {
 /// it would force those items to write their own [`TextInput`].
 #[derive(Debug, Eq, PartialEq)]
 pub struct StringInput {
-    /// The chunks still to be handed out, one read per entry. A chunk holds its
-    /// own `\n` when it is a whole line of the stream; the last entry of a script
-    /// may deliberately leave a partial line pending (see the test of that).
+    /// The chunks still to be handed out, one read per entry.
+    /// A chunk holds its own `\n` when it is a whole line of the stream; the last entry of a script may deliberately leave a partial line pending (see the test of that).
     pub lines: Vec<String>,
 }
 
@@ -195,16 +162,8 @@ pub enum Answered {
 /// The behaviour of the commands the interpreter dispatches, injected so that a
 /// later phase plugs in its own work without any change in this module.
 ///
-/// Note for the reviewer: a wired phase drives plan 3.3's primitives itself
-/// ([`writer::start`], [`writer::progress`], [`writer::log`], [`writer::succeed`]
-/// and the cancel flag), which is what the test work of this module does, BECAUSE
-/// [`writer::run`] and [`writer::CommandWork`] of plan 3.3 are still a TEST-ONLY
-/// convenience here: [`writer::CommandWork::do_item`][`writer::CommandWork`] hands
-/// back no per-item value and the `payload` of [`writer::run`] is fixed BEFORE the
-/// items run, so a command whose `result` summarizes its items — `affected` of
-/// `set-category`, the `path`/`format`/`year` of `report` — cannot be driven through
-/// it without editing `core/src/protocol/writer.rs`, which is outside the files
-/// this item may touch. Widening it belongs to the item that needs it (4.8, 6.2).
+/// Note for the reviewer: a wired phase drives plan 3.3's primitives itself ([`writer::start`], [`writer::progress`], [`writer::log`], [`writer::succeed`] and the cancel flag), which is what the test work of this module does, BECAUSE [`writer::run`] and [`writer::CommandWork`] of plan 3.3 are still a TEST-ONLY convenience here: [`writer::CommandWork::do_item`][`writer::CommandWork`] hands back no per-item value and the `payload` of [`writer::run`] is fixed BEFORE the items run, so a command whose `result` summarizes its items — `affected` of `set-category`, the `path`/`format`/`year` of `report` — cannot be driven through it without editing `core/src/protocol/writer.rs`, which is outside the files this item may touch.
+/// Widening it belongs to the item that needs it (4.8, 6.2).
 pub trait Work {
     /// Answer the command `command` of the table, and say what it came down to.
     fn do_command(&mut self, command: Command, sink: &mut dyn EventSink) -> Answered;
@@ -218,44 +177,24 @@ pub enum Stop {
     /// input itself: the exit is clean, which is what the interface of plan 6.1
     /// reads as an ordinary end of session.
     EndOfInput,
-    /// The stream ended with a partial line still pending. "Unknown input" of
-    /// `doc/architecture/core-protocol.md` says the stream never resynchronizes on
-    /// a partial line, and at the end of the input NOTHING can ever complete it, so
-    /// the tail is neither decoded, nor answered, nor repaired: the exit is clean
-    /// just the same, and the text is the tail that was left pending only so that
-    /// the caller and the tests can tell the two clean ends apart.
+    /// The stream ended with a partial line still pending.
+    /// "Unknown input" of `doc/architecture/core-protocol.md` says the stream never resynchronizes on a partial line, and at the end of the input NOTHING can ever complete it, so the tail is neither decoded, nor answered, nor repaired: the exit is clean just the same, and the text is the tail that was left pending only so that the caller and the tests can tell the two clean ends apart.
     HalfLineAtEnd(String),
-    /// The interface sent `shutdown` of the command table, and the doc's draft says
-    /// the daemon does not answer it: the closed stream is the signal. Removing
-    /// `state/core.lock` and the idle timeout of that section belong to plan item
-    /// 3.6 and its transport, which is why the loop only stops here; what plan
-    /// item 3.5 contributes to this end is nothing at all, because the answer to
-    /// `shutdown` IS the closed stream (see [`serve`], and the exit-code table of
-    /// `core/src/main.rs`, which keeps this end at status 0).
+    /// The interface sent `shutdown` of the command table, and the doc's draft says the daemon does not answer it: the closed stream is the signal.
+    /// Removing `state/core.lock` and the idle timeout of that section belong to plan item 3.6 and its transport, which is why the loop only stops here; what plan item 3.5 contributes to this end is nothing at all, because the answer to `shutdown` IS the closed stream (see [`serve`], and the exit-code table of `core/src/main.rs`, which keeps this end at status 0).
     ShutdownRequested,
-    /// No event line could be written for one line of the input, OR the input
-    /// itself could not be read: [`run`] answers [`TextRead::Unreadable`] with
-    /// this variant, which is how the stdin of `core/src/main.rs` reports a
-    /// read error and what its exit code 1 is for, so the variant is LIVE in
-    /// this build, not merely constructible. What this build cannot produce is
-    /// the OTHER source of it — the text is the codec's own message or plan
-    /// 3.3's own refusal, kept rather than swallowed (see [`refusal_text`]), and
-    /// neither arises from the events this build writes: `encode_frame` refuses
-    /// only a `result` payload key named `v`/`event`/`cmd`, and a refusal of
-    /// plan 3.3's writer needs a stream that already ended or was already
-    /// cancelled, which the streams started here never are.
+    /// No event line could be written for one line of the input, OR the input itself could not be read: [`run`] answers [`TextRead::Unreadable`] with this variant, which is how the stdin of `core/src/main.rs` reports a read error and what its exit code 1 is for, so the variant is LIVE in this build, not merely constructible.
+    /// What this build cannot produce is the OTHER source of it — the text is the codec's own message or plan 3.3's own refusal, kept rather than swallowed (see [`refusal_text`]), and neither arises from the events this build writes: `encode_frame` refuses only a `result` payload key named `v`/`event`/`cmd`, and a refusal of plan 3.3's writer needs a stream that already ended or was already cancelled, which the streams started here never are.
     StreamBroken(String),
 }
 
-/// What one line of the input stream left the loop to do. Private to this module:
-/// the loop of [`run`] is the only thing that reads it.
+/// What one line of the input stream left the loop to do.
+/// Private to this module: the loop of [`run`] is the only thing that reads it.
 #[derive(Debug, Eq, PartialEq)]
 enum Step {
-    /// Keep reading. The text is the command this stream most recently ran,
-    /// [`String::new`] when it ran none, which is as far as
-    /// `doc/architecture/core-protocol.md` ("Cancellation") lets a later `cancel`
-    /// line say WHAT it cancels: "the command that the same connection most recently
-    /// sent". Carried on every path so no line can silently forget it.
+    /// Keep reading.
+    /// The text is the command this stream most recently ran, [`String::new`] when it ran none, which is as far as `doc/architecture/core-protocol.md` ("Cancellation") lets a later `cancel` line say WHAT it cancels: "the command that the same connection most recently sent".
+    /// Carried on every path so no line can silently forget it.
     CarriedOn(String),
     /// `shutdown` was read, and its section of the doc answers it with no event at
     /// all.
@@ -268,15 +207,9 @@ enum Step {
 /// The session id the `hello` answer of [`run`] names, for a caller that has no
 /// instance id of its own to hand in.
 ///
-/// The doc ("Handshake") writes a `session` field into the answer and marks it
-/// informational, so all the protocol requires is that the daemon names THIS
-/// instance with a value of its own. This package has no random number generator
-/// among its dependencies, and the value a real daemon would take its uniqueness
-/// from — the nonce of `state/core.lock` — belongs to plan item 3.6, which this
-/// item must not create, read or remove. So this build states the one value its
-/// build can state, the id the doc's example uses, and [`run_session`] is the
-/// seam a caller that DOES know its instance id — the transport of plan item 3.6,
-/// and the handshake tests — calls with it.
+/// The doc ("Handshake") writes a `session` field into the answer and marks it informational, so all the protocol requires is that the daemon names THIS instance with a value of its own.
+/// This package has no random number generator among its dependencies, and the value a real daemon would take its uniqueness from — the nonce of `state/core.lock` — belongs to plan item 3.6, which this item must not create, read or remove.
+/// So this build states the one value its build can state, the id the doc's example uses, and [`run_session`] is the seam a caller that DOES know its instance id — the transport of plan item 3.6, and the handshake tests — calls with it.
 pub const DEFAULT_SESSION: &str = "core-1";
 
 /// Read one session of commands and answer every line of it, handing
@@ -301,21 +234,9 @@ pub fn run(input: &mut dyn TextInput, sink: &mut dyn EventSink, work: &mut dyn W
 /// serves; `None` writes the "reports no store identity" shape — what the pipe
 /// session and an older build answer with), and answer every line of it.
 ///
-/// The framing, the decoding and the vocabulary check are the modules that own
-/// them: [`proto::codec::feed`] keeps a half line pending between reads
-/// ([`Framing`] holds it), [`proto::codec::decode_line`] reads one line into a
-/// typed [`proto::codec::Message`] and has already checked it against the command
-/// table of plan 3.2, including the `v` field, and the terminal events go through
-/// plan 3.3's [`writer::CommandStream`], so the "exactly one terminal event per
-/// command" rule of `doc/architecture/core-protocol.md` ("Events") holds on the
-/// refusal paths of this interpreter as well as on the ones a command reaches by
-/// doing work. Every line the interface sends gets AT MOST one event line here
-/// (`shutdown` gets none), every command gets exactly one — the `version` command
-/// being the exception the doc's "Handshake" makes, answered by the `hello` event
-/// with no terminal event of its own — and the loop keeps reading after an error,
-/// which is what "the daemon stays alive" means. The `session` parameter is the
-/// id the handshake answers with, which is what [`answer_version`] needs from the
-/// caller.
+/// The framing, the decoding and the vocabulary check are the modules that own them: [`proto::codec::feed`] keeps a half line pending between reads ([`Framing`] holds it), [`proto::codec::decode_line`] reads one line into a typed [`proto::codec::Message`] and has already checked it against the command table of plan 3.2, including the `v` field, and the terminal events go through plan 3.3's [`writer::CommandStream`], so the "exactly one terminal event per command" rule of `doc/architecture/core-protocol.md` ("Events") holds on the refusal paths of this interpreter as well as on the ones a command reaches by doing work.
+/// Every line the interface sends gets AT MOST one event line here (`shutdown` gets none), every command gets exactly one — the `version` command being the exception the doc's "Handshake" makes, answered by the `hello` event with no terminal event of its own — and the loop keeps reading after an error, which is what "the daemon stays alive" means.
+/// The `session` parameter is the id the handshake answers with, which is what [`answer_version`] needs from the caller.
 pub fn run_session(
     input: &mut dyn TextInput,
     sink: &mut dyn EventSink,
@@ -405,12 +326,8 @@ fn handle_line(
                     return serve(command, sink, work, most_recent, line, session, store);
                 }
                 Message::Outbound(event) => {
-                    // An event line is what the daemon writes, never what the
-                    // interface sends, and it is NOT a command the interpreter can
-                    // run: answered as the doc's "Unknown input" answers an unreadable
-                    // line, and the loop carries on. `proto` read the line fine, so
-                    // the event name is put in the message through
-                    // [`proto::event::event_kind`] rather than refused.
+                    // An event line is what the daemon writes, never what the interface sends, and it is NOT a command the interpreter can run: answered as the doc's "Unknown input" answers an unreadable line, and the loop carries on.
+                    // `proto` read the line fine, so the event name is put in the message through [`proto::event::event_kind`] rather than refused.
                     let complaint = format!(
                         "the line is an event, which the interface does not send: {kind}",
                         kind = event_kind(&event)
@@ -452,15 +369,9 @@ fn serve(
     // it writes when the version of the line does not match (see
     // [`answer_version`]).
     let verb = command_name(&command);
-    // The three verbs this interpreter answers itself, before the [`Work`] seam is
-    // ever asked, because what they change is what the DAEMON does, not what one
-    // command does: `shutdown` only stops the loop, and its section of the doc says
-    // the daemon does not answer it; `cancel` answers the one `cancelled` event of
-    // "Cancellation" (see [`cancel_last`]); and `version` is the handshake of plan
-    // item 3.5, answered by [`answer_version`] with the `hello` event of the doc
-    // (see [`serve`]). The nonce of `state/core.lock`, the socket, the idle timeout
-    // and removing the lock file belong to plan item 3.6. There is no `ping` and no
-    // `quit` anywhere in this build.
+    // The three verbs this interpreter answers itself, before the [`Work`] seam is ever asked, because what they change is what the DAEMON does, not what one command does: `shutdown` only stops the loop, and its section of the doc says the daemon does not answer it; `cancel` answers the one `cancelled` event of "Cancellation" (see [`cancel_last`]); and `version` is the handshake of plan item 3.5, answered by [`answer_version`] with the `hello` event of the doc (see [`serve`]).
+    // The nonce of `state/core.lock`, the socket, the idle timeout and removing the lock file belong to plan item 3.6.
+    // There is no `ping` and no `quit` anywhere in this build.
     match command {
         Command::Shutdown => {
             return Step::StoppedShutdown;
@@ -497,46 +408,16 @@ fn serve(
 /// "Handshake" and "Versioning" sections of `doc/architecture/core-protocol.md`
 /// write it, in the order the doc states them.
 ///
-/// 1. The version the LINE carries is compared with
-///    [`proto::commands::PROTOCOL_VERSION`] before anything is answered, because
-///    "the handshake compares versions before any command is sent" and
-///    [`proto::codec`] deliberately does not cross-check the `v` of a line
-///    against the `version` field of a `hello` payload — that comparison belongs
-///    HERE. [`line_version`] reads the field with `proto`'s OWN rules
-///    ([`proto::codec::read_version`: an absent `v` means this build's version,
-///    a `v` above it is the typed refusal this module already answers as an
-///    `error` event, which is why the version left for this comparison to see is
-///    one BELOW this build speaks), and only the exact version of this build is
-///    answered. A version this build does not speak gets the ONE `error` event
-///    of `unknown-command` — the code this module already uses for a line whose
-///    `v` it cannot read, since "Error" of the doc names no code for a version
-///    mismatch and inventing one is forbidden — naming the command in `cmd` and
-///    the two versions in `text`, and NO `hello`. The loop then CARRIES ON:
-///    "Unknown input" is the only section of the doc that says what the DAEMON
-///    does after a line it will not run ("the daemon stays alive"), nothing ends
-///    a session on a refused version, and 3.4's tests already pin that shape for
-///    the higher version. The interface is told there is no handshake, which is
-///    what the doc's discovery rules read as "not our daemon"; refusing the
-///    command rather than the session is the conservative choice.
-/// 2. When the version matches, the answer is the `hello` line of the doc's
-///    example: the `nonce` echoed back VERBATIM, the `session` the caller handed
-///    to [`run_session`], and the protocol version of this build under the
-///    `version` field — both numbers that same constant, [`proto::commands::PROTOCOL_VERSION`],
-///    with the framing of the line writing it again under `v`. The frame goes
-///    out through [`write_event`] ([`proto::codec::encode_frame`] plus the
-///    [`EventSink`]), the sanctioned route for an event that belongs to no
-///    [`writer::CommandStream`]: plan 3.3's writer has no `hello` method and
-///    `proto`'s own framing helper stays private.
+/// 1. The version the LINE carries is compared with [`proto::commands::PROTOCOL_VERSION`] before anything is answered, because "the handshake compares versions before any command is sent" and [`proto::codec`] deliberately does not cross-check the `v` of a line against the `version` field of a `hello` payload — that comparison belongs HERE.
+///    [`line_version`] reads the field with `proto`'s OWN rules ([`proto::codec::read_version`: an absent `v` means this build's version, a `v` above it is the typed refusal this module already answers as an `error` event, which is why the version left for this comparison to see is one BELOW this build speaks), and only the exact version of this build is answered.
+///    A version this build does not speak gets the ONE `error` event of `unknown-command` — the code this module already uses for a line whose `v` it cannot read, since "Error" of the doc names no code for a version mismatch and inventing one is forbidden — naming the command in `cmd` and the two versions in `text`, and NO `hello`.
+///    The loop then CARRIES ON: "Unknown input" is the only section of the doc that says what the DAEMON does after a line it will not run ("the daemon stays alive"), nothing ends a session on a refused version, and 3.4's tests already pin that shape for the higher version.
+///    The interface is told there is no handshake, which is what the doc's discovery rules read as "not our daemon"; refusing the command rather than the session is the conservative choice.
+/// 2. When the version matches, the answer is the `hello` line of the doc's example: the `nonce` echoed back VERBATIM, the `session` the caller handed to [`run_session`], and the protocol version of this build under the `version` field — both numbers that same constant, [`proto::commands::PROTOCOL_VERSION`], with the framing of the line writing it again under `v`.
+///    The frame goes out through [`write_event`] ([`proto::codec::encode_frame`] plus the [`EventSink`]), the sanctioned route for an event that belongs to no [`writer::CommandStream`]: plan 3.3's writer has no `hello` method and `proto`'s own framing helper stays private.
 ///
-/// The nonce is NOT compared with anything HERE: "a mismatch or a missing answer
-/// means the listener is not our daemon" is the INTERFACE's rule, and the nonce it
-/// compares against comes from `state/core.lock`, which plan item 3.6 writes
-/// and this item must not touch; a daemon holding no copy of its own nonce can
-/// only echo, which is what the doc's draft says it does ("the nonce is simply
-/// echoed"). `hello` is not a terminal event, and the `version` command is owed
-/// no other line: the doc's example answers the handshake with that ONE line,
-/// so the "exactly one terminal event per command" rule is kept by the version
-/// command being the documented exception, not by an event this module adds.
+/// The nonce is NOT compared with anything HERE: "a mismatch or a missing answer means the listener is not our daemon" is the INTERFACE's rule, and the nonce it compares against comes from `state/core.lock`, which plan item 3.6 writes and this item must not touch; a daemon holding no copy of its own nonce can only echo, which is what the doc's draft says it does ("the nonce is simply echoed").
+/// `hello` is not a terminal event, and the `version` command is owed no other line: the doc's example answers the handshake with that ONE line, so the "exactly one terminal event per command" rule is kept by the version command being the documented exception, not by an event this module adds.
 fn answer_version(
     line: String,
     nonce: String,
@@ -547,12 +428,8 @@ fn answer_version(
 ) -> Step {
     match line_version(&line) {
         Err(reason) => {
-            // Unreachable through [`handle_line`], which accepted this very line
-            // with [`proto::codec::decode_line`] first: that read already refuses
-            // an unparseable line and a `v` it cannot use. Answered as a failed
-            // handshake anyway, carrying the codec's own message, because a
-            // handshake whose version cannot be read must never be answered with
-            // a `hello`, and never with a panic.
+            // Unreachable through [`handle_line`], which accepted this very line with [`proto::codec::decode_line`] first: that read already refuses an unparseable line and a `v` it cannot use.
+            // Answered as a failed handshake anyway, carrying the codec's own message, because a handshake whose version cannot be read must never be answered with a `hello`, and never with a panic.
             match answer_line(
                 sink,
                 Some(verb.to_string()),
@@ -617,13 +494,8 @@ fn answer_version(
 /// exactly one module, while [`answer_version`] owns the COMPARISON that
 /// [`proto::codec`] deliberately leaves to the interpreter.
 ///
-/// Re-reading the line here is not a second decoding of the stream and invents
-/// no second framing rule: giving `proto::codec` a version-returning entry point
-/// is outside the files of this item, so the line [`handle_line`] already
-/// accepted is parsed again with `serde_json` and handed to `proto`'s reader.
-/// A line that is not one JSON object and a line whose `v` cannot be read are
-/// the two typed refusals [`answer_version`] answers without a panic — and both
-/// are the shape of a line [`decode_line`] has already refused on the way in.
+/// Re-reading the line here is not a second decoding of the stream and invents no second framing rule: giving `proto::codec` a version-returning entry point is outside the files of this item, so the line [`handle_line`] already accepted is parsed again with `serde_json` and handed to `proto`'s reader.
+/// A line that is not one JSON object and a line whose `v` cannot be read are the two typed refusals [`answer_version`] answers without a panic — and both are the shape of a line [`decode_line`] has already refused on the way in.
 fn line_version(line: &String) -> Result<i64, CodecError> {
     let mut read_line =
         serde_json::from_str::<Value>(&line).map_err(|_| CodecError::UnparseableLine)?;
@@ -636,27 +508,12 @@ fn line_version(line: &String) -> Result<i64, CodecError> {
 /// Answer a `cancel` line of the interface with the one `cancelled` event
 /// `doc/architecture/core-protocol.md` ("Cancellation") calls for.
 ///
-/// The doc lets `cancel` refer to nothing more than "the command that the same
-/// connection most recently sent", and in a daemon that serializes its commands
-/// ("Sharing") the `cancel` line of one stream can only be read AFTER the command
-/// it refers to has already been answered — no command of this interpreter is
-/// still running between two reads of its own input — so the name of that command
-/// is all that is known here, and the event names exactly that. The event still
-/// goes through plan 3.3's cancel-flag path rather than being framed by hand
-/// ([`writer::request_cancel`] sets the flag, and afterwards
-/// [`writer::cancel`] is the only event the stream still accepts), which is the
-/// state the work of a later phase (4.8's importers, 5.8's renderers) leaves its
-/// own [`writer::CommandStream`] in when IT reads the `cancel` line between items
-/// and checks [`writer::cancel_requested`] there.
+/// The doc lets `cancel` refer to nothing more than "the command that the same connection most recently sent", and in a daemon that serializes its commands ("Sharing") the `cancel` line of one stream can only be read AFTER the command it refers to has already been answered — no command of this interpreter is still running between two reads of its own input — so the name of that command is all that is known here, and the event names exactly that.
+/// The event still goes through plan 3.3's cancel-flag path rather than being framed by hand ([`writer::request_cancel`] sets the flag, and afterwards [`writer::cancel`] is the only event the stream still accepts), which is the state the work of a later phase (4.8's importers, 5.8's renderers) leaves its own [`writer::CommandStream`] in when IT reads the `cancel` line between items and checks [`writer::cancel_requested`] there.
 fn cancel_last(sink: &mut dyn EventSink, most_recent: String) -> Step {
     if most_recent.len() == 0 {
-        // Nothing was ever run on this connection, so no partial result was
-        // discarded, and the doc's `cancelled` event carries the `cmd` field only
-        // when the command is known ([`proto::event::Event::Cancelled`] takes it
-        // optionally). There is no command stream to close either — a stream belongs
-        // to a command — so the line is framed by `proto` and handed to the same
-        // sink, which is the only case in this module where an event line does not
-        // go through plan 3.3's writer.
+        // Nothing was ever run on this connection, so no partial result was discarded, and the doc's `cancelled` event carries the `cmd` field only when the command is known ([`proto::event::Event::Cancelled`] takes it optionally).
+        // There is no command stream to close either — a stream belongs to a command — so the line is framed by `proto` and handed to the same sink, which is the only case in this module where an event line does not go through plan 3.3's writer.
         match write_event(sink, Event::Cancelled(None)) {
             Some(why) => {
                 return Step::StoppedBroken(why);
@@ -720,10 +577,8 @@ fn answer_line(
 }
 
 /// Frame one event line with [`proto::codec::encode_frame`] and hand it to the sink.
-/// [`None`] when it was written, the codec's own message otherwise. This is where
-/// the lines that belong to NO command stream are written — see [`answer_line`]
-/// and [`cancel_last`] — and it bypasses nothing of the protocol: the framing of
-/// the line is `proto`'s own, and only the state of a command is plan 3.3's.
+/// [`None`] when it was written, the codec's own message otherwise.
+/// This is where the lines that belong to NO command stream are written — see [`answer_line`] and [`cancel_last`] — and it bypasses nothing of the protocol: the framing of the line is `proto`'s own, and only the state of a command is plan 3.3's.
 fn write_event(sink: &mut dyn EventSink, event: Event) -> Option<String> {
     let message = Message::Outbound(event);
     match encode_frame(&message) {
@@ -764,14 +619,8 @@ fn blame_of(reason: &CodecError) -> Option<String> {
     }
 }
 
-/// The message of a refusal of plan 3.3's writer, kept so that the reason an
-/// event line did not reach the interface survives to the exit of the daemon
-/// instead of being swallowed. Naming note: this is
-/// [`writer::WriteError`][`crate::protocol::writer::WriteError`], NOT the identically
-/// named type of `core/src/technical/fs_atomic.rs`; this module touches no file
-/// and so never imports that one, and the writer's type is always spelled with
-/// its module path here, which is what an item that touches BOTH (4.8, 6.2) has
-/// to alias at its `use` lines.
+/// The message of a refusal of plan 3.3's writer, kept so that the reason an event line did not reach the interface survives to the exit of the daemon instead of being swallowed.
+/// Naming note: this is [`writer::WriteError`][`crate::protocol::writer::WriteError`], NOT the identically named type of `core/src/technical/fs_atomic.rs`; this module touches no file and so never imports that one, and the writer's type is always spelled with its module path here, which is what an item that touches BOTH (4.8, 6.2) has to alias at its `use` lines.
 fn refusal_text(why: writer::WriteError) -> String {
     match why {
         writer::WriteError::CancelRequested => {
@@ -791,19 +640,8 @@ fn refusal_text(why: writer::WriteError) -> String {
 
 /// The work of the commands this build dispatches, which is NONE of them yet.
 ///
-/// [`run`] is handed a [`Work`] and this is what `core/src/main.rs` hands it today:
-/// every verb the command table knows but this build has no behaviour for answers
-/// its terminal `error` event with a message naming the plan item that wires it,
-/// so the interface is told what is missing instead of being hung or ignored, and a
-/// later phase plugs its own [`Work`] implementation in at that one call site
-/// (`import` 4.8, `report` 5.8, `analyze` 5.8, `set-category` 6.2, `confirm-annotation` and
-/// `list-pending` 6.3) with no change in this module — the `version` handshake of
-/// plan item 3.5 is NOT one of them: [`serve`] answers it before the seam is asked,
-/// and the seam never sees a `version` command in this build.
-/// The `code` of each answer is one of the documented codes of
-/// `doc/architecture/core-protocol.md` ("Events") — never a code of this
-/// module's invention — and the reason for each
-/// is the table below:
+/// [`run`] is handed a [`Work`] and this is what `core/src/main.rs` hands it today: every verb the command table knows but this build has no behaviour for answers its terminal `error` event with a message naming the plan item that wires it, so the interface is told what is missing instead of being hung or ignored, and a later phase plugs its own [`Work`] implementation in at that one call site (`import` 4.8, `report` 5.8, `analyze` 5.8, `set-category` 6.2, `confirm-annotation` and `list-pending` 6.3) with no change in this module — the `version` handshake of plan item 3.5 is NOT one of them: [`serve`] answers it before the seam is asked, and the seam never sees a `version` command in this build.
+/// The `code` of each answer is one of the documented codes of `doc/architecture/core-protocol.md` ("Events") — never a code of this module's invention — and the reason for each is the table below:
 ///
 /// | command | `code` | why that code |
 /// |---|---|---|
@@ -852,10 +690,8 @@ impl Work for WiredNowhere {
                     ),
                 );
             }
-            // The `name` of the analysis IS echoed back: the refusal is about
-            // that analysis, and naming it is what tells the interface which
-            // analysis to wire. The optional `year` deliberately is not (see
-            // the `report` arm above for the same reason).
+            // The `name` of the analysis IS echoed back: the refusal is about that analysis, and naming it is what tells the interface which analysis to wire.
+            // The optional `year` deliberately is not (see the `report` arm above for the same reason).
             Command::Analyze(name, _) => {
                 return Answered::AnswerWith(
                     ErrorReason::PluginFailed,
@@ -933,11 +769,8 @@ impl EventSink for Frames {
     }
 }
 
-/// The events of the collected frames, decoded back with `proto` in the order
-/// they were written. A frame the interface cannot read is a bug of this module
-/// and is reported as such rather than skipped, which is also what catches a
-/// text field that forged a second line: the count of events would fall short
-/// of the count of frames.
+/// The events of the collected frames, decoded back with `proto` in the order they were written.
+/// A frame the interface cannot read is a bug of this module and is reported as such rather than skipped, which is also what catches a text field that forged a second line: the count of events would fall short of the count of frames.
 #[cfg(test)]
 fn events_of(frames: &Vec<String>) -> Vec<Event> {
     let mut events = Vec::<Event>::new();
@@ -1037,14 +870,8 @@ fn blamed_of(events: &Vec<Event>) -> Vec<String> {
 
 #[test]
 fn a_scripted_session_yields_the_asserted_event_sequence() {
-    // Plan item 3.4's success check, in one session: a scripted
-    // [`StringInput`] of six lines of the stream, and the ASSERTED sequence of
-    // events, each emitted line read back with [`decode_line`] and compared as a
-    // typed [`proto::event::Event`] in order. The lines are one command the
-    // interpreter refuses because its phase is not wired (`set-category`, 6.2),
-    // the `cancel` line that follows it, an unknown verb, a line that is not one
-    // JSON object, `shutdown` (which the doc says the daemon does not ANSWER), and
-    // a last command AFTER `shutdown` that must produce nothing at all.
+    // Plan item 3.4's success check, in one session: a scripted [`StringInput`] of six lines of the stream, and the ASSERTED sequence of events, each emitted line read back with [`decode_line`] and compared as a typed [`proto::event::Event`] in order.
+    // The lines are one command the interpreter refuses because its phase is not wired (`set-category`, 6.2), the `cancel` line that follows it, an unknown verb, a line that is not one JSON object, `shutdown` (which the doc says the daemon does not ANSWER), and a last command AFTER `shutdown` that must produce nothing at all.
     let mut out = collecting();
     let mut input = scripted(["{\"v\":1,\"cmd\":\"set-category\",\"id\":\"3f9a1c7e\",\"category\":\"food:supermarket\",\"reason\":\"user\"}\n".to_string(), "{\"v\":1,\"cmd\":\"cancel\"}\n".to_string(), "{\"v\":1,\"cmd\":\"frob\"}\n".to_string(), "nope\n".to_string(), "{\"v\":1,\"cmd\":\"shutdown\"}\n".to_string(), "{\"v\":1,\"cmd\":\"list-pending\"}\n".to_string()].to_vec());
     let mut worker = wired_nowhere();
@@ -1153,10 +980,8 @@ fn an_unknown_command_answers_one_error_event_naming_the_verb_and_the_loop_conti
 
 #[test]
 fn end_of_input_exits_cleanly_without_an_event_for_the_end_itself() {
-    // The clause of plan item 3.4 that EOF is a clean exit, checked on both
-    // shapes of it: a stream that ends AT a line feed, and an empty session.
-    // Nothing is answered FOR the end of input — no `error`, no `result`, no
-    // `cancelled` — and the loop RETURNS rather than waiting for more.
+    // The clause of plan item 3.4 that EOF is a clean exit, checked on both shapes of it: a stream that ends AT a line feed, and an empty session.
+    // Nothing is answered FOR the end of input — no `error`, no `result`, no `cancelled` — and the loop RETURNS rather than waiting for more.
     let mut out = collecting();
     let mut input = scripted(["{\"v\":1,\"cmd\":\"list-pending\"}\n".to_string()].to_vec());
     let mut worker = wired_nowhere();
@@ -1194,11 +1019,8 @@ fn a_half_line_stays_pending_until_the_rest_of_it_arrives() {
 
 #[test]
 fn a_partial_line_left_at_end_of_input_exits_without_an_answer() {
-    // The end of the input can never complete a half line, and the doc forbids
-    // resynchronizing on it, so the tail is left EXACTLY as it is: not decoded,
-    // not answered, not repaired, and the exit is clean. [`Stop::HalfLineAtEnd`]
-    // carries the tail so the caller and the tests can tell the two clean ends
-    // apart, which is the choice this item makes for that case.
+    // The end of the input can never complete a half line, and the doc forbids resynchronizing on it, so the tail is left EXACTLY as it is: not decoded, not answered, not repaired, and the exit is clean.
+    // [`Stop::HalfLineAtEnd`] carries the tail so the caller and the tests can tell the two clean ends apart, which is the choice this item makes for that case.
     let mut out = collecting();
     let mut input = scripted(
         [
@@ -1304,12 +1126,8 @@ fn an_event_line_sent_by_the_interface_is_answered_and_never_panics() {
 
 #[test]
 fn every_frame_is_one_line_ending_in_a_line_feed_and_no_text_field_forges_another() {
-    // The framing of "Transport": one JSON object per line, `\n` terminated. A
-    // command name may hold a line break, a quote, braces and a tab, and the
-    // `error` event `proto` writes for it still has to be ONE line of the stream
-    // that reads back as ONE event — which is what the count of frames and of
-    // the line feeds inside the frame checks, and what [`events_of`] would
-    // catch by a frame that does not read back at all.
+    // The framing of "Transport": one JSON object per line, `\n` terminated.
+    // A command name may hold a line break, a quote, braces and a tab, and the `error` event `proto` writes for it still has to be ONE line of the stream that reads back as ONE event — which is what the count of frames and of the line feeds inside the frame checks, and what [`events_of`] would catch by a frame that does not read back at all.
     let mut out = collecting();
     let mut input = scripted(["{\"v\":1,\"cmd\":\"fro\\nb\\\"{}\\tquux\"}\n".to_string()].to_vec());
     let mut worker = wired_nowhere();
@@ -1444,21 +1262,9 @@ fn several_commands_in_a_row_each_get_exactly_one_terminal_event() {
 
 #[test]
 fn every_command_of_the_table_is_refused_with_a_documented_code_naming_its_phase() {
-    // The whole vocabulary of plan 3.2 run through this build's [`Work`]
-    // implementation: each verb answers ONE terminal event, its `code` is one of
-    // the six FIXED codes `doc/architecture/core-protocol.md` ("Events") names
-    // (or a command-specific code of that same section) — read
-    // back as the text the interface sees, so no code of this module's invention
-    // can slip in — and the message names the plan item that wires the verb,
-    // which is the seam's own table (see [`WiredNowhere`]). The two
-    // alternatives of `confirm-annotation` are both sent, since the row of the
-    // command table writes them as `id` | `reject`, and the `analyze` command
-    // of plan item 5.8a is sent too, since the seam refuses it like the
-    // `report` whose row it stands beside. The `version` command of
-    // plan 3.2's table is NOT in this session: the handshake of plan item 3.5
-    // answers it HERE ([`answer_version`]), so the seam is never asked about it
-    // and this test has no refusal to check for it (see the table in
-    // [`WiredNowhere`]).
+    // The whole vocabulary of plan 3.2 run through this build's [`Work`] implementation: each verb answers ONE terminal event, its `code` is one of the six FIXED codes `doc/architecture/core-protocol.md` ("Events") names (or a command-specific code of that same section) — read back as the text the interface sees, so no code of this module's invention can slip in — and the message names the plan item that wires the verb, which is the seam's own table (see [`WiredNowhere`]).
+    // The two alternatives of `confirm-annotation` are both sent, since the row of the command table writes them as `id` | `reject`, and the `analyze` command of plan item 5.8a is sent too, since the seam refuses it like the `report` whose row it stands beside.
+    // The `version` command of plan 3.2's table is NOT in this session: the handshake of plan item 3.5 answers it HERE ([`answer_version`]), so the seam is never asked about it and this test has no refusal to check for it (see the table in [`WiredNowhere`]).
     let mut out = collecting();
     let mut input = scripted(["{\"v\":1,\"cmd\":\"import\",\"path\":\"/data/statements/2024/bank_a.pdf\"}\n".to_string(), "{\"v\":1,\"cmd\":\"report\",\"format\":\"html\",\"year\":2024}\n".to_string(), "{\"v\":1,\"cmd\":\"report\",\"format\":\"ods\"}\n".to_string(), "{\"v\":1,\"cmd\":\"analyze\",\"name\":\"biggest-spendings\",\"year\":2024}\n".to_string(), "{\"v\":1,\"cmd\":\"set-category\",\"id\":\"3f9a1c7e\",\"category\":\"food:supermarket\",\"reason\":\"user\"}\n".to_string(), "{\"v\":1,\"cmd\":\"confirm-annotation\",\"annotation\":\"ann00000001\",\"id\":\"3f9a1c7e\"}\n".to_string(), "{\"v\":1,\"cmd\":\"confirm-annotation\",\"annotation\":\"ann00000002\",\"reject\":true}\n".to_string(), "{\"v\":1,\"cmd\":\"list-pending\"}\n".to_string()].to_vec());
     let mut worker = wired_nowhere();
@@ -1535,13 +1341,8 @@ fn every_command_of_the_table_is_refused_with_a_documented_code_naming_its_phase
 
 #[test]
 fn analyze_is_refused_until_its_phase_is_wired() {
-    // Plan item 5.8a: the `analyze` verb of the new doc row and command-table
-    // row is refused by this build's [`Work`] — with the documented code of the
-    // seam's own table (`plugin-failed`, the code of an analysis plugin that
-    // cannot run: decision D-H invents no new code) — and with the pinned text
-    // naming the analysis and the plan items that wire it. The `name` of the
-    // analysis IS echoed back so the interface learns which analysis is
-    // missing; the optional `year` is not (see [`WiredNowhere`]).
+    // Plan item 5.8a: the `analyze` verb of the new doc row and command-table row is refused by this build's [`Work`] — with the documented code of the seam's own table (`plugin-failed`, the code of an analysis plugin that cannot run: decision D-H invents no new code) — and with the pinned text naming the analysis and the plan items that wire it.
+    // The `name` of the analysis IS echoed back so the interface learns which analysis is missing; the optional `year` is not (see [`WiredNowhere`]).
     let mut out = collecting();
     let mut input = scripted(
         [
@@ -1640,16 +1441,9 @@ fn a_sink_that_fails_latches_and_drops_every_later_line_of_the_session() {
 
 #[test]
 fn the_handshake_of_this_builds_version_answers_one_hello_line_the_doc_shows() {
-    // The clause of plan item 3.5: a `version` command whose `v` this build speaks
-    // is answered by the `hello` line of `doc/architecture/core-protocol.md`
-    // ("Handshake"), carrying THE SAME nonce the command carried, the `session`
-    // id of this daemon instance and the protocol version of this build under
-    // `version`. The emitted line is read back with [`decode_line`] into the typed
-    // event the interface receives, and the frame is also compared VALUE-WISE with
-    // the documented example line — as one JSON object, not byte for byte, since
-    // serde_json writes the keys of a frame in lexicographic order. `hello` is NOT
-    // one of the three terminal events, and the version command is owed no other
-    // line: that ONE line is the answer (see [`answer_version`]).
+    // The clause of plan item 3.5: a `version` command whose `v` this build speaks is answered by the `hello` line of `doc/architecture/core-protocol.md` ("Handshake"), carrying THE SAME nonce the command carried, the `session` id of this daemon instance and the protocol version of this build under `version`.
+    // The emitted line is read back with [`decode_line`] into the typed event the interface receives, and the frame is also compared VALUE-WISE with the documented example line — as one JSON object, not byte for byte, since serde_json writes the keys of a frame in lexicographic order.
+    // `hello` is NOT one of the three terminal events, and the version command is owed no other line: that ONE line is the answer (see [`answer_version`]).
     let mut out = collecting();
     let mut input = scripted(
         ["{\"v\":1,\"cmd\":\"version\",\"nonce\":\"6f2c1a48e0b7d9c3\"}\n".to_string()].to_vec(),
@@ -1693,16 +1487,9 @@ fn the_handshake_of_this_builds_version_answers_one_hello_line_the_doc_shows() {
 
 #[test]
 fn the_hello_answer_names_the_session_the_caller_handed_in_and_echoes_the_nonce_it_was_given() {
-    // Two shapes of the same answer. The `session` of the line is the value the
-    // caller handed to [`run_session`] — which is how the transport of plan item
-    // 3.6 names the daemon instance it started, and what lets a test assert an
-    // id other than [`DEFAULT_SESSION`] (see the note on [`DEFAULT_SESSION`]). And
-    // the nonce is echoed VERBATIM, whatever it holds: the doc ("Handshake") says
-    // "the daemon answers with the same nonce", and the rule that a NONCE which
-    // does not match means "the listener is not our daemon" is the INTERFACE's,
-    // comparing against the nonce of `state/core.lock` — a file plan item 3.6 owns
-    // and this item must not touch, so a daemon of this build holds no copy of its
-    // own nonce to compare with and can only echo.
+    // Two shapes of the same answer.
+    // The `session` of the line is the value the caller handed to [`run_session`] — which is how the transport of plan item 3.6 names the daemon instance it started, and what lets a test assert an id other than [`DEFAULT_SESSION`] (see the note on [`DEFAULT_SESSION`]).
+    // And the nonce is echoed VERBATIM, whatever it holds: the doc ("Handshake") says "the daemon answers with the same nonce", and the rule that a NONCE which does not match means "the listener is not our daemon" is the INTERFACE's, comparing against the nonce of `state/core.lock` — a file plan item 3.6 owns and this item must not touch, so a daemon of this build holds no copy of its own nonce to compare with and can only echo.
     let mut out = collecting();
     let mut input = scripted(
         ["{\"v\":1,\"cmd\":\"version\",\"nonce\":\"0000deadbeef0000\"}\n".to_string()].to_vec(),
@@ -1752,17 +1539,9 @@ fn the_hello_answer_names_the_session_the_caller_handed_in_and_echoes_the_nonce_
 
 #[test]
 fn a_handshake_asking_a_version_this_build_does_not_speak_answers_one_error_and_no_hello() {
-    // "Versioning" of the doc: the handshake compares versions, and a line whose
-    // `v` this build does not speak is rejected with an `error` event. Both shapes
-    // of that refusal are here: `v` ABOVE this build is the codec's own typed
-    // refusal, read on the way in before any verb is resolved (so the `error`
-    // event carries no `cmd`), and `v` BELOW it reaches [`answer_version`], which
-    // owns the comparison and refuses it naming the command and the two versions
-    // — with the code this module already uses for such a line, `unknown-command`,
-    // since "Error" of the doc names no code for a version mismatch (see the
-    // table at the top of this module). NO `hello` answers either, and the loop
-    // carries on: the `cancel` line sent after them gets its own event, which is
-    // what proves the session did not end on a refused handshake.
+    // "Versioning" of the doc: the handshake compares versions, and a line whose `v` this build does not speak is rejected with an `error` event.
+    // Both shapes of that refusal are here: `v` ABOVE this build is the codec's own typed refusal, read on the way in before any verb is resolved (so the `error` event carries no `cmd`), and `v` BELOW it reaches [`answer_version`], which owns the comparison and refuses it naming the command and the two versions — with the code this module already uses for such a line, `unknown-command`, since "Error" of the doc names no code for a version mismatch (see the table at the top of this module).
+    // NO `hello` answers either, and the loop carries on: the `cancel` line sent after them gets its own event, which is what proves the session did not end on a refused handshake.
     let mut out = collecting();
     let mut input = scripted(
         [
@@ -1815,11 +1594,8 @@ fn a_handshake_asking_a_version_this_build_does_not_speak_answers_one_error_and_
 
 #[test]
 fn a_handshake_line_with_no_v_field_answers_hello_because_absent_means_this_version() {
-    // "Versioning" of the doc: an absent `v` means version 1. [`line_version`]
-    // reads the field through [`proto::codec::read_version`], the module that
-    // owns that default, so the handshake of an older peer that writes no `v` at
-    // all is answered and not refused — and the `version` field of the answer
-    // says which version this daemon speaks.
+    // "Versioning" of the doc: an absent `v` means version 1.
+    // [`line_version`] reads the field through [`proto::codec::read_version`], the module that owns that default, so the handshake of an older peer that writes no `v` at all is answered and not refused — and the `version` field of the answer says which version this daemon speaks.
     let mut out = collecting();
     let mut input =
         scripted(["{\"cmd\":\"version\",\"nonce\":\"6f2c1a48e0b7d9c3\"}\n".to_string()].to_vec());
@@ -1969,15 +1745,8 @@ fn a_version_command_after_the_handshake_answers_another_hello_and_no_command_is
 
 #[test]
 fn shutdown_answers_no_line_at_all_stops_the_loop_and_leaves_the_rest_of_the_session_unanswered() {
-    // "Shutdown" of the doc, as plan item 3.5 reads it: the daemon does not answer
-    // the `shutdown` command, the CLOSED stream IS the signal — so the line
-    // written before it (the handshake) is the last thing the interface ever
-    // receives, `shutdown` writes NOTHING, and the `cancel` and `list-pending`
-    // lines sent after it are not read at all, which is what a closed stream
-    // means to the interface. The loop stops with [`Stop::ShutdownRequested`], and
-    // the exit-code table of `core/src/main.rs` keeps that end at status 0 (see
-    // its own test of [`exit_code`]); removing `state/core.lock` around that end
-    // is plan item 3.6's transport, untouched HERE.
+    // "Shutdown" of the doc, as plan item 3.5 reads it: the daemon does not answer the `shutdown` command, the CLOSED stream IS the signal — so the line written before it (the handshake) is the last thing the interface ever receives, `shutdown` writes NOTHING, and the `cancel` and `list-pending` lines sent after it are not read at all, which is what a closed stream means to the interface.
+    // The loop stops with [`Stop::ShutdownRequested`], and the exit-code table of `core/src/main.rs` keeps that end at status 0 (see its own test of [`exit_code`]); removing `state/core.lock` around that end is plan item 3.6's transport, untouched HERE.
     let mut out = collecting();
     let mut input = scripted(
         [

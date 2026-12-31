@@ -1,7 +1,6 @@
 #!/bin/sh
 # commit-msg hook — thin wrapper around the shared checker (D8-A).
 # All logic lives in scripts/check-commit-msg.sh; this file adds none.
-# git invokes hooks with cwd = worktree top level; rev-parse keeps the
-# path correct for manual runs from subdirectories.
+# git invokes hooks with cwd = worktree top level; rev-parse keeps the path correct for manual runs from subdirectories.
 
 exec sh "$(git rev-parse --show-toplevel)/scripts/check-commit-msg.sh" "$1"

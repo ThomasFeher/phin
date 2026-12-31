@@ -1,35 +1,23 @@
 //! The mbox reader of plan item 4.5: Thunderbird-style mailbox files.
 //!
-//! The contract is TEXT IN, TEXT OUT — no file system access and no process
-//! running anywhere in this module (plan ground rule "Test the domain, not the
-//! process"), which is what makes the mailbox rules testable without a mailbox
-//! file. Reading files, deciding what to do with the messages, and the
-//! `state/markers.csv` marker that makes an import INCREMENTAL are all plan
-//! item 4.8's job; this module only tells a caller where the messages of a text
-//! begin and end, and what one message holds.
+//! The contract is TEXT IN, TEXT OUT — no file system access and no process running anywhere in this module (plan ground rule "Test the domain, not the process"), which is what makes the mailbox rules testable without a mailbox file.
+//! Reading files, deciding what to do with the messages, and the `state/markers.csv` marker that makes an import INCREMENTAL are all plan item 4.8's job; this module only tells a caller where the messages of a text begin and end, and what one message holds.
 //!
 //! Three rules, and only three, shape the split (plan item 4.5, "split on
 //! `^From ` lines"):
 //!
-//! * A line that starts `From ` **at column 0** opens a message. Everything else
-//!   — the same text inside a header value, inside a body line, or inside a MIME
-//!   part — is ordinary content.
-//! * A body line the writer escaped as `>From ` is the mailbox' way of storing a
-//!   `From ` line WITHOUT opening a second message. It never splits anything,
-//!   and the text this module exposes has it un-escaped back to `From `. The
-//!   byte offsets stay exactly the bytes of the file either way, because the
-//!   incremental resume of plan item 4.8 hands back the offset it stopped at.
-//! * [`Message::end`] is the byte offset at which a message ENDS, i.e. the start
-//!   of the next message (the end of the text for the last one): handing it
-//!   to [`messages_from`] yields only what follows. That is the `offset` value a
-//!   [`crate::technical::state::Marker`] records for a mailbox file (plan item
-//!   2.7), and the reason this module does not read or write that marker itself.
+//! * A line that starts `From ` **at column 0** opens a message.
+//!   Everything else — the same text inside a header value, inside a body line, or inside a MIME part — is ordinary content.
+//! * A body line the writer escaped as `>From ` is the mailbox' way of storing a `From ` line WITHOUT opening a second message.
+//!   It never splits anything, and the text this module exposes has it un-escaped back to `From `.
+//!   The byte offsets stay exactly the bytes of the file either way, because the incremental resume of plan item 4.8 hands back the offset it stopped at.
+//! * [`Message::end`] is the byte offset at which a message ENDS, i.e. the start of the next message (the end of the text for the last one): handing it to [`messages_from`] yields only what follows.
+//!   That is the `offset` value a [`crate::technical::state::Marker`] records for a mailbox file (plan item 2.7), and the reason this module does not read or write that marker itself.
 //!
 //! RFC 2045/2046 MIME parts are reached part-way: enough to decode a file
 //! attachment ([`Attachment`]) and to read its name, and enough to recurse into
-//! the `multipart/alternative` nesting PayPal-style mail sends. A malformed part
-//! is skipped silently — the plan does not ask for reports about it, and a bad
-//! attachment must not cost the caller the message.
+//! the `multipart/alternative` nesting PayPal-style mail sends.
+//! A malformed part is skipped silently — the plan does not ask for reports about it, and a bad attachment must not cost the caller the message.
 //!
 //! RFC 822 date text is parsed HERE, in [`parse_rfc822_date`], and deliberately
 //! not in [`crate::domain::date::parse`]: that function stays strictly
@@ -58,28 +46,22 @@ pub struct Attachment {
 pub struct Message {
     /// The BYTE offset of the message's `From ` envelope line in the input text.
     pub start: usize,
-    /// The BYTE offset at which this message ENDS: the start of the next
-    /// message, or the end of the input for the last one. Handing it to
-    /// [`messages_from`] resumes the file just after this message; that is the
-    /// `offset` a `state/markers.csv` marker records (plan item 2.7).
+    /// The BYTE offset at which this message ENDS: the start of the next message, or the end of the input for the last one.
+    /// Handing it to [`messages_from`] resumes the file just after this message; that is the `offset` a `state/markers.csv` marker records (plan item 2.7).
     pub end: usize,
     /// The header fields between the envelope line and the body, in file order.
-    /// A folded field is joined to its continuation line with a single space
-    /// (RFC 2822 unfolding), and the field name keeps its file casing so a
-    /// round-trip can reproduce the mailbox. Use [`header`] to read one.
+    /// A folded field is joined to its continuation line with a single space (RFC 2822 unfolding), and the field name keeps its file casing so a round-trip can reproduce the mailbox.
+    /// Use [`header`] to read one.
     pub headers: Vec<(String, String)>,
-    /// The body text of the message, `>From ` un-escaped where the file escaped
-    /// it. For a multipart message this is the message's full MIME source —
-    /// boundary lines and part headers included — with that un-escaping applied;
-    /// the decoded parts live in [`Message::attachments`].
+    /// The body text of the message, `>From ` un-escaped where the file escaped it.
+    /// For a multipart message this is the message's full MIME source — boundary lines and part headers included — with that un-escaping applied; the decoded parts live in [`Message::attachments`].
     pub body: String,
     /// The file attachments the message carries (empty for a single-part mail).
     pub attachments: Vec<Attachment>,
 }
 
 /// The mbox message separator: `From ` AT COLUMN 0 of a line opens a message.
-/// Only this splits a mailbox; the same text anywhere else — a header value, a
-/// body line, the inside of a MIME part — is ordinary content.
+/// Only this splits a mailbox; the same text anywhere else — a header value, a body line, the inside of a MIME part — is ordinary content.
 ///
 /// Public because the extension-less half of the [`BuiltInMbox`] probe
 /// (`crate::technical::importer_host`) claims an extension-less file exactly
@@ -100,13 +82,9 @@ const MONTHS: [&str; 12] = [
 
 /// Split an mbox file into its messages.
 ///
-/// The rules this call cannot break are documented on the module: split at a
-/// column-0 `From ` line only, un-escape a `>From ` body line, and let
-/// [`Message::end`] be the resume offset. Text BEFORE the first `From ` line is
-/// no message and is dropped (the mbox format always starts one, and a file
-/// that does not is not worth guessing about). Anything that does not look like
-/// a message — no headers, no body, a body that starts right at a non-field
-/// line — still yields a message with whatever it has, and never a panic.
+/// The rules this call cannot break are documented on the module: split at a column-0 `From ` line only, un-escape a `>From ` body line, and let [`Message::end`] be the resume offset.
+/// Text BEFORE the first `From ` line is no message and is dropped (the mbox format always starts one, and a file that does not is not worth guessing about).
+/// Anything that does not look like a message — no headers, no body, a body that starts right at a non-field line — still yields a message with whatever it has, and never a panic.
 pub fn split_messages(text: &str) -> Vec<Message> {
     return messages_in(text, 0, true);
 }
@@ -115,29 +93,22 @@ pub fn split_messages(text: &str) -> Vec<Message> {
 /// incremental resume of plan item 4.5, reading the `offset` a
 /// [`crate::technical::state::Marker`] recorded for the file (plan item 2.7).
 ///
-/// Every message at or beyond `from_offset` is returned, so passing the
-/// [`Message::end`] of the last message processed yields exactly the messages
-/// that were appended since. An offset in the middle of a message (not every
-/// message ends at the next message's start if the file was tampered with) is
-/// treated as "this message is already known": the first message returned is
-/// the next one that starts after it.
+/// Every message at or beyond `from_offset` is returned, so passing the [`Message::end`] of the last message processed yields exactly the messages that were appended since.
+/// An offset in the middle of a message (not every message ends at the next message's start if the file was tampered with) is treated as "this message is already known": the first message returned is the next one that starts after it.
 pub fn messages_from(text: &str, from_offset: usize) -> Vec<Message> {
     return messages_in(text, from_offset, false);
 }
 
-/// The value of the header field `name`, compared case-insensitively
-/// (`Date`, `date`, `DATE` name the same field). The first such field wins, as
-/// RFC 2822 requires; a field that occurs twice is a broken header, and guessing
-/// which copy a reader meant is not the caller's problem.
+/// The value of the header field `name`, compared case-insensitively (`Date`, `date`, `DATE` name the same field).
+/// The first such field wins, as RFC 2822 requires; a field that occurs twice is a broken header, and guessing which copy a reader meant is not the caller's problem.
 pub fn header<'a>(message: &'a Message, name: &str) -> Option<&'a str> {
     return header_of(&message.headers, name);
 }
 
 /// The `X-Mozilla-Status` flag of a message, as Thunderbird stores it: four hex
 /// digits (`0000` read, `0001` unread), and phin tolerates a `0x` prefix in case
-/// a client writes one. [`None`] means NO flag: a header-less message and a
-/// non-hex value are both "no status", never a guess of `0`, because plan
-/// item 4.5 has to be able to tell an unread message from an unknown one.
+/// a client writes one.
+/// [`None`] means NO flag: a header-less message and a non-hex value are both "no status", never a guess of `0`, because plan item 4.5 has to be able to tell an unread message from an unknown one.
 pub fn x_mozilla_status(message: &Message) -> Option<u32> {
     let text = match header(message, "X-Mozilla-Status") {
         None => {
@@ -158,16 +129,9 @@ pub fn x_mozilla_status(message: &Message) -> Option<u32> {
 /// The calendar date of an RFC 822 date header — the `Date:` header of a mailbox
 /// — normalised to the `YYYY-MM-DD` of `doc/architecture/data-files.md`.
 ///
-/// The pinned form is `DD MON YYYY HH:MM:SS (+|-ZZZZ)` with a two-digit day and
-/// a three-letter month name in any casing (`02 Apr 2024 12:00:00 +0100`). The
-/// date is the LOCAL calendar date the header prints, with its zone offset
-/// ignored: a notification is identified with the transaction it describes, and
-/// the transaction's date is local as well. Anything else — a missing field, a
-/// one-digit day, an unknown month, an out-of-range time, a day the month does
-/// not have (31 February, 29 February in a common year), trailing garbage — is
-/// [`None`], never an approximation: this is the strictness of Phase 1 decision 7
-/// and planning decision 10, which is why [`crate::domain::date::parse`] does not
-/// see this form at all.
+/// The pinned form is `DD MON YYYY HH:MM:SS (+|-ZZZZ)` with a two-digit day and a three-letter month name in any casing (`02 Apr 2024 12:00:00 +0100`).
+/// The date is the LOCAL calendar date the header prints, with its zone offset ignored: a notification is identified with the transaction it describes, and the transaction's date is local as well.
+/// Anything else — a missing field, a one-digit day, an unknown month, an out-of-range time, a day the month does not have (31 February, 29 February in a common year), trailing garbage — is [`None`], never an approximation: this is the strictness of Phase 1 decision 7 and planning decision 10, which is why [`crate::domain::date::parse`] does not see this form at all.
 pub fn parse_rfc822_date(text: &str) -> Option<String> {
     let mut fields = text.split_whitespace();
     let (day_text, month_text, year_text, time_text, zone_text) = match (
@@ -253,12 +217,8 @@ fn messages_in(text: &str, from_offset: usize, from_zero: bool) -> Vec<Message> 
     return messages;
 }
 
-/// The byte offset at which a line starting `From ` begins at or after `at`, or
-/// [`None`] when no line does. The scan is over BYTES on purpose — the byte
-/// offsets this returns are what a marker records — and it is correct for any
-/// text: `'\n'` and `From ` are both ASCII, so a UTF-8 continuation byte (always
-/// `>= 0x80`) can never be mistaken for either, and a split at these offsets
-/// cannot cut a character.
+/// The byte offset at which a line starting `From ` begins at or after `at`, or [`None`] when no line does.
+/// The scan is over BYTES on purpose — the byte offsets this returns are what a marker records — and it is correct for any text: `'\n'` and `From ` are both ASCII, so a UTF-8 continuation byte (always `>= 0x80`) can never be mistaken for either, and a split at these offsets cannot cut a character.
 fn next_separator(text: &str, at: usize) -> Option<usize> {
     let bytes = text.as_bytes();
     if at >= bytes.len() {
@@ -286,9 +246,8 @@ fn next_separator(text: &str, at: usize) -> Option<usize> {
     }
 }
 
-/// True when the bytes at `at` open a message: `From ` there, and nothing before
-/// it on its line. An offset at the very start of the text has no line before
-/// it, so it sits at column 0 by definition.
+/// True when the bytes at `at` open a message: `From ` there, and nothing before it on its line.
+/// An offset at the very start of the text has no line before it, so it sits at column 0 by definition.
 fn starts_separator(bytes: &[u8], at: usize) -> bool {
     if bytes.len() - at < SEPARATOR.len() {
         return false;
@@ -299,10 +258,8 @@ fn starts_separator(bytes: &[u8], at: usize) -> bool {
     return at == 0 || bytes[at - 1] == b'\n';
 }
 
-/// The byte offset of the first `needle` at or after `at`, or [`None`] when the
-/// bytes hold none. The byte-oriented search is safe here because `needle` is
-/// ASCII [`u8`] — a UTF-8 continuation byte is never an ASCII byte, so it cannot
-/// produce a false hit.
+/// The byte offset of the first `needle` at or after `at`, or [`None`] when the bytes hold none.
+/// The byte-oriented search is safe here because `needle` is ASCII [`u8`] — a UTF-8 continuation byte is never an ASCII byte, so it cannot produce a false hit.
 fn find_byte(bytes: &[u8], needle: u8, at: usize) -> Option<usize> {
     let mut index = at;
     while index < bytes.len() {
@@ -363,12 +320,8 @@ fn message_of(text: &str, start: usize, end: usize) -> Message {
     };
 }
 
-/// Parse the header block that begins at `block_start` of `text`: contiguous
-/// `Name: value` lines up to the blank line that separates headers from a body
-/// (RFC 2822). A continuation line starting with a space or a tab is folded onto
-/// the PREVIOUS field with a single space (the pinned unfolding rule); a
-/// continuation line with nothing to continue is dropped, since which field it
-/// meant cannot be guessed.
+/// Parse the header block that begins at `block_start` of `text`: contiguous `Name: value` lines up to the blank line that separates headers from a body (RFC 2822).
+/// A continuation line starting with a space or a tab is folded onto the PREVIOUS field with a single space (the pinned unfolding rule); a continuation line with nothing to continue is dropped, since which field it meant cannot be guessed.
 ///
 /// Returns the fields and the byte offset in `text` where the BODY starts: just
 /// behind the blank line, or at the first line that is not a field (a header-less
@@ -439,11 +392,8 @@ fn field_of(line: &str) -> Option<(String, String)> {
     return Some((name.to_string(), line[colon + 1..].trim().to_string()));
 }
 
-/// The byte offset of the line terminator at or after `at`, or [`None`] when the
-/// text holds no further newline. A `\r\n` line ending is stored as-is by the
-/// fixtures and by Thunderbird files phin reads, so `\n` alone is the line
-/// terminator here; a stray `\r` is content, trimmed away by the header and
-/// value helpers.
+/// The byte offset of the line terminator at or after `at`, or [`None`] when the text holds no further newline.
+/// A `\r\n` line ending is stored as-is by the fixtures and by Thunderbird files phin reads, so `\n` alone is the line terminator here; a stray `\r` is content, trimmed away by the header and value helpers.
 fn line_end(text: &str, at: usize) -> Option<usize> {
     return find_byte(text.as_bytes(), b'\n', at);
 }
@@ -458,10 +408,8 @@ fn next_line_of(text: &str, line_end: usize) -> usize {
     };
 }
 
-/// The body text of a message, with every line the mailbox writer escaped as
-/// `>From ` un-escaped back to `From ` (the mbox quoting rule). Every other line
-/// is kept verbatim, and the newline structure is kept as it is in the file —
-/// this is the ONLY rewriting the body undergoes.
+/// The body text of a message, with every line the mailbox writer escaped as `>From ` un-escaped back to `From ` (the mbox quoting rule).
+/// Every other line is kept verbatim, and the newline structure is kept as it is in the file — this is the ONLY rewriting the body undergoes.
 fn unescape_body(body: &str) -> String {
     if !body.contains(ESCAPED_SEPARATOR) {
         return body.to_string();
@@ -520,11 +468,8 @@ fn month_number(text: &str) -> Option<u32> {
 }
 
 /// The number of days the `month` (1 = January) of `year` has: 31 days for the
-/// first, third, fifth, seventh, eighth, tenth and twelfth month, 30 for the
-/// fourth, sixth, ninth and eleventh, and for February the 29 of a leap year or
-/// the 28 of any other year. A `month` outside 1..=12 has NO days at all, so no
-/// day of the month fits it — [`month_number`] never yields such a number, so
-/// that arm only keeps this function total.
+/// first, third, fifth, seventh, eighth, tenth and twelfth month, 30 for the fourth, sixth, ninth and eleventh, and for February the 29 of a leap year or the 28 of any other year.
+/// A `month` outside 1..=12 has NO days at all, so no day of the month fits it — [`month_number`] never yields such a number, so that arm only keeps this function total.
 fn days_in_month(year: u32, month: u32) -> u32 {
     return match month {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
@@ -562,9 +507,8 @@ fn valid_time(text: &str) -> bool {
     return two_digits(bytes, 0) <= 23 && two_digits(bytes, 3) <= 59 && two_digits(bytes, 6) <= 59;
 }
 
-/// True when `text` is a `(+|-)ZZZZ` zone offset as RFC 822 prints it. Its VALUE
-/// is never applied — the date phin stores is the local calendar date the header
-/// states — but a broken offset means the header is not the pinned form either.
+/// True when `text` is a `(+|-)ZZZZ` zone offset as RFC 822 prints it.
+/// Its VALUE is never applied — the date phin stores is the local calendar date the header states — but a broken offset means the header is not the pinned form either.
 fn valid_zone_offset(text: &str) -> bool {
     let bytes = text.as_bytes();
     if bytes.len() != 5 || (bytes[0] != b'+' && bytes[0] != b'-') {
@@ -601,9 +545,8 @@ fn four_ascii_digits(text: &str) -> Option<u32> {
     return Some(two_digits(bytes, 0) * 100 + two_digits(bytes, 2));
 }
 
-/// The value of the two ASCII digit BYTES at `at` of `bytes`; the caller has
-/// already checked both are digits. Split out because [`two_ascii_digits`] and
-/// [`valid_time`] both need it, and no `as` conversion is involved.
+/// The value of the two ASCII digit BYTES at `at` of `bytes`; the caller has already checked both are digits.
+/// Split out because [`two_ascii_digits`] and [`valid_time`] both need it, and no `as` conversion is involved.
 fn two_digits(bytes: &[u8], at: usize) -> u32 {
     return (u32::from(bytes[at]) - u32::from(b'0')) * 10
         + (u32::from(bytes[at + 1]) - u32::from(b'0'));
@@ -622,12 +565,8 @@ struct Part {
 
 /// The file attachments a message carries.
 ///
-/// The message's `Content-Type` names the top-level boundary; without one there
-/// is nothing to look for (the plan's "boundary-less message": its body is the
-/// message's own body and it has no attachments). Multipart mail nests — a
-/// `multipart/mixed` around a `multipart/alternative` around the parts is how
-/// PayPal-style notifications and Thunderbird both send, and the PDF fixture one
-/// level deeper — so the walk descends, bounded by [`MAX_MIME_NESTING`].
+/// The message's `Content-Type` names the top-level boundary; without one there is nothing to look for (the plan's "boundary-less message": its body is the message's own body and it has no attachments).
+/// Multipart mail nests — a `multipart/mixed` around a `multipart/alternative` around the parts is how PayPal-style notifications and Thunderbird both send, and the PDF fixture one level deeper — so the walk descends, bounded by [`MAX_MIME_NESTING`].
 fn attachments_of(content_type: Option<&str>, region: &str, body_start: usize) -> Vec<Attachment> {
     let mut attachments: Vec<Attachment> = Vec::new();
     let boundary = match content_type {
@@ -695,9 +634,8 @@ const MAX_MIME_NESTING: usize = 4;
 /// The one part of a message that is a file attachment: it names a file (a
 /// `filename=`/`name` parameter, the pinned source of the name) and it is not a
 /// `text/*` part (the visible text of a notification is its body, not an
-/// attachment). A part without a name — the `text/plain` and `text/html` parts
-/// of a PayPal notification — is nobody's attachment, and a part whose base64 is
-/// broken is skipped SILENTLY (the plan requires no report for that case).
+/// attachment).
+/// A part without a name — the `text/plain` and `text/html` parts of a PayPal notification — is nobody's attachment, and a part whose base64 is broken is skipped SILENTLY (the plan requires no report for that case).
 fn attachment_of(part: &Part) -> Option<Attachment> {
     let part_type = match header_of(&part.headers, "Content-Type") {
         None => "",
@@ -721,11 +659,8 @@ fn attachment_of(part: &Part) -> Option<Attachment> {
     return Some(Attachment { file_name, bytes });
 }
 
-/// The file name a part is stored under: `filename=` or `name=` of its
-/// `Content-Disposition` first (that is the header that carries the STORE name),
-/// then the same parameters of its `Content-Type` (`name=bank_b1.pdf`). The
-/// fixture writes both, and every reader has to pick an order, so the
-/// pinned order is the disposition, then the type.
+/// The file name a part is stored under: `filename=` or `name=` of its `Content-Disposition` first (that is the header that carries the STORE name), then the same parameters of its `Content-Type` (`name=bank_b1.pdf`).
+/// The fixture writes both, and every reader has to pick an order, so the pinned order is the disposition, then the type.
 fn part_file_name(part: &Part) -> Option<String> {
     let disposition = match header_of(&part.headers, "Content-Disposition") {
         None => "",
@@ -780,12 +715,8 @@ fn trimmed_body_bytes(body: &str) -> Vec<u8> {
     return body.trim_end_matches('\n').as_bytes().to_vec();
 }
 
-/// The MIME parts of `text[from..]`, delimited by `--<boundary>` lines
-/// (RFC 2046: the delimiter is `--` plus the boundary, and `--<boundary>--` ends
-/// the MIME body). Text before the first delimiter (the preamble mail clients
-/// leave for readers that do not understand multipart) and the epilogue behind
-/// the closing delimiter are not parts, and a message whose body mentions the
-/// boundary nowhere has NO parts — which is the plan's boundary-less case.
+/// The MIME parts of `text[from..]`, delimited by `--<boundary>` lines (RFC 2046: the delimiter is `--` plus the boundary, and `--<boundary>--` ends the MIME body).
+/// Text before the first delimiter (the preamble mail clients leave for readers that do not understand multipart) and the epilogue behind the closing delimiter are not parts, and a message whose body mentions the boundary nowhere has NO parts — which is the plan's boundary-less case.
 fn mime_parts(text: &str, from: usize, boundary: &str) -> Vec<Part> {
     let delimiter = format!("--{boundary}");
     let lines = lines_with_offsets(text, from);
@@ -846,10 +777,8 @@ fn lines_with_offsets(text: &str, from: usize) -> Vec<(usize, &str)> {
     return lines;
 }
 
-/// The `boundary=` parameter of a `Content-Type` value, i.e. the delimiter of a
-/// multipart message ([`boundary_of`] reads it out of the header value); the
-/// boundary value itself carries no dashes, and the delimiter line prepends the
-/// two dashes RFC 2046 fixes there. [`None`] for a single-part message.
+/// The `boundary=` parameter of a `Content-Type` value, i.e. the delimiter of a multipart message ([`boundary_of`] reads it out of the header value); the boundary value itself carries no dashes, and the delimiter line prepends the two dashes RFC 2046 fixes there.
+/// [`None`] for a single-part message.
 fn boundary_of(content_type: &str) -> Option<String> {
     return match parameters(content_type).get("boundary") {
         None => None,
@@ -909,11 +838,8 @@ fn parameters(value: &str) -> HashMap<String, String> {
 /// The bytes of a base64 part body, ignoring the line breaks the MIME framing
 /// inserts (the fixture wraps at 76 characters per RFC 2045).
 ///
-/// [`None`] says the body is NOT base64: an unexpected character, a number of
-/// leftover 6-bit groups that cannot make a byte, or content behind the `=`
-/// padding. The caller SKIPS such a part silently — the plan pins that (a broken
-/// attachment is not worth a complaint, and a half-decoded attachment is not
-/// worth bytes nobody asked for).
+/// [`None`] says the body is NOT base64: an unexpected character, a number of leftover 6-bit groups that cannot make a byte, or content behind the `=` padding.
+/// The caller SKIPS such a part silently — the plan pins that (a broken attachment is not worth a complaint, and a half-decoded attachment is not worth bytes nobody asked for).
 fn decode_base64(text: &str) -> Option<Vec<u8>> {
     let mut bytes: Vec<u8> = Vec::new();
     let mut buffer: u32 = 0;
@@ -977,9 +903,8 @@ fn base_six_value(character: char) -> Option<u32> {
     };
 }
 
-/// The low eight bits of `value` as a byte. Masking first makes the conversion
-/// total, so the `try_from` cannot fail and its `Err` arm is a fall-back value,
-/// never a panic (the task pins `as` conversions out of code like this).
+/// The low eight bits of `value` as a byte.
+/// Masking first makes the conversion total, so the `try_from` cannot fail and its `Err` arm is a fall-back value, never a panic (the task pins `as` conversions out of code like this).
 fn low_byte(value: u32) -> u8 {
     return match u8::try_from(value & 0xFF) {
         Ok(byte) => byte,
@@ -1032,9 +957,8 @@ mod tests {
         }
     }
 
-    /// The fixture `name` under `testdata/` read to text. The fixtures are
-    /// repository data this module never modifies (plan ground rule: fixtures
-    /// are generated, not edited, and never by the reader anyway).
+    /// The fixture `name` under `testdata/` read to text.
+    /// The fixtures are repository data this module never modifies (plan ground rule: fixtures are generated, not edited, and never by the reader anyway).
     fn fixture_text(name: &str) -> String {
         let path = find_testdata_dir().join(name);
         return match std::fs::read_to_string(&path) {

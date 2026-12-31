@@ -1,19 +1,16 @@
 //! Rule parsing: turning rule-file text into ordered [`Rule`] values.
 //!
-//! Rule text arrives as a string — the technical layer reads files and hands
-//! the contents to this pure function. Lines starting with `#` are comments and
-//! empty/whitespace-only lines are ignored. Each rule line is split on the
-//! ASCII `->` separator into a pattern side and a category side.
+//! Rule text arrives as a string — the technical layer reads files and hands the contents to this pure function.
+//! Lines starting with `#` are comments and empty/whitespace-only lines are ignored.
+//! Each rule line is split on the ASCII `->` separator into a pattern side and a category side.
 //!
 //! Marker precedence on the pattern side: a leading `regex:` marks a
 //! [`PatternKind::Regex`] pattern (compiled with `regex::Regex::new`, never
 //! panicking), a leading `words:` marks a [`PatternKind::Words`] pattern whose
 //! word list is separated by `,`, anything else is [`PatternKind::Literal`].
 //!
-//! Precedence between rules: a LATER rule beats an EARLIER one, so file order
-//! is precedence order and later entries win. Rule files themselves are
-//! ordered by a numeric filename prefix (`rules/10-built-in.rules`,
-//! `rules/50-user.rules`, `rules/90-learned.txt`).
+//! Precedence between rules: a LATER rule beats an EARLIER one, so file order is precedence order and later entries win.
+//! Rule files themselves are ordered by a numeric filename prefix (`rules/10-built-in.rules`, `rules/50-user.rules`, `rules/90-learned.txt`).
 //!
 //! Regex input guard: the engine is never offered a description longer than
 //! `MAX_REGEX_INPUT` = 512 code points (`classify.rs`); such descriptions skip
@@ -152,12 +149,9 @@ pub fn parse_rules(text: &str) -> Result<Vec<Rule>, RuleError> {
 
 /// Check every rule's category path against the category tree.
 ///
-/// Returns the validated `parent:child` category paths in rule order. Each
-/// path is checked with [`crate::domain::category::validate`], so an unknown segment
-/// yields [`RuleError::UnknownCategory`] naming the offending rule line, the
-/// segment and the candidate names the tree offered at that point. A path with
-/// an empty segment (which has no segment to name) is reported as
-/// [`RuleError::MalformedRule`] for that line instead.
+/// Returns the validated `parent:child` category paths in rule order.
+/// Each path is checked with [`crate::domain::category::validate`], so an unknown segment yields [`RuleError::UnknownCategory`] naming the offending rule line, the segment and the candidate names the tree offered at that point.
+/// A path with an empty segment (which has no segment to name) is reported as [`RuleError::MalformedRule`] for that line instead.
 pub fn validate_rule_categories(
     rules: Vec<Rule>,
     tree: &category::Tree,

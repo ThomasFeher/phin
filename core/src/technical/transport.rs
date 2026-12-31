@@ -15,15 +15,8 @@
 //! the `phin.toml` reading (`endpoint_from_config`), the `state/core.lock`
 //! file (`lock_path`/`read_lock`/`write_lock`/`remove_lock`) and the nonce
 //! mint (`mint_nonce`) — lives in the sibling module
-//! `core/src/technical/transport_cfg.rs` with its OWN tests; what stays HERE is
-//! the connection gate, the daemon side, the spawn seam and `connect_or_spawn`.
-//! THIS module is no second home for those names and carries no re-export block:
-//! it CONSUMES `transport_cfg` through ordinary `use` lines (see the comment and
-//! the `use` lines below), and every caller names each module
-//! DIRECTLY for the half it wants — `core/src/main.rs`'s daemon branch and
-//! `core/tests/transport_lifecycle.rs` take the daemon-side and connect-or-spawn
-//! items from HERE and the configuration, lock, endpoint and nonce items from
-//! `core::technical::transport_cfg`.
+//! `core/src/technical/transport_cfg.rs` with its OWN tests; what stays HERE is the connection gate, the daemon side, the spawn seam and `connect_or_spawn`.
+//! THIS module is no second home for those names and carries no re-export block: it CONSUMES `transport_cfg` through ordinary `use` lines (see the comment and the `use` lines below), and every caller names each module DIRECTLY for the half it wants — `core/src/main.rs`'s daemon branch and `core/tests/transport_lifecycle.rs` take the daemon-side and connect-or-spawn items from HERE and the configuration, lock, endpoint and nonce items from `core::technical::transport_cfg`.
 //!
 //! # What the interface docs fix
 //!
@@ -37,47 +30,15 @@
 //!   `127.0.0.1:47623`; both keys are configuration, the framing (newline)
 //!   is not, and the idle timeout is configurable too (`core.idle_timeout`
 //!   of `data-files.md`, "Configuration (TOML)").
-//! * **Lock file** (`core-protocol.md`, "Lock file and discovery",
-//!   `data-files.md` ("`state/`")):
-//!   `state/core.lock` inside the data directory, holding the address the daemon
-//!   listens on plus its nonce; written at daemon start-up, removed on exit. The
-//!   text itself is encoded and parsed by `proto/src/handshake.rs`, which is
-//!   `proto`'s half of this row.
-//! * **Discovery** (`architecture.md`, "Interface start-up (connect or
-//!   spawn)"): a lock file that READS ->
-//!   connect to the CONFIGURED address and handshake; success means REUSE and
-//!   the lock is NOT removed on exit; a MISSING lock, a lock whose text gives
-//!   NO usable nonce (a failed handshake by construction) or a STALE one
-//!   (nothing listens at the endpoint) -> start a core daemon which binds
-//!   the configured address, writes the lock and serves it; a lock that
-//!   EXISTS but CANNOT BE READ (`transport_cfg`'s typed
-//!   [`LockReading::Unreadable`]) is a TYPED refusal NAMING THE CONFIGURED
-//!   ADDRESS with NO SPAWN — the doc's rule is that an EXISTING lock means
-//!   CONNECT-and-HANDSHAKE, and NOTHING here may declare its writer GONE;
-//!   a port held by an unrelated process fails the handshake and is an error
-//!   NAMING THE CONFIGURED ADDRESS and no command is ever sent to it;
-//!   process-id liveness is never the test, and this module never inspects
-//!   a pid: the handshake IS the test. THE HANDSHAKE PROVES THE STORE TOO
-//!   (decision I5): the daemon's answer carries its store identity token
-//!   (`transport_cfg::store_token`), and a live phin daemon of ANOTHER store
-//!   — or one reporting no identity at all — is the typed FINAL
-//!   [`SessionFailure::WrongStore`] naming the address and both tokens, with
-//!   NO SPAWN, because the address IS held by a live phin daemon.
-//! * **Sharing** (`architecture.md`, "Daemon transport and discovery"):
-//!   several interfaces share one daemon and
-//!   the core serializes commands. In this build the daemon serves ONE connection
-//!   at a time, so the sharing rule holds BY CONSTRUCTION: one session's
-//!   interpreter loop writes its command's whole event block to its own socket
-//!   before the daemon reads another connection. See the deferred item below.
-//! * **Shutdown** (`core-protocol.md`: "Shutdown" and the idle-timeout rule
-//!   of "Transport"): the `shutdown` command exits the daemon and removes the
-//!   lock; the idle timeout does the same. A RUNNING command is not idle time:
-//!   the window re-arms when a command starts AND when its terminal event is
-//!   read or written AND — while a command is IN FLIGHT — at every `progress`
-//!   or `log` line the sink DELIVERS (streaming progress doubles as liveness,
-//!   the amended idle row of `core-protocol.md` ("Transport")); the
-//!   interface's read carries NO deadline while its command is in flight
-//!   (`CommandClock`, user decision 8c and 14).
+//! * **Lock file** (`core-protocol.md`, "Lock file and discovery", `data-files.md` ("`state/`")): `state/core.lock` inside the data directory, holding the address the daemon listens on plus its nonce; written at daemon start-up, removed on exit.
+//!   The text itself is encoded and parsed by `proto/src/handshake.rs`, which is `proto`'s half of this row.
+//! * **Discovery** (`architecture.md`, "Interface start-up (connect or spawn)"): a lock file that READS -> connect to the CONFIGURED address and handshake; success means REUSE and the lock is NOT removed on exit; a MISSING lock, a lock whose text gives NO usable nonce (a failed handshake by construction) or a STALE one (nothing listens at the endpoint) -> start a core daemon which binds the configured address, writes the lock and serves it; a lock that EXISTS but CANNOT BE READ (`transport_cfg`'s typed [`LockReading::Unreadable`]) is a TYPED refusal NAMING THE CONFIGURED ADDRESS with NO SPAWN — the doc's rule is that an EXISTING lock means CONNECT-and-HANDSHAKE, and NOTHING here may declare its writer GONE; a port held by an unrelated process fails the handshake and is an error NAMING THE CONFIGURED ADDRESS and no command is ever sent to it; process-id liveness is never the test, and this module never inspects a pid: the handshake IS the test.
+//!   THE HANDSHAKE PROVES THE STORE TOO (decision I5): the daemon's answer carries its store identity token (`transport_cfg::store_token`), and a live phin daemon of ANOTHER store — or one reporting no identity at all — is the typed FINAL [`SessionFailure::WrongStore`] naming the address and both tokens, with NO SPAWN, because the address IS held by a live phin daemon.
+//! * **Sharing** (`architecture.md`, "Daemon transport and discovery"): several interfaces share one daemon and the core serializes commands.
+//!   In this build the daemon serves ONE connection at a time, so the sharing rule holds BY CONSTRUCTION: one session's interpreter loop writes its command's whole event block to its own socket before the daemon reads another connection.
+//!   See the deferred item below.
+//! * **Shutdown** (`core-protocol.md`: "Shutdown" and the idle-timeout rule of "Transport"): the `shutdown` command exits the daemon and removes the lock; the idle timeout does the same.
+//!   A RUNNING command is not idle time: the window re-arms when a command starts AND when its terminal event is read or written AND — while a command is IN FLIGHT — at every `progress` or `log` line the sink DELIVERS (streaming progress doubles as liveness, the amended idle row of `core-protocol.md` ("Transport")); the interface's read carries NO deadline while its command is in flight (`CommandClock`, user decision 8c and 14).
 //! * **Unknown input** (`core-protocol.md`, "Unknown input"): an unparseable line is
 //!   answered by the interpreter and the daemon stays alive; a partial line is
 //!   never resynchronized — which is also why the pending text of a peer is kept
@@ -86,34 +47,16 @@
 //!
 //! # Decisions this module had to make (doc is silent, so they are RECORDED)
 //!
-//! * **Idle timeout is a typed parameter, not a bare config value.** The idle
-//!   timeout of `core-protocol.md` ("Transport") is what `architecture.md`'s
-//!   "Daemon transport and discovery"
-//!   calls "configurable, default 15 minutes"; the key that spells it is
-//!   `core.idle_timeout`, which the configuration key list of
-//!   `data-files.md` ("Configuration (TOML)") names too (user decision 40
-//!   closed the gap 3.6c left OPEN). It is
-//!   [`DEFAULT_IDLE_SECONDS`] passed down as a value, and the daemon CHILD learns
-//!   it through its own argv ([--idle-timeout=...]).
+//! * **Idle timeout is a typed parameter, not a bare config value.** The idle timeout of `core-protocol.md` ("Transport") is what `architecture.md`'s "Daemon transport and discovery" calls "configurable, default 15 minutes"; the key that spells it is `core.idle_timeout`, which the configuration key list of `data-files.md` ("Configuration (TOML)") names too (user decision 40 closed the gap 3.6c left OPEN).
+//!   It is [`DEFAULT_IDLE_SECONDS`] passed down as a value, and the daemon CHILD learns it through its own argv ([--idle-timeout=...]).
 //! * **The address precedence.** `core.address` may be written as the `host:port`
 //!   text the lock file uses; `core.port` then OVERRIDES the port inside it,
 //!   because two keys cannot both be "the address" of `core-protocol.md`'s
 //!   "Transport" address row.
-//! * **The lock file is read for the nonce only** (`core-protocol.md`, "Lock
-//!   file and discovery"):
-//!   the address inside it is compared nowhere in this build — the doc's own rule
-//!   is that a lock disagreeing with the configuration FAILS the handshake, and
-//!   the handshake fails by itself when the configured address holds a daemon
-//!   with another nonce. Carrying the lock address into the error text is left
-//!   to a later item.
-//! * **The daemon mints its own nonce** (`architecture.md`, "Interface
-//!   start-up (connect or spawn)": the daemon writes
-//!   the lock, the interface READS it), from its own pid, the endpoint and the
-//!   lock path, hashed with this package's own [`crate::technical::id`]
-//!   helpers — decision 33, which also dropped `proto`'s digest-to-nonce route
-//!   (it implied an undocumented channel from the interface to the child it
-//!   spawns). The 16-hex-char SHAPE rule stays in `proto::handshake` as a
-//!   recorded invention matching the doc example.
+//! * **The lock file is read for the nonce only** (`core-protocol.md`, "Lock file and discovery"): the address inside it is compared nowhere in this build — the doc's own rule is that a lock disagreeing with the configuration FAILS the handshake, and the handshake fails by itself when the configured address holds a daemon with another nonce.
+//!   Carrying the lock address into the error text is left to a later item.
+//! * **The daemon mints its own nonce** (`architecture.md`, "Interface start-up (connect or spawn)": the daemon writes the lock, the interface READS it), from its own pid, the endpoint and the lock path, hashed with this package's own [`crate::technical::id`] helpers — decision 33, which also dropped `proto`'s digest-to-nonce route (it implied an undocumented channel from the interface to the child it spawns).
+//!   The 16-hex-char SHAPE rule stays in `proto::handshake` as a recorded invention matching the doc example.
 //! * **The session id of a connection** is derived from the lock nonce
 //!   (`proto::handshake::session_id_of`) and handed to
 //!   `interpret::run_session`, replacing `interpret::DEFAULT_SESSION` — decision
@@ -121,33 +64,12 @@
 //!   the lock nonce (the `core-1` of its example is literal text kept short on
 //!   purpose), which is what `proto::handshake::session_id_of` writes (the same
 //!   is recorded in `proto/src/handshake.rs`).
-//! * **The transport owns the handshake-before-commands obligation** (decision
-//!   29/30): the interpreter cannot see ordering across a session boundary, so
-//!   [`open_session`] writes the handshake frame, reads exactly ONE answer line,
-//!   and hands out the connection ONLY if `proto::handshake::check_handshake_answer`
-//!   answers [`proto::handshake::HandshakeCheck::Echoed`]. Nothing else is ever
-//!   written to a peer that failed that check, which is what makes
-//!   "never sends commands to an unknown process" (`architecture.md`,
-//!   "Interface start-up (connect or spawn)")
-//!   observable in the tests. THE SAME OBLIGATION RUNS THE OTHER WAY, on the
-//!   daemon's own side (GitHub issue #1, the user's option 1 of 2026-12-01):
-//!   [`serve_one_connection`] reads the FIRST line of every connection it serves
-//!   and refuses anything but a well-formed `version` request with the ONE
-//!   `error` event of [`HANDSHAKE_REQUIRED`] before a line of it can run — the
-//!   gate is inside the daemon, so no local process that reaches the socket can
-//!   drive a data-changing verb without ever handshaking.
-//! * **The pending line is UNBOUNDED here.** `proto::codec::Framing.partial` is
-//!   unbounded by design (the codec stays pure), so the pending text of a peer
-//!   streaming without `\n` grows to the peer's LARGEST LEGITIMATE FRAME: the
-//!   transport is loopback-only and handshake-gated (the nonce comes from the
-//!   lock file), so the buffer is bounded in practice by what the peer
-//!   legitimately sends, and the docs fix no maximum line length. The former
-//!   65 536-byte limit was this transport's own resource limit, not a rule of
-//!   the protocol, and is REMOVED (issue #27). The terminator scan runs after
-//!   every one-byte read but is INCREMENTAL (issue #27 follow-up FU-1: the
-//!   scan-offset field of [`StreamText`]), so each pending byte is examined at
-//!   most ONCE per frame and the scan is linear in the pending length; frames
-//!   are bounded in practice by legitimate data volume.
+//! * **The transport owns the handshake-before-commands obligation** (decision 29/30): the interpreter cannot see ordering across a session boundary, so [`open_session`] writes the handshake frame, reads exactly ONE answer line, and hands out the connection ONLY if `proto::handshake::check_handshake_answer` answers [`proto::handshake::HandshakeCheck::Echoed`].
+//!   Nothing else is ever written to a peer that failed that check, which is what makes "never sends commands to an unknown process" (`architecture.md`, "Interface start-up (connect or spawn)") observable in the tests.
+//!   THE SAME OBLIGATION RUNS THE OTHER WAY, on the daemon's own side (GitHub issue #1, the user's option 1 of 2026-12-01): [`serve_one_connection`] reads the FIRST line of every connection it serves and refuses anything but a well-formed `version` request with the ONE `error` event of [`HANDSHAKE_REQUIRED`] before a line of it can run — the gate is inside the daemon, so no local process that reaches the socket can drive a data-changing verb without ever handshaking.
+//! * **The pending line is UNBOUNDED here.** `proto::codec::Framing.partial` is unbounded by design (the codec stays pure), so the pending text of a peer streaming without `\n` grows to the peer's LARGEST LEGITIMATE FRAME: the transport is loopback-only and handshake-gated (the nonce comes from the lock file), so the buffer is bounded in practice by what the peer legitimately sends, and the docs fix no maximum line length.
+//!   The former 65 536-byte limit was this transport's own resource limit, not a rule of the protocol, and is REMOVED (issue #27).
+//!   The terminator scan runs after every one-byte read but is INCREMENTAL (issue #27 follow-up FU-1: the scan-offset field of [`StreamText`]), so each pending byte is examined at most ONCE per frame and the scan is linear in the pending length; frames are bounded in practice by legitimate data volume.
 //! * **The executable of the daemon child is DATA** (`std::process::self_exe_path`
 //!   does not exist): the caller hands in its own `argv[0]`, and the
 //!   integration tests hand in `CARGO_BIN_EXE_phin-core`. The daemon mode is selected
@@ -159,18 +81,10 @@
 //!   decision 20 keeps the event stream itself free of non-protocol output.
 //! * **A daemon error is reported on stderr by `main.rs`** and the exit status is
 //!   the pipe session's table, which already returns 1 for a broken stream.
-//! * **The decode unit is the LINE, never the read (T15).** `StreamText` keeps the
-//!   bytes received after the last line end as a `Vec<u8>` and calls
-//!   `String::from_utf8` ONCE per complete line, terminator removed. The framing
-//!   of `proto::codec` ends a frame at `\n` and refuses an embedded newline, so
-//!   the terminator is always a character boundary and a multi-byte character the
-//!   kernel's buffer split across two reads survives; a per-read decode broke
-//!   every non-ASCII text on the wire (the GLS warning row of the real-store
-//!   probe). Reads stay ONE BYTE AT A TIME on purpose: the read-deadline
-//!   semantics of decision 39 re-arm before every read, and the accumulation
-//!   preserves them. Malformed bytes inside a COMPLETE line keep
-//!   the SAME typed refusal (`NOT_UTF8`, the const both readers share), now
-//!   naming the line.
+//! * **The decode unit is the LINE, never the read (T15).** `StreamText` keeps the bytes received after the last line end as a `Vec<u8>` and calls `String::from_utf8` ONCE per complete line, terminator removed.
+//!   The framing of `proto::codec` ends a frame at `\n` and refuses an embedded newline, so the terminator is always a character boundary and a multi-byte character the kernel's buffer split across two reads survives; a per-read decode broke every non-ASCII text on the wire (the GLS warning row of the real-store probe).
+//!   Reads stay ONE BYTE AT A TIME on purpose: the read-deadline semantics of decision 39 re-arm before every read, and the accumulation preserves them.
+//!   Malformed bytes inside a COMPLETE line keep the SAME typed refusal (`NOT_UTF8`, the const both readers share), now naming the line.
 //!
 //! # Deferred, and who owes it
 //!
@@ -208,15 +122,8 @@ use serde_json::Value;
 // ---------------------------------------------------------------------------
 // Sub-row 3.6b (the USER's split of plan item 3.6 into 3.6a/3.6b/3.6c, decision
 // 38) moved the CONFIG/LOCK/ENDPOINT/NONCE half of this row — the address
-// names, the `phin.toml` reading, the `state/core.lock` file and the nonce
-// mint — into the sibling module `core/src/technical/transport_cfg.rs`, with
-// its OWN tests there. Sub-row 3.6c (this module, now the split is finished)
-// REWIRED the two callers that still named these types through `transport::`
-// — `core/src/main.rs`'s daemon branch and `core/tests/transport_lifecycle.rs`
-// — onto `core::technical::transport_cfg::` DIRECTLY and deleted the temporary
-// re-export block: `transport_cfg` is the single source and this module merely
-// CONSUMES it, by an ordinary `use` for the names its production code calls
-// plus a TEST-ONLY `use` for the names only its own tests read.
+// names, the `phin.toml` reading, the `state/core.lock` file and the nonce mint — into the sibling module `core/src/technical/transport_cfg.rs`, with its OWN tests there.
+// Sub-row 3.6c (this module, now the split is finished) REWIRED the two callers that still named these types through `transport::` — `core/src/main.rs`'s daemon branch and `core/tests/transport_lifecycle.rs` — onto `core::technical::transport_cfg::` DIRECTLY and deleted the temporary re-export block: `transport_cfg` is the single source and this module merely CONSUMES it, by an ordinary `use` for the names its production code calls plus a TEST-ONLY `use` for the names only its own tests read.
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
@@ -246,10 +153,8 @@ use crate::protocol::interpret::TextInput;
 /// the key with (`daemon_settings` reads the flag FIRST).
 pub const DEFAULT_IDLE_SECONDS: i64 = 15 * 60;
 
-/// The argv flag that selects daemon mode in `core/src/main.rs`. Invented HERE
-/// (decision 35): the row of plan item 3.6 has no CLI, plan 6.1 owns the
-/// user-facing one, and the daemon CHILD of this row has to be told daemon mode,
-/// the endpoint, the data directory and the idle timeout SOMEHOW.
+/// The argv flag that selects daemon mode in `core/src/main.rs`.
+/// Invented HERE (decision 35): the row of plan item 3.6 has no CLI, plan 6.1 owns the user-facing one, and the daemon CHILD of this row has to be told daemon mode, the endpoint, the data directory and the idle timeout SOMEHOW.
 pub const DAEMON_FLAG: &str = "--serve";
 
 /// The argv flags carrying the daemon child's parameters (see [`DAEMON_FLAG`]).
@@ -265,17 +170,10 @@ pub const IDLE_FLAG: &str = "--idle-timeout=";
 /// compares the text verbatim.
 const NOT_UTF8: &str = "the peer sent bytes that are not UTF-8";
 
-/// The index of the FIRST terminator at or after `from` in the raw bytes
-/// accumulated so far, `None` while no line is complete. The framing of
-/// `proto::codec` (`split_lines`/`feed`) splits on `'\n'`, so this is the same
-/// byte the framing splits on: the ONE place a transport decode may start.
-/// [`StreamText::read_text`] scans from the offset of the pending bytes it
-/// ALREADY knows to be terminator-free, so every pending byte is examined at
-/// most ONCE per frame (issue #27 follow-up FU-1 — the former full rescan
-/// after every one-byte read was quadratic in the pending length);
-/// [`read_answer_line`] scans from ZERO, its answer lines being tens of bytes.
-/// The callers keep `from` within the slice; an offset past the end scans
-/// NOTHING rather than panicking.
+/// The index of the FIRST terminator at or after `from` in the raw bytes accumulated so far, `None` while no line is complete.
+/// The framing of `proto::codec` (`split_lines`/`feed`) splits on `'\n'`, so this is the same byte the framing splits on: the ONE place a transport decode may start.
+/// [`StreamText::read_text`] scans from the offset of the pending bytes it ALREADY knows to be terminator-free, so every pending byte is examined at most ONCE per frame (issue #27 follow-up FU-1 — the former full rescan after every one-byte read was quadratic in the pending length); [`read_answer_line`] scans from ZERO, its answer lines being tens of bytes.
+/// The callers keep `from` within the slice; an offset past the end scans NOTHING rather than panicking.
 fn terminator_index(held: &[u8], from: usize) -> Option<usize> {
     let bytes: &[u8] = match held.get(from..) {
         None => &[],
@@ -309,15 +207,8 @@ pub const HANDSHAKE_REQUIRED_TEXT: &str =
 // One connection: the pair the interpreter of plan 3.4 is fed
 // ---------------------------------------------------------------------------
 
-/// The idle clock of ONE connection, SHARED by its two halves
-/// ([`StreamText`] reading and [`LatchSink`] writing). It exists as ONE value
-/// because the rule of `core-protocol.md` ("Transport", user decision 8c) is
-/// one clock: the idle window RE-ARMS when a command STARTS and when it is
-/// DONE, and the two moments are observed on OPPOSITE halves of the
-/// connection — a command line ARRIVES on the read side and DEPARTS on the
-/// write side, and the command's TERMINAL event (`result`, `error`,
-/// `cancelled`) DEPARTS on the daemon's write side and ARRIVES on the
-/// interface's read side.
+/// The idle clock of ONE connection, SHARED by its two halves ([`StreamText`] reading and [`LatchSink`] writing).
+/// It exists as ONE value because the rule of `core-protocol.md` ("Transport", user decision 8c) is one clock: the idle window RE-ARMS when a command STARTS and when it is DONE, and the two moments are observed on OPPOSITE halves of the connection — a command line ARRIVES on the read side and DEPARTS on the write side, and the command's TERMINAL event (`result`, `error`, `cancelled`) DEPARTS on the daemon's write side and ARRIVES on the interface's read side.
 ///
 /// `Rc`, not `Arc`: the pair of one connection never leaves its own thread in
 /// this build — the daemon serves ONE session at a time, and every interface
@@ -333,14 +224,9 @@ pub struct CommandClock {
     /// the window RESTARTS at THAT moment.
     pub last_command: Instant,
 
-    /// Whether a command is IN FLIGHT on this connection: set when a command
-    /// line goes out over [`LatchSink`], cleared when that command's terminal
-    /// event arrives over [`StreamText`]. While it is SET, the blocking read of
-    /// the interface carries NO read deadline at all — a RUNNING command is not
-    /// idle time (decision 8c), and ANY finite in-flight deadline would kill a
-    /// command longer than the window (decision 14). The liveness of the daemon
-    /// is STILL detected: a dead daemon closes the socket, and a closed peer
-    /// ends the read exactly as [`interpret::TextRead::Done`].
+    /// Whether a command is IN FLIGHT on this connection: set when a command line goes out over [`LatchSink`], cleared when that command's terminal event arrives over [`StreamText`].
+    /// While it is SET, the blocking read of the interface carries NO read deadline at all — a RUNNING command is not idle time (decision 8c), and ANY finite in-flight deadline would kill a command longer than the window (decision 14).
+    /// The liveness of the daemon is STILL detected: a dead daemon closes the socket, and a closed peer ends the read exactly as [`interpret::TextRead::Done`].
     pub in_flight: bool,
 }
 
@@ -348,9 +234,8 @@ pub struct CommandClock {
 /// write half.
 pub type SharedClock = std::rc::Rc<std::cell::RefCell<CommandClock>>;
 
-/// Give one connection its OWN [`CommandClock`], started at `started` with
-/// NOTHING in flight. The handshake NEVER arms the in-flight flag: the 5-
-/// second handshake bounds of this module stay untouched.
+/// Give one connection its OWN [`CommandClock`], started at `started` with NOTHING in flight.
+/// The handshake NEVER arms the in-flight flag: the 5- second handshake bounds of this module stay untouched.
 fn new_command_clock(started: Instant) -> SharedClock {
     return std::rc::Rc::new(std::cell::RefCell::new(CommandClock {
         last_command: started,
@@ -389,32 +274,21 @@ pub struct StreamText {
     /// partial line" (`core-protocol.md`, "Unknown input") — and UNBOUNDED: the
     /// buffer grows to the peer's largest legitimate frame (see the module doc).
     ///
-    /// BYTES, never text: the framing of `proto::codec` ends a line at `\n`, so
-    /// the line boundary is a BYTE boundary and nothing is decoded until the
-    /// line is COMPLETE. Decoding per read would break every multi-byte
-    /// character the kernel's buffer splits across two reads — the defect this
-    /// field's type encodes (T15: a GLS warning text such as
-    /// `Kontoführungsgebühr` reached the interface as bytes of ONE line and the
-    /// session died on the first split byte).
+    /// BYTES, never text: the framing of `proto::codec` ends a line at `\n`, so the line boundary is a BYTE boundary and nothing is decoded until the line is COMPLETE.
+    /// Decoding per read would break every multi-byte character the kernel's buffer splits across two reads — the defect this field's type encodes (T15: a GLS warning text such as `Kontoführungsgebühr` reached the interface as bytes of ONE line and the session died on the first split byte).
     pub pending: Vec<u8>,
 
     /// How many LEADING bytes of [`StreamText::pending`] are ALREADY known to
     /// carry NO terminator, so [`StreamText::read_text`] scans for the line
     /// end from this offset and examines every pending byte AT MOST ONCE per
     /// frame (issue #27 follow-up FU-1; the former full rescan after every
-    /// one-byte read was quadratic in the pending length). Kept consistent
-    /// wherever `pending` changes: it advances to the end of `pending` after
-    /// a read that finds no line end, and RESETS to ZERO wherever `pending`
-    /// is REPLACED — a complete line consumed (the remainder after the
-    /// terminator was NEVER scanned) and the EOF half-line flush. A `\n` is
-    /// ONE byte, so no terminator can straddle the offset.
+    /// one-byte read was quadratic in the pending length).
+    /// Kept consistent wherever `pending` changes: it advances to the end of `pending` after a read that finds no line end, and RESETS to ZERO wherever `pending` is REPLACED — a complete line consumed (the remainder after the terminator was NEVER scanned) and the EOF half-line flush.
+    /// A `\n` is ONE byte, so no terminator can straddle the offset.
     pub scan_offset: usize,
 
-    /// Set once a read failed or the peer closed its side, so nothing more can
-    /// arrive. "Ended" and "failed" stay DIFFERENT, exactly as `StdinText` of
-    /// `core/src/main.rs` keeps them apart, because plan 3.4's exit-code table
-    /// reads that difference: [`interpret::TextRead::Done`] versus
-    /// [`interpret::TextRead::Unreadable`].
+    /// Set once a read failed or the peer closed its side, so nothing more can arrive.
+    /// "Ended" and "failed" stay DIFFERENT, exactly as `StdinText` of `core/src/main.rs` keeps them apart, because plan 3.4's exit-code table reads that difference: [`interpret::TextRead::Done`] versus [`interpret::TextRead::Unreadable`].
     pub ended: bool,
 
     /// Why the stream broke, when it broke rather than ended.
@@ -440,21 +314,12 @@ pub struct StreamText {
     /// window).
     pub window_seconds: i64,
 
-    /// The idle clock this side shares with the paired [`LatchSink`] of the
-    /// SAME connection (decision 8c: the window RE-ARMS at command START — the
-    /// command line READ HERE restarts it, and the command the interface WRITES
-    /// restarts it on the sink's half — AND at command COMPLETION — the
-    /// terminal event the daemon WRITES restarts it on the sink's half, and the
-    /// one the interface READS restarts it HERE). ARRIVAL of a connection sets
-    /// NOTHING (decision 39: it never EXTENDS the shared window); only COMMAND
-    /// EVENTS do.
+    /// The idle clock this side shares with the paired [`LatchSink`] of the SAME connection (decision 8c: the window RE-ARMS at command START — the command line READ HERE restarts it, and the command the interface WRITES restarts it on the sink's half — AND at command COMPLETION — the terminal event the daemon WRITES restarts it on the sink's half, and the one the interface READS restarts it HERE).
+    /// ARRIVAL of a connection sets NOTHING (decision 39: it never EXTENDS the shared window); only COMMAND EVENTS do.
     pub clock: SharedClock,
 
-    /// How many COMMAND LINES this session has READ. The daemon needs the
-    /// difference between "the silence SINCE the last line read HERE" and
-    /// "NOTHING was ever read HERE", in which case the WHOLE session length
-    /// is the silence the shared window must LOSE (see
-    /// [`serve_one_connection`]'s doc).
+    /// How many COMMAND LINES this session has READ.
+    /// The daemon needs the difference between "the silence SINCE the last line read HERE" and "NOTHING was ever read HERE", in which case the WHOLE session length is the silence the shared window must LOSE (see [`serve_one_connection`]'s doc).
     pub commands_read: i64,
 }
 
@@ -466,14 +331,9 @@ pub struct StreamText {
 /// which is what keeps the half line PENDING in the interpreter's framing
 /// rather than decoded.
 ///
-/// The bytes BEFORE a line end are accumulated RAW ([`StreamText::pending`])
-/// and the COMPLETE line — every byte up to the terminator, terminator removed
-/// — is decoded in ONE [`String::from_utf8`] call. The framing of
-/// `proto::codec` ends a frame at `'\n'` and refuses an embedded newline, so
-/// the terminator is always a character boundary and a character the kernel's
-/// buffer split across two reads is whole again at the decode point. Bytes that
-/// are not UTF-8 inside a complete line are the SAME typed refusal this
-/// transport always gave them, now naming the line instead of a byte.
+/// The bytes BEFORE a line end are accumulated RAW ([`StreamText::pending`]) and the COMPLETE line — every byte up to the terminator, terminator removed — is decoded in ONE [`String::from_utf8`] call.
+/// The framing of `proto::codec` ends a frame at `'\n'` and refuses an embedded newline, so the terminator is always a character boundary and a character the kernel's buffer split across two reads is whole again at the decode point.
+/// Bytes that are not UTF-8 inside a complete line are the SAME typed refusal this transport always gave them, now naming the line instead of a byte.
 impl interpret::TextInput for StreamText {
     fn read_text(&mut self) -> interpret::TextRead {
         if self.ended {
@@ -572,11 +432,8 @@ impl interpret::TextInput for StreamText {
                             self.scan_offset = self.pending.len();
                         }
                         Some(at) => {
-                            // The line THIS read completed, its terminator
-                            // removed: the ONE decode point of this transport.
-                            // `proto::codec` writes one frame per line and
-                            // refuses an embedded newline, so the terminator IS
-                            // the byte boundary of a character.
+                            // The line THIS read completed, its terminator removed: the ONE decode point of this transport.
+                            // `proto::codec` writes one frame per line and refuses an embedded newline, so the terminator IS the byte boundary of a character.
                             let line = &self.pending[..at];
                             match std::string::String::from_utf8(line.to_vec()) {
                                 Err(_) => {
@@ -650,13 +507,8 @@ pub struct LatchSink {
     /// The socket this side writes.
     pub writer: TcpStream,
 
-    /// Set by the FIRST frame this sink failed to deliver, and kept, so that
-    /// every later frame of the session is DROPPED: plan 3.3's writer has
-    /// already counted that command as terminal and cannot observe the failure
-    /// (`core/src/protocol/writer.rs` puts that obligation on the sink of plan
-    /// 3.4, and states that the same obligation applies to the sink of plan 3.6).
-    /// A failure of EITHER the write or the flush latches, exactly as
-    /// `LatchLines` of `core/src/main.rs` does.
+    /// Set by the FIRST frame this sink failed to deliver, and kept, so that every later frame of the session is DROPPED: plan 3.3's writer has already counted that command as terminal and cannot observe the failure (`core/src/protocol/writer.rs` puts that obligation on the sink of plan 3.4, and states that the same obligation applies to the sink of plan 3.6).
+    /// A failure of EITHER the write or the flush latches, exactly as `LatchLines` of `core/src/main.rs` does.
     pub broken: bool,
 
     /// The idle clock this sink SHARES with the paired [`StreamText`] of the
@@ -671,17 +523,10 @@ impl LatchSink {
     /// INBOUND command line (ONLY the interface writes one) RE-ARMS the window
     /// at command START and puts the command IN FLIGHT; a TERMINAL OUTBOUND
     /// event (ONLY the daemon writes one) RE-ARMS the window at command
-    /// COMPLETION and ends the flight. A `progress` or `log` OUTBOUND line
-    /// DELIVERED WHILE a command is IN FLIGHT RE-ARMS the window TOO —
-    /// streaming progress doubles as liveness (`core-protocol.md`
-    /// ("Transport"), the amended idle row) — but it ENDS NOTHING: the flight
-    /// stays, and a streamed line is NEVER a command and NEVER a completion.
-    /// Once the flight is OVER, a streamed line touches NOTHING: the window
-    /// NEVER re-arms after the terminal event, and NEVER at the handshake
-    /// either — `hello`, the handshake answer and a line the codec cannot read
-    /// change no clock. An UNDECODABLE line is simply not a command event (the
-    /// interpreter still RECEIVED or WROTE it, and the typed refusal for it is
-    /// the interpreter's, not the clock's).
+    /// COMPLETION and ends the flight.
+    /// A `progress` or `log` OUTBOUND line DELIVERED WHILE a command is IN FLIGHT RE-ARMS the window TOO — streaming progress doubles as liveness (`core-protocol.md` ("Transport"), the amended idle row) — but it ENDS NOTHING: the flight stays, and a streamed line is NEVER a command and NEVER a completion.
+    /// Once the flight is OVER, a streamed line touches NOTHING: the window NEVER re-arms after the terminal event, and NEVER at the handshake either — `hello`, the handshake answer and a line the codec cannot read change no clock.
+    /// An UNDECODABLE line is simply not a command event (the interpreter still RECEIVED or WROTE it, and the typed refusal for it is the interpreter's, not the clock's).
     fn note_delivered_line(&mut self, line: String) {
         let text = match line.strip_suffix("\n") {
             None => line.to_string(),
@@ -704,19 +549,9 @@ impl LatchSink {
                             clock.last_command = Instant::now();
                             clock.in_flight = false;
                         } else {
-                            // A STREAMED `progress` or `log` line DELIVERED
-                            // WHILE the command is IN FLIGHT is activity for
-                            // the window (the amended idle row of
-                            // `core-protocol.md` ("Transport")): streaming
-                            // progress doubles as liveness, so the window
-                            // RE-ARMS at it. The flight is NOT ended — this is
-                            // no completion — and NOTHING here counts as a
-                            // COMMAND LINE: the session-silence accounting of
-                            // the accept loop (a session's Restarted versus
-                            // Silent length) stays exactly what it was. After
-                            // the terminal event the flight is OVER, and the
-                            // flag REFUSES the arm: a streamed line can NEVER
-                            // restart a finished command's window.
+                            // A STREAMED `progress` or `log` line DELIVERED WHILE the command is IN FLIGHT is activity for the window (the amended idle row of `core-protocol.md` ("Transport")): streaming progress doubles as liveness, so the window RE-ARMS at it.
+                            // The flight is NOT ended — this is no completion — and NOTHING here counts as a COMMAND LINE: the session-silence accounting of the accept loop (a session's Restarted versus Silent length) stays exactly what it was.
+                            // After the terminal event the flight is OVER, and the flag REFUSES the arm: a streamed line can NEVER restart a finished command's window.
                             let streamed = match &event {
                                 proto::event::Event::Progress(_, _, _, _, _) => true,
                                 proto::event::Event::Log(_, _) => true,
@@ -762,11 +597,8 @@ impl EventSink for LatchSink {
 // The connection of one session: handshake first, then the pair
 // ---------------------------------------------------------------------------
 
-/// The pair plan 3.4's loop is fed, plus what identifies the session it belongs
-/// to. [`interpret::run_session`] takes the read side and the write side
-/// SEPARATELY, which is what the doc means by "the socket pair": one socket,
-/// two handles (`TcpStream::try_clone` shares the file descriptor, as a socket
-/// pair of a local daemon does).
+/// The pair plan 3.4's loop is fed, plus what identifies the session it belongs to.
+/// [`interpret::run_session`] takes the read side and the write side SEPARATELY, which is what the doc means by "the socket pair": one socket, two handles (`TcpStream::try_clone` shares the file descriptor, as a socket pair of a local daemon does).
 #[derive(Debug)]
 pub struct Connection {
     /// The abstract command stream of [`interpret::run_session`].
@@ -779,124 +611,72 @@ pub struct Connection {
     /// `core-protocol.md` ("Lock file and discovery") writes it.
     pub address: String,
 
-    /// The session id `proto::handshake::session_id_of` derives from the nonce
-    /// this connection announced (a rule of THIS BUILD, not of
-    /// `core-protocol.md`): the id names one daemon INSTANCE, so every
-    /// connection to ONE instance re-derives the SAME id from that instance's
-    /// lock nonce (a session that ends at the socket loses only the socket),
-    /// and only a NEW instance does — the fresh spawn mints a fresh nonce
-    /// under decision 33. [`open_session`] derives the id fresh from the nonce
-    /// that connection announces, and the tests of this module compare
-    /// `connection.session` with `session_id_of` (two live interfaces on one
-    /// daemon is a case of its own).
+    /// The session id `proto::handshake::session_id_of` derives from the nonce this connection announced (a rule of THIS BUILD, not of `core-protocol.md`): the id names one daemon INSTANCE, so every connection to ONE instance re-derives the SAME id from that instance's lock nonce (a session that ends at the socket loses only the socket), and only a NEW instance does — the fresh spawn mints a fresh nonce under decision 33.
+    /// [`open_session`] derives the id fresh from the nonce that connection announces, and the tests of this module compare `connection.session` with `session_id_of` (two live interfaces on one daemon is a case of its own).
     pub session: String,
 }
 
-/// Why one attempt at an endpoint came down to what it came down to. One enum
-/// serves BOTH the reuse question of `architecture.md` ("Interface start-up
-/// (connect or spawn)") and the handshake
-/// obligation of `core-protocol.md` ("Handshake"), because they are the SAME procedure
-/// /// seen from two sides: what cannot be commanded is what must not be asked.
+/// Why one attempt at an endpoint came down to what it came down to.
+/// One enum serves BOTH the reuse question of `architecture.md` ("Interface start-up (connect or spawn)") and the handshake obligation of `core-protocol.md` ("Handshake"), because they are the SAME procedure /// seen from two sides: what cannot be commanded is what must not be asked.
 #[derive(Debug, Eq, PartialEq)]
 pub enum Attempt {
     /// The endpoint was reached, the version answer was read and checked, and
     /// the session pair was handed out: the texts are the version the peer
     /// reports and the session id.
     Handshook(String, String),
-    /// Nothing listens at the endpoint: the connection itself failed. The texts
-    /// are the endpoint and the OS's own message.
+    /// Nothing listens at the endpoint: the connection itself failed.
+    /// The texts are the endpoint and the OS's own message.
     NothingListening(String, String),
     /// Something listens, but what answers the version request is NOT a core
     /// daemon (`core-protocol.md` ("Handshake"): a nonce that does not echo or
-    /// a missing answer means the listener is not our daemon). Clause (d): this
-    /// transport refuses
-    /// rather than commanding a foreign listener. The texts are the endpoint
-    /// and the complaint [`open_session`] builds from `proto::handshake`'s
-    /// `HandshakeCheck::NotEchoed` and `HandshakeCheck::NotHello` outcomes.
+    /// a missing answer means the listener is not our daemon).
+    /// Clause (d): this transport refuses rather than commanding a foreign listener.
+    /// The texts are the endpoint and the complaint [`open_session`] builds from `proto::handshake`'s `HandshakeCheck::NotEchoed` and `HandshakeCheck::NotHello` outcomes.
     NotOurDaemon(String, String),
-    /// The version the peer reports does not match the version this build
-    /// speaks: `proto::handshake`'s `HandshakeCheck::VersionMismatch` carrying
-    /// BOTH numbers, plus the endpoint. This build reaches NO session with such
-    /// a peer: [`open_session`] answers the mismatch and `refuse` turns it into
-    /// the typed [`SessionFailure::VersionSpoken`], so the pair is NEVER handed
-    /// out and the daemon is NOT sent a command line; a version TRANSITION is
-    /// plan 3.13's ("the upgrade story"), which is why this transport neither
-    /// kills the older daemon nor starts a second one at the same endpoint.
+    /// The version the peer reports does not match the version this build speaks: `proto::handshake`'s `HandshakeCheck::VersionMismatch` carrying BOTH numbers, plus the endpoint.
+    /// This build reaches NO session with such a peer: [`open_session`] answers the mismatch and `refuse` turns it into the typed [`SessionFailure::VersionSpoken`], so the pair is NEVER handed out and the daemon is NOT sent a command line; a version TRANSITION is plan 3.13's ("the upgrade story"), which is why this transport neither kills the older daemon nor starts a second one at the same endpoint.
     VersionProblem(i64, i64, String),
     /// The listener handshaked OUR nonce and version, but its `store` identity
     /// token (decision I5, `core-protocol.md` "Handshake") is NOT this data
-    /// directory's token: the address holds a live phin daemon of ANOTHER
-    /// store — the stale-lock cross-store case the NONCE ECHO alone could never
-    /// tell apart. The texts are the CONFIGURED ADDRESS, the EXPECTED token and
-    /// the token the listener REPORTED, so the refusal can name both; a
-    /// MALFORMED reported token (not 64 lowercase hex chars) is this same
-    /// reading, carried verbatim as the reported text.
+    /// directory's token: the address holds a live phin daemon of ANOTHER store — the stale-lock cross-store case the NONCE ECHO alone could never tell apart.
+    /// The texts are the CONFIGURED ADDRESS, the EXPECTED token and the token the listener REPORTED, so the refusal can name both; a MALFORMED reported token (not 64 lowercase hex chars) is this same reading, carried verbatim as the reported text.
     WrongStore(String, String, String),
-    /// The listener handshooked our nonce and version but reports NO store
-    /// identity at all (no `store` field on the answer line — an older build):
-    /// WHICH store it serves cannot be told, and guessing is forbidden. The
-    /// texts are the CONFIGURED ADDRESS and the EXPECTED token, for the refusal
-    /// of the SAME family ([`SessionFailure::WrongStore`]) with the doc's
-    /// wording "reports no store identity".
+    /// The listener handshooked our nonce and version but reports NO store identity at all (no `store` field on the answer line — an older build): WHICH store it serves cannot be told, and guessing is forbidden.
+    /// The texts are the CONFIGURED ADDRESS and the EXPECTED token, for the refusal of the SAME family ([`SessionFailure::WrongStore`]) with the doc's wording "reports no store identity".
     NoStoreIdentity(String, String),
-    /// The frame naming the version request could not be written: the texts are
-    /// the endpoint and the OS's own message. NOTHING was ASKED of this
-    /// endpoint, which is why this is not a handshake outcome at all.
+    /// The frame naming the version request could not be written: the texts are the endpoint and the OS's own message.
+    /// NOTHING was ASKED of this endpoint, which is why this is not a handshake outcome at all.
     FrameUnwritten(String, String),
     /// The stream broke before an answer line ended: endpoint, OS message.
     Broke(String, String),
     /// The answer line is not decodable by plan 3.1's codec: endpoint and
     /// `proto`'s own message.
     Undecodable(String, String),
-    /// The handshake answer carries no `version` field at all, so the version
-    /// THIS BUILD SPEAKS is not substituted for it (`core-protocol.md`:
-    /// "Versioning" compares the handshake versions and "Handshake" fixes the
-    /// `hello` payload, but NEITHER says a missing `version` may be supplied).
+    /// The handshake answer carries no `version` field at all, so the version THIS BUILD SPEAKS is not substituted for it (`core-protocol.md`: "Versioning" compares the handshake versions and "Handshake" fixes the `hello` payload, but NEITHER says a missing `version` may be supplied).
     /// Endpoint and session id.
     NoVersionField(String, String),
 }
 
-/// Why a session was not handed out. Clause (d) depends on the FIRST text naming
-/// the configured address, so the complaint is assembled here rather than
-/// left for a caller to invent.
+/// Why a session was not handed out.
+/// Clause (d) depends on the FIRST text naming the configured address, so the complaint is assembled here rather than left for a caller to invent.
 // `Eq` is NOT derived: [`SessionFailure::ConfigRejected`] carries a list of
 // [`ConfigIssue`] complaints, and that enum lost `Eq` to its `f64`-payload
 // variant — see its own derive.
 #[derive(Debug, PartialEq, Clone)]
 pub enum SessionFailure {
-    /// Something listens at the configured address but is NOT our daemon
-    /// (`architecture.md`, "Interface start-up (connect or spawn)"): the
-    /// texts are the CONFIGURED ADDRESS and
-    /// `proto`'s complaint. No non-handshake line was ever sent to it —
-    /// see [`open_session`], which reads and checks ONE answer line before
-    /// a pair exists at all.
-    /// (Variant order kept: the FIRST variant stays the FIRST variant so
-    /// `refuse`'s mapping and every caller's `match` are unaffected.)
-    /// The `state/core.lock` file EXISTS but this build could not READ it,
-    /// and `architecture.md` ("Interface start-up (connect or spawn)") states
-    /// the rule for exactly this case: "A lock file that exists but cannot be
-    /// read is neither an absent one nor a failed handshake: the interface
-    /// reports an error naming the configured address and starts no daemon,
-    /// because the daemon that wrote the lock is not known to be gone." An
-    /// UNREADABLE lock never lets that handshake even be ASKED, and NOTHING
-    /// here may declare the
-    /// daemon that wrote it GONE (process-id liveness is NEVER the test,
-    /// `architecture.md`, "Daemon transport and discovery"), so this flow
-    /// REFUSES with NO SPAWN of a
-    /// SECOND daemon. The texts are the CONFIGURED ADDRESS and a message
-    /// ASSEMBLED by `connect_or_spawn` that EMBEDDS `std::io`'s OWN complaint
-    /// (`transport_cfg`'s typed [`LockReading::Unreadable`]), namely "the lock
-    /// file of [..] exists but could not be read (kind): message" — so the
-    /// SECOND text is that assembled message, never the bare complaint.
+    /// Something listens at the configured address but is NOT our daemon (`architecture.md`, "Interface start-up (connect or spawn)"): the texts are the CONFIGURED ADDRESS and `proto`'s complaint.
+    /// No non-handshake line was ever sent to it — see [`open_session`], which reads and checks ONE answer line before a pair exists at all.
+    /// (Variant order kept: the FIRST variant stays the FIRST variant so `refuse`'s mapping and every caller's `match` are unaffected.)
+    /// The `state/core.lock` file EXISTS but this build could not READ it, and `architecture.md` ("Interface start-up (connect or spawn)") states the rule for exactly this case: "A lock file that exists but cannot be read is neither an absent one nor a failed handshake: the interface reports an error naming the configured address and starts no daemon, because the daemon that wrote the lock is not known to be gone."
+    /// An UNREADABLE lock never lets that handshake even be ASKED, and NOTHING here may declare the daemon that wrote it GONE (process-id liveness is NEVER the test, `architecture.md`, "Daemon transport and discovery"), so this flow REFUSES with NO SPAWN of a SECOND daemon.
+    /// The texts are the CONFIGURED ADDRESS and a message ASSEMBLED by `connect_or_spawn` that EMBEDDS `std::io`'s OWN complaint (`transport_cfg`'s typed [`LockReading::Unreadable`]), namely "the lock file of [..] exists but could not be read (kind): message" — so the SECOND text is that assembled message, never the bare complaint.
     LockUnreadable(String, String),
     NotAtEndpoint(String, String),
     /// The endpoint could not be read from the configuration file; the list
     /// is [`endpoint_from_config`]'s typed complaints.
     ConfigRejected(Vec<ConfigIssue>),
-    /// The peer reports a protocol version this build does not speak; a
-    /// version TRANSITION is plan 3.13's, so this transport starts no
-    /// second daemon at the taken address. The texts are the version seen,
-    /// the version this build speaks, and the configured address.
+    /// The peer reports a protocol version this build does not speak; a version TRANSITION is plan 3.13's, so this transport starts no second daemon at the taken address.
+    /// The texts are the version seen, the version this build speaks, and the configured address.
     VersionSpoken(i64, i64, String),
     /// The daemon child of this flow could not be started at all; the texts
     /// are the configured address and the reason (an executable path that
@@ -908,27 +688,14 @@ pub enum SessionFailure {
     /// [`DEFAULT_SPAWN_WAIT_SECONDS`] (or the caller-given wait); the texts
     /// are the configured address and why the last attempt failed.
     SpawnedUnreachable(String, String),
-    /// The live phin daemon answering the CONFIGURED ADDRESS serves a
-    /// DIFFERENT store — its handshake answer's store identity token is not
-    /// this data directory's token, or it reports no identity at all (decision
-    /// I5, `core-protocol.md` "Handshake"). This is a FINAL refusal, like
-    /// [`SessionFailure::NotAtEndpoint`]: the address IS held by a live phin
-    /// daemon, so NOTHING here spawns a second one. The texts are the
-    /// CONFIGURED ADDRESS and a message ASSEMBLED by [`refuse`] that names
-    /// BOTH TOKENS (the token this data directory expects and the token the
-    /// daemon reported) or states that the daemon "reports no store identity"
-    /// — the second text is that assembled message, never bare tokens left for
-    /// a caller to arrange.
+    /// The live phin daemon answering the CONFIGURED ADDRESS serves a DIFFERENT store — its handshake answer's store identity token is not this data directory's token, or it reports no identity at all (decision I5, `core-protocol.md` "Handshake").
+    /// This is a FINAL refusal, like [`SessionFailure::NotAtEndpoint`]: the address IS held by a live phin daemon, so NOTHING here spawns a second one.
+    /// The texts are the CONFIGURED ADDRESS and a message ASSEMBLED by [`refuse`] that names BOTH TOKENS (the token this data directory expects and the token the daemon reported) or states that the daemon "reports no store identity" — the second text is that assembled message, never bare tokens left for a caller to arrange.
     WrongStore(String, String),
 }
 
-/// The seam that starts the daemon child, taking the executable path and the
-/// argument list as DATA (`spawn_arguments` builds them from the endpoint,
-/// the data directory and the idle timeout — the flags of
-/// [`DAEMON_FLAG`] and friends). A SEAM, not a direct call, because clause
-/// (a) of the row's tests — "no daemon -> the SPAWN path is taken" — must
-/// be observable IN-PROCESS without a process: the tests hand in a recorder
-/// that stores the argv it was given and starts nothing.
+/// The seam that starts the daemon child, taking the executable path and the argument list as DATA (`spawn_arguments` builds them from the endpoint, the data directory and the idle timeout — the flags of [`DAEMON_FLAG`] and friends).
+/// A SEAM, not a direct call, because clause (a) of the row's tests — "no daemon -> the SPAWN path is taken" — must be observable IN-PROCESS without a process: the tests hand in a recorder that stores the argv it was given and starts nothing.
 pub trait Spawner {
     /// Start `executable` with `args`, and say whether the START was made.
     fn start(&mut self, executable: String, args: Vec<String>) -> bool;
@@ -975,14 +742,8 @@ impl Spawner for SpawnByArgv {
     }
 }
 
-/// The arguments of the daemon child, as DATA: the daemon mode flag and the
-/// four parameter flags ([`DAEMON_FLAG`], [`ADDRESS_FLAG`], [`PORT_FLAG`],
-/// [`DATA_DIR_FLAG`], [`IDLE_FLAG`]) carrying the endpoint, the data directory
-/// and the idle timeout, each flag and its value as ONE argv entry. ([`Spawner::start`]
-/// takes the EXECUTABLE path separately, as DATA: `std::process::self_exe_path`
-/// does NOT exist in this toolchain — E0425, a toolchain fact of this row —
-/// so the CALLER's `argv[0]` is what `core/src/main.rs` hands, and the
-/// integration tests hand `CARGO_BIN_EXE_phin-core`.)
+/// The arguments of the daemon child, as DATA: the daemon mode flag and the four parameter flags ([`DAEMON_FLAG`], [`ADDRESS_FLAG`], [`PORT_FLAG`], [`DATA_DIR_FLAG`], [`IDLE_FLAG`]) carrying the endpoint, the data directory and the idle timeout, each flag and its value as ONE argv entry.
+/// ([`Spawner::start`] takes the EXECUTABLE path separately, as DATA: `std::process::self_exe_path` does NOT exist in this toolchain — E0425, a toolchain fact of this row — so the CALLER's `argv[0]` is what `core/src/main.rs` hands, and the integration tests hand `CARGO_BIN_EXE_phin-core`.)
 ///
 /// [`None`] is the ONE refusal this leaves the caller: a data directory whose
 /// path cannot be handed over as text at all (`to_str`), which no argument
@@ -1037,12 +798,8 @@ pub const DEFAULT_SPAWN_WAIT_SECONDS: i64 = 5;
 /// accept-loop (no poll primitive, no channel in this toolchain).
 const DISCOVERY_POLL_MILLIS: i64 = 50;
 
-/// Turn a refused [`Attempt`] into the typed interface failure of
-/// `architecture.md`, "Interface start-up (connect or spawn)" — every text
-/// naming the CONFIGURED address, and the
-/// pair NEVER handed out. Clause (d)'s "no command sent" is guaranteed
-/// UPSTREAM by [`open_session`], which wrote the version request frame and
-/// read ONE answer line and NOTHING else before this mapping runs.
+/// Turn a refused [`Attempt`] into the typed interface failure of `architecture.md`, "Interface start-up (connect or spawn)" — every text naming the CONFIGURED address, and the pair NEVER handed out.
+/// Clause (d)'s "no command sent" is guaranteed UPSTREAM by [`open_session`], which wrote the version request frame and read ONE answer line and NOTHING else before this mapping runs.
 fn refuse(attempt: Attempt, address: String) -> Vec<SessionFailure> {
     match attempt {
         Attempt::NotOurDaemon(at, complaint) => {
@@ -1083,14 +840,8 @@ fn refuse(attempt: Attempt, address: String) -> Vec<SessionFailure> {
         Attempt::VersionProblem(seen, spoken, at) => {
             return [SessionFailure::VersionSpoken(seen, spoken, at.to_string())].to_vec();
         }
-        // The WRONG-STORE family (decision I5): the listener PROVED it is a
-        // phin daemon echoing this lock's nonce at this build's version — the
-        // question is now WHICH store it serves, and the answer makes the
-        // refusal FINAL. [`connect_or_spawn`] never reaches the SPAWN path for
-        // these readings (its fall-through is `Attempt::NothingListening`
-        // ONLY), and the texts below name the address and BOTH tokens, one
-        // wording for a token that names another store, one for a listener
-        // that reports no identity at all.
+        // The WRONG-STORE family (decision I5): the listener PROVED it is a phin daemon echoing this lock's nonce at this build's version — the question is now WHICH store it serves, and the answer makes the refusal FINAL.
+        // [`connect_or_spawn`] never reaches the SPAWN path for these readings (its fall-through is `Attempt::NothingListening` ONLY), and the texts below name the address and BOTH tokens, one wording for a token that names another store, one for a listener that reports no identity at all.
         Attempt::WrongStore(at, expected, reported) => {
             return [SessionFailure::WrongStore(
                 at.to_string(),
@@ -1196,22 +947,9 @@ pub fn connect_or_spawn(
                 }
                 LockReading::Unreadable(kind, complaint) => {
                     // THE LOCK FILE EXISTS but this build CANNOT READ IT.
-                    // `architecture.md`, "Interface start-up (connect or
-                    // spawn)": "If a lock file exists, the interface connects
-                    // and sends the handshake" — with the contents unreadable
-                    // NO handshake can even be ASKED of the endpoint, and the
-                    // SAME section states the consequence: an unreadable lock
-                    // is neither an absent one nor a failed handshake, so it
-                    // starts NO daemon and is reported as an error NAMING THE
-                    // CONFIGURED ADDRESS. NOTHING HERE may declare the daemon
-                    // that WROTE the lock GONE (process-id liveness is NEVER
-                    // the test, `architecture.md`, "Daemon transport and
-                    // discovery", and this module never
-                    // inspects a pid), so starting a SECOND daemon is
-                    // FORBIDDEN: the flow REFUSES with a typed failure NAMING
-                    // THE CONFIGURED ADDRESS and NO SPAWN happens. (The
-                    // OLD tuple return read this exact state as ABSENT —
-                    // the bug the review of plan item 3.6b recorded.)
+                    // `architecture.md`, "Interface start-up (connect or spawn)": "If a lock file exists, the interface connects and sends the handshake" — with the contents unreadable NO handshake can even be ASKED of the endpoint, and the SAME section states the consequence: an unreadable lock is neither an absent one nor a failed handshake, so it starts NO daemon and is reported as an error NAMING THE CONFIGURED ADDRESS.
+                    // NOTHING HERE may declare the daemon that WROTE the lock GONE (process-id liveness is NEVER the test, `architecture.md`, "Daemon transport and discovery", and this module never inspects a pid), so starting a SECOND daemon is FORBIDDEN: the flow REFUSES with a typed failure NAMING THE CONFIGURED ADDRESS and NO SPAWN happens.
+                    // (The OLD tuple return read this exact state as ABSENT — the bug the review of plan item 3.6b recorded.)
                     let message = format!(
                         "the lock file of [{dir}] exists but could not be read ({why}): {seen}",
                         dir = lock_path(data_dir).display(),
@@ -1246,10 +984,8 @@ pub fn connect_or_spawn(
                 LockReading::Absent => {}
             }
             if stale_nonce.len() > 0 {
-                // The lock is READABLE and names a nonce: CONNECT and
-                // HANDSHAKE (`architecture.md`, "Interface start-up (connect
-                // or spawn)"). Success is REUSE
-                // and the lock file stays (nothing here removes it).
+                // The lock is READABLE and names a nonce: CONNECT and HANDSHAKE (`architecture.md`, "Interface start-up (connect or spawn)").
+                // Success is REUSE and the lock file stays (nothing here removes it).
                 let attempt = open_session(
                     &endpoint,
                     stale_nonce.to_string(),
@@ -1400,15 +1136,8 @@ pub fn open_session(
     idle_seconds: i64,
 ) -> (Option<Connection>, Attempt) {
     let address = endpoint_text(endpoint.host.to_string(), endpoint.port);
-    // STEP 0 of the gate — `transport_cfg`'s `parse_endpoint` WIRED INTO
-    // IT (it had NO production caller, dead surface the 0-warning gate
-    // cannot flag): a hand-built endpoint with an EMPTY HOST or a port
-    // outside `0..65_535` names NOTHING that could be asked, so the
-    // refusal is typed `Attempt.FrameUnwritten` (NOTHING was asked of
-    // this endpoint — this is NOT an outcome of any peer) and NO SOCKET
-    // IS OPENED AT ALL. `endpoint_from_config` refuses such an endpoint
-    // upstream already; this is the CALLER-SIDE half of the same
-    // contract as the nonce validation below (3.6a review finding 4).
+    // STEP 0 of the gate — `transport_cfg`'s `parse_endpoint` WIRED INTO IT (it had NO production caller, dead surface the 0-warning gate cannot flag): a hand-built endpoint with an EMPTY HOST or a port outside `0..65_535` names NOTHING that could be asked, so the refusal is typed `Attempt.FrameUnwritten` (NOTHING was asked of this endpoint — this is NOT an outcome of any peer) and NO SOCKET IS OPENED AT ALL.
+    // `endpoint_from_config` refuses such an endpoint upstream already; this is the CALLER-SIDE half of the same contract as the nonce validation below (3.6a review finding 4).
     match parse_endpoint(endpoint.host.to_string(), endpoint.port) {
         (None, issues) => {
             let mut complaints = String::new();
@@ -1422,16 +1151,8 @@ pub fn open_session(
         }
         (Some(_), _) => {}
     }
-    // 3.6a review finding 4: `version_request_frame` SWALLOWS a codec refusal
-    // into `String::new` (its doc states the obligation on the CALLER), so the
-    // builder of a handshake request validates the nonce FIRST — BEFORE ANY
-    // SOCKET IS OPENED, so nothing can reach a peer on this build's behalf with
-    // a malformed instance id. A lock file that names a bad nonce never
-    // arrives this way through [`connect_or_spawn`] (`parse_lock` refuses
-    // such a record, and the daemon of THIS build mints a wellformed one
-    // BY CONSTRUCTION — see `transport_cfg`'s mint and its shape test);
-    // this check is the CALLER-SIDE half of the contract, whatever a
-    // hand-started caller hands in.
+    // 3.6a review finding 4: `version_request_frame` SWALLOWS a codec refusal into `String::new` (its doc states the obligation on the CALLER), so the builder of a handshake request validates the nonce FIRST — BEFORE ANY SOCKET IS OPENED, so nothing can reach a peer on this build's behalf with a malformed instance id.
+    // A lock file that names a bad nonce never arrives this way through [`connect_or_spawn`] (`parse_lock` refuses such a record, and the daemon of THIS build mints a wellformed one BY CONSTRUCTION — see `transport_cfg`'s mint and its shape test); this check is the CALLER-SIDE half of the contract, whatever a hand-started caller hands in.
     if !is_wellformed_nonce(&nonce) {
         return (
             None,
@@ -1576,15 +1297,8 @@ pub fn open_session(
                                                 ),
                                             );
                                         }
-                                        // The WRONG-STORE family of decision I5:
-                                        // the echo and the versions passed, so the
-                                        // listener IS a phin daemon — the tokens
-                                        // say it is NOT THIS STORE's one (a wrong
-                                        // token, whatever its shape, and a missing
-                                        // token alike). The pair stays un handed
-                                        // and [`connect_or_spawn`] makes the
-                                        // refusal FINAL: the address is held, a
-                                        // second daemon is never spawned.
+                                        // The WRONG-STORE family of decision I5: the echo and the versions passed, so the listener IS a phin daemon — the tokens say it is NOT THIS STORE's one (a wrong token, whatever its shape, and a missing token alike).
+                                        // The pair stays un handed and [`connect_or_spawn`] makes the refusal FINAL: the address is held, a second daemon is never spawned.
                                         HandshakeCheck::WrongStore(expected, reported) => {
                                             return (
                                                 None,
@@ -1723,15 +1437,8 @@ fn set_read_deadline(socket: &TcpStream, seconds: i64) {
     }
 }
 
-/// Give a socket's read NO TIMEOUT at all: while a command is IN FLIGHT on the
-/// connection, its read blocks until the peer CLOSES the socket or an answer
-/// LINE completes (`core-protocol.md`, "Transport", decision 8c: a RUNNING
-/// command is not idle time; decision 14: no finite in-flight deadline can
-/// exist, and the CLOSE of a dead daemon is the liveness signal that ends the
-/// read as `interpret::TextRead::Done`). Keeping the toolchain's REPORT of a
-/// refusal is the same deal as [`set_read_deadline`]'s: this is the DEFAULT of
-/// a socket anyway, so a refusal to ACCEPT the untimeouted read leaves the read
-/// behaving as the socket chooses.
+/// Give a socket's read NO TIMEOUT at all: while a command is IN FLIGHT on the connection, its read blocks until the peer CLOSES the socket or an answer LINE completes (`core-protocol.md`, "Transport", decision 8c: a RUNNING command is not idle time; decision 14: no finite in-flight deadline can exist, and the CLOSE of a dead daemon is the liveness signal that ends the read as `interpret::TextRead::Done`).
+/// Keeping the toolchain's REPORT of a refusal is the same deal as [`set_read_deadline`]'s: this is the DEFAULT of a socket anyway, so a refusal to ACCEPT the untimeouted read leaves the read behaving as the socket chooses.
 fn set_untimed_read(socket: &TcpStream) {
     match socket.set_read_timeout(None) {
         Err(_) => {}
@@ -1739,14 +1446,9 @@ fn set_untimed_read(socket: &TcpStream) {
     }
 }
 
-/// The MILLISECONDS between two instants, SATURATED rather than WRAPPED. NO
-/// `as` cast anywhere (the conversion of this toolchain's `Duration::as_millis`;
-/// the facts PROVEN in the cycle-1 probe: `Instant::now()`, `Instant - Instant`
-/// and `as_millis()` returning a `u128` all WORK, while
-/// `Duration::milliseconds`/`as_milliseconds`/`std::time::milliseconds` DO NOT
-/// EXIST, so `i64::try_from` is the ONLY total route). A duration too long for
-/// an `i64` of milliseconds can only mean "far beyond any documented timeout",
-/// which is exactly what the saturation reports to the two helpers below.
+/// The MILLISECONDS between two instants, SATURATED rather than WRAPPED.
+/// NO `as` cast anywhere (the conversion of this toolchain's `Duration::as_millis`; the facts PROVEN in the cycle-1 probe: `Instant::now()`, `Instant - Instant` and `as_millis()` returning a `u128` all WORK, while `Duration::milliseconds`/`as_milliseconds`/`std::time::milliseconds` DO NOT EXIST, so `i64::try_from` is the ONLY total route).
+/// A duration too long for an `i64` of milliseconds can only mean "far beyond any documented timeout", which is exactly what the saturation reports to the two helpers below.
 fn millis_between(then: Instant, now: Instant) -> i64 {
     let passed = (now - then).as_millis();
     return match i64::try_from(passed) {
@@ -1866,15 +1568,8 @@ fn write_failure_text(reason: &fs_atomic::WriteError) -> String {
     }
 }
 
-/// The daemon's own half of this transport: the listener it bound on the
-/// configured address, the address as the lock file writes it, and the nonce
-/// it minted (`architecture.md`, "Interface start-up (connect or spawn)":
-/// the DAEMON writes the lock, the interface
-/// READS it — decision 33, so no interface ever knows a nonce before the
-/// daemon that wrote it exists). The session id every connection of THIS
-/// daemon answers the handshake with is `proto::handshake::session_id_of` of
-/// that nonce (decision 28: this is the per-instance id plan 3.5's
-/// `DEFAULT_SESSION` placeholder waits for).
+/// The daemon's own half of this transport: the listener it bound on the configured address, the address as the lock file writes it, and the nonce it minted (`architecture.md`, "Interface start-up (connect or spawn)": the DAEMON writes the lock, the interface READS it — decision 33, so no interface ever knows a nonce before the daemon that wrote it exists).
+/// The session id every connection of THIS daemon answers the handshake with is `proto::handshake::session_id_of` of that nonce (decision 28: this is the per-instance id plan 3.5's `DEFAULT_SESSION` placeholder waits for).
 #[derive(Debug)]
 pub struct DaemonHandle {
     /// The listener bound on the configured address.
@@ -1894,11 +1589,8 @@ pub enum DaemonStart {
     /// both (the lock file is the daemon's from this moment on,
     /// `data-files.md` ("`state/`")).
     Ready(DaemonHandle),
-    /// The configured address could not be bound — a port held by an unrelated
-    /// process, `architecture.md`, "Interface start-up (connect or spawn)".
-    /// The texts are the CONFIGURED ADDRESS
-    /// and the OS's own message, and NO lock file was written, so no
-    /// interface reads a daemon that is not there.
+    /// The configured address could not be bound — a port held by an unrelated process, `architecture.md`, "Interface start-up (connect or spawn)".
+    /// The texts are the CONFIGURED ADDRESS and the OS's own message, and NO lock file was written, so no interface reads a daemon that is not there.
     AddressTaken(String, String),
     /// The address is bound but the lock file could not be written; the
     /// daemon cannot let interfaces discover it, so it must not serve (the
@@ -1988,11 +1680,8 @@ pub fn daemon_start(endpoint: &Endpoint, data_dir: &std::path::Path) -> DaemonSt
     }
 }
 
-/// What one served connection left the daemon to do. The TWO outcomes that
-/// end the daemon are exactly the doc's two (`core-protocol.md`: "Shutdown"
-/// plus the idle-timeout rule of "Transport"): the idle timeout, and the
-/// `shutdown` command whose answer IS the closed stream; everything else is
-/// "this interface went away, another may come".
+/// What one served connection left the daemon to do.
+/// The TWO outcomes that end the daemon are exactly the doc's two (`core-protocol.md`: "Shutdown" plus the idle-timeout rule of "Transport"): the idle timeout, and the `shutdown` command whose answer IS the closed stream; everything else is "this interface went away, another may come".
 #[derive(Debug, Eq, PartialEq)]
 pub enum SessionEnd {
     /// The peer closed its side (end of stream): the session is over and the
@@ -2019,24 +1708,13 @@ pub enum SessionEnd {
     /// obligation on the sink, see [`LatchSink`]); the session is over like
     /// a peer that vanished.
     SinkBroken,
-    /// The handshake gate of GitHub issue #1 refused the connection: its FIRST
-    /// line was not a well-formed `version` handshake, so exactly one `error`
-    /// event carrying [`HANDSHAKE_REQUIRED`] went out and NOTHING else was read
-    /// or run on that connection (`core-protocol.md` "Handshake": the handshake
-    /// comes before any other command). Like [`SessionEnd::PeerClosed`] it ends
-    /// THIS connection only: the daemon stays, its lock file and its idle window
-    /// untouched.
+    /// The handshake gate of GitHub issue #1 refused the connection: its FIRST line was not a well-formed `version` handshake, so exactly one `error` event carrying [`HANDSHAKE_REQUIRED`] went out and NOTHING else was read or run on that connection (`core-protocol.md` "Handshake": the handshake comes before any other command).
+    /// Like [`SessionEnd::PeerClosed`] it ends THIS connection only: the daemon stays, its lock file and its idle window untouched.
     HandshakeRefused,
 }
 
-/// What one SERVED session left of the daemon's ONE shared idle window
-/// (decision 39): the second half of what [`serve_one_connection`] reports,
-/// and the ONLY thing the accept loop of [`serve_daemon`] advances its clock
-/// with. The DISTINCTION the doc forces: `core-protocol.md` ("Transport") counts
-/// timeout "WITHOUT commands", so a session that READ a command line RESETS
-/// the count from THAT line — and RESETS it again at the TERMINAL event of a
-/// command that completed later (decision 8c) — while a session that read
-/// NOTHING AT ALL CONSUMES its whole length.
+/// What one SERVED session left of the daemon's ONE shared idle window (decision 39): the second half of what [`serve_one_connection`] reports, and the ONLY thing the accept loop of [`serve_daemon`] advances its clock with.
+/// The DISTINCTION the doc forces: `core-protocol.md` ("Transport") counts timeout "WITHOUT commands", so a session that READ a command line RESETS the count from THAT line — and RESETS it again at the TERMINAL event of a command that completed later (decision 8c) — while a session that read NOTHING AT ALL CONSUMES its whole length.
 #[derive(Debug, Eq, PartialEq)]
 pub enum SessionSilence {
     /// The session READ at least one COMMAND LINE: the milliseconds are the
@@ -2116,11 +1794,8 @@ fn read_first_line(text: &mut StreamText) -> FirstRead {
     };
 }
 
-/// Whether the FIRST line of a served connection IS the documented handshake:
-/// a `version` request of the command table whose nonce
-/// [`is_wellformed_nonce`] accepts. The line is read by `proto`'s codec and
-/// NOTHING else, so the gate and the interpreter can never disagree about what
-/// the line IS — the gate only says whether it is a handshake.
+/// Whether the FIRST line of a served connection IS the documented handshake: a `version` request of the command table whose nonce [`is_wellformed_nonce`] accepts.
+/// The line is read by `proto`'s codec and NOTHING else, so the gate and the interpreter can never disagree about what the line IS — the gate only says whether it is a handshake.
 fn accepts_as_handshake(line: String) -> bool {
     match proto::codec::decode_line(&line) {
         Err(_) => {
@@ -2137,11 +1812,8 @@ fn accepts_as_handshake(line: String) -> bool {
     }
 }
 
-/// The read side the handshake gate hands plan 3.4's loop: the text the gate
-/// already consumed first, then the end of read the gate reached (if it reached
-/// one), then the socket itself. NOTHING is invented — the interpreter reads the
-/// bytes of the connection, framed by its own loop, and nothing a peer never
-/// sent can be answered for it.
+/// The read side the handshake gate hands plan 3.4's loop: the text the gate already consumed first, then the end of read the gate reached (if it reached one), then the socket itself.
+/// NOTHING is invented — the interpreter reads the bytes of the connection, framed by its own loop, and nothing a peer never sent can be answered for it.
 struct Replayed<'a> {
     /// The connection itself, read on after the replay is spent.
     pub inner: &'a mut StreamText,
@@ -2196,14 +1868,8 @@ pub fn serve_one_connection(
     store: &str,
     work: &mut dyn interpret::Work,
 ) -> (SessionEnd, SessionSilence) {
-    // The listener of [`serve_daemon`] is NON-BLOCKING, and on this platform
-    // the accepted socket INHERITS that, which would turn every read into an
-    // instant `WouldBlock`: the accepted stream is put back to BLOCKING and
-    // the read timeout of the socket IS the idle timeout of `core-protocol.md`
-    // ("Transport"). It
-    // is the REMAINDER `window_seconds` the daemon hands out (decision 39),
-    // NOT the full timeout, and [`StreamText::read_text`] RE-ARMS it from
-    // there on, so the arrival of an interface NEVER extends anything.
+    // The listener of [`serve_daemon`] is NON-BLOCKING, and on this platform the accepted socket INHERITS that, which would turn every read into an instant `WouldBlock`: the accepted stream is put back to BLOCKING and the read timeout of the socket IS the idle timeout of `core-protocol.md` ("Transport").
+    // It is the REMAINDER `window_seconds` the daemon hands out (decision 39), NOT the full timeout, and [`StreamText::read_text`] RE-ARMS it from there on, so the arrival of an interface NEVER extends anything.
     match stream.set_nonblocking(false) {
         Err(_) => {}
         Ok(_) => {}
@@ -2238,24 +1904,20 @@ pub fn serve_one_connection(
                 broken: false,
                 clock: clock,
             };
-            // THE GATE, ahead of EVERYTHING: the first line of the connection is
-            // read here and nowhere else can an unhandshaked peer get a word in
-            // (GitHub issue #1). The read goes through [`StreamText`] itself, so
-            // the read deadline, the re-arm and the idle bookkeeping of decision
-            // 39 run on that line EXACTLY as they did when the interpreter read
-            // it; [`Replayed`] hands what was read back to the loop.
+            // THE GATE, ahead of EVERYTHING: the first line of the connection is read here and nowhere else can an unhandshaked peer get a word in (GitHub issue #1).
+            // The read goes through [`StreamText`] itself, so the read deadline, the re-arm and the idle bookkeeping of decision 39 run on that line EXACTLY as they did when the interpreter read it; [`Replayed`] hands what was read back to the loop.
             let gate = read_first_line(&mut text);
             // A connection that completed NO line at all is NOT refused: it asked
             // for nothing, so nothing is answered and the loop ends the session as
-            // it always did. A completed line must BE the handshake.
+            // it always did.
+            // A completed line must BE the handshake.
             let refused = match gate.line {
                 Some(line) => !accepts_as_handshake(line),
                 None => false,
             };
             if refused {
-                // EXACTLY ONE event, then the socket closes: no interpreter, and
-                // therefore no verb — data-changing or otherwise — ran on this
-                // connection. No lock file and no store file was touched.
+                // EXACTLY ONE event, then the socket closes: no interpreter, and therefore no verb — data-changing or otherwise — ran on this connection.
+                // No lock file and no store file was touched.
                 match proto::codec::encode_frame(&proto::codec::Message::Outbound(
                     proto::event::Event::Error(
                         None,
@@ -2353,35 +2015,17 @@ pub enum DaemonExit {
     ListenerBroken(String, Removal),
 }
 
-/// The accept-loop's pause as a WAIT: 250 ms BEFORE the next look at the
-/// NON-BLOCKING listener — small next to an idle timeout of MINUTES, so the
-/// timeout's own LENGTH stays honoured while the wait needs no thread, no
-/// channel and no second socket (this toolchain has no poll primitive and
-/// no stdlib channel, the toolchain facts of this row's cycle-1 log). THIS is
-/// ONLY the LENGTH OF THE WAIT, NEVER the clock: the WINDOW of
-/// `core-protocol.md`'s "Transport" window is measured in REAL time by
-/// [`millis_between`],
-/// because `std::thread::sleep` OVERSHOOTS — a `Duration` is a FLOOR, so every
-/// poll costs 250 ms PLUS the scheduler's overshoot. Summing the constant
-/// instead of reading the clock would UNDER-count the wall time by Σ(overshoot)
-/// per poll (~4-70 s over the 3600 sleeps of a 900 s idle window under normal
-/// load, MINUTES under pathological load) and a purely idle daemon would OUTLIVE
-/// the documented window by exactly that drift.
+/// The accept-loop's pause as a WAIT: 250 ms BEFORE the next look at the NON-BLOCKING listener — small next to an idle timeout of MINUTES, so the timeout's own LENGTH stays honoured while the wait needs no thread, no channel and no second socket (this toolchain has no poll primitive and no stdlib channel, the toolchain facts of this row's cycle-1 log).
+/// THIS is ONLY the LENGTH OF THE WAIT, NEVER the clock: the WINDOW of `core-protocol.md`'s "Transport" window is measured in REAL time by [`millis_between`], because `std::thread::sleep` OVERSHOOTS — a `Duration` is a FLOOR, so every poll costs 250 ms PLUS the scheduler's overshoot.
+/// Summing the constant instead of reading the clock would UNDER-count the wall time by Σ(overshoot) per poll (~4-70 s over the 3600 sleeps of a 900 s idle window under normal load, MINUTES under pathological load) and a purely idle daemon would OUTLIVE the documented window by exactly that drift.
 const ACCEPT_POLL_MILLIS: i64 = 250;
 
 /// Serve the daemon: accept connections ONE AT A TIME and serve each
 /// through [`serve_one_connection`], exiting — and REMOVING the lock file —
 /// on the idle timeout or on `shutdown`.
 ///
-/// ONE CONNECTION AT A TIME is this build's reading of the sharing rule
-/// (`core-protocol.md`, "Transport", the sharing row: "the core serializes
-/// commands, so commands from
-/// different interfaces interleave WHOLE-COMMAND-BY-WHOLE-COMMAND, never line
-/// by line"): the daemon finishes one session's event blocks — EVERY line
-/// of one command's block — before it reads the next connection, so no line
-/// of one interface can EVER land inside a command's block on another's
-/// socket. True CONCURRENT serving of several OPEN sessions is DEFERRED
-/// (see the module doc); the tests pin the interleaving THIS build DELIVERS.
+/// ONE CONNECTION AT A TIME is this build's reading of the sharing rule (`core-protocol.md`, "Transport", the sharing row: "the core serializes commands, so commands from different interfaces interleave WHOLE-COMMAND-BY-WHOLE-COMMAND, never line by line"): the daemon finishes one session's event blocks — EVERY line of one command's block — before it reads the next connection, so no line of one interface can EVER land inside a command's block on another's socket.
+/// True CONCURRENT serving of several OPEN sessions is DEFERRED (see the module doc); the tests pin the interleaving THIS build DELIVERS.
 pub fn serve_daemon(
     listener: &TcpListener,
     data_dir: &std::path::Path,
@@ -2512,9 +2156,8 @@ pub struct DaemonSettings {
     /// to the key `core.idle_timeout` of `data-files.md`
     /// ("Configuration (TOML)") (user decision 40),
     /// which itself falls back to [`DEFAULT_IDLE_SECONDS`] = the 15 MINUTES
-    /// without commands of `core-protocol.md` ("Transport"). The value is
-    /// EXACTLY what
-    /// [`spawn_arguments`] hands the daemon child, so parent and child agree.
+    /// without commands of `core-protocol.md` ("Transport").
+    /// The value is EXACTLY what [`spawn_arguments`] hands the daemon child, so parent and child agree.
     pub idle_seconds: i64,
 }
 
@@ -2533,18 +2176,13 @@ pub enum DaemonFlagIssue {
     /// daemon that exits before any interface can connect, which no documented
     /// rule asks for (RECORDED EDGE).
     IdleTooSmall(i64),
-    /// The `--address=`/`--port=` flags left the address UNSET and the
-    /// CONFIGURATION of `core-protocol.md` ("Transport") could not be read
-    /// either; the
-    /// list is [`endpoint_from_config`]'s typed complaints. (The daemon this
-    /// flow SPAWNS always gets BOTH flags EXPLICITLY from [`spawn_arguments`],
-    /// so this refusal only bites a hand-started daemon.)
+    /// The `--address=`/`--port=` flags left the address UNSET and the CONFIGURATION of `core-protocol.md` ("Transport") could not be read either; the list is [`endpoint_from_config`]'s typed complaints.
+    /// (The daemon this flow SPAWNS always gets BOTH flags EXPLICITLY from [`spawn_arguments`], so this refusal only bites a hand-started daemon.)
     ConfigRejected(Vec<ConfigIssue>),
 }
 
-/// Read the daemon flags of `argv` (see [`spawn_arguments`]: the SAME
-/// constants build and read the flags). A flag GIVEN TWICE: the LAST value
-/// wins, the same recorded edge as a repeated lock-file key.
+/// Read the daemon flags of `argv` (see [`spawn_arguments`]: the SAME constants build and read the flags).
+/// A flag GIVEN TWICE: the LAST value wins, the same recorded edge as a repeated lock-file key.
 pub fn daemon_settings(args: Vec<String>) -> (Option<DaemonSettings>, Vec<DaemonFlagIssue>) {
     let mut host = String::new();
     let mut port = DEFAULT_PORT;
@@ -2641,12 +2279,8 @@ pub fn daemon_settings(args: Vec<String>) -> (Option<DaemonSettings>, Vec<Daemon
             }
         }
     }
-    // THE IDLE WINDOW precedence (user decision 40): an explicit
-    // `--idle-timeout=` flag is EXPLICIT and WINS; what the flag leaves unset
-    // falls back to the CONFIGURATION KEY `core.idle_timeout`
-    // (`data-files.md`, "Configuration (TOML)", integer SECONDS), whose own
-    // ABSENT case is [`DEFAULT_IDLE_SECONDS`]. A key of the WRONG type, ZERO or NEGATIVE is
-    // a typed [`ConfigIssue`] list, NEVER a default.
+    // THE IDLE WINDOW precedence (user decision 40): an explicit `--idle-timeout=` flag is EXPLICIT and WINS; what the flag leaves unset falls back to the CONFIGURATION KEY `core.idle_timeout` (`data-files.md`, "Configuration (TOML)", integer SECONDS), whose own ABSENT case is [`DEFAULT_IDLE_SECONDS`].
+    // A key of the WRONG type, ZERO or NEGATIVE is a typed [`ConfigIssue`] list, NEVER a default.
     match idle_flag_seconds {
         Some(held) => {
             return (
@@ -2686,29 +2320,11 @@ pub fn daemon_settings(args: Vec<String>) -> (Option<DaemonSettings>, Vec<Daemon
 // Tests
 // ============================================================================
 
-/// A CWD-relative scratch directory under `test-scratch-transport/<process id>/<name>`, REMOVED
-/// FIRST if left behind by a FAILED run, CREATED for this run WITH A BOUNDED
-/// RETRY (the race documented by the review of plan item 3.6b: a SIBLING
-/// test's cleanup removes the shared scratch PARENT while this test is INSIDE
-/// `create_dir_all` — the creation is ATTEMPTED AT MOST FIVE TIMES so a
-/// transient ENOENT under the concurrent best-effort parent removal cannot
-/// fail a test), and REMOVED again at the end by [`cleanup_scratch`] — which
-/// also drops the scratch parent of THIS MODULE ONLY (`test-scratch-transport`,
-/// not the scratch parents of `fs_atomic`/`view`: the NEW modules of this
-/// row own their OWN scratch parents, once the hygiene gate is
-/// EMPTY after a test run `find . -name 'test-scratch*'` reads EMPTY). Every
-/// test of this module uses a name of its OWN — `cargo test` runs the tests of
-/// one binary on PARALLEL threads, so DISTINCT directories (and DISTINCT FREE
-/// PORTS, see [`free_port`]) make the tests unable to collide.
+/// A CWD-relative scratch directory under `test-scratch-transport/<process id>/<name>`, REMOVED FIRST if left behind by a FAILED run, CREATED for this run WITH A BOUNDED RETRY (the race documented by the review of plan item 3.6b: a SIBLING test's cleanup removes the shared scratch PARENT while this test is INSIDE `create_dir_all` — the creation is ATTEMPTED AT MOST FIVE TIMES so a transient ENOENT under the concurrent best-effort parent removal cannot fail a test), and REMOVED again at the end by [`cleanup_scratch`] — which also drops the scratch parent of THIS MODULE ONLY (`test-scratch-transport`, not the scratch parents of `fs_atomic`/`view`: the NEW modules of this row own their OWN scratch parents, once the hygiene gate is EMPTY after a test run `find . -name 'test-scratch*'` reads EMPTY).
+/// Every test of this module uses a name of its OWN — `cargo test` runs the tests of one binary on PARALLEL threads, so DISTINCT directories (and DISTINCT FREE PORTS, see [`free_port`]) make the tests unable to collide.
 ///
-/// THE PROCESS SEGMENT (GitHub issue #11): `cargo test` runs a test binary with
-/// the PACKAGE directory as its working directory, so TWO concurrent
-/// `cargo test` runs of this workspace land on the SAME
-/// `test-scratch-transport/<test name>` — a lock file one run WRITES and the
-/// other REMOVES, which is what made the shared-window tests below report "the
-/// idle exit did not report the removal of the lock". The PROCESS ID segment is
-/// what no other run can name, and it sits BELOW the module's own parent, so
-/// the module-private-parent rule and the hygiene gate both still hold.
+/// THE PROCESS SEGMENT (GitHub issue #11): `cargo test` runs a test binary with the PACKAGE directory as its working directory, so TWO concurrent `cargo test` runs of this workspace land on the SAME `test-scratch-transport/<test name>` — a lock file one run WRITES and the other REMOVES, which is what made the shared-window tests below report "the idle exit did not report the removal of the lock".
+/// The PROCESS ID segment is what no other run can name, and it sits BELOW the module's own parent, so the module-private-parent rule and the hygiene gate both still hold.
 #[cfg(test)]
 fn scratch_dir(name: String) -> std::path::PathBuf {
     let dir = scratch_root().join(name).to_path_buf();
@@ -2763,14 +2379,9 @@ fn scratch_root() -> std::path::PathBuf {
 /// the cycle-2 review reproduced under genuinely concurrent
 /// `cargo test --workspace` runs of GitHub issue #11.
 
-/// How many times [`create_scratch_dir`] tries to build its directory, and
-/// how many milliseconds it waits between two attempts. The retry SHAPE is
-/// the one `transport_cfg.rs`'s `scratch_dir` proved against the
-/// parent-level race of the review of plan item 3.6b; the VERIFICATION of
-/// the leaf after every attempt and the fail-loud at the end are what the
-/// cycle-2 review of GitHub issue #11 added. FIVE attempts BOUND the loop
-/// so a genuine failure cannot spin, and the sleep sits ONLY between two
-/// attempts.
+/// How many times [`create_scratch_dir`] tries to build its directory, and how many milliseconds it waits between two attempts.
+/// The retry SHAPE is the one `transport_cfg.rs`'s `scratch_dir` proved against the parent-level race of the review of plan item 3.6b; the VERIFICATION of the leaf after every attempt and the fail-loud at the end are what the cycle-2 review of GitHub issue #11 added.
+/// FIVE attempts BOUND the loop so a genuine failure cannot spin, and the sleep sits ONLY between two attempts.
 #[cfg(test)]
 const SCRATCH_CREATE_ATTEMPTS: u64 = 5;
 
@@ -2778,18 +2389,11 @@ const SCRATCH_CREATE_ATTEMPTS: u64 = 5;
 #[cfg(test)]
 const SCRATCH_CREATE_SLEEP_MS: u64 = 20;
 
-/// Sweep this module's scratch PARENT down to the `p<pid>` segments of
-/// processes that are GONE (GitHub issue #11, cycle-2 review). A run that
-/// crashed or was killed never runs its own cleanup, so its whole segment
-/// stays below the parent forever and the hygiene gate (`find . -name
-/// 'test-scratch*'` reads EMPTY) remains broken until someone deletes the
-/// residue by hand. The sweep therefore runs at the entry of EVERY creation
-/// of this module. It removes NOTHING but an entry whose WHOLE name is
-/// `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before
-/// the removal, so the segment of a LIVE process (another concurrent
-/// `cargo test` run of this workspace, or this very process's own segment)
-/// is never reachable. If `/proc` cannot be read at all, liveness cannot be
-/// told and the sweep does NOTHING rather than guess.
+/// Sweep this module's scratch PARENT down to the `p<pid>` segments of processes that are GONE (GitHub issue #11, cycle-2 review).
+/// A run that crashed or was killed never runs its own cleanup, so its whole segment stays below the parent forever and the hygiene gate (`find . -name 'test-scratch*'` reads EMPTY) remains broken until someone deletes the residue by hand.
+/// The sweep therefore runs at the entry of EVERY creation of this module.
+/// It removes NOTHING but an entry whose WHOLE name is `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before the removal, so the segment of a LIVE process (another concurrent `cargo test` run of this workspace, or this very process's own segment) is never reachable.
+/// If `/proc` cannot be read at all, liveness cannot be told and the sweep does NOTHING rather than guess.
 #[cfg(test)]
 fn sweep_dead_scratch_segments() {
     match std::fs::metadata("/proc") {
@@ -2832,14 +2436,8 @@ fn sweep_dead_scratch_segments() {
         if pid == std::process::id() {
             continue;
         }
-        // `/proc/<pid>` read again IMMEDIATELY before the removal: only a
-        // pid with NO entry ANY MORE counts as dead. The window in
-        // which the kernel hands that exact pid NUMBER to a new process
-        // between this check and the removal cannot be closed from user
-        // space and is inherited by any pid-based sweep on Linux — which
-        // is exactly why this sweep is a HYGIENE mechanism (reclaiming
-        // crash residue) and NEVER something a test's correctness
-        // depends on.
+        // `/proc/<pid>` read again IMMEDIATELY before the removal: only a pid with NO entry ANY MORE counts as dead.
+        // The window in which the kernel hands that exact pid NUMBER to a new process between this check and the removal cannot be closed from user space and is inherited by any pid-based sweep on Linux — which is exactly why this sweep is a HYGIENE mechanism (reclaiming crash residue) and NEVER something a test's correctness depends on.
         match std::fs::metadata(format!("/proc/{pid}")) {
             Ok(_) => continue,
             Err(_) => {}
@@ -2887,15 +2485,10 @@ fn create_scratch_dir(dir: &std::path::Path) {
     );
 }
 
-/// A port NO listener holds. GitHub issue #11 recorded the probe's flaw: a
-/// `free_port(base)` probe BINDS, releases, and every OTHER run of the same
-/// suite can be holding that very port by the time the caller binds it (the
-/// base ranges of two concurrent runs are the SAME numbers). So the probe now
-/// asks the OS for a port (`bind` on the ephemeral port `0`) and reads back
-/// what it chose — `TcpListener::local_addr`, the accessor of this toolchain;
-/// the port is then the CALLER's to bind, and the OS never hands the same one
-/// to a second concurrent probe. `DEFAULT_PORT` (the documented 47623) is
-/// skipped, so no test can land on the port `data-files.md` fixes.
+/// A port NO listener holds.
+/// GitHub issue #11 recorded the probe's flaw: a `free_port(base)` probe BINDS, releases, and every OTHER run of the same suite can be holding that very port by the time the caller binds it (the base ranges of two concurrent runs are the SAME numbers).
+/// So the probe now asks the OS for a port (`bind` on the ephemeral port `0`) and reads back what it chose — `TcpListener::local_addr`, the accessor of this toolchain; the port is then the CALLER's to bind, and the OS never hands the same one to a second concurrent probe.
+/// `DEFAULT_PORT` (the documented 47623) is skipped, so no test can land on the port `data-files.md` fixes.
 ///
 /// DEVIATION recorded for the reviewer: the port is now OS-chosen rather than
 /// taken from a per-test BASE range, so a failing test's log names a port that
@@ -2920,14 +2513,8 @@ fn free_port(base: i64) -> i64 {
                     Some(short) => {
                         let port = short as i64;
                         if port != DEFAULT_PORT && port != base {
-                            // The probe listener DROPS here, releasing the
-                            // port for the caller's own bind. The TOCTOU of
-                            // the fixed base range (two runs starting from
-                            // the SAME base, GitHub issue #11) is gone; what
-                            // REMAINS is the tiny window this drop leaves —
-                            // a concurrent probe can still be handed the
-                            // same number (RESIDUAL race, recorded for the
-                            // follow-up issue of the daemon-bind-retry).
+                            // The probe listener DROPS here, releasing the port for the caller's own bind.
+                            // The TOCTOU of the fixed base range (two runs starting from the SAME base, GitHub issue #11) is gone; what REMAINS is the tiny window this drop leaves — a concurrent probe can still be handed the same number (RESIDUAL race, recorded for the follow-up issue of the daemon-bind-retry).
                             drop(listener);
                             return port;
                         }
@@ -3016,35 +2603,22 @@ struct ListenerSpec {
     /// When NON-EMPTY the fake answers with THIS nonce instead of the one
     /// it was ASKED with: the peer that speaks a perfect `hello` for ANOTHER
     /// daemon (route 1 of the review findings — the NONCE ECHO of
-    /// `proto::handshake::check_handshake_answer`, the comparison that answers
-    /// `HandshakeCheck::NotEchoed`). EMPTY keeps the echo of the nonce
-    /// received, which is what every fake of this module already does.
+    /// `proto::handshake::check_handshake_answer`, the comparison that answers `HandshakeCheck::NotEchoed`).
+    /// EMPTY keeps the echo of the nonce received, which is what every fake of this module already does.
     pub reply_nonce: String,
 
-    /// When POSITIVE the fake's hello CLAIMS THIS protocol version instead of
-    /// [`PROTOCOL_VERSION`]: the peer that speaks a version this build does
-    /// NOT (route 2 of the review findings). ZERO or NEGATIVE keeps this
-    /// build's version.
+    /// When POSITIVE the fake's hello CLAIMS THIS protocol version instead of [`PROTOCOL_VERSION`]: the peer that speaks a version this build does NOT (route 2 of the review findings).
+    /// ZERO or NEGATIVE keeps this build's version.
     pub hello_version: i64,
 
-    /// The `store` IDENTITY token the fake's hello carries (decision I5). When
-    /// NON-EMPTY the fake answers with THIS token; EMPTY is the shape of an
-    /// OLDER daemon whose answer line carries no `store` field at all — the
-    /// interface then refuses with the typed wrong-store/"reports no store
-    /// identity" reading rather than reusing the listener.
+    /// The `store` IDENTITY token the fake's hello carries (decision I5).
+    /// When NON-EMPTY the fake answers with THIS token; EMPTY is the shape of an OLDER daemon whose answer line carries no `store` field at all — the interface then refuses with the typed wrong-store/"reports no store identity" reading rather than reusing the listener.
     pub store: String,
 }
 
-/// What a FAKE listener THREAD (the clause (b)/(c) fake daemon answering
-/// `hello`, and the clause (d) FOREIGN listener answering NONCE garbage)
-/// answers ON: its [`ListenerSpec`] PLUS the listener ALREADY BOUND BY THE
-/// CALLING THREAD. The bind used to live INSIDE the spawned thread, so on a
-/// loaded box a test could exhaust the 2 SECOND budget of
-/// [`wait_for_handshake`] BEFORE that thread had bound its port and the
-/// attempt came down as [`Attempt::NothingListening`]; bound HERE the port is
-/// LISTENING when the starter returns, so NO wait budget can be lost to
-/// thread-start latency. `None` keeps the old behaviour of a fake that got
-/// NO listener at all: its thread returns at once.
+/// What a FAKE listener THREAD (the clause (b)/(c) fake daemon answering `hello`, and the clause (d) FOREIGN listener answering NONCE garbage) answers ON: its [`ListenerSpec`] PLUS the listener ALREADY BOUND BY THE CALLING THREAD.
+/// The bind used to live INSIDE the spawned thread, so on a loaded box a test could exhaust the 2 SECOND budget of [`wait_for_handshake`] BEFORE that thread had bound its port and the attempt came down as [`Attempt::NothingListening`]; bound HERE the port is LISTENING when the starter returns, so NO wait budget can be lost to thread-start latency.
+/// `None` keeps the old behaviour of a fake that got NO listener at all: its thread returns at once.
 #[cfg(test)]
 struct BoundFakeListener {
     pub listener: Option<TcpListener>,
@@ -3155,18 +2729,8 @@ fn fake_listener_work(work: BoundFakeListener) {
                                         },
                                     }
                                 } else {
-                                    // FOREIGN: an `event` line this build
-                                    // can DECODE (a `result` with its
-                                    // `cmd`) but which is NOT a
-                                    // `hello` — the checker's `NotHello`
-                                    // reading, clause (d)'s "not our
-                                    // daemon". A line this build cannot
-                                    // decode at all would land on the
-                                    // transport's `Undecodable` ATTEMPT
-                                    // instead; BOTH readings REFUSE, and
-                                    // the one here pins the
-                                    // `HandshakeCheck::NotHello` path of
-                                    // `proto::handshake::check_handshake_answer`.
+                                    // FOREIGN: an `event` line this build can DECODE (a `result` with its `cmd`) but which is NOT a `hello` — the checker's `NotHello` reading, clause (d)'s "not our daemon".
+                                    // A line this build cannot decode at all would land on the transport's `Undecodable` ATTEMPT instead; BOTH readings REFUSE, and the one here pins the `HandshakeCheck::NotHello` path of `proto::handshake::check_handshake_answer`.
                                     match socket.write_all(
                                         "{\"v\":1,\"event\":\"result\",\"cmd\":\"list-pending\"}\n"
                                             .to_string()
@@ -3260,16 +2824,9 @@ fn start_foreign_listener(host: String, port: i64, log_path: String) {
     start_listening_fake(spec);
 }
 
-/// The fake interface of the DAEMON-side tests: it shows up at the listener
-/// ONLY AFTER `wait_before_millis` (the accept clock has counted THAT much
-/// when it arrives, which is what route 3 pins). It asks the version request
-/// ONLY when told to, it may send the documented `shutdown` command line, it
-/// either CLOSES its write end (the session ENDS at end-of-input) or keeps it
-/// OPEN SILENTLY for `hold_millis` (the connection's READ deadline is what
-/// ends it), and with `closes_read` it shuts down its OWN read end so the
-/// DAEMON's writes to it DIE — the shape [`LatchSink`] breaks on. Bundled in
-/// a STRUCT because `std::thread::spawn` takes a ZERO-ARGUMENT closure (the
-/// toolchain fact of this row, see [`ListenerSpec`]).
+/// The fake interface of the DAEMON-side tests: it shows up at the listener ONLY AFTER `wait_before_millis` (the accept clock has counted THAT much when it arrives, which is what route 3 pins).
+/// It asks the version request ONLY when told to, it may send the documented `shutdown` command line, it either CLOSES its write end (the session ENDS at end-of-input) or keeps it OPEN SILENTLY for `hold_millis` (the connection's READ deadline is what ends it), and with `closes_read` it shuts down its OWN read end so the DAEMON's writes to it DIE — the shape [`LatchSink`] breaks on.
+/// Bundled in a STRUCT because `std::thread::spawn` takes a ZERO-ARGUMENT closure (the toolchain fact of this row, see [`ListenerSpec`]).
 #[cfg(test)]
 struct QuietPeerSpec {
     pub host: String,
@@ -3513,12 +3070,9 @@ impl Spawner for FakeSpawner {
 #[cfg(test)]
 const TEST_STORE: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
-/// Wait until an open session at the endpoint can be handshaked. Every fake
-/// listener of this module is BOUND BY THE CALLING THREAD (see
-/// [`BoundFakeListener`]), so the listener is THERE before the first attempt;
-/// this loop still covers the SPAWN path of [`FakeSpawner`], whose fake daemon
-/// is started by ANOTHER thread. Only `NothingListening` RETRIES; every other
-/// outcome — INCLUDING a REFUSAL — means the listener is there.
+/// Wait until an open session at the endpoint can be handshaked.
+/// Every fake listener of this module is BOUND BY THE CALLING THREAD (see [`BoundFakeListener`]), so the listener is THERE before the first attempt; this loop still covers the SPAWN path of [`FakeSpawner`], whose fake daemon is started by ANOTHER thread.
+/// Only `NothingListening` RETRIES; every other outcome — INCLUDING a REFUSAL — means the listener is there.
 #[cfg(test)]
 fn wait_for_handshake(endpoint: &Endpoint, nonce: String, expected_store: String) -> Attempt {
     let mut last =
@@ -3554,13 +3108,8 @@ fn wait_for_handshake(endpoint: &Endpoint, nonce: String, expected_store: String
 
 #[test]
 fn no_daemon_and_no_lock_take_the_spawn_path_and_hand_the_child_its_flags_as_data() {
-    // Clause (a): NO daemon and NO lock -> the SPAWN path is taken, and
-    // the SEAM is HANDED the executable path plus the documented flag
-    // list as DATA ([`spawn_arguments`]: `--serve`,
-    // `--address=`, `--port=`, `--data-dir=`, `--idle-timeout=`).
-    // The recorder starts NOTHING and REFUSES the START, so the typed
-    // [`SessionFailure::SpawnRefused`] naming the CONFIGURED ADDRESS closes
-    // the test — the spawn HAVING BEEN ATTEMPTED is what clause (a) asserts.
+    // Clause (a): NO daemon and NO lock -> the SPAWN path is taken, and the SEAM is HANDED the executable path plus the documented flag list as DATA ([`spawn_arguments`]: `--serve`, `--address=`, `--port=`, `--data-dir=`, `--idle-timeout=`).
+    // The recorder starts NOTHING and REFUSES the START, so the typed [`SessionFailure::SpawnRefused`] naming the CONFIGURED ADDRESS closes the test — the spawn HAVING BEEN ATTEMPTED is what clause (a) asserts.
     let dir = scratch_dir(
         "no_daemon_and_no_lock_take_the_spawn_path_and_hand_the_child_its_flags_as_data"
             .to_string(),
@@ -3687,10 +3236,9 @@ fn a_spawned_daemon_that_never_answers_hands_back_a_typed_unreachable() {
 
 #[test]
 fn an_existing_daemon_is_reused_starts_no_second_core_and_keeps_the_lock_file() {
-    // Clause (b): lock file present + a listener answering the handshake
-    // -> REUSE. NO SECOND CORE: the recorder-spawner was never called.
-    // The lock file is NOT removed on the reuse path
-    // (`architecture.md`, "Interface start-up (connect or spawn)").
+    // Clause (b): lock file present + a listener answering the handshake -> REUSE.
+    // NO SECOND CORE: the recorder-spawner was never called.
+    // The lock file is NOT removed on the reuse path (`architecture.md`, "Interface start-up (connect or spawn)").
     let dir = scratch_dir(
         "an_existing_daemon_is_reused_starts_no_second_core_and_keeps_the_lock_file".to_string(),
     );
@@ -4033,21 +3581,9 @@ fn an_unreadable_lock_file_refuses_the_session_naming_the_address_and_starts_no_
 
 #[test]
 fn a_malformed_lock_naming_a_wellformed_nonce_handshakes_through_and_starts_no_daemon() {
-    // THE HALF OF THE MALFORMED READING THE UNREADABLE-LOCK TEST ABOVE DOES NOT
-    // COVER: `proto`'s parser REFUSED the text (here an UNKNOWN KEY of the
-    // "a newer core may write keys this build does not know" shape
-    // `parse_lock` records) BUT the text STILL NAMES A WELLFORMED NONCE, so the
-    // file says WHO the daemon is and `connect_or_spawn` CONNECTS AND HANDSHAKES
-    // through the complaint. `architecture.md`, "Interface start-up (connect or
-    // spawn)" says "If a lock file exists, the interface connects and sends the
-    // handshake" and says NOTHING about a text `proto`'s parser refused, so
-    // HANDSHAKING THROUGH A PARSE COMPLAINT RATHER THAN SPAWNING BLINDLY IS AN
-    // INFERENCE OF THIS BUILD, not a doc quote — and the test below on the same
-    // text opposite a FOREIGN listener is what pins that the handshake really was
-    // ASKED.
-    // REUSE therefore: the recorder-spawner was NEVER asked (`spawner.starts`
-    // EMPTY), and the lock file STAYS EXACTLY AS IT WAS, malformed text and all
-    // (nothing on the reuse path removes or rewrites a lock).
+    // THE HALF OF THE MALFORMED READING THE UNREADABLE-LOCK TEST ABOVE DOES NOT COVER: `proto`'s parser REFUSED the text (here an UNKNOWN KEY of the "a newer core may write keys this build does not know" shape `parse_lock` records) BUT the text STILL NAMES A WELLFORMED NONCE, so the file says WHO the daemon is and `connect_or_spawn` CONNECTS AND HANDSHAKES through the complaint.
+    // `architecture.md`, "Interface start-up (connect or spawn)" says "If a lock file exists, the interface connects and sends the handshake" and says NOTHING about a text `proto`'s parser refused, so HANDSHAKING THROUGH A PARSE COMPLAINT RATHER THAN SPAWNING BLINDLY IS AN INFERENCE OF THIS BUILD, not a doc quote — and the test below on the same text opposite a FOREIGN listener is what pins that the handshake really was ASKED.
+    // REUSE therefore: the recorder-spawner was NEVER asked (`spawner.starts` EMPTY), and the lock file STAYS EXACTLY AS IT WAS, malformed text and all (nothing on the reuse path removes or rewrites a lock).
     let dir = scratch_dir(
         "a_malformed_lock_naming_a_wellformed_nonce_handshakes_through_and_starts_no_daemon"
             .to_string(),
@@ -4055,12 +3591,8 @@ fn a_malformed_lock_naming_a_wellformed_nonce_handshakes_through_and_starts_no_d
     let port = free_port(41001);
     write_config(&dir, port);
     let nonce = "6f2c1a48e0b7d9c3".to_string();
-    // THE TEXT IS WRITTEN BY HAND, NOT VIA `write_lock`: `render_lock` writes
-    // only the two keys of `core-protocol.md` ("Lock file and discovery") and
-    // can therefore never produce the PARSED-REFUSED-BUT-USABLE shape. The
-    // unknown `pid=` key is what makes `proto` REFUSE the text while the record
-    // SURVIVES (`parse_lock`: an unknown key is REPORTED, and the record the
-    // GOOD lines carry is handed out next to the issue list).
+    // THE TEXT IS WRITTEN BY HAND, NOT VIA `write_lock`: `render_lock` writes only the two keys of `core-protocol.md` ("Lock file and discovery") and can therefore never produce the PARSED-REFUSED-BUT-USABLE shape.
+    // The unknown `pid=` key is what makes `proto` REFUSE the text while the record SURVIVES (`parse_lock`: an unknown key is REPORTED, and the record the GOOD lines carry is handed out next to the issue list).
     let malformed = format!(
         "address={at}\nnonce={held_nonce}\npid=4242\n",
         at = endpoint_text(DEFAULT_ADDRESS.to_string(), port),
@@ -4295,16 +3827,8 @@ fn a_malformed_lock_naming_no_usable_nonce_takes_the_spawn_path_and_the_child_ov
 
 #[test]
 fn a_malformed_lock_naming_a_wellformed_nonce_behind_a_dead_endpoint_falls_through_to_spawn() {
-    // WHAT THIS TEST PINS, AND ONLY THIS: a PARSED-REFUSED lock text is NOT the
-    // UNREADABLE refusal (the file WAS read, so the flow does NOT stop at the
-    // typed [`SessionFailure::LockUnreadable`] the test above pins), and of the
-    // handshake refusals [`Attempt::NothingListening`] is the ONE that is NOT
-    // final: at an endpoint that holds NOTHING the daemon that wrote the lock is
-    // not there, and the SPAWN path below runs. The test does NOT claim the
-    // handshake was ASKED of this peer — that is what the foreign-listener test
-    // below pins — it claims the FALL-THROUGH, and the recorder REFUSING the
-    // START hands back the typed [`SessionFailure::SpawnRefused`] NAMING THE
-    // CONFIGURED ADDRESS: the spawn HAVING BEEN ATTEMPTED, exactly once.
+    // WHAT THIS TEST PINS, AND ONLY THIS: a PARSED-REFUSED lock text is NOT the UNREADABLE refusal (the file WAS read, so the flow does NOT stop at the typed [`SessionFailure::LockUnreadable`] the test above pins), and of the handshake refusals [`Attempt::NothingListening`] is the ONE that is NOT final: at an endpoint that holds NOTHING the daemon that wrote the lock is not there, and the SPAWN path below runs.
+    // The test does NOT claim the handshake was ASKED of this peer — that is what the foreign-listener test below pins — it claims the FALL-THROUGH, and the recorder REFUSING the START hands back the typed [`SessionFailure::SpawnRefused`] NAMING THE CONFIGURED ADDRESS: the spawn HAVING BEEN ATTEMPTED, exactly once.
     let dir = scratch_dir(
         "a_malformed_lock_naming_a_wellformed_nonce_behind_a_dead_endpoint_falls_through_to_spawn"
             .to_string(),
@@ -4401,22 +3925,10 @@ fn a_malformed_lock_naming_a_wellformed_nonce_behind_a_dead_endpoint_falls_throu
 #[test]
 fn a_malformed_lock_naming_a_wellformed_nonce_opposite_a_foreign_listener_refuses_without_spawning()
 {
-    // THE TEST THAT PINS THE HANDSHAKE WAS ACTUALLY ASKED OF A PARSED-REFUSED
-    // LOCK: the SAME malformed-but-USABLE text as the two tests above (an unknown
-    // key next to a WELLFORMED NONCE), but the CONFIGURED ADDRESS is held by a
-    // FOREIGN listener that answers our version request with something that is NOT
-    // a `hello`. The refusal is then the typed [`SessionFailure::NotAtEndpoint`]
-    // NAMING THE CONFIGURED ADDRESS and NO SPAWN HAPPENS — `architecture.md`,
-    // "Interface start-up (connect or spawn)": "A port occupied by an unrelated
-    // process fails the handshake and is reported as an error naming the
-    // configured address; the interface never sends commands to an unknown
-    // process."
-    // WHY THIS IS THE DISCRIMINATING SHAPE, and the test above is not: a flow that
-    // IGNORED the partial record the parser still hands back would never ask this
-    // peer anything, would read an EMPTY-looking attempt, and would spawn; a flow
-    // that treated the refused text as ABSENT would spawn into an address that is
-    // TAKEN. The `NotAtEndpoint` failure COMBINED WITH an empty seam list is
-    // therefore reachable ONLY by handshaking the nonce the refused text names.
+    // THE TEST THAT PINS THE HANDSHAKE WAS ACTUALLY ASKED OF A PARSED-REFUSED LOCK: the SAME malformed-but-USABLE text as the two tests above (an unknown key next to a WELLFORMED NONCE), but the CONFIGURED ADDRESS is held by a FOREIGN listener that answers our version request with something that is NOT a `hello`.
+    // The refusal is then the typed [`SessionFailure::NotAtEndpoint`] NAMING THE CONFIGURED ADDRESS and NO SPAWN HAPPENS — `architecture.md`, "Interface start-up (connect or spawn)": "A port occupied by an unrelated process fails the handshake and is reported as an error naming the configured address; the interface never sends commands to an unknown process."
+    // WHY THIS IS THE DISCRIMINATING SHAPE, and the test above is not: a flow that IGNORED the partial record the parser still hands back would never ask this peer anything, would read an EMPTY-looking attempt, and would spawn; a flow that treated the refused text as ABSENT would spawn into an address that is TAKEN.
+    // The `NotAtEndpoint` failure COMBINED WITH an empty seam list is therefore reachable ONLY by handshaking the nonce the refused text names.
     // So the SEAM COUNT here, and not the failure text alone, is the proof.
     let dir = scratch_dir("a_malformed_lock_naming_a_wellformed_nonce_opposite_a_foreign_listener_refuses_without_spawning".to_string());
     let port = free_port(41201);
@@ -4513,10 +4025,8 @@ fn a_malformed_lock_naming_a_wellformed_nonce_opposite_a_foreign_listener_refuse
             assert!(false);
         }
     }
-    // NO SPAWN — THE PROOF ITSELF: the refused text NAMED a daemon, the handshake
-    // named the address as TAKEN, and a TAKEN address forbids starting a SECOND
-    // core whatever the parse complaint is. A flow that skipped the handshake
-    // could NOT hand back this pair of facts.
+    // NO SPAWN — THE PROOF ITSELF: the refused text NAMED a daemon, the handshake named the address as TAKEN, and a TAKEN address forbids starting a SECOND core whatever the parse complaint is.
+    // A flow that skipped the handshake could NOT hand back this pair of facts.
     assert!(spawner.starts.len() == 0);
     // The lock file is STILL the refused text, byte for byte: nothing on a refused
     // handshake REMOVES it or REWRITES it.
@@ -4533,16 +4043,8 @@ fn a_malformed_lock_naming_a_wellformed_nonce_opposite_a_foreign_listener_refuse
 
 #[test]
 fn the_connection_gate_refuses_a_hand_built_endpoint_the_configuration_would_refuse() {
-    // `parse_endpoint` (transport_cfg) WIRED into the connection gate by
-    // this sub-row — it had NO production caller, dead surface the 0-warning
-    // gate cannot flag for a `pub mod` of a bin crate. A HAND-BUILT
-    // [`Endpoint`] with a port OUTSIDE `0..65_535` or an EMPTY HOST names
-    // NOTHING that could answer a version request, so [`open_session`]
-    // REFUSES with the typed [`Attempt::FrameUnwritten`] NAMING THE ENDPOINT
-    // TEXT THE CALLER GAVE and opens NO SOCKET: on the EMPTY-host case the
-    // port is FREE, so the ABSENCE of the `NothingListening` reading IS the
-    // PROOF the connect never happened (same proof style as the
-    // illformed-nonce refusal below).
+    // `parse_endpoint` (transport_cfg) WIRED into the connection gate by this sub-row — it had NO production caller, dead surface the 0-warning gate cannot flag for a `pub mod` of a bin crate.
+    // A HAND-BUILT [`Endpoint`] with a port OUTSIDE `0..65_535` or an EMPTY HOST names NOTHING that could answer a version request, so [`open_session`] REFUSES with the typed [`Attempt::FrameUnwritten`] NAMING THE ENDPOINT TEXT THE CALLER GAVE and opens NO SOCKET: on the EMPTY-host case the port is FREE, so the ABSENCE of the `NothingListening` reading IS the PROOF the connect never happened (same proof style as the illformed-nonce refusal below).
     let wide = Endpoint {
         host: DEFAULT_ADDRESS.to_string(),
         port: 70_000,
@@ -4594,21 +4096,13 @@ fn the_connection_gate_refuses_a_hand_built_endpoint_the_configuration_would_ref
 }
 
 // ----------------------------------------------------------------------------
-// T15 (plan `2026-12-15_gui-missing-categories`, the fourth follow-up): the
-// transport decodes WHOLE LINES, never single bytes. The reviewer reproduced
-// this 4/4 on a REAL GLS statement: `read_text` decoded EVERY read, so the
-// first multi-byte character the kernel's buffer split across two reads (the
-// `ü` of a `log` warning such as `Kontoführungsgebühr`) killed the session with
-// "the peer sent bytes that are not UTF-8" — AFTER the store operation had
-// succeeded. The Bank A/B fixtures are pure ASCII, which is why no earlier
-// feature ever reached this path.
+// T15 (plan `2026-12-15_gui-missing-categories`, the fourth follow-up): the transport decodes WHOLE LINES, never single bytes.
+// The reviewer reproduced this 4/4 on a REAL GLS statement: `read_text` decoded EVERY read, so the first multi-byte character the kernel's buffer split across two reads (the `ü` of a `log` warning such as `Kontoführungsgebühr`) killed the session with "the peer sent bytes that are not UTF-8" — AFTER the store operation had succeeded.
+// The Bank A/B fixtures are pure ASCII, which is why no earlier feature ever reached this path.
 // ----------------------------------------------------------------------------
 
-/// The peer of the two byte-level tests: ONE line written IN TWO PARTS whose
-/// boundary falls INSIDE a multi-byte character, the shape the kernel's buffer
-/// gives a real socket. The connect happens IN THE CALLING THREAD (it
-/// completes into the caller's listener backlog), so the caller's `accept`
-/// hands out the very connection this peer writes at.
+/// The peer of the two byte-level tests: ONE line written IN TWO PARTS whose boundary falls INSIDE a multi-byte character, the shape the kernel's buffer gives a real socket.
+/// The connect happens IN THE CALLING THREAD (it completes into the caller's listener backlog), so the caller's `accept` hands out the very connection this peer writes at.
 #[cfg(test)]
 struct SplitLinePeerJob {
     pub socket: Option<TcpStream>,
@@ -4694,11 +4188,8 @@ fn reader_over(peer_end: TcpStream) -> StreamText {
 
 #[test]
 fn a_multibyte_character_split_across_the_reads_arrives_as_one_decoded_line() {
-    // THE DEFECT, in its smallest form: ONE line whose `ü` crosses the boundary
-    // between two WRITES (and therefore between the reader's reads). The byte
-    // BEFORE the decode point is the first byte of the character, so a per-read
-    // decode would hand the framing a broken half character — this transport
-    // appends BYTES and decodes the COMPLETE line, so the character arrives.
+    // THE DEFECT, in its smallest form: ONE line whose `ü` crosses the boundary between two WRITES (and therefore between the reader's reads).
+    // The byte BEFORE the decode point is the first byte of the character, so a per-read decode would hand the framing a broken half character — this transport appends BYTES and decodes the COMPLETE line, so the character arrives.
     let line = "warn Kontoführungsgebühr 3,90 EUR\n".to_string();
     let found = match line.find('ü') {
         None => {
@@ -4810,10 +4301,8 @@ fn a_two_hundred_kibyte_line_arrives_intact_as_one_decoded_line() {
 
 #[test]
 fn a_complete_line_of_bytes_that_are_not_utf8_keeps_the_same_typed_refusal() {
-    // The error TAXONOMY is unchanged: bytes that are not UTF-8 inside a
-    // COMPLETE line are the SAME typed refusal, and it is repeated verbatim on
-    // the next read (the stream stays ended). `0xFF` starts no character, split
-    // or not, so the line can never decode.
+    // The error TAXONOMY is unchanged: bytes that are not UTF-8 inside a COMPLETE line are the SAME typed refusal, and it is repeated verbatim on the next read (the stream stays ended).
+    // `0xFF` starts no character, split or not, so the line can never decode.
     let port = free_port(41901);
     let parts = [vec![0x46u8, 0xC3, 0x0A], vec![0xFFu8, 0x45u8]].to_vec();
     match TcpListener::bind(("127.0.0.1".to_string(), port.try_into().unwrap_or(0))) {
@@ -4962,12 +4451,8 @@ fn umlaut_daemon_work(job: UmlautDaemonJob) {
 
 #[test]
 fn the_interface_reads_a_log_event_whose_text_carries_german_umlauts_end_to_end() {
-    // THE REGRESSION the real-store GLS probe exposed: a `log` event whose TEXT
-    // carries German umlauts crosses the socket as ONE line whose characters the
-    // kernel's buffer splits. The interface's OWN reader ([`StreamText`] behind
-    // [`open_session`]'s `Connection`, which `cli`'s `Client::run` loops on) must
-    // hand it out DECODED — the store write had succeeded, the exit 1 came from
-    // reading the answer.
+    // THE REGRESSION the real-store GLS probe exposed: a `log` event whose TEXT carries German umlauts crosses the socket as ONE line whose characters the kernel's buffer splits.
+    // The interface's OWN reader ([`StreamText`] behind [`open_session`]'s `Connection`, which `cli`'s `Client::run` loops on) must hand it out DECODED — the store write had succeeded, the exit 1 came from reading the answer.
     let nonce = "6f2c1a48e0b7d9c3".to_string();
     let port = free_port(42001);
     let endpoint = Endpoint {
@@ -5095,16 +4580,8 @@ fn the_interface_reads_a_log_event_whose_text_carries_german_umlauts_end_to_end(
 
 #[test]
 fn an_illformed_nonce_is_refused_before_the_peer_is_asked_for_a_version_request() {
-    // 3.6a review finding 4 pinned HERE: [`open_session`] is this build's
-    // ONLY builder of a handshake request, and `version_request_frame`
-    // SWALLOWS a codec refusal into `String::new`
-    // (its doc states the obligation on the CALLER), so the nonce is validated
-    // with `is_wellformed_nonce` BEFORE a frame is asked for — and BEFORE the
-    // socket is opened at all: the typed [`Attempt::FrameUnwritten`] NAMES
-    // the CONFIGURED ADDRESS and NOTHING could have reached whatever
-    // listens there. The endpoint port is a FREE port, so the ABSENCE of
-    // the `NothingListening` reading is itself the PROOF that the refusal
-    // happened upstream of the connect.
+    // 3.6a review finding 4 pinned HERE: [`open_session`] is this build's ONLY builder of a handshake request, and `version_request_frame` SWALLOWS a codec refusal into `String::new` (its doc states the obligation on the CALLER), so the nonce is validated with `is_wellformed_nonce` BEFORE a frame is asked for — and BEFORE the socket is opened at all: the typed [`Attempt::FrameUnwritten`] NAMES the CONFIGURED ADDRESS and NOTHING could have reached whatever listens there.
+    // The endpoint port is a FREE port, so the ABSENCE of the `NothingListening` reading is itself the PROOF that the refusal happened upstream of the connect.
     let endpoint = Endpoint {
         host: DEFAULT_ADDRESS.to_string(),
         port: free_port(40801),
@@ -5132,17 +4609,14 @@ fn an_illformed_nonce_is_refused_before_the_peer_is_asked_for_a_version_request(
 }
 
 // ----------------------------------------------------------------------------
-// Clause (e): two interfaces on ONE daemon — whole-command-by-whole-
-// command, never line-by-line. The in-process half of the row; the
-// process-level half lives in `core/tests/transport_lifecycle.rs`.
+// Clause (e): two interfaces on ONE daemon — whole-command-by-whole- command, never line-by-line.
+// The in-process half of the row; the process-level half lives in `core/tests/transport_lifecycle.rs`.
 // ----------------------------------------------------------------------------
 
 #[cfg(test)]
 fn read_stream_lines(socket: &TcpStream) -> Vec<String> {
-    // EVERY line THIS reader received, in arrival order, empty segments
-    // between NEWLINES skipped: the reader is driven to EOF (its write
-    // end CLOSED with its session). ONE consumption of the stream, THEN
-    // the two analyses below run on the LINES.
+    // EVERY line THIS reader received, in arrival order, empty segments between NEWLINES skipped: the reader is driven to EOF (its write end CLOSED with its session).
+    // ONE consumption of the stream, THEN the two analyses below run on the LINES.
     let mut lines = Vec::<String>::new();
     for line in read_all_text(socket).split("\n") {
         if line.len() == 0 {
@@ -5206,14 +4680,8 @@ struct CountingWork {
 
 #[cfg(test)]
 impl interpret::Work for CountingWork {
-    // The recorder-work of the shared-daemon test: it RECORDS the command
-    // NOUN it was run FOR, and emits as MANY `progress` lines as the
-    // `writer` session was opened with — an `import` session (ONE
-    // parameter of the command table) answers ONE progress line, every
-    // OTHER command of the table TWO. THAT asymmetry is what makes a
-    // LINE-BY-LINE interleaving of the two sessions (the forbidden
-    // reading) OBSERVABLE: reader B's stream would CARRY part of a
-    // two-progress block from reader A's command.
+    // The recorder-work of the shared-daemon test: it RECORDS the command NOUN it was run FOR, and emits as MANY `progress` lines as the `writer` session was opened with — an `import` session (ONE parameter of the command table) answers ONE progress line, every OTHER command of the table TWO.
+    // THAT asymmetry is what makes a LINE-BY-LINE interleaving of the two sessions (the forbidden reading) OBSERVABLE: reader B's stream would CARRY part of a two-progress block from reader A's command.
     fn do_command(
         &mut self,
         command: proto::command::Command,
@@ -5463,16 +4931,8 @@ fn one_daemon_hands_hellos_to_two_interfaces_which_interleave_whole_command_by_w
 
 #[test]
 fn a_connection_sending_shutdown_ends_the_daemon_and_lock_removal_is_reported() {
-    // The in-process HALF of clause (g)'s lock observation: a connection
-    // that sends the documented `shutdown` line ([`Command::Shutdown`] of
-    // `core-protocol.md` ("Shutdown") — the daemon "exits and removes
-    // `state/core.lock`")
-    // makes [`serve_one_connection`] answer `ShutDown`, and [`serve_daemon`]
-    // EXITS THEN REMOVING THE LOCK: the lock file is written up front, GONE
-    // after, and the reported [`DaemonExit::ShutdownExit`] carries the
-    // [`Removal`] result — which is exactly what plan 3.5's daemon exit path
-    // will report. Clause (g) PROCESS-LEVEL form (a real daemon child, a
-    // real shutdown through a real interface) lives in the integration file.
+    // The in-process HALF of clause (g)'s lock observation: a connection that sends the documented `shutdown` line ([`Command::Shutdown`] of `core-protocol.md` ("Shutdown") — the daemon "exits and removes `state/core.lock`") makes [`serve_one_connection`] answer `ShutDown`, and [`serve_daemon`] EXITS THEN REMOVING THE LOCK: the lock file is written up front, GONE after, and the reported [`DaemonExit::ShutdownExit`] carries the [`Removal`] result — which is exactly what plan 3.5's daemon exit path will report.
+    // Clause (g) PROCESS-LEVEL form (a real daemon child, a real shutdown through a real interface) lives in the integration file.
     let dir = scratch_dir(
         "a_connection_sending_shutdown_ends_the_daemon_and_lock_removal_is_reported".to_string(),
     );
@@ -5601,15 +5061,9 @@ fn start_hello_answering_fake(
 
 #[test]
 fn a_hello_answer_echoing_another_nonce_is_refused_as_not_our_daemon() {
-    // ROUTE 1, THE NONCE ECHO. A peer that answers the version request with
-    // a WELLFORMED `hello` carrying a DIFFERENT nonce is not our daemon
-    // (`core-protocol.md` ("Handshake"): a nonce that does not echo means the
-    // listener is not our daemon, and "Lock file and discovery" fixes that the
-    // nonce of the lock identifies WHICH
-    // daemon), so [`open_session`] REFUSES with [`Attempt::NotOurDaemon`] and
-    // hands out NO pair. Pinning it HERE is what makes the refusal of the
-    // ECHO belong to this row's gate: the check itself lives in `proto`,
-    // but the OUTCOME the interface reports is this module's.
+    // ROUTE 1, THE NONCE ECHO.
+    // A peer that answers the version request with a WELLFORMED `hello` carrying a DIFFERENT nonce is not our daemon (`core-protocol.md` ("Handshake"): a nonce that does not echo means the listener is not our daemon, and "Lock file and discovery" fixes that the nonce of the lock identifies WHICH daemon), so [`open_session`] REFUSES with [`Attempt::NotOurDaemon`] and hands out NO pair.
+    // Pinning it HERE is what makes the refusal of the ECHO belong to this row's gate: the check itself lives in `proto`, but the OUTCOME the interface reports is this module's.
     let port = free_port(57801);
     let asked = "6f2c1a48e0b7d9c3".to_string();
     let foreign = "11ab2233cc4455dd".to_string();
@@ -5643,17 +5097,8 @@ fn a_hello_answer_echoing_another_nonce_is_refused_as_not_our_daemon() {
 #[test]
 fn a_hello_answer_at_another_protocol_version_is_reported_as_the_spoken_version_not_as_not_our_daemon()
  {
-    // ROUTE 2, THE VERSION-MISMATCH OUTCOME (the carry-forward obligation of
-    // the 3.6a/3.6b reviews): a peer answering the version request with a
-    // hello that CLAIMS a version this build does not speak reaches
-    // [`Attempt::VersionProblem`] with the version SEEN, the version this
-    // build speaks and the configured address, and [`refuse`] turns THAT into
-    // [`SessionFailure::VersionSpoken`] — a version TRANSITION is plan 3.13's,
-    // so this transport starts NO second daemon there and the caller is NOT
-    // told the address is occupied or that a foreign listener answered.
-    // Asserting the reported FAILURE also pins the ATTEMPT, since `refuse`
-    // maps EVERY other attempt to `NotAtEndpoint` (or, for nothing listening,
-    // `SpawnedUnreachable`), so only `VersionProblem` can produce this text.
+    // ROUTE 2, THE VERSION-MISMATCH OUTCOME (the carry-forward obligation of the 3.6a/3.6b reviews): a peer answering the version request with a hello that CLAIMS a version this build does not speak reaches [`Attempt::VersionProblem`] with the version SEEN, the version this build speaks and the configured address, and [`refuse`] turns THAT into [`SessionFailure::VersionSpoken`] — a version TRANSITION is plan 3.13's, so this transport starts NO second daemon there and the caller is NOT told the address is occupied or that a foreign listener answered.
+    // Asserting the reported FAILURE also pins the ATTEMPT, since `refuse` maps EVERY other attempt to `NotAtEndpoint` (or, for nothing listening, `SpawnedUnreachable`), so only `VersionProblem` can produce this text.
     let port = free_port(57901);
     let asked = "6f2c1a48e0b7d9c3".to_string();
     start_hello_answering_fake(
@@ -5707,32 +5152,16 @@ fn a_hello_answer_at_another_protocol_version_is_reported_as_the_spoken_version_
 
 #[test]
 fn the_named_default_idle_seconds_is_the_15_minutes_without_commands_of_the_doc() {
-    // ROUTE 4: [`DEFAULT_IDLE_SECONDS`] is the value that crosses the process
-    // boundary of the SPAWNED daemon (`IDLE_FLAG`), so its LENGTH is part of
-    // the interface even though every test of this row passes its OWN small
-    // window: `core-protocol.md` ("Transport") fixes 15 MINUTES. THE LITERALS
-    // BELOW
-    // NINE HUNDRED AND 15 TIMES 60, NOT the constant, so the named default
-    // cannot quietly become another number.
+    // ROUTE 4: [`DEFAULT_IDLE_SECONDS`] is the value that crosses the process boundary of the SPAWNED daemon (`IDLE_FLAG`), so its LENGTH is part of the interface even though every test of this row passes its OWN small window: `core-protocol.md` ("Transport") fixes 15 MINUTES.
+    // THE LITERALS BELOW NINE HUNDRED AND 15 TIMES 60, NOT the constant, so the named default cannot quietly become another number.
     assert!(DEFAULT_IDLE_SECONDS == 900_i64);
     assert!(DEFAULT_IDLE_SECONDS == 15_i64 * 60_i64);
 }
 
 #[test]
 fn the_sink_latches_at_a_write_that_fails_on_a_socket_whose_reader_has_gone_away() {
-    // ROUTE 5a — the reachable arm of the sink's obligation ("the sink
-    // FLUSHES per line and latches the FIRST failure on BOTH arms"): a
-    // [`LatchSink`] writing to a connection whose reader has shut down its
-    // read end LATCHES, so the line AFTER the break is DROPPED instead of
-    // going out of order (plan 3.3's writer has ALREADY counted the failed
-    // frame as terminal and cannot observe the sink — the obligation
-    // `core/src/protocol/writer.rs` puts on this sink). The loop is a
-    // TOOLCHAIN PROBE FACT, pinned as an assertion by the peer: with the
-    // reader gone the FIRST `write_all` is still ACCEPTED into the socket
-    // buffer and the FLUSH that follows reports OK (an unbuffered socket has
-    // nothing to flush), so the failure arrives with the peer's RST on a
-    // LATER write — hence "one of the writes of a latched sink HAS to fail",
-    // given 20 tries and 50 ms each.
+    // ROUTE 5a — the reachable arm of the sink's obligation ("the sink FLUSHES per line and latches the FIRST failure on BOTH arms"): a [`LatchSink`] writing to a connection whose reader has shut down its read end LATCHES, so the line AFTER the break is DROPPED instead of going out of order (plan 3.3's writer has ALREADY counted the failed frame as terminal and cannot observe the sink — the obligation `core/src/protocol/writer.rs` puts on this sink).
+    // The loop is a TOOLCHAIN PROBE FACT, pinned as an assertion by the peer: with the reader gone the FIRST `write_all` is still ACCEPTED into the socket buffer and the FLUSH that follows reports OK (an unbuffered socket has nothing to flush), so the failure arrives with the peer's RST on a LATER write — hence "one of the writes of a latched sink HAS to fail", given 20 tries and 50 ms each.
     let port = free_port(57701);
     match TcpListener::bind(("127.0.0.1", port.try_into().unwrap_or(0))) {
         Err(_) => {
@@ -5780,25 +5209,11 @@ fn the_sink_latches_at_a_write_that_fails_on_a_socket_whose_reader_has_gone_away
 
 #[test]
 fn the_sink_latches_at_a_flush_that_fails_on_an_already_written_line() {
-    // ROUTE 5b — the FLUSH arm, named as `core/src/main.rs` names its own
-    // sink test. THAT test can hand `LatchLines` a writer whose FLUSH fails,
-    // because `LatchLines` is GENERIC over a `std::io::Write`; the writer of
-    // [`LatchSink`] is a `TcpStream`, and on THIS toolchain `TcpStream::flush`
-    // is the default NO-OP of `std::io::Write` — the probe above PINS
-    // that, with the peer's read end CLOSED the failure shows up as `Broken
-    // pipe` on the SECOND write while the FLUSH of the FIRST reports OK —
-    // so NO socket can hand a FAILURE to the flush arm of THIS module. What
-    // is pinned HERE is therefore the arm ITSELF, read back out of this
-    // file: the arm that FOLLOWS the flush call has to be an `Err` arm that
-    // SETS `broken`, exactly as the write arm does, so DROPPING the latch
-    // from the flush arm FAILS this test and the two arms stay SYMMETRIC.
-    // The scan is FORMATTING-AGNOSTIC (the workspace is rustfmt-formatted,
-    // see AGENTS.md): the `Err(_)` opener must appear within TWO lines of
-    // the call before any `Ok(` arm can preempt it, and the latch must
-    // appear within TWO lines of that opener (or ON its line).
-    // (The arm being UNREACHABLE for a socket is RECORDED for the reviewer:
-    // closing it properly means the `std::io::Write` SEAM of `LatchLines`,
-    // which is a production change this sub-row does not make.)
+    // ROUTE 5b — the FLUSH arm, named as `core/src/main.rs` names its own sink test.
+    // THAT test can hand `LatchLines` a writer whose FLUSH fails, because `LatchLines` is GENERIC over a `std::io::Write`; the writer of [`LatchSink`] is a `TcpStream`, and on THIS toolchain `TcpStream::flush` is the default NO-OP of `std::io::Write` — the probe above PINS that, with the peer's read end CLOSED the failure shows up as `Broken pipe` on the SECOND write while the FLUSH of the FIRST reports OK — so NO socket can hand a FAILURE to the flush arm of THIS module.
+    // What is pinned HERE is therefore the arm ITSELF, read back out of this file: the arm that FOLLOWS the flush call has to be an `Err` arm that SETS `broken`, exactly as the write arm does, so DROPPING the latch from the flush arm FAILS this test and the two arms stay SYMMETRIC.
+    // The scan is FORMATTING-AGNOSTIC (the workspace is rustfmt-formatted, see AGENTS.md): the `Err(_)` opener must appear within TWO lines of the call before any `Ok(` arm can preempt it, and the latch must appear within TWO lines of that opener (or ON its line).
+    // (The arm being UNREACHABLE for a socket is RECORDED for the reviewer: closing it properly means the `std::io::Write` SEAM of `LatchLines`, which is a production change this sub-row does not make.)
     let mut flush_call_seen = false;
     let mut flush_arm_latches = false;
     match std::fs::read("src/technical/transport.rs".to_string()) {
@@ -5862,9 +5277,8 @@ fn a_connection_that_never_sends_a_line_ends_the_session_as_the_connections_idle
     // apart ONLY by `StreamText`'s FLAG — hence the assertion HERE on
     // [`SessionEnd::IdleTimeout`] itself, which NOTHING in the suite checked
     // before (the live lifecycle test is satisfied by the accept clock alone,
-    // see the two tests below). ONE SECOND stands in for the 15 MINUTES;
-    // the peer's write end stays OPEN, so the session CANNOT end at end-of-
-    // input, and the ONLY thing that can end it is the DEADLINE.
+    // see the two tests below).
+    // ONE SECOND stands in for the 15 MINUTES; the peer's write end stays OPEN, so the session CANNOT end at end-of- input, and the ONLY thing that can end it is the DEADLINE.
     let port = free_port(57501);
     match TcpListener::bind(("127.0.0.1", port.try_into().unwrap_or(0))) {
         Err(_) => {
@@ -5910,12 +5324,8 @@ fn a_connection_that_never_sends_a_line_ends_the_session_as_the_connections_idle
 
 #[test]
 fn a_daemon_that_never_sees_a_connection_exits_idle_on_the_accept_loop_clock() {
-    // ROUTE 6b — the ACCEPT-LOOP clock, the OTHER route to the same
-    // documented exit: a listener NOBODY ever connects to, so the daemon
-    // DIES on `waited >= idle_millis` with no connection in hand and NO
-    // command seen, REMOVING the lock file (`data-files.md`, "`state/`").
-    // Distinct from the test above because NOTHING is being SERVED there — that is
-    // the reading of "WITHOUT commands" at the accept boundary.
+    // ROUTE 6b — the ACCEPT-LOOP clock, the OTHER route to the same documented exit: a listener NOBODY ever connects to, so the daemon DIES on `waited >= idle_millis` with no connection in hand and NO command seen, REMOVING the lock file (`data-files.md`, "`state/`").
+    // Distinct from the test above because NOTHING is being SERVED there — that is the reading of "WITHOUT commands" at the accept boundary.
     let dir = scratch_dir(
         "a_daemon_that_never_sees_a_connection_exits_idle_on_the_accept_loop_clock".to_string(),
     );
@@ -5973,16 +5383,8 @@ fn a_daemon_that_never_sees_a_connection_exits_idle_on_the_accept_loop_clock() {
 fn a_quiet_connection_ends_the_daemon_through_the_idle_timeout_arm_of_the_accept_loop() {
     // ROUTE 6c — the ARM that CONNECTS the two routes:
     // `SessionEnd::IdleTimeout => return DaemonExit::IdleExit(remove_lock(
-    // data_dir))`. A connection that answers the version request and then
-    // goes SILENT hands [`serve_one_connection`] the IdleTimeout of the test
-    // above, and a SECOND interface is QUEUED BEHIND it sending `shutdown`:
-    // the pinned build RETURNS on that arm, NEVER accepting the queued
-    // one, so the exit IS `IdleExit`; an arm replaced by a NO-OP WALKS ON
-    // to the queued interface and reports `ShutdownExit` — the accept-loop
-    // clock CANNOT produce that difference, which is why the finding says
-    // the READ-DEADLINE route was pinned by NOTHING. The 500 ms delay of
-    // the shutdown interface FIXES the accept ORDER (the quiet connection
-    // is connected first and is the one ACCEPTED).
+    // data_dir))`. A connection that answers the version request and then goes SILENT hands [`serve_one_connection`] the IdleTimeout of the test above, and a SECOND interface is QUEUED BEHIND it sending `shutdown`: the pinned build RETURNS on that arm, NEVER accepting the queued one, so the exit IS `IdleExit`; an arm replaced by a NO-OP WALKS ON to the queued interface and reports `ShutdownExit` — the accept-loop clock CANNOT produce that difference, which is why the finding says the READ-DEADLINE route was pinned by NOTHING.
+    // The 500 ms delay of the shutdown interface FIXES the accept ORDER (the quiet connection is connected first and is the one ACCEPTED).
     let dir = scratch_dir(
         "a_quiet_connection_ends_the_daemon_through_the_idle_timeout_arm_of_the_accept_loop"
             .to_string(),
@@ -6080,11 +5482,8 @@ struct SlowStreamingWork {
 
 #[cfg(test)]
 impl interpret::Work for SlowStreamingWork {
-    // THE STREAMING WORK of the test below: FIVE `progress` lines, ONE per
-    // `tick_millis` PAUSE, then the terminal `result` — the shape a long
-    // T1/T2 command puts on the wire. The command's RUN TIME (five ticks)
-    // OUTLASTS the window of its OWN connection, and its events CROSS the
-    // boundary a shorter command would have drawn.
+    // THE STREAMING WORK of the test below: FIVE `progress` lines, ONE per `tick_millis` PAUSE, then the terminal `result` — the shape a long T1/T2 command puts on the wire.
+    // The command's RUN TIME (five ticks) OUTLASTS the window of its OWN connection, and its events CROSS the boundary a shorter command would have drawn.
     fn do_command(
         &mut self,
         command: proto::command::Command,
@@ -6424,26 +5823,10 @@ fn write_scratch_config(dir: &std::path::PathBuf, text: String) {
 
 #[test]
 fn an_interface_that_arrives_without_reading_a_command_line_never_extends_the_window() {
-    // THE TEST 3.6d INVERTS: 3.6c pinned the accept-boundary reading of the
-    // OPEN question with `the_accept_loop_idle_clock_starts_over_after_a_connection_is_served`
-    // (same window, same interfaces, expects `ShutdownExit`), and the USER chose
-    // option A (decision 39): the 15 minutes "without commands" of
-    // `core-protocol.md` ("Transport") are measured from the last COMMAND LINE
-    // read ANYWHERE,
-    // so an interface merely ARRIVING restarts NOTHING and this daemon is
-    // ALREADY GONE when its second interface shows up. WINDOW 6 SECONDS: the
-    // FIRST interface ARRIVES at 3 s and sends NOTHING (it reads no command
-    // line, so its session contributes NOTHING to the clock beyond its own
-    // length); a second one ARRIVES at 8 s carrying `shutdown` and is NEVER
-    // ACCEPTED, because the window ran out at 6 s — 2 s of margin. MUTANT:
-    // putting the arrival reset back spends the clock from that 3 s ARRIVAL,
-    // so the daemon is alive to 8 s (1 s of margin inside its own extended
-    // window), the shutdown interface is SERVED, and the exit is ShutdownExit
-    // ~8.1 s, which the 7300 ms bound below refuses as well. Both margins
-    // stand AGAINST the 250 ms accept poll of [`serve_daemon`], and the
-    // interface's ARRIVAL is anchored to the CALLER's clock (see
-    // [`QuietPeerJob`]), so thread-start latency can only make the SECOND
-    // interface LATE, NEVER EARLY.
+    // THE TEST 3.6d INVERTS: 3.6c pinned the accept-boundary reading of the OPEN question with `the_accept_loop_idle_clock_starts_over_after_a_connection_is_served` (same window, same interfaces, expects `ShutdownExit`), and the USER chose option A (decision 39): the 15 minutes "without commands" of `core-protocol.md` ("Transport") are measured from the last COMMAND LINE read ANYWHERE, so an interface merely ARRIVING restarts NOTHING and this daemon is ALREADY GONE when its second interface shows up.
+    // WINDOW 6 SECONDS: the FIRST interface ARRIVES at 3 s and sends NOTHING (it reads no command line, so its session contributes NOTHING to the clock beyond its own length); a second one ARRIVES at 8 s carrying `shutdown` and is NEVER ACCEPTED, because the window ran out at 6 s — 2 s of margin.
+    // MUTANT: putting the arrival reset back spends the clock from that 3 s ARRIVAL, so the daemon is alive to 8 s (1 s of margin inside its own extended window), the shutdown interface is SERVED, and the exit is ShutdownExit ~8.1 s, which the 7300 ms bound below refuses as well.
+    // Both margins stand AGAINST the 250 ms accept poll of [`serve_daemon`], and the interface's ARRIVAL is anchored to the CALLER's clock (see [`QuietPeerJob`]), so thread-start latency can only make the SECOND interface LATE, NEVER EARLY.
     let ran = shared_window_run(
         "an_interface_that_arrives_without_reading_a_command_line_never_extends_the_window"
             .to_string(),
@@ -6499,19 +5882,9 @@ fn an_interface_that_arrives_without_reading_a_command_line_never_extends_the_wi
 
 #[test]
 fn a_session_that_reads_no_command_line_consumes_its_whole_length_of_the_window() {
-    // Clause (i): the interface ARRIVES at 2.5 s of the 6 SECOND window, sends
-    // NOTHING AT ALL, and holds its socket OPEN silently for 3 SECONDS — so
-    // the SESSION is 3 SECONDS LONG and ends at EOF, reading no command line,
-    // which makes its WHOLE length the silence the shared clock must LOSE
-    // ([`SessionSilence::Silent`]). The window is therefore spent at ~6 s (the
-    // 2.5 s the ACCEPT loop polled PLUS the 3 s of silence) and the `shutdown`
-    // interface arriving at 7.5 s is NEVER served — 1.5 s of margin. MUTANT:
-    // ignoring what the session REPORTED and treating every session as if it
-    // had read a command line (`since_command_ms` SET to the silence instead of
-    // ADDING it to the time ALREADY counted) leaves the clock at 3 SECONDS at
-    // t=5.5, so the interface at 7.5 s IS ACCEPTED (1 s of margin inside the
-    // mutant's extended window) and the exit becomes ShutdownExit ~7.6 s,
-    // which the 7300 ms bound below refuses as well.
+    // Clause (i): the interface ARRIVES at 2.5 s of the 6 SECOND window, sends NOTHING AT ALL, and holds its socket OPEN silently for 3 SECONDS — so the SESSION is 3 SECONDS LONG and ends at EOF, reading no command line, which makes its WHOLE length the silence the shared clock must LOSE ([`SessionSilence::Silent`]).
+    // The window is therefore spent at ~6 s (the 2.5 s the ACCEPT loop polled PLUS the 3 s of silence) and the `shutdown` interface arriving at 7.5 s is NEVER served — 1.5 s of margin.
+    // MUTANT: ignoring what the session REPORTED and treating every session as if it had read a command line (`since_command_ms` SET to the silence instead of ADDING it to the time ALREADY counted) leaves the clock at 3 SECONDS at t=5.5, so the interface at 7.5 s IS ACCEPTED (1 s of margin inside the mutant's extended window) and the exit becomes ShutdownExit ~7.6 s, which the 7300 ms bound below refuses as well.
     let ran = shared_window_run(
         "a_session_that_reads_no_command_line_consumes_its_whole_length_of_the_window".to_string(),
         57201,
@@ -6569,14 +5942,9 @@ fn a_session_that_used_its_window_leaves_only_the_remainder_for_the_next_connect
     // Clause (ii): the 30-MINUTE TAIL MUST BE IMPOSSIBLE — a connection that
     // already USED its window leaves only the REMAINDER for the next one.
     //
-    // GitHub issue #11 (the flake): this test used to pin the reading by
-    // MEASURING THE WALL CLOCK of the daemon — the schedule of the two fake
-    // interfaces below is a table of `thread::sleep`s, and a sleep under the
-    // load of a second concurrent test run overshoots by seconds, which is
-    // BOTH directions of the old 5100..8000 ms band. The band is GONE: what
-    // this test pins is the REMAINDER THE CODE DERIVES, which is a value and
-    // needs no clock at all. The live daemon half below still pins the exit
-    // and the removal; the exact numbers of the scenario are pinned HERE.
+    // GitHub issue #11 (the flake): this test used to pin the reading by MEASURING THE WALL CLOCK of the daemon — the schedule of the two fake interfaces below is a table of `thread::sleep`s, and a sleep under the load of a second concurrent test run overshoots by seconds, which is BOTH directions of the old 5100..8000 ms band.
+    // The band is GONE: what this test pins is the REMAINDER THE CODE DERIVES, which is a value and needs no clock at all.
+    // The live daemon half below still pins the exit and the removal; the exact numbers of the scenario are pinned HERE.
     //
     // THE SCENARIO AS THE CODE SEES IT: window 6 SECONDS; the first interface
     // reads a `version` COMMAND LINE, so the shared clock restarts from THAT
@@ -6613,16 +5981,9 @@ fn a_session_that_used_its_window_leaves_only_the_remainder_for_the_next_connect
     assert_eq!(remaining_window_seconds(remainder, 1500), 1);
     assert_eq!(remaining_window_seconds(remainder, 6000), 1);
 
-    // THE LIVE HALF, load-proof by design: WINDOW 6 SECONDS, the FIRST
-    // interface reads a `version` line at ONCE and drops its socket at 4 s,
-    // the SECOND arrives at 4.3 s and sits silent to 9.3 s. The exit MUST be
-    // the idle timeout of that second session (the remainder hands it the
-    // read deadline) and MUST remove the lock; the daemon may never live near
-    // TWO windows, which a 3-window bound catches without a single
-    // millisecond of schedule margin. The exact lifetime is pinned by the
-    // derivation above, and the SAME mutant (a late connection handed the
-    // FULL window) is caught LIVE by
-    // `a_late_connection_gets_the_remainder_of_the_window_as_its_first_read_deadline`.
+    // THE LIVE HALF, load-proof by design: WINDOW 6 SECONDS, the FIRST interface reads a `version` line at ONCE and drops its socket at 4 s, the SECOND arrives at 4.3 s and sits silent to 9.3 s.
+    // The exit MUST be the idle timeout of that second session (the remainder hands it the read deadline) and MUST remove the lock; the daemon may never live near TWO windows, which a 3-window bound catches without a single millisecond of schedule margin.
+    // The exact lifetime is pinned by the derivation above, and the SAME mutant (a late connection handed the FULL window) is caught LIVE by `a_late_connection_gets_the_remainder_of_the_window_as_its_first_read_deadline`.
     let ran = shared_window_run(
         "a_session_that_used_its_window_leaves_only_the_remainder_for_the_next_connection"
             .to_string(),
@@ -6677,24 +6038,10 @@ fn a_session_that_used_its_window_leaves_only_the_remainder_for_the_next_connect
 
 #[test]
 fn a_command_line_read_inside_a_session_restarts_the_window_of_that_connection() {
-    // Clause (iii): a COMMAND LINE read INSIDE a session DOES restart that
-    // session's window, because [`StreamText::read_text`] refreshes
-    // `last_command` and the socket deadline is RE-ARMED to the window's
-    // REMAINDER before EVERY blocking read. THE interface ARRIVES and is
-    // ACCEPTED AT ONCE (window 6 SECONDS) but writes its FIRST command line
-    // only 3 SECONDS later (`write_after_connect_millis` — the ONLY way to get
-    // a COMMAND LINE into the MIDDLE of a session), then holds its socket OPEN
-    // until 7.5 s. Re-armed from the line read at t=3 s the deadline of THAT
-    // session runs to 9 s, so the session reaches EOF at 7.5 s (1.5 s of
-    // margin) and charges [`SessionSilence::Restarted`] of 4.5 SECONDS to the
-    // shared clock, and the `shutdown` interface arriving at 7.8 s IS SERVED
-    // inside the re-armed window (1.2 s before that window would run out, and
-    // 0.3 s AFTER the EOF that made the first session end, so it could not be
-    // ACCEPTED before the first session is through with). WITHOUT the re-arm
-    // the deadline of the session would still be 6 SECONDS from its START,
-    // the read would expire at ~6 s — BEFORE that interface even ARRIVES — and
-    // the exit would be `IdleExit`, which is what the assertion below refuses;
-    // the 7400 ms bound refuses it too.
+    // Clause (iii): a COMMAND LINE read INSIDE a session DOES restart that session's window, because [`StreamText::read_text`] refreshes `last_command` and the socket deadline is RE-ARMED to the window's REMAINDER before EVERY blocking read.
+    // THE interface ARRIVES and is ACCEPTED AT ONCE (window 6 SECONDS) but writes its FIRST command line only 3 SECONDS later (`write_after_connect_millis` — the ONLY way to get a COMMAND LINE into the MIDDLE of a session), then holds its socket OPEN until 7.5 s.
+    // Re-armed from the line read at t=3 s the deadline of THAT session runs to 9 s, so the session reaches EOF at 7.5 s (1.5 s of margin) and charges [`SessionSilence::Restarted`] of 4.5 SECONDS to the shared clock, and the `shutdown` interface arriving at 7.8 s IS SERVED inside the re-armed window (1.2 s before that window would run out, and 0.3 s AFTER the EOF that made the first session end, so it could not be ACCEPTED before the first session is through with).
+    // WITHOUT the re-arm the deadline of the session would still be 6 SECONDS from its START, the read would expire at ~6 s — BEFORE that interface even ARRIVES — and the exit would be `IdleExit`, which is what the assertion below refuses; the 7400 ms bound refuses it too.
     let ran = shared_window_run(
         "a_command_line_read_inside_a_session_restarts_the_window_of_that_connection".to_string(),
         57001,
@@ -6749,27 +6096,14 @@ fn a_command_line_read_inside_a_session_restarts_the_window_of_that_connection()
 
 #[test]
 fn a_late_connection_gets_the_remainder_of_the_window_as_its_first_read_deadline() {
-    // Clause (iv): the FIRST read deadline of a connection ACCEPTED LATE is
-    // the REMAINDER, NOT the full window. The interface ARRIVES at 4 s of the
-    // 6 SECOND window and sends NOTHING, so ONLY its READ deadline can end
-    // the session — IT holds its socket OPEN to 10 s, so NOTHING else can —
-    // and the remainder is 2 SECONDS, so the exit lands at ~6 s. The `shutdown`
-    // interface arriving at 7.5 s is NEVER served (1.5 s of margin). MUTANT:
-    // handing every connection the FULL `idle_seconds` deadline keeps THAT
-    // read going until ~10 s, which the 9000 ms bound below refuses (1 s of
-    // margin).
+    // Clause (iv): the FIRST read deadline of a connection ACCEPTED LATE is the REMAINDER, NOT the full window.
+    // The interface ARRIVES at 4 s of the 6 SECOND window and sends NOTHING, so ONLY its READ deadline can end the session — IT holds its socket OPEN to 10 s, so NOTHING else can — and the remainder is 2 SECONDS, so the exit lands at ~6 s.
+    // The `shutdown` interface arriving at 7.5 s is NEVER served (1.5 s of margin).
+    // MUTANT: handing every connection the FULL `idle_seconds` deadline keeps THAT read going until ~10 s, which the 9000 ms bound below refuses (1 s of margin).
     //
-    // THE LOWER BOUND IS THE DERIVED FLOOR, NOT A SCHEDULE (GitHub issue #11):
-    // the accept poll of [`serve_daemon`] runs AFTER the connection arrived, so
-    // `since_command_ms` is already past 4 SECONDS when the remainder is
-    // derived — 1900-1990 ms, which whole seconds LEFT TRUNCATES to the 1 SECOND
-    // FLOOR. MEASURED ON THIS BOX: a run of THIS suite alone exits at 6.02 s and
-    // 6.05 s (the poll delay fits inside the second remainder), while the SAME
-    // test under a SECOND concurrent `cargo test` run exits at 5.02 s and 5.07 s
-    // — the floor, armed a full second before the deadline it truncates to. A
-    // connection handed NO window at all dies at the ACCEPT, ~4.1-4.4 s, so
-    // 4800 ms is the bound that still refuses that mutant while leaving the
-    // 1.5 s of scheduler drift the concurrent run needs.
+    // THE LOWER BOUND IS THE DERIVED FLOOR, NOT A SCHEDULE (GitHub issue #11): the accept poll of [`serve_daemon`] runs AFTER the connection arrived, so `since_command_ms` is already past 4 SECONDS when the remainder is derived — 1900-1990 ms, which whole seconds LEFT TRUNCATES to the 1 SECOND FLOOR.
+    // MEASURED ON THIS BOX: a run of THIS suite alone exits at 6.02 s and 6.05 s (the poll delay fits inside the second remainder), while the SAME test under a SECOND concurrent `cargo test` run exits at 5.02 s and 5.07 s — the floor, armed a full second before the deadline it truncates to.
+    // A connection handed NO window at all dies at the ACCEPT, ~4.1-4.4 s, so 4800 ms is the bound that still refuses that mutant while leaving the 1.5 s of scheduler drift the concurrent run needs.
     let ran = shared_window_run(
         "a_late_connection_gets_the_remainder_of_the_window_as_its_first_read_deadline".to_string(),
         56901,
@@ -6820,12 +6154,8 @@ fn a_late_connection_gets_the_remainder_of_the_window_as_its_first_read_deadline
 fn once_a_command_completes_the_full_window_is_available_again_on_the_shared_clock() {
     // THE CLOCK RULE of decisions 8c and 14, spelled against the remainder
     // math (`remaining_window_seconds`): writing a command OUT sets the shared
-    // clock's flight flag and re-arms the clock; the TERMINAL event arriving
-    // INBOUND clears the flight and re-arms the clock at COMPLETION — so
-    // AFTER a completed command, the WHOLE window is available again, and a
-    // long run consumed NONE of it. One socket pair, ONE thread: this thread is
-    // the interface (its [`StreamText`] and [`LatchSink`], ONE shared clock) and
-    // the accepted peer stands for the daemon that WRITES the terminal event.
+    // clock's flight flag and re-arms the clock; the TERMINAL event arriving INBOUND clears the flight and re-arms the clock at COMPLETION — so AFTER a completed command, the WHOLE window is available again, and a long run consumed NONE of it.
+    // One socket pair, ONE thread: this thread is the interface (its [`StreamText`] and [`LatchSink`], ONE shared clock) and the accepted peer stands for the daemon that WRITES the terminal event.
     let port = free_port(58511);
     match TcpListener::bind(("127.0.0.1".to_string(), port.try_into().unwrap_or(0))) {
         Err(_reason) => {
@@ -7050,19 +6380,9 @@ fn test_result_frame(cmd: String) -> String {
 #[test]
 fn a_streamed_progress_or_log_line_delivered_mid_flight_re_arms_the_clock_and_never_after_the_terminal_event()
  {
-    // THE SINK-HALF RULE of the amended idle row of `core-protocol.md`
-    // ("Transport"), spelled AT THE SHARED CLOCK itself: a `progress` or
-    // `log` line the sink DELIVERS WHILE the command is IN FLIGHT RE-ARMS
-    // the window — streaming progress doubles as liveness — WITHOUT ending
-    // the flight and WITHOUT being a command or a completion; AFTER the
-    // terminal event the SAME line touches NOTHING, the flight's own flag
-    // making the streamed-after-completion shape (illegal for the writer,
-    // inert for the clock) change nothing. ONE socket pair, ONE thread:
-    // this thread is the INTERFACE (its [`LatchSink`] on the connection's
-    // OWN clock — the harness of `once_a_command_completes_the_full_window_
-    // is_available_again_on_the_shared_clock`). What is PINNED is the
-    // MOVEMENT of the clock between two of ITS OWN events (`millis_between`
-    // of two instants), never a wall-clock LENGTH (the issue #11 rule).
+    // THE SINK-HALF RULE of the amended idle row of `core-protocol.md` ("Transport"), spelled AT THE SHARED CLOCK itself: a `progress` or `log` line the sink DELIVERS WHILE the command is IN FLIGHT RE-ARMS the window — streaming progress doubles as liveness — WITHOUT ending the flight and WITHOUT being a command or a completion; AFTER the terminal event the SAME line touches NOTHING, the flight's own flag making the streamed-after-completion shape (illegal for the writer, inert for the clock) change nothing.
+    // ONE socket pair, ONE thread: this thread is the INTERFACE (its [`LatchSink`] on the connection's OWN clock — the harness of `once_a_command_completes_the_full_window_ is_available_again_on_the_shared_clock`).
+    // What is PINNED is the MOVEMENT of the clock between two of ITS OWN events (`millis_between` of two instants), never a wall-clock LENGTH (the issue #11 rule).
     let port = free_port(59101);
     let short: u16 = port.try_into().unwrap_or(0);
     let listener = match TcpListener::bind(("127.0.0.1".to_string(), short)) {
@@ -7311,14 +6631,8 @@ fn an_idle_timeout_key_of_the_wrong_type_zero_or_negative_is_a_typed_issue_never
 
 #[test]
 fn the_idle_timeout_flag_of_the_daemon_argv_beats_the_configuration_key() {
-    // The PRECEDENCE user decision 40 fixes: the `--idle-timeout=` flag of the
-    // daemon's OWN argv OVERRIDES the key (`spawn_arguments` hands the RESOLVED
-    // value down as that very flag, so a parent and the child it starts agree),
-    // and what the flag leaves unset falls back to the key. A key the
-    // CONFIGURATION REFUSES is a typed refusal of the whole daemon settings,
-    // NEVER a silent default — but an EXPLICIT flag still wins over a REFUSED
-    // key, exactly as an explicit `--address=` still wins over a refused
-    // `core.address`.
+    // The PRECEDENCE user decision 40 fixes: the `--idle-timeout=` flag of the daemon's OWN argv OVERRIDES the key (`spawn_arguments` hands the RESOLVED value down as that very flag, so a parent and the child it starts agree), and what the flag leaves unset falls back to the key.
+    // A key the CONFIGURATION REFUSES is a typed refusal of the whole daemon settings, NEVER a silent default — but an EXPLICIT flag still wins over a REFUSED key, exactly as an explicit `--address=` still wins over a refused `core.address`.
     let dir = scratch_dir(
         "the_idle_timeout_flag_of_the_daemon_argv_beats_the_configuration_key".to_string(),
     );
@@ -7464,10 +6778,8 @@ fn the_idle_timeout_flag_of_the_daemon_argv_beats_the_configuration_key() {
 }
 
 // ----------------------------------------------------------------------------
-// The handshake gate of GitHub issue #1: what the DAEMON refuses, and what it
-// hands to plan 3.4's loop UNCHANGED. The seam is a real socket, connected and
-// written by the CALLING THREAD before the daemon serves it, so the first frame
-// of the connection is fixed by the socket itself, never by a thread's schedule.
+// The handshake gate of GitHub issue #1: what the DAEMON refuses, and what it hands to plan 3.4's loop UNCHANGED.
+// The seam is a real socket, connected and written by the CALLING THREAD before the daemon serves it, so the first frame of the connection is fixed by the socket itself, never by a thread's schedule.
 // ----------------------------------------------------------------------------
 
 /// The frame of one command of the table, built by the codec: the scripted seam
@@ -7484,14 +6796,8 @@ fn inbound_frame(command: proto::command::Command) -> String {
     }
 }
 
-/// The scripted seam of the gate tests: the CALLING THREAD connects to the
-/// ALREADY-BOUND listener (so the connection sits in the listener's backlog
-/// BEFORE the daemon looks at it), writes `frames` as the peer's FIRST bytes,
-/// and the answer is read from the SAME thread AFTER [`serve_one_connection`]
-/// returned — the order of the frames is fixed by the socket, not by a thread's
-/// schedule. The answer is everything the daemon wrote before it closed the
-/// connection: the read ends at the EOF the refusal (or the end of the script)
-/// forces, and its deadline keeps the read BOUNDED.
+/// The scripted seam of the gate tests: the CALLING THREAD connects to the ALREADY-BOUND listener (so the connection sits in the listener's backlog BEFORE the daemon looks at it), writes `frames` as the peer's FIRST bytes, and the answer is read from the SAME thread AFTER [`serve_one_connection`] returned — the order of the frames is fixed by the socket, not by a thread's schedule.
+/// The answer is everything the daemon wrote before it closed the connection: the read ends at the EOF the refusal (or the end of the script) forces, and its deadline keeps the read BOUNDED.
 #[cfg(test)]
 fn served_over_gate(
     listener: &TcpListener,
@@ -7618,11 +6924,8 @@ fn assert_one_refusal(answer: &String) {
 
 #[test]
 fn a_first_frame_that_is_not_a_version_handshake_is_refused_and_closed() {
-    // GitHub issue #1, THE DAEMON'S OWN GATE: a connection whose FIRST line is a
-    // command of the table is refused BEFORE one line of it is run. The scripted
-    // seam sends `cancel` first — a verb that changes nothing and yet must NOT be
-    // run — and the answer is exactly ONE `error` event of `handshake-required`,
-    // then the connection closes.
+    // GitHub issue #1, THE DAEMON'S OWN GATE: a connection whose FIRST line is a command of the table is refused BEFORE one line of it is run.
+    // The scripted seam sends `cancel` first — a verb that changes nothing and yet must NOT be run — and the answer is exactly ONE `error` event of `handshake-required`, then the connection closes.
     let port = free_port(58101);
     match TcpListener::bind(("127.0.0.1", port.try_into().unwrap_or(0))) {
         Err(_) => {
@@ -7674,10 +6977,8 @@ fn a_first_frame_that_is_not_a_version_handshake_is_refused_and_closed() {
 
 #[test]
 fn an_unparseable_first_frame_is_refused() {
-    // Not even a line of the table. The gate reads with `proto`'s codec and
-    // NOTHING else, so a line the codec refuses is refused — and it is NOT
-    // answered with `unknown-command`, which would be an answer to a COMMAND, and
-    // an un-handshaked connection never got one.
+    // Not even a line of the table.
+    // The gate reads with `proto`'s codec and NOTHING else, so a line the codec refuses is refused — and it is NOT answered with `unknown-command`, which would be an answer to a COMMAND, and an un-handshaked connection never got one.
     let port = free_port(58211);
     match TcpListener::bind(("127.0.0.1", port.try_into().unwrap_or(0))) {
         Err(_) => {
@@ -7714,11 +7015,8 @@ fn an_unparseable_first_frame_is_refused() {
 
 #[test]
 fn a_version_first_frame_with_a_malformed_nonce_is_refused() {
-    // A `version` line whose nonce is NOT the 16 lowercase hex characters of
-    // `core-protocol.md`. The UPPERCASE spelling is the honest near miss, so this
-    // pins the gate to `proto::handshake::is_wellformed_nonce` and not to a
-    // length check: the SAME frame with the nonce in lowercase is answered by the
-    // test below.
+    // A `version` line whose nonce is NOT the 16 lowercase hex characters of `core-protocol.md`.
+    // The UPPERCASE spelling is the honest near miss, so this pins the gate to `proto::handshake::is_wellformed_nonce` and not to a length check: the SAME frame with the nonce in lowercase is answered by the test below.
     let port = free_port(58311);
     match TcpListener::bind(("127.0.0.1", port.try_into().unwrap_or(0))) {
         Err(_) => {
@@ -7755,12 +7053,8 @@ fn a_version_first_frame_with_a_malformed_nonce_is_refused() {
 
 #[test]
 fn a_version_first_frame_is_answered_with_hello_normally() {
-    // The OTHER half of the gate: the handshake line is handed to the interpreter
-    // UNCHANGED, so the `version` request of the FIRST line is still answered with
-    // the `hello` line of the same session — the echo of the interface-side
-    // checker is untouched — and the rest of the session runs exactly as it did,
-    // the `shutdown` that follows it included. The gate reads first, so NOTHING
-    // of the session is lost: the whole text of what it read goes back.
+    // The OTHER half of the gate: the handshake line is handed to the interpreter UNCHANGED, so the `version` request of the FIRST line is still answered with the `hello` line of the same session — the echo of the interface-side checker is untouched — and the rest of the session runs exactly as it did, the `shutdown` that follows it included.
+    // The gate reads first, so NOTHING of the session is lost: the whole text of what it read goes back.
     let port = free_port(58411);
     let nonce = "6f2c1a48e0b7d9c3".to_string();
     match TcpListener::bind(("127.0.0.1", port.try_into().unwrap_or(0))) {

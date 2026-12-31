@@ -1,10 +1,8 @@
 // ============================================================================
 // Plan item 3.6, clauses (f) and (g) — the PROCESS-LEVEL HALF.
 //
-// The in-process tests in `core/src/technical/transport.rs` pin the
-// DISCOVERY paths (spawn/reuse/stale/foreign) and the SHARED-DAEMON
-// whole-command INTERLEAVING by calling the module directly. TWO clauses
-// are about a daemon AS A PROCESS and CANNOT be pinned in-process:
+// The in-process tests in `core/src/technical/transport.rs` pin the DISCOVERY paths (spawn/reuse/stale/foreign) and the SHARED-DAEMON whole-command INTERLEAVING by calling the module directly.
+// TWO clauses are about a daemon AS A PROCESS and CANNOT be pinned in-process:
 //
 //   (f) THE idle timeout EXITS THE DAEMON — the idle timeout of
 //       `doc/architecture/core-protocol.md` ("Transport", 15 minutes
@@ -15,32 +13,11 @@
 //       (`core-protocol.md`, "Shutdown": the daemon exits and removes
 //       `state/core.lock`).
 //
-// THE DAEMON HERE IS A REAL CHILD PROCESS — the executable of the spawn
-// seam handed as DATA: `CARGO_BIN_EXE_phin-core`, the integration-test form of
-// "the caller's OWN argv[0] IS the executable path" (the transport
-// module's decision 36: `std::process::self_exe_path` does not exist in
-// this toolchain), started through `main.rs`'s OWN daemon branch with the
-// flag list [`transport::spawn_arguments`] ITSELF BUILDS — so THIS file
-// pins `spawn_arguments` and `main.rs`'s `daemon_settings` AGREE on
-// EVERY flag: if EITHER side drifts, the child never reads its settings
-// and the lock wait below FAILS the test. THE IDLE TIMEOUT TRAVELS TO THE
-// DAEMON AS THE argv FLAG AND VALUE `--idle-timeout=` (planning decision 34:
-// the interface hands the RESOLVED value over, which beats the child's own
-// key; user decision 40 added the `core.idle_timeout` key that
-// `data-files.md` ("Configuration (TOML)") names), and
-// `serve_daemon` runs the SAME CODE with the ONE-SECOND value clause (f)
-// can wait for; 15 MINUTES is the DEFAULT of that SAME value, NOT a
-// separate path.
+// THE DAEMON HERE IS A REAL CHILD PROCESS — the executable of the spawn seam handed as DATA: `CARGO_BIN_EXE_phin-core`, the integration-test form of "the caller's OWN argv[0] IS the executable path" (the transport module's decision 36: `std::process::self_exe_path` does not exist in this toolchain), started through `main.rs`'s OWN daemon branch with the flag list [`transport::spawn_arguments`] ITSELF BUILDS — so THIS file pins `spawn_arguments` and `main.rs`'s `daemon_settings` AGREE on EVERY flag: if EITHER side drifts, the child never reads its settings and the lock wait below FAILS the test.
+// THE IDLE TIMEOUT TRAVELS TO THE DAEMON AS THE argv FLAG AND VALUE `--idle-timeout=` (planning decision 34: the interface hands the RESOLVED value over, which beats the child's own key; user decision 40 added the `core.idle_timeout` key that `data-files.md` ("Configuration (TOML)") names), and `serve_daemon` runs the SAME CODE with the ONE-SECOND value clause (f) can wait for; 15 MINUTES is the DEFAULT of that SAME value, NOT a separate path.
 //
-// Scratch directories live in the workspace's `test-scratch-integration/`
-// (the pattern of the package's own `test-scratch/`), each named for its
-// test; THE PROCESS ID SEGMENT `p<pid>` BELOW the parent (GitHub issue #11,
-// the pattern of `core/src/technical/transport.rs` and `fs_atomic.rs`) is
-// what keeps TWO concurrent `cargo test --workspace` runs from reading and
-// writing one test's directory — the parent alone is shared by both runs.
-// A DAEMON CHILD STILL ALIVE WHEN ITS TEST ENDS IS KILLED — its
-// clean exit was ALREADY ASSERTED before cleanup; the kill only protects
-// the OTHER tests from an ORPHAN.
+// Scratch directories live in the workspace's `test-scratch-integration/` (the pattern of the package's own `test-scratch/`), each named for its test; THE PROCESS ID SEGMENT `p<pid>` BELOW the parent (GitHub issue #11, the pattern of `core/src/technical/transport.rs` and `fs_atomic.rs`) is what keeps TWO concurrent `cargo test --workspace` runs from reading and writing one test's directory — the parent alone is shared by both runs.
+// A DAEMON CHILD STILL ALIVE WHEN ITS TEST ENDS IS KILLED — its clean exit was ALREADY ASSERTED before cleanup; the kill only protects the OTHER tests from an ORPHAN.
 // ============================================================================
 
 use std::io::Read;
@@ -61,14 +38,9 @@ fn scratch_root() -> std::path::PathBuf {
 /// the cycle-2 review reproduced under genuinely concurrent
 /// `cargo test --workspace` runs of GitHub issue #11.
 
-/// How many times [`create_scratch_dir`] tries to build its directory, and
-/// how many milliseconds it waits between two attempts. The retry SHAPE is
-/// the one `transport_cfg.rs`'s `scratch_dir` proved against the
-/// parent-level race of the review of plan item 3.6b; the VERIFICATION of
-/// the leaf after every attempt and the fail-loud at the end are what the
-/// cycle-2 review of GitHub issue #11 added. FIVE attempts BOUND the loop
-/// so a genuine failure cannot spin, and the sleep sits ONLY between two
-/// attempts.
+/// How many times [`create_scratch_dir`] tries to build its directory, and how many milliseconds it waits between two attempts.
+/// The retry SHAPE is the one `transport_cfg.rs`'s `scratch_dir` proved against the parent-level race of the review of plan item 3.6b; the VERIFICATION of the leaf after every attempt and the fail-loud at the end are what the cycle-2 review of GitHub issue #11 added.
+/// FIVE attempts BOUND the loop so a genuine failure cannot spin, and the sleep sits ONLY between two attempts.
 #[cfg(test)]
 const SCRATCH_CREATE_ATTEMPTS: u64 = 5;
 
@@ -76,18 +48,11 @@ const SCRATCH_CREATE_ATTEMPTS: u64 = 5;
 #[cfg(test)]
 const SCRATCH_CREATE_SLEEP_MS: u64 = 20;
 
-/// Sweep this module's scratch PARENT down to the `p<pid>` segments of
-/// processes that are GONE (GitHub issue #11, cycle-2 review). A run that
-/// crashed or was killed never runs its own cleanup, so its whole segment
-/// stays below the parent forever and the hygiene gate (`find . -name
-/// 'test-scratch*'` reads EMPTY) remains broken until someone deletes the
-/// residue by hand. The sweep therefore runs at the entry of EVERY creation
-/// of this module. It removes NOTHING but an entry whose WHOLE name is
-/// `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before
-/// the removal, so the segment of a LIVE process (another concurrent
-/// `cargo test` run of this workspace, or this very process's own segment)
-/// is never reachable. If `/proc` cannot be read at all, liveness cannot be
-/// told and the sweep does NOTHING rather than guess.
+/// Sweep this module's scratch PARENT down to the `p<pid>` segments of processes that are GONE (GitHub issue #11, cycle-2 review).
+/// A run that crashed or was killed never runs its own cleanup, so its whole segment stays below the parent forever and the hygiene gate (`find . -name 'test-scratch*'` reads EMPTY) remains broken until someone deletes the residue by hand.
+/// The sweep therefore runs at the entry of EVERY creation of this module.
+/// It removes NOTHING but an entry whose WHOLE name is `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before the removal, so the segment of a LIVE process (another concurrent `cargo test` run of this workspace, or this very process's own segment) is never reachable.
+/// If `/proc` cannot be read at all, liveness cannot be told and the sweep does NOTHING rather than guess.
 #[cfg(test)]
 fn sweep_dead_scratch_segments() {
     match std::fs::metadata("/proc") {
@@ -130,14 +95,8 @@ fn sweep_dead_scratch_segments() {
         if pid == std::process::id() {
             continue;
         }
-        // `/proc/<pid>` read again IMMEDIATELY before the removal: only a
-        // pid with NO entry ANY MORE counts as dead. The window in
-        // which the kernel hands that exact pid NUMBER to a new process
-        // between this check and the removal cannot be closed from user
-        // space and is inherited by any pid-based sweep on Linux — which
-        // is exactly why this sweep is a HYGIENE mechanism (reclaiming
-        // crash residue) and NEVER something a test's correctness
-        // depends on.
+        // `/proc/<pid>` read again IMMEDIATELY before the removal: only a pid with NO entry ANY MORE counts as dead.
+        // The window in which the kernel hands that exact pid NUMBER to a new process between this check and the removal cannot be closed from user space and is inherited by any pid-based sweep on Linux — which is exactly why this sweep is a HYGIENE mechanism (reclaiming crash residue) and NEVER something a test's correctness depends on.
         match std::fs::metadata(format!("/proc/{pid}")) {
             Ok(_) => continue,
             Err(_) => {}
@@ -284,27 +243,13 @@ fn stop_daemon(child: &mut std::process::Child) {
 
 #[cfg(test)]
 fn wait_for_daemon_exit(_child: &std::process::Child, host: String, port: i64) -> bool {
-    // A BOUNDED wait for the daemon PROCESS to exit on its own — the row's
-    // rule that NO test may HANG: every child wait carries a wall-clock limit
-    // so a mutant daemon that never self-exits FAILS instead of hanging the
-    // suite. This toolchain has NO `Child.wait_timeout` and NO stdlib channel
-    // (probes: `std::thread::Channel` and `std::sync::BlockingQueue` -> E0433
-    // "could not find"), and `TcpStream::connect_timeout` is UNREACHABLE
-    // (E0061 wants a `&SocketAddr`, whose value constructors E0423/`SocketAddrV4.ip`
-    // E0308 are not expressible in this std) — toolchain facts of this row.
-    // So the bound is a POLL OF LIVENESS BY AN ATTEMPTED OPERATION: while
-    // the daemon PROCESS lives it holds the ONLY listener socket on its
-    // configured port, so a fresh `TcpListener::bind` on that port is
-    // REFUSED; the moment the PROCESS EXITS the bind SUCCEEDS (the probe
-    // listener is dropped at the end of the scope, releasing the port again).
-    // That is the SOCKET the architecture names as the daemon's identity
-    // (`architecture.md`, "Daemon transport and discovery": the port and its
-    // handshake, NEVER a process id, is the liveness test). Unlike a
-    // connect-probe, a failed BIND
-    // attempt CANNOT reset the daemon's idle clock — the daemon never even
-    // sees the attempt. Once a BIND SUCCEEDS the process has ALREADY EXITED,
-    // so the caller's `child.wait()` only REAPS the zombie and returns
-    // instantly — never unbounded. POLL PAUSE 100 ms; budget 20 SECONDS.
+    // A BOUNDED wait for the daemon PROCESS to exit on its own — the row's rule that NO test may HANG: every child wait carries a wall-clock limit so a mutant daemon that never self-exits FAILS instead of hanging the suite.
+    // This toolchain has NO `Child.wait_timeout` and NO stdlib channel (probes: `std::thread::Channel` and `std::sync::BlockingQueue` -> E0433 "could not find"), and `TcpStream::connect_timeout` is UNREACHABLE (E0061 wants a `&SocketAddr`, whose value constructors E0423/`SocketAddrV4.ip` E0308 are not expressible in this std) — toolchain facts of this row.
+    // So the bound is a POLL OF LIVENESS BY AN ATTEMPTED OPERATION: while the daemon PROCESS lives it holds the ONLY listener socket on its configured port, so a fresh `TcpListener::bind` on that port is REFUSED; the moment the PROCESS EXITS the bind SUCCEEDS (the probe listener is dropped at the end of the scope, releasing the port again).
+    // That is the SOCKET the architecture names as the daemon's identity (`architecture.md`, "Daemon transport and discovery": the port and its handshake, NEVER a process id, is the liveness test).
+    // Unlike a connect-probe, a failed BIND attempt CANNOT reset the daemon's idle clock — the daemon never even sees the attempt.
+    // Once a BIND SUCCEEDS the process has ALREADY EXITED, so the caller's `child.wait()` only REAPS the zombie and returns instantly — never unbounded.
+    // POLL PAUSE 100 ms; budget 20 SECONDS.
     let mut tries: i64 = 0;
     while tries < 200 {
         let short: u16 = port.try_into().unwrap_or(0);
@@ -327,13 +272,8 @@ fn wait_for_daemon_exit(_child: &std::process::Child, host: String, port: i64) -
 
 #[cfg(test)]
 fn executable_path() -> String {
-    // The executable of the spawn seam AS DATA — cargo's
-    // `CARGO_BIN_EXE_phin-core` (the integration-test form of "`main.rs`'s
-    // OWN argv[0]": the transport hands the executable of the daemon
-    // child as DATA because `std::process::self_exe_path` does not
-    // exist). A MISSING variable is an EMPTY string HERE, and EVERY
-    // caller asserts on the child it PRODUCES, so the absence FAILS
-    // LOUDLY.
+    // The executable of the spawn seam AS DATA — cargo's `CARGO_BIN_EXE_phin-core` (the integration-test form of "`main.rs`'s OWN argv[0]": the transport hands the executable of the daemon child as DATA because `std::process::self_exe_path` does not exist).
+    // A MISSING variable is an EMPTY string HERE, and EVERY caller asserts on the child it PRODUCES, so the absence FAILS LOUDLY.
     match std::env::var("CARGO_BIN_EXE_phin-core") {
         Err(_) => {
             return String::new();
@@ -359,18 +299,8 @@ fn start_daemon(
     port: i64,
     idle_seconds: i64,
 ) -> DaemonChild {
-    // The `phin.toml` of the scratch dir points at the HOST AND FREE port
-    // GIVEN: this pins, ACROSS THE PROCESS BOUNDARY, that a CONFIGURED
-    // NON-DEFAULT HOST is really APPLIED — the CHILD binds and handshakes
-    // the HOST the configuration names, and with the mutant "discard the
-    // parsed host, ALWAYS DEFAULT_ADDRESS" the CHILD would listen where
-    // the interface does NOT connect and the lock wait below would never
-    // produce a NONCE (the review of plan item 3.6b recorded that the
-    // `127.0.0.1`-only tests could not SEE such a mutant at all). It
-    // ALSO pins the child's `--data-dir=` flag really steers the child:
-    // the lock file appears UNDER this dir, which the DEFAULT data dir
-    // (the current directory of `data-files.md`'s "Configuration (TOML)"
-    // key list) NEVER is.
+    // The `phin.toml` of the scratch dir points at the HOST AND FREE port GIVEN: this pins, ACROSS THE PROCESS BOUNDARY, that a CONFIGURED NON-DEFAULT HOST is really APPLIED — the CHILD binds and handshakes the HOST the configuration names, and with the mutant "discard the parsed host, ALWAYS DEFAULT_ADDRESS" the CHILD would listen where the interface does NOT connect and the lock wait below would never produce a NONCE (the review of plan item 3.6b recorded that the `127.0.0.1`-only tests could not SEE such a mutant at all).
+    // It ALSO pins the child's `--data-dir=` flag really steers the child: the lock file appears UNDER this dir, which the DEFAULT data dir (the current directory of `data-files.md`'s "Configuration (TOML)" key list) NEVER is.
     match std::fs::write(
         &dir.join("phin.toml"),
         format!(
@@ -410,13 +340,8 @@ fn start_daemon(
                     };
                 }
                 Ok(child) => {
-                    // WAIT FOR THE LOCK FILE — the child binds THEN writes
-                    // the lock THEN serves (decision 35's readiness signal;
-                    // `architecture.md`, "Daemon transport and discovery":
-                    // interfaces find the daemon THROUGH THE LOCK FILE),
-                    // polled through the transport's
-                    // OWN `read_lock`. A child that NEVER came up hands
-                    // back an EMPTY NONCE and EVERY caller asserts on it.
+                    // WAIT FOR THE LOCK FILE — the child binds THEN writes the lock THEN serves (decision 35's readiness signal; `architecture.md`, "Daemon transport and discovery": interfaces find the daemon THROUGH THE LOCK FILE), polled through the transport's OWN `read_lock`.
+                    // A child that NEVER came up hands back an EMPTY NONCE and EVERY caller asserts on it.
                     let mut tries: i64 = 0;
                     while tries < 160 {
                         match core::technical::transport_cfg::read_lock(dir) {
@@ -447,16 +372,9 @@ fn start_daemon(
 
 #[cfg(test)]
 fn shutdown_frame() -> String {
-    // The DOCUMENTED `shutdown` line (`core-protocol.md`, "Shutdown",
-    // `proto::command::Command::Shutdown` of the command table) encoded
-    // by plan 3.1's codec. NOTE the arm the interpreter stops on: the
-    // `Command::Shutdown` arm of `interpret::serve` answers
-    // `Step::StoppedShutdown`, which `interpret::run_session` turns into
-    // `Stop::ShutdownRequested`. That is the ONE shutdown rule of
-    // `interpret` — an event line sent by the interface is answered
-    // `unknown-command` by `interpret::handle_line` and the loop carries on —
-    // and the transport lands that same stop on `SessionEnd::ShutDown`; the
-    // CHILD's exit path is the SAME `serve_daemon`.
+    // The DOCUMENTED `shutdown` line (`core-protocol.md`, "Shutdown", `proto::command::Command::Shutdown` of the command table) encoded by plan 3.1's codec.
+    // NOTE the arm the interpreter stops on: the `Command::Shutdown` arm of `interpret::serve` answers `Step::StoppedShutdown`, which `interpret::run_session` turns into `Stop::ShutdownRequested`.
+    // That is the ONE shutdown rule of `interpret` — an event line sent by the interface is answered `unknown-command` by `interpret::handle_line` and the loop carries on — and the transport lands that same stop on `SessionEnd::ShutDown`; the CHILD's exit path is the SAME `serve_daemon`.
     match proto::codec::encode_frame(&proto::codec::Message::Inbound(
         proto::command::Command::Shutdown,
     )) {
@@ -476,14 +394,8 @@ fn a_daemon_child_handed_only_a_handshake_exits_on_its_idle_timeout_and_removes_
     // CHECKED by the CHILD — and NOTHING ELSE was EVER SENT ("WITHOUT
     // COMMANDS"). WHEN the connection DIES (the session's sockets closing
     // at the end of its scope = the interface VANISHING) THE DAEMON'S
-    // ACCEPT LOOP MEASURES ITS IDLE TIMEOUT AND THE PROCESS EXITS:
-    // `wait()` answers, the exit code is main's CLEAN 0 (`daemon_status`:
-    // `IdleExit` + lock REMOVED → 0) AND THE LOCK FILE IS GONE — both
-    // halves of the "removed on exit" rule of `architecture.md` ("Daemon
-    // transport and discovery"), seen from
-    // OUTSIDE the process. THE ONE-SECOND `--idle-timeout=` is the SAME
-    // VALUE channel plan 3.5 will drive (decision 34), 15 minutes being
-    // the DEFAULT OF that value rather than a DIFFERENT code path.
+    // ACCEPT LOOP MEASURES ITS IDLE TIMEOUT AND THE PROCESS EXITS: `wait()` answers, the exit code is main's CLEAN 0 (`daemon_status`: `IdleExit` + lock REMOVED → 0) AND THE LOCK FILE IS GONE — both halves of the "removed on exit" rule of `architecture.md` ("Daemon transport and discovery"), seen from OUTSIDE the process.
+    // THE ONE-SECOND `--idle-timeout=` is the SAME VALUE channel plan 3.5 will drive (decision 34), 15 minutes being the DEFAULT OF that value rather than a DIFFERENT code path.
     let dir = scratch(
         "a_daemon_child_handed_only_a_handshake_exits_on_its_idle_timeout_and_removes_its_lock"
             .to_string(),
@@ -571,16 +483,9 @@ fn a_daemon_child_handed_only_a_handshake_exits_on_its_idle_timeout_and_removes_
                 // read of this session's stream ENDS AT EOF, and its
                 // accept loop then MEASURES the idle timeout and EXITS.
             }
-            // THE PROCESS ITSELF, BOUNDED (the row's NO-test-may-HANG rule):
-            // `wait_for_daemon_exit` POLLS the daemon's OWN listener socket
-            // until the connect is REFUSED — which can only happen once the
-            // DAEMON PROCESS EXITED BY ITSELF — within a 20 SECOND wall-clock
-            // budget; a daemon that would NOT exit makes the POLL exhaust and
-            // the test FAIL (via `stop_daemon` + `assert`), NEVER HANG. Only
-            // THEN is `child.wait()` called, and there it only REAPS an
-            // already-EXITED process, so it cannot block. A kill-first would
-            // HIDE the non-exiting bug; here the non-exiting daemon is
-            // DETECTED, killed for the OTHER tests' sake, and reported.
+            // THE PROCESS ITSELF, BOUNDED (the row's NO-test-may-HANG rule): `wait_for_daemon_exit` POLLS the daemon's OWN listener socket until the connect is REFUSED — which can only happen once the DAEMON PROCESS EXITED BY ITSELF — within a 20 SECOND wall-clock budget; a daemon that would NOT exit makes the POLL exhaust and the test FAIL (via `stop_daemon` + `assert`), NEVER HANG.
+            // Only THEN is `child.wait()` called, and there it only REAPS an already-EXITED process, so it cannot block.
+            // A kill-first would HIDE the non-exiting bug; here the non-exiting daemon is DETECTED, killed for the OTHER tests' sake, and reported.
             if !wait_for_daemon_exit(&child, daemon.host.to_string(), port) {
                 stop_daemon(&mut child);
                 cleanup(&dir);
@@ -604,13 +509,8 @@ fn a_daemon_child_handed_only_a_handshake_exits_on_its_idle_timeout_and_removes_
                     }
                 },
             }
-            // THE LOCK FILE IS GONE — `IdleExit` REMOVED IT BEFORE
-            // exiting, read back through the transport's OWN `read_lock`.
-            // AND the lock file's OWN address text is the CONFIGURED
-            // `localhost:PORT` the interface used... it is GONE, so the
-            // address pin here is the CONNECTION'S above; the daemon
-            // BINDING THE CONFIGURED HOST is proven by the handshake
-            // ANSWERING AT `localhost` at all.
+            // THE LOCK FILE IS GONE — `IdleExit` REMOVED IT BEFORE exiting, read back through the transport's OWN `read_lock`.
+            // AND the lock file's OWN address text is the CONFIGURED `localhost:PORT` the interface used... it is GONE, so the address pin here is the CONNECTION'S above; the daemon BINDING THE CONFIGURED HOST is proven by the handshake ANSWERING AT `localhost` at all.
             match core::technical::transport_cfg::read_lock(&dir) {
                 core::technical::transport_cfg::LockReading::Absent => {}
                 _ => {
@@ -628,20 +528,8 @@ fn a_daemon_child_handed_only_a_handshake_exits_on_its_idle_timeout_and_removes_
 fn a_real_interface_sending_shutdown_ends_the_daemon_child_and_the_lock_is_gone() {
     // Clause (g) — WHAT could NOT be pinned in-process (the in-process
     // shutdown test already pins `shutdown` → `DaemonExit::ShutdownExit(
-    // Removal::Removed)` and the file GONE): THE DAEMON PROCESS ITSELF
-    // EXITING ON a shutdown sent through A REAL interface. The interface
-    // here IS the connection [`transport::open_session`] HANDS OUT against
-    // the live CHILD writing the DOCUMENTED shutdown line on its OWN
-    // sink, THEN DYING. `interpret::run_session` STOPS on the command (the
-    // `Command::Shutdown` arm of `interpret::serve`), the transport answers
-    // `SessionEnd::ShutDown`, `serve_daemon` EXITS with `ShutdownExit` REMOVING
-    // THE LOCK, and `main.rs`'s `daemon_status` ENDS the PROCESS CLEAN.
-    // NOTE THE ONE-MINUTE IDLE HERE — if the shutdown did NOTHING, the
-    // idle could NOT rescue the test EITHER within the row's wall-clock
-    // budget: the wait below is BOUNDED at 20 SECONDS, so a daemon IGNORING
-    // shutdown FAILS the test long before its 60-second idle could ever
-    // clean it away (a kill-first would HIDE that bug; the bounded liveness
-    // poll DETECTS it and reports).
+    // Removal::Removed)` and the file GONE): THE DAEMON PROCESS ITSELF EXITING ON a shutdown sent through A REAL interface. The interface here IS the connection [`transport::open_session`] HANDS OUT against the live CHILD writing the DOCUMENTED shutdown line on its OWN sink, THEN DYING. `interpret::run_session` STOPS on the command (the `Command::Shutdown` arm of `interpret::serve`), the transport answers `SessionEnd::ShutDown`, `serve_daemon` EXITS with `ShutdownExit` REMOVING THE LOCK, and `main.rs`'s `daemon_status` ENDS the PROCESS CLEAN.
+    // NOTE THE ONE-MINUTE IDLE HERE — if the shutdown did NOTHING, the idle could NOT rescue the test EITHER within the row's wall-clock budget: the wait below is BOUNDED at 20 SECONDS, so a daemon IGNORING shutdown FAILS the test long before its 60-second idle could ever clean it away (a kill-first would HIDE that bug; the bounded liveness poll DETECTS it and reports).
     let dir = scratch(
         "a_real_interface_sending_shutdown_ends_the_daemon_child_and_the_lock_is_gone".to_string(),
     );
@@ -806,22 +694,9 @@ fn command_frame(command: proto::command::Command) -> String {
 
 #[cfg(test)]
 fn live_session_work(spec: LiveSessionSpec) {
-    // THE SECOND LIVE INTERFACE, RUNNING ON ITS OWN THREAD AGAINST THE
-    // CHILD THE MAIN TEST THREAD SPAWNED. `std::thread::spawn` takes a
-    // ZERO-ARGUMENT closure and this toolchain's free-variable captures
-    // E0373 (the struct-by-value pattern `transport.rs`'s fake-peer seam
-    // already uses), so the endpoint, NONCE and output paths arrive as
-    // the BYTES of `LiveSessionSpec`. What the thread does: CONNECT +
-    // HANDSHAKE — which the CHILD's scheduler answers ONLY WHEN IT
-    // FINISHED THE FIRST READER'S SESSION, the doc's one-connection-per-
-    // session boundary (`architecture.md`, "Daemon transport and discovery":
-    // the core serializes its commands, and here a second live connection
-    // WAITS in the backlog) — then write `answered` as FAST as the
-    // handshake is up so the MAIN THREAD SEES the MOMENT this session
-    // STARTED, then the `report` command and the `shutdown` line through
-    // the CONNECTION's OWN SINK SOCKET (commands in, events out: the sink
-    // end of the connection), then EVERY
-    // LINE THIS READER RECEIVED to `lines_path` for the MAIN THREAD.
+    // THE SECOND LIVE INTERFACE, RUNNING ON ITS OWN THREAD AGAINST THE CHILD THE MAIN TEST THREAD SPAWNED.
+    // `std::thread::spawn` takes a ZERO-ARGUMENT closure and this toolchain's free-variable captures E0373 (the struct-by-value pattern `transport.rs`'s fake-peer seam already uses), so the endpoint, NONCE and output paths arrive as the BYTES of `LiveSessionSpec`.
+    // What the thread does: CONNECT + HANDSHAKE — which the CHILD's scheduler answers ONLY WHEN IT FINISHED THE FIRST READER'S SESSION, the doc's one-connection-per- session boundary (`architecture.md`, "Daemon transport and discovery": the core serializes its commands, and here a second live connection WAITS in the backlog) — then write `answered` as FAST as the handshake is up so the MAIN THREAD SEES the MOMENT this session STARTED, then the `report` command and the `shutdown` line through the CONNECTION's OWN SINK SOCKET (commands in, events out: the sink end of the connection), then EVERY LINE THIS READER RECEIVED to `lines_path` for the MAIN THREAD.
     let endpoint = core::technical::transport_cfg::Endpoint {
         host: spec.host.to_string(),
         port: spec.port,
@@ -867,10 +742,8 @@ fn live_session_work(spec: LiveSessionSpec) {
                 Err(_) => {}
                 Ok(_) => {}
             }
-            // EVERY LINE RECEIVED, `shutdown` included. The CHILD EXITS
-            // AT the shutdown line — `shutdown` NEVER ANSWERS
-            // (`core-protocol.md`, "Shutdown") — so this socket then DIES, and
-            // `std::io`'s `WouldBlock` ends the loop:
+            // EVERY LINE RECEIVED, `shutdown` included.
+            // The CHILD EXITS AT the shutdown line — `shutdown` NEVER ANSWERS (`core-protocol.md`, "Shutdown") — so this socket then DIES, and `std::io`'s `WouldBlock` ends the loop:
             match connection.text.reader.set_read_timeout(timeout_value(5)) {
                 Err(_) => {}
                 Ok(_) => {}
@@ -941,19 +814,8 @@ fn drain_lines(mut socket: std::net::TcpStream) -> String {
 
 #[cfg(test)]
 fn shape_of_lines(text: String) -> String {
-    // THE WHOLE-COMMAND INTERLEAVING OBSERVABLE IN THE SAME SHAPE THE
-    // IN-PROCESS scheduler test asserts: for EVERY decodable line of
-    // one reader's stream, the event KIND plus — for the CHILD's error
-    // lines — the `cmd` NAME the line CARRIES (`interpret`'s
-    // [`WiredNowhere` fills it from plan 3.2's table), entries joined by
-    // `|`. The CHILD NEVER emits MULTI-LINE blocks — every table command
-    // here answers EXACTLY ONE line — so a reader's block list is
-    // complete IFF a command of the OTHER reader's stream sits INSIDE
-    // it, and BOTH tests check THE SAME FAMILY: the FIRST entry of each
-    // reader is a `hello` (the handshake), EVERY command of that reader
-    // appears as ONE CONTIGUOUS GROUP in send order, and NOTHING of
-    // the other reader is inside a group: the interleaving unit is the
-    // WHOLE command, never the line.
+    // THE WHOLE-COMMAND INTERLEAVING OBSERVABLE IN THE SAME SHAPE THE IN-PROCESS scheduler test asserts: for EVERY decodable line of one reader's stream, the event KIND plus — for the CHILD's error lines — the `cmd` NAME the line CARRIES (`interpret`'s [`WiredNowhere` fills it from plan 3.2's table), entries joined by `|`.
+    // The CHILD NEVER emits MULTI-LINE blocks — every table command here answers EXACTLY ONE line — so a reader's block list is complete IFF a command of the OTHER reader's stream sits INSIDE it, and BOTH tests check THE SAME FAMILY: the FIRST entry of each reader is a `hello` (the handshake), EVERY command of that reader appears as ONE CONTIGUOUS GROUP in send order, and NOTHING of the other reader is inside a group: the interleaving unit is the WHOLE command, never the line.
     let mut parts = Vec::<String>::new();
     for line in text.split("\n") {
         if line.len() == 0 {
@@ -989,29 +851,10 @@ fn shape_of_lines(text: String) -> String {
 #[test]
 fn two_live_interfaces_on_one_spawned_daemon_interleave_whole_command_by_whole_command_never_line_by_line()
  {
-    // CLAUSE (e) AT PROCESS GRANULARITY. The IN-PROCESS scheduler test
-    // of the same clause drives THE SAME THREE FUNCTIONS
-    // ([`transport::serve_daemon`] -> [`transport::serve_one_connection`]
-    // -> `interpret::run_session`) IN ONE PROCESS with TWO REAL SOCKET
-    // CONNECTIONS AND AN INJECTED MULTI-LINE `Work` — the SAME CODE PATH
-    // the SPAWNED CHILD RUNS INSIDE ITSELF. This test drives those
-    // THREE FUNCTIONS THROUGH ONE SPAWNED CHILD with TWO REAL SOCKET
-    // CONNECTIONS AND THE CHILD'S OWN PRODUCTION WORK (`interpret`'s
-    // wired table: every command of the STILL-UNWIRED half of the table
-    // answers EXACTLY ONE `error` line naming its `cmd`, while the
-    // `report` of plan item 5.8b answers a MULTI-LINE block), and asserts
-    // THE SAME OBSERVABLE SHAPE at BOTH
-    // granularities — one block per command, contiguous, in send order,
-    // NEVER A LINE INSIDE THE WRONG COMMAND'S BLOCK — PLUS THE
-    // CONNECTION-LEVEL serialization ONLY A LIVE CHILD EXPOSES: READER
-    // B'S handshake is answered ONLY AFTER READER A'S SESSION ENDS
-    // (`architecture.md`, "Daemon transport and discovery": the core
-    // serializes; in this build the backlog waits). Frame of the test:
-    // the CHILD's daemon runs with a 60 s idle timeout — NEVER the
-    // trigger here — and `shutdown` ENDS IT, whose exit is CONFIRMED by
-    // THE FREE-PORT OBSERVATION (`wait_for_daemon_exit`), and the lock
-    // removal after the shutdown exit pins `data-files.md` ("`state/`") AND
-    // `core-protocol.md` ("Shutdown") from the CHILD's side of the seam.
+    // CLAUSE (e) AT PROCESS GRANULARITY.
+    // The IN-PROCESS scheduler test of the same clause drives THE SAME THREE FUNCTIONS ([`transport::serve_daemon`] -> [`transport::serve_one_connection`] -> `interpret::run_session`) IN ONE PROCESS with TWO REAL SOCKET CONNECTIONS AND AN INJECTED MULTI-LINE `Work` — the SAME CODE PATH the SPAWNED CHILD RUNS INSIDE ITSELF.
+    // This test drives those THREE FUNCTIONS THROUGH ONE SPAWNED CHILD with TWO REAL SOCKET CONNECTIONS AND THE CHILD'S OWN PRODUCTION WORK (`interpret`'s wired table: every command of the STILL-UNWIRED half of the table answers EXACTLY ONE `error` line naming its `cmd`, while the `report` of plan item 5.8b answers a MULTI-LINE block), and asserts THE SAME OBSERVABLE SHAPE at BOTH granularities — one block per command, contiguous, in send order, NEVER A LINE INSIDE THE WRONG COMMAND'S BLOCK — PLUS THE CONNECTION-LEVEL serialization ONLY A LIVE CHILD EXPOSES: READER B'S handshake is answered ONLY AFTER READER A'S SESSION ENDS (`architecture.md`, "Daemon transport and discovery": the core serializes; in this build the backlog waits).
+    // Frame of the test: the CHILD's daemon runs with a 60 s idle timeout — NEVER the trigger here — and `shutdown` ENDS IT, whose exit is CONFIRMED by THE FREE-PORT OBSERVATION (`wait_for_daemon_exit`), and the lock removal after the shutdown exit pins `data-files.md` ("`state/`") AND `core-protocol.md` ("Shutdown") from the CHILD's side of the seam.
     let dir = scratch("two_live_interfaces_on_one_spawned_daemon_interleave_whole_command_by_whole_command_never_line_by_line".to_string());
     let port = free_port();
     let daemon = start_daemon(&dir, "127.0.0.1".to_string(), port, 60);
@@ -1088,20 +931,9 @@ fn two_live_interfaces_on_one_spawned_daemon_interleave_whole_command_by_whole_c
                     let session_thread = std::thread::spawn(|| -> () {
                         live_session_work(spec);
                     });
-                    // `join` CONSUMES ITS HANDLE in THIS toolchain, so the
-                    // FAILURE branches below NEVER touch it — the HANDLE
-                    // DROPS AT THE assert's UNWIND, DETACHING the thread,
-                    // WHICH IS BOUNDED ON ITS OWN (5 s READ DEADLINE, and
-                    // the branch has already STOPPED THE DAEMON so its
-                    // socket DIES within SECONDS); ONLY the SUCCESS path
-                    // below joins, AFTER the CHILD'S exit is CONFIRMED, so
-                    // the lines file is COMPLETE when read.
-                    // THE SERIALIZATION OBSERVABLE FROM THE MAIN THREAD: B
-                    // CONNECTED AND SENT its version request LONG BEFORE NOW,
-                    // AND THE CHILD'S SCHEDULER IS STILL INSIDE A'S SESSION —
-                    // so THE answered FILE CANNOT EXIST YET. THE SLEEP IS NOT
-                    // THE PROOF (A MUTANT that served B CONCURRENTLY WOULD FAIL
-                    // HERE INSTEAD OF PASSING LATER):
+                    // `join` CONSUMES ITS HANDLE in THIS toolchain, so the FAILURE branches below NEVER touch it — the HANDLE DROPS AT THE assert's UNWIND, DETACHING the thread, WHICH IS BOUNDED ON ITS OWN (5 s READ DEADLINE, and the branch has already STOPPED THE DAEMON so its socket DIES within SECONDS); ONLY the SUCCESS path below joins, AFTER the CHILD'S exit is CONFIRMED, so the lines file is COMPLETE when read.
+                    // THE SERIALIZATION OBSERVABLE FROM THE MAIN THREAD: B CONNECTED AND SENT its version request LONG BEFORE NOW, AND THE CHILD'S SCHEDULER IS STILL INSIDE A'S SESSION — so THE answered FILE CANNOT EXIST YET.
+                    // THE SLEEP IS NOT THE PROOF (A MUTANT that served B CONCURRENTLY WOULD FAIL HERE INSTEAD OF PASSING LATER):
                     std::thread::sleep(std::time::Duration::from_millis(1000));
                     match std::fs::exists(&answered_path) {
                         Err(_) => {}
@@ -1126,10 +958,8 @@ fn two_live_interfaces_on_one_spawned_daemon_interleave_whole_command_by_whole_c
                         Err(_) => {}
                         Ok(_) => {}
                     }
-                    // THE MOMENT B'S SESSION STARTED, BOUNDED: poll the
-                    // answered file. The CHILD NEEDS NO KILL on this path —
-                    // B's OWN shutdown line ENDS IT — and the wait below
-                    // bounds EVERY step:
+                    // THE MOMENT B'S SESSION STARTED, BOUNDED: poll the answered file.
+                    // The CHILD NEEDS NO KILL on this path — B's OWN shutdown line ENDS IT — and the wait below bounds EVERY step:
                     let mut tries = 0;
                     let mut answered = false;
                     let mut refused = false;
@@ -1225,22 +1055,8 @@ fn two_live_interfaces_on_one_spawned_daemon_interleave_whole_command_by_whole_c
                         cleanup(&dir);
                         assert!(false);
                     }
-                    // READER B'S STREAM, SAME SHAPE RULE: ITS HANDSHAKE ANSWER
-                    // was CONSUMED BY ITS OWN `open_session`, so what the
-                    // thread recorded is ITS ONE command block and NOTHING of
-                    // A's stream inside it: the `report` command of plan item
-                    // 5.8b is WIRED and answers a MULTI-LINE block (five
-                    // `progress` lines, one `result`), which makes this the
-                    // PROCESS-level twin of the in-process multi-line block
-                    // test it mirrors. (ONE `log` warning USED to sit inside
-                    // that block — the missing-`categories.csv` complaint of
-                    // the child's EMPTY scratch store — but the daemon now
-                    // seeds the starter tree before serving a single command
-                    // (D15/D28, D31), so the child holds a VALID
-                    // `categories.csv` and the block is warning-free; the
-                    // MULTI-LINE shape this test pins — several events, ONE
-                    // contiguous block — is unchanged by that, FIVE
-                    // `progress` lines carry exactly the same weight.)
+                    // READER B'S STREAM, SAME SHAPE RULE: ITS HANDSHAKE ANSWER was CONSUMED BY ITS OWN `open_session`, so what the thread recorded is ITS ONE command block and NOTHING of A's stream inside it: the `report` command of plan item 5.8b is WIRED and answers a MULTI-LINE block (five `progress` lines, one `result`), which makes this the PROCESS-level twin of the in-process multi-line block test it mirrors.
+                    // (ONE `log` warning USED to sit inside that block — the missing-`categories.csv` complaint of the child's EMPTY scratch store — but the daemon now seeds the starter tree before serving a single command (D15/D28, D31), so the child holds a VALID `categories.csv` and the block is warning-free; the MULTI-LINE shape this test pins — several events, ONE contiguous block — is unchanged by that, FIVE `progress` lines carry exactly the same weight.)
                     match std::fs::read_to_string(&lines_path) {
                         Err(_) => {
                             cleanup(&dir);
@@ -1263,21 +1079,9 @@ fn two_live_interfaces_on_one_spawned_daemon_interleave_whole_command_by_whole_c
 }
 #[test]
 fn the_configured_idle_timeout_key_ends_a_spawned_daemon_child_at_that_length() {
-    // 3.6d (user decision 40) seen ACROSS A PROCESS BOUNDARY: the daemon child
-    // is started with NOTHING but `--serve` and `--data-dir=`, so the ONLY
-    // source of its idle timeout is the key `core.idle_timeout` of the
-    // `phin.toml` inside that data directory ("Configuration (TOML)" of
-    // `data-files.md`). NO interface ever connects, so it is the accept-loop clock of
-    // `serve_daemon` that ends the PROCESS, at ONE SECOND — while the
-    // 900-SECOND `DEFAULT_IDLE_SECONDS` (the 15 minutes without commands of
-    // `core-protocol.md`, "Transport") would leave it alive long past the
-    // BOUNDED wait of `wait_for_daemon_exit` (20 SECONDS), which then reports false and
-    // THIS test FAILS instead of hanging (the NO-test-may-HANG rule of 3.6c;
-    // `child.wait()` is only reached once the process has ALREADY exited by
-    // ITSELF, so it merely REAPS a zombie). What a child is HANDED the RESOLVED
-    // value as (`--idle-timeout=`, the flag `spawn_arguments` writes) and the
-    // PRECEDENCE that flag keeps over the key are pinned in
-    // `transport.rs::the_idle_timeout_flag_of_the_daemon_argv_beats_the_configuration_key`.
+    // 3.6d (user decision 40) seen ACROSS A PROCESS BOUNDARY: the daemon child is started with NOTHING but `--serve` and `--data-dir=`, so the ONLY source of its idle timeout is the key `core.idle_timeout` of the `phin.toml` inside that data directory ("Configuration (TOML)" of `data-files.md`).
+    // NO interface ever connects, so it is the accept-loop clock of `serve_daemon` that ends the PROCESS, at ONE SECOND — while the 900-SECOND `DEFAULT_IDLE_SECONDS` (the 15 minutes without commands of `core-protocol.md`, "Transport") would leave it alive long past the BOUNDED wait of `wait_for_daemon_exit` (20 SECONDS), which then reports false and THIS test FAILS instead of hanging (the NO-test-may-HANG rule of 3.6c; `child.wait()` is only reached once the process has ALREADY exited by ITSELF, so it merely REAPS a zombie).
+    // What a child is HANDED the RESOLVED value as (`--idle-timeout=`, the flag `spawn_arguments` writes) and the PRECEDENCE that flag keeps over the key are pinned in `transport.rs::the_idle_timeout_flag_of_the_daemon_argv_beats_the_configuration_key`.
     let dir = scratch(
         "the_configured_idle_timeout_key_ends_a_spawned_daemon_child_at_that_length".to_string(),
     );
@@ -1388,17 +1192,9 @@ fn the_configured_idle_timeout_key_ends_a_spawned_daemon_child_at_that_length() 
 // ---------------------------------------------------------------------------
 // T4 (issue #20, decisions 8c and 14): THE IDLE WINDOW SURVIVES A RUNNING
 // COMMAND. The store's `phin.toml` carries `core.idle_timeout = 2` AND an
-// `analysis_plugins` entry naming a `#!/bin/sh` wrapper of the test fixture
-// `core/tests/fixtures/fake_analysis.py` in `sleep-then-answer` mode (FIVE
-// SECONDS — the same wrapper mechanism `plugin_contract.rs` pins for a
-// plugin-taking-arguments configuration entry). The interface sends
-// `analyze`, its read goes IN FLIGHT, and the daemon's command runs FIVE
-// SECONDS — LONGER than the two-second window. The terminal `result` must
-// ARRIVE anyway (the in-flight read carries NO deadline, and the shared clock
-// re-armed at command completion), and the daemon THEN must still idle out
-// about a window LATER and remove its lock — the child exiting EARLIER would
-// mean the command died with it, and its NEVER exiting would mean the
-// completion re-arm extended the window forever.
+// `analysis_plugins` entry naming a `#!/bin/sh` wrapper of the test fixture `core/tests/fixtures/fake_analysis.py` in `sleep-then-answer` mode (FIVE SECONDS — the same wrapper mechanism `plugin_contract.rs` pins for a plugin-taking-arguments configuration entry).
+// The interface sends `analyze`, its read goes IN FLIGHT, and the daemon's command runs FIVE SECONDS — LONGER than the two-second window.
+// The terminal `result` must ARRIVE anyway (the in-flight read carries NO deadline, and the shared clock re-armed at command completion), and the daemon THEN must still idle out about a window LATER and remove its lock — the child exiting EARLIER would mean the command died with it, and its NEVER exiting would mean the completion re-arm extended the window forever.
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
@@ -1451,13 +1247,8 @@ struct InFlightSessionSpec {
 
 #[cfg(test)]
 fn in_flight_session_work(spec: InFlightSessionSpec) {
-    // THE LIVE INTERFACE ON ITS OWN THREAD: open a session, write ONE
-    // `analyze` line THROUGH THE CONNECTION'S SINK (the `EventSink` method —
-    // exactly the route `cli/src/session.rs` runs, and the route that marks
-    // the connection's clock IN FLIGHT), then read events until a TERMINAL one
-    // (or the stream's end). The kinds of the events RECEIVED go, `|`-joined,
-    // into `kinds_cell` BEFORE `done` is set, so the main thread reading `done`
-    // sees a COMPLETE list.
+    // THE LIVE INTERFACE ON ITS OWN THREAD: open a session, write ONE `analyze` line THROUGH THE CONNECTION'S SINK (the `EventSink` method — exactly the route `cli/src/session.rs` runs, and the route that marks the connection's clock IN FLIGHT), then read events until a TERMINAL one (or the stream's end).
+    // The kinds of the events RECEIVED go, `|`-joined, into `kinds_cell` BEFORE `done` is set, so the main thread reading `done` sees a COMPLETE list.
     use core::protocol::interpret::TextInput;
     use core::protocol::writer::EventSink;
     let endpoint = core::technical::transport_cfg::Endpoint {
@@ -1536,25 +1327,16 @@ fn in_flight_session_work(spec: InFlightSessionSpec) {
 
 #[test]
 fn a_command_running_past_the_idle_window_still_answers_and_the_daemon_idles_out_after_it() {
-    // THE TEST OF DECISIONS 8c AND 14, ACROSS A PROCESS BOUNDARY. Bounds, all
-    // BOUNDED: the lock wait 160 × 50 ms (the pattern of this file), the
-    // session's `done` flag ≤ 20 × 100 ms, the idle exit via
-    // `wait_for_daemon_exit` (20 SECONDS). A client-side in-flight bug cannot
-    // HANG the suite: if the read went on forever, the poll times out, the
-    // CHILD IS KILLED (closing the socket, which ends the thread's read as
-    // `TextRead::Done`), and the assert reports; if the read TIMED OUT at the
-    // two-second window instead, the thread ends EARLY with NO terminal event
-    // and the kinds assert reports.
+    // THE TEST OF DECISIONS 8c AND 14, ACROSS A PROCESS BOUNDARY.
+    // Bounds, all BOUNDED: the lock wait 160 × 50 ms (the pattern of this file), the session's `done` flag ≤ 20 × 100 ms, the idle exit via `wait_for_daemon_exit` (20 SECONDS).
+    // A client-side in-flight bug cannot HANG the suite: if the read went on forever, the poll times out, the CHILD IS KILLED (closing the socket, which ends the thread's read as `TextRead::Done`), and the assert reports; if the read TIMED OUT at the two-second window instead, the thread ends EARLY with NO terminal event and the kinds assert reports.
     let name =
         "a_command_running_past_the_idle_window_still_answers_and_the_daemon_idles_out_after_it"
             .to_string();
     let dir = scratch(name.to_string());
     let port = free_port();
-    // THE SLEEPING ANALYSIS PLUGIN: the fixture WRAPPED as a configured
-    // entry's ONE argv element, with the exec bit `plugin_program_issue`
-    // insists on (the wrapper pattern of `plugin_contract.rs`). The sleep, 5
-    // SECONDS, is the command's RUN time — LONGER than the 2-second window the
-    // SAME store's `core.idle_timeout` fixes.
+    // THE SLEEPING ANALYSIS PLUGIN: the fixture WRAPPED as a configured entry's ONE argv element, with the exec bit `plugin_program_issue` insists on (the wrapper pattern of `plugin_contract.rs`).
+    // The sleep, 5 SECONDS, is the command's RUN time — LONGER than the 2-second window the SAME store's `core.idle_timeout` fixes.
     let wrapper = dir.join("sleep_analysis.sh");
     match std::fs::write(
         &wrapper,
@@ -1708,19 +1490,9 @@ fn a_command_running_past_the_idle_window_still_answers_and_the_daemon_idles_out
                 cleanup(&dir);
                 assert!(false);
             }
-            // THE WINDOW STILL IDLES THE DAEMON OUT: the result landed about
-            // FIVE SECONDS into a TWO-SECOND window, so the child must go by
-            // ITSELF about a window LATER — not never (the completion re-arm
-            // holding the daemon forever) and not long before the answer (the
-            // kinds assert above already refused that case). The bound: the
-            // bounded wait must SUCCEED, and the wait's own length stays well
-            // under the 20 SECONDS that would mean "the idle never came"; the
-            // 250 ms accept poll and a scheduler-tolerant margin cover the
-            // rest. The lower half is NOT pinned: the interface's connection
-            // closes when its thread ENDS, so an EOF-driven exit may beat the
-            // read-deadline exit by a hair — either way the CHILD exits on its
-            // OWN, with code 0 and the lock gone, which is what this half
-            // pins.
+            // THE WINDOW STILL IDLES THE DAEMON OUT: the result landed about FIVE SECONDS into a TWO-SECOND window, so the child must go by ITSELF about a window LATER — not never (the completion re-arm holding the daemon forever) and not long before the answer (the kinds assert above already refused that case).
+            // The bound: the bounded wait must SUCCEED, and the wait's own length stays well under the 20 SECONDS that would mean "the idle never came"; the 250 ms accept poll and a scheduler-tolerant margin cover the rest.
+            // The lower half is NOT pinned: the interface's connection closes when its thread ENDS, so an EOF-driven exit may beat the read-deadline exit by a hair — either way the CHILD exits on its OWN, with code 0 and the lock gone, which is what this half pins.
             let idle_started = std::time::Instant::now();
             if !wait_for_daemon_exit(&child, "localhost".to_string(), port) {
                 stop_daemon(&mut child);
@@ -1830,12 +1602,9 @@ impl core::technical::transport::Spawner for CountingSpawner {
 
 #[test]
 fn a_stale_lock_pointing_at_another_store_daemon_is_refused_by_name_never_spawned() {
-    // STORE A owns the live daemon (started exactly as the tests above start
-    // theirs). STORE B is a data directory whose configuration points at the
-    // SAME address, and whose lock file — written by hand here, the shape of
-    // the stale lock of the bug — carries A's address AND A's current nonce.
-    // B's command therefore finds a live, nonce-echoing phin daemon... of
-    // another store.
+    // STORE A owns the live daemon (started exactly as the tests above start theirs).
+    // STORE B is a data directory whose configuration points at the SAME address, and whose lock file — written by hand here, the shape of the stale lock of the bug — carries A's address AND A's current nonce.
+    // B's command therefore finds a live, nonce-echoing phin daemon... of another store.
     let port = free_port();
     let dir_a = scratch("xport_a".to_string());
     let daemon = start_daemon(&dir_a, "127.0.0.1".to_string(), port, 30);

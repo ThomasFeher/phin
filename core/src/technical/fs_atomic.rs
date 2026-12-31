@@ -1,21 +1,13 @@
 //! The atomic write of the data store (plan item 2.5).
 //!
-//! `doc/architecture/data-files.md` ("Every write is atomic: write a temporary
-//! file, rename it into place") and `doc/architecture/architecture.md` ("Writes
-//! are atomic (write temporary file, rename)") are implemented by [`write_atomic`]:
-//! the new text goes to a temporary file in the **same directory** as the target
-//! (a `rename` is only atomic inside one directory, so the temporary is never a
-//! `/tmp` file), is renamed into place, and the version it replaced is kept as
-//! `<path>.bak` (decision 7 — `.gitignore` already lists `*.bak`). A crash
-//! therefore never leaves a half-written file: the target holds either the old
-//! content or the new one.
+//! `doc/architecture/data-files.md` ("Every write is atomic: write a temporary file, rename it into place") and `doc/architecture/architecture.md` ("Writes are atomic (write temporary file, rename)") are implemented by [`write_atomic`]: the new text goes to a temporary file in the **same directory** as the target (a `rename` is only atomic inside one directory, so the temporary is never a `/tmp` file), is renamed into place, and the version it replaced is kept as `<path>.bak` (decision 7 — `.gitignore` already lists `*.bak`).
+//! A crash therefore never leaves a half-written file: the target holds either the old content or the new one.
 //!
 //! The three steps are split (`write_temp`, `back_up`, `commit`) so the crash
 //! test of the plan can stop between the temporary write and the rename, exactly
 //! as a killed process would. Every failure is a typed [`WriteError`] carrying
-//! the path, the OS reason kind and the OS message; nothing panics. I/O belongs
-//! here on the technical side — the purity test in [`crate::technical`] forbids
-//! `std::fs` under `core/src/domain`.
+//! the path, the OS reason kind and the OS message; nothing panics.
+//! I/O belongs here on the technical side — the purity test in [`crate::technical`] forbids `std::fs` under `core/src/domain`.
 
 /// Whether [`write_atomic`] kept a previous version as `<path>.bak`.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -88,8 +80,7 @@ fn ensure_directory(path: &std::path::Path) -> Result<(), WriteError> {
 }
 
 /// The bytes the target holds now, empty when it does not exist or is empty.
-/// A read failure that is not "not found" (the target is a directory, …) is
-/// [`WriteError::PreviousUnreadable`].
+/// A read failure that is not "not found" (the target is a directory, …) is [`WriteError::PreviousUnreadable`].
 fn previous_content(path: &std::path::Path) -> Result<Vec<u8>, WriteError> {
     match std::fs::read(path) {
         Err(reason) => {
@@ -115,9 +106,8 @@ pub fn write_temp(path: &std::path::Path, content: &str) -> Result<std::path::Pa
     return write_temp_bytes(path, content.as_bytes());
 }
 
-/// Step 1 for binary content: write `content` to the temporary sibling,
-/// returning its path. The byte-level sibling of [`write_temp`], shared by
-/// [`write_atomic`] (which goes through it) and [`write_atomic_bytes`].
+/// Step 1 for binary content: write `content` to the temporary sibling, returning its path.
+/// The byte-level sibling of [`write_temp`], shared by [`write_atomic`] (which goes through it) and [`write_atomic_bytes`].
 fn write_temp_bytes(
     path: &std::path::Path,
     content: &[u8],
@@ -135,9 +125,8 @@ fn write_temp_bytes(
     }
 }
 
-/// Step 2: keep the previous version as `<path>.bak`. Empty `previous` bytes
-/// mean there is nothing to keep, so no `.bak` is written and an existing one
-/// is left untouched.
+/// Step 2: keep the previous version as `<path>.bak`.
+/// Empty `previous` bytes mean there is nothing to keep, so no `.bak` is written and an existing one is left untouched.
 pub fn back_up(path: &std::path::Path, previous: &Vec<u8>) -> Result<BackupOutcome, WriteError> {
     if previous.len() == 0 {
         return Ok(BackupOutcome::NothingToKeep);
@@ -204,13 +193,8 @@ pub fn write_atomic(path: &std::path::Path, content: &str) -> Result<BackupOutco
     }
 }
 
-/// The same contract as [`write_atomic`] — temporary file in the same directory,
-/// previous version kept as `<path>.bak`, target directory created when missing
-/// — for BINARY content: `content` is written and backed up verbatim, never
-/// decoded, never valid UTF-8. Plan item 5.7 needs it because a PDF or an ODS
-/// document is a byte string, and it is the ONLY reason this writer exists: the
-/// export module hands back bytes and its caller performs the write here, so
-/// `fs_atomic` stays the single owner of atomicity (planning decision 18).
+/// The same contract as [`write_atomic`] — temporary file in the same directory, previous version kept as `<path>.bak`, target directory created when missing — for BINARY content: `content` is written and backed up verbatim, never decoded, never valid UTF-8.
+/// Plan item 5.7 needs it because a PDF or an ODS document is a byte string, and it is the ONLY reason this writer exists: the export module hands back bytes and its caller performs the write here, so `fs_atomic` stays the single owner of atomicity (planning decision 18).
 pub fn write_atomic_bytes(
     path: &std::path::Path,
     content: &[u8],
@@ -256,14 +240,8 @@ pub fn write_atomic_bytes(
 const SCRATCH_PARENT: &str = "test-scratch-fs-atomic";
 
 /// The scratch ROOT of one test PROCESS: `test-scratch-fs-atomic/p<process id>`.
-/// The parent alone is NOT collision-proof: `cargo test` starts a test binary
-/// with the WORKING DIRECTORY OF ITS PACKAGE, so TWO concurrent `cargo test`
-/// runs of this workspace (`core/src/technical/transport.rs`, GitHub issue #11)
-/// read and write the SAME `test-scratch-fs-atomic/<test name>` — one run's
-/// `remove_scratch` deletes files the other is still comparing. The PROCESS ID
-/// segment is what no other run can name, and it sits BELOW the module's own
-/// parent, so the hygiene gate (`find . -maxdepth 1 -name 'test-scratch*'`) and
-/// the module-private-parent rule both still hold.
+/// The parent alone is NOT collision-proof: `cargo test` starts a test binary with the WORKING DIRECTORY OF ITS PACKAGE, so TWO concurrent `cargo test` runs of this workspace (`core/src/technical/transport.rs`, GitHub issue #11) read and write the SAME `test-scratch-fs-atomic/<test name>` — one run's `remove_scratch` deletes files the other is still comparing.
+/// The PROCESS ID segment is what no other run can name, and it sits BELOW the module's own parent, so the hygiene gate (`find . -maxdepth 1 -name 'test-scratch*'`) and the module-private-parent rule both still hold.
 #[cfg(test)]
 fn scratch_root() -> std::path::PathBuf {
     return std::path::PathBuf::from(SCRATCH_PARENT).join(format!("p{}", std::process::id()));
@@ -276,14 +254,9 @@ fn scratch_root() -> std::path::PathBuf {
 /// the cycle-2 review reproduced under genuinely concurrent
 /// `cargo test --workspace` runs of GitHub issue #11.
 
-/// How many times [`create_scratch_dir`] tries to build its directory, and
-/// how many milliseconds it waits between two attempts. The retry SHAPE is
-/// the one `transport_cfg.rs`'s `scratch_dir` proved against the
-/// parent-level race of the review of plan item 3.6b; the VERIFICATION of
-/// the leaf after every attempt and the fail-loud at the end are what the
-/// cycle-2 review of GitHub issue #11 added. FIVE attempts BOUND the loop
-/// so a genuine failure cannot spin, and the sleep sits ONLY between two
-/// attempts.
+/// How many times [`create_scratch_dir`] tries to build its directory, and how many milliseconds it waits between two attempts.
+/// The retry SHAPE is the one `transport_cfg.rs`'s `scratch_dir` proved against the parent-level race of the review of plan item 3.6b; the VERIFICATION of the leaf after every attempt and the fail-loud at the end are what the cycle-2 review of GitHub issue #11 added.
+/// FIVE attempts BOUND the loop so a genuine failure cannot spin, and the sleep sits ONLY between two attempts.
 #[cfg(test)]
 const SCRATCH_CREATE_ATTEMPTS: u64 = 5;
 
@@ -291,18 +264,11 @@ const SCRATCH_CREATE_ATTEMPTS: u64 = 5;
 #[cfg(test)]
 const SCRATCH_CREATE_SLEEP_MS: u64 = 20;
 
-/// Sweep this module's scratch PARENT down to the `p<pid>` segments of
-/// processes that are GONE (GitHub issue #11, cycle-2 review). A run that
-/// crashed or was killed never runs its own cleanup, so its whole segment
-/// stays below the parent forever and the hygiene gate (`find . -name
-/// 'test-scratch*'` reads EMPTY) remains broken until someone deletes the
-/// residue by hand. The sweep therefore runs at the entry of EVERY creation
-/// of this module. It removes NOTHING but an entry whose WHOLE name is
-/// `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before
-/// the removal, so the segment of a LIVE process (another concurrent
-/// `cargo test` run of this workspace, or this very process's own segment)
-/// is never reachable. If `/proc` cannot be read at all, liveness cannot be
-/// told and the sweep does NOTHING rather than guess.
+/// Sweep this module's scratch PARENT down to the `p<pid>` segments of processes that are GONE (GitHub issue #11, cycle-2 review).
+/// A run that crashed or was killed never runs its own cleanup, so its whole segment stays below the parent forever and the hygiene gate (`find . -name 'test-scratch*'` reads EMPTY) remains broken until someone deletes the residue by hand.
+/// The sweep therefore runs at the entry of EVERY creation of this module.
+/// It removes NOTHING but an entry whose WHOLE name is `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before the removal, so the segment of a LIVE process (another concurrent `cargo test` run of this workspace, or this very process's own segment) is never reachable.
+/// If `/proc` cannot be read at all, liveness cannot be told and the sweep does NOTHING rather than guess.
 #[cfg(test)]
 fn sweep_dead_scratch_segments() {
     match std::fs::metadata("/proc") {
@@ -345,14 +311,8 @@ fn sweep_dead_scratch_segments() {
         if pid == std::process::id() {
             continue;
         }
-        // `/proc/<pid>` read again IMMEDIATELY before the removal: only a
-        // pid with NO entry ANY MORE counts as dead. The window in
-        // which the kernel hands that exact pid NUMBER to a new process
-        // between this check and the removal cannot be closed from user
-        // space and is inherited by any pid-based sweep on Linux — which
-        // is exactly why this sweep is a HYGIENE mechanism (reclaiming
-        // crash residue) and NEVER something a test's correctness
-        // depends on.
+        // `/proc/<pid>` read again IMMEDIATELY before the removal: only a pid with NO entry ANY MORE counts as dead.
+        // The window in which the kernel hands that exact pid NUMBER to a new process between this check and the removal cannot be closed from user space and is inherited by any pid-based sweep on Linux — which is exactly why this sweep is a HYGIENE mechanism (reclaiming crash residue) and NEVER something a test's correctness depends on.
         match std::fs::metadata(format!("/proc/{pid}")) {
             Ok(_) => continue,
             Err(_) => {}
@@ -406,11 +366,8 @@ fn create_scratch_dir(dir: &std::path::Path) {
 /// VERIFICATION and fail-loud of GitHub issue #11, cycle-2 review): a
 /// SIBLING test's empty-check-then-remove of the transiently EMPTY `p<pid>`
 /// root (and parent) can hit this creation mid-call with ENOENT, so the
-/// attempt is REPEATED (bounded) and the leaf CHECKED after every attempt;
-/// a directory that still is not there PANICS rather than letting a test run
-/// with no scratch directory at all. The sweep of DEAD `p<pid>` segments runs
-/// at the entry, so the residue a crashed or killed run left reclaims itself
-/// and the hygiene gate heals without a manual removal.
+/// attempt is REPEATED (bounded) and the leaf CHECKED after every attempt; a directory that still is not there PANICS rather than letting a test run with no scratch directory at all.
+/// The sweep of DEAD `p<pid>` segments runs at the entry, so the residue a crashed or killed run left reclaims itself and the hygiene gate heals without a manual removal.
 #[cfg(test)]
 fn make_scratch(name: &str) -> std::path::PathBuf {
     let scratch = scratch_root().join(name);
@@ -453,10 +410,8 @@ fn remove_scratch(dir: std::path::PathBuf) {
             Ok(_) => {}
         }
     }
-    // This module's OWN scratch parent: gone once the last fs_atomic test of
-    // THIS PROCESS finished (still in use while its siblings run, so the
-    // removal is simply refused then); no OTHER module shares it, so this can
-    // never drop their trees. The process segment goes first, then the parent.
+    // This module's OWN scratch parent: gone once the last fs_atomic test of THIS PROCESS finished (still in use while its siblings run, so the removal is simply refused then); no OTHER module shares it, so this can never drop their trees.
+    // The process segment goes first, then the parent.
     match std::fs::remove_dir(scratch_root()) {
         Err(_) => {}
         Ok(_) => {}
@@ -467,10 +422,8 @@ fn remove_scratch(dir: std::path::PathBuf) {
     }
 }
 
-/// The scratch directory of `name` BELOW this process's root, WITHOUT creating
-/// it — for a test that built it with `make_scratch` earlier and hands it back
-/// at the end. Same path [`make_scratch`] gives, so the removal of a test's own
-/// directory can never reach another test's.
+/// The scratch directory of `name` BELOW this process's root, WITHOUT creating it — for a test that built it with `make_scratch` earlier and hands it back at the end.
+/// Same path [`make_scratch`] gives, so the removal of a test's own directory can never reach another test's.
 #[cfg(test)]
 fn scratch_below_root(name: &str) -> std::path::PathBuf {
     return scratch_root().join(name);
