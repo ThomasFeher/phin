@@ -834,14 +834,91 @@ fn result_events_populate_assign_state() {
     assert_eq!(model.assign.entries, Vec::<UnclassifiedRow>::new());
 
     // The `analyze` result's tables (neither listing's name) leave the
-    // assign state standing — and the `last_tables` capture stays the
-    // every-result rule it was (the analyze example above re-captures).
+    // assign state standing — and the `last_tables` capture is gated to
+    // `analyze` results (D2), so this analyze example re-captures while
+    // the `list-unclassified` refreshes above never did.
     model.apply_event(&decode_event(
         doc_example("core-event-result-analyze").as_str(),
     ));
     assert_eq!(model.assign.entries, Vec::<UnclassifiedRow>::new());
     assert_eq!(model.assign.categories.len(), 2);
     assert!(model.last_tables.is_some());
+}
+
+#[test]
+fn list_unclassified_result_does_not_overwrite_last_tables() {
+    // Issue #34 / D2-B: the `last_tables` capture is gated to `analyze`
+    // results, so the assign window's post-assign refresh — a
+    // `list-unclassified` result — must NOT overwrite the tables block;
+    // the block keeps the last analyze result. The 451 generated rows
+    // below ARE the wire size of the refresh that used to fill the block
+    // with one uncapped label per row — the reproducing test data of D5.
+    let mut model = UiModel::new();
+    // Seed the block with a small analyze result — the doc's own example,
+    // the same feed `analyze_tables_captured_as_json` pins.
+    model.apply_event(&decode_event(
+        doc_example("core-event-result-analyze").as_str(),
+    ));
+    let (seeded_name, seeded_rows) = match model.last_tables.as_ref() {
+        Some(tables) => match tables.as_array() {
+            Some(held) => (
+                held[0]["name"].to_string(),
+                match held[0]["rows"].as_array() {
+                    Some(rows) => rows.len(),
+                    None => 0,
+                },
+            ),
+            None => panic!("the analyze tables must be the JSON list the wire carried"),
+        },
+        None => panic!("the analyze result must capture its tables"),
+    };
+    let events_before = model.events.len();
+
+    // The post-assign refresh: 451 unclassified rows in the exact wire
+    // shape `unclassified_result` mirrors — six cells per row (text id,
+    // date string, INTEGER money cell, three text cells).
+    let mut rows_json = String::from("[");
+    for index in 0..451 {
+        if index > 0 {
+            rows_json.push(',');
+        }
+        rows_json.push_str(&format!(
+            "[\"tx-{index:04}\",\"2024-03-01\",-1000,\"EUR\",\"unclassified item {index}\",\"SHOP {index}\"]"
+        ));
+    }
+    rows_json.push(']');
+    model.apply_event(&decode_event(&unclassified_result(&rows_json)));
+
+    // The block is UNCHANGED: still the seeded analyze table — same name,
+    // same row count — NOT overwritten by the 451-row unclassified table.
+    match model.last_tables.as_ref() {
+        Some(tables) => match tables.as_array() {
+            Some(held) => {
+                assert_eq!(held[0]["name"].to_string(), seeded_name);
+                assert_eq!(
+                    held[0]["rows"].as_array().map(|rows| rows.len()),
+                    Some(seeded_rows)
+                );
+            }
+            None => panic!("the tables must stay the JSON list the wire carried"),
+        },
+        None => panic!("the refresh must not drop the analyze tables"),
+    }
+    // The 451 rows DID reach the assign path — the refresh feeds
+    // `assign.entries` through the separate fold, so the generated rows
+    // are real wire data, not rows the model skipped.
+    assert_eq!(model.assign.entries.len(), 451);
+    // Exactly ONE new log line — the `list-unclassified` result's
+    // compact-JSON line (the `tables` key of a non-`analyze` result is an
+    // unknown payload key, written as its compact JSON text).
+    assert_eq!(model.events.len(), events_before + 1);
+    match model.events.last() {
+        Some(line) => assert!(
+            line.starts_with("list-unclassified:"),
+            "the refresh logs its compact-JSON result line: {line}"
+        ),
+        None => panic!("the refresh must log its result line"),
+    }
 }
 
 #[test]

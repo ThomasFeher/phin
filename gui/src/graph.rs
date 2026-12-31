@@ -373,6 +373,17 @@ pub fn join_cells_typed(cells: &Value, column_types: &[String]) -> String {
     return parts.join(" | ");
 }
 
+/// The height cap of one table's rows block (issue #34, D1): the cap MUST
+/// depend on the window height (the user's requirement: "a maximum height
+/// depending on the overall window height"), so it is a fraction of the
+/// height available at the block's position — and 0.35 / the 120 px floor
+/// are the gate-approved defaults, recorded here so they are not
+/// "simplified" blindly. PURE (egui-free) so the formula is unit-testable
+/// headlessly (D5); consumed by `view::draw_tables`.
+pub fn tables_cap(available_height: f32) -> f32 {
+    return (available_height * 0.35).max(120.0);
+}
+
 /// The x argument of the `index`-th bar of a `count`-wide grouped bar at the
 /// categorical slot `slot`: the `count` bars of `width` (plus `gap` between
 /// them) centered on `slot` — `slot + (index - (count - 1) / 2) * (width +

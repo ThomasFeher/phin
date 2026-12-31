@@ -24,6 +24,7 @@ use gui::graph::money_text;
 use gui::graph::money_text_with_currency;
 use gui::graph::plot_id;
 use gui::graph::scale_count;
+use gui::graph::tables_cap;
 use gui::graph::truncate_label;
 use gui::graph::unscale_count;
 use serde_json::Value;
@@ -599,4 +600,23 @@ fn t7_guard_truncate_label_is_utf8_safe_and_ellipsis_only_when_truncated() {
     // Mixed multi-byte + ASCII text truncates at the char boundary.
     assert_eq!(truncate_label("nöro", 3), "nör…");
     assert_eq!(truncate_label("nöro", 4), "nöro");
+}
+
+// ----------------------------------------------------------------------------
+// (m) T1 (issue #34) — the tables block's height cap: the PURE formula
+// behind the cap (D1/D5 — egui-free, so unit-testable headlessly): the cap
+// DEPENDS on the available (window) height (the 0.35 factor) and never
+// drops below the 120 px floor (a tiny window must not yield a zero or
+// negative cap).
+// ----------------------------------------------------------------------------
+
+#[test]
+fn tables_cap_scales_with_available_height_and_floors() {
+    // The 0.35 factor: the cap scales with the available height — 560 px
+    // of available height cap the block at 196 px, 2000 px at 700 px.
+    assert_eq!(tables_cap(560.0), 196.0);
+    assert_eq!(tables_cap(2000.0), 700.0);
+    // … and the 120 px floor holds at (and below) the tiny-window end.
+    assert_eq!(tables_cap(100.0), 120.0);
+    assert_eq!(tables_cap(0.0), 120.0);
 }
