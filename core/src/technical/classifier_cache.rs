@@ -2,13 +2,9 @@
 //! 2026-12-21, decisions 1/3/4/5/10/15): the sidecar
 //! `state/classifier-cache.csv` of `doc/architecture/data-files.md`.
 //!
-//! WHAT TRAVELS (decision 1, variant A): the expensive artifact is the
-//! SENTENCE EMBEDDING of an already-encoded transaction text, NOT the final
-//! category. The category stays derived on every read (the doctrine of
-//! `architecture.md`, "Classification is Derived, never Stored"), so a
-//! threshold change, a tree edit or a rule edit costs ZERO re-encoding: the
-//! cached vectors are simply dotted again against the current tree. No tree
-//! identity appears anywhere in any key (decision 11 — none is invented).
+//! WHAT TRAVELS (decision 1, variant A): the expensive artifact is the SENTENCE EMBEDDING of an already-encoded transaction text, NOT the final category.
+//! The category stays derived on every read (the doctrine of `architecture.md`, "Classification is Derived, never Stored"), so a threshold change, a tree edit or a rule edit costs ZERO re-encoding: the cached vectors are simply dotted again against the current tree.
+//! No tree identity appears anywhere in any key (decision 11 — none is invented).
 //!
 //! THE FILE (its own doctrine, pinned here because nothing else reads it):
 //!
@@ -26,20 +22,14 @@
 //! * `dim` is the width of the vector, and the numbers are the `f32` values
 //!   rendered by Rust's `Display` (shortest round-trip) and read back by
 //!   `FromStr` — a restored vector is the bit-identical vector.
-//! * `# identity:` stamps the MODEL, not the store: [`identity`] is the
-//!   first 20 hex of the SHA-256 over the registry id and the digest of
-//!   EVERY file of the registry entry. A changed stamp means a different
-//!   model and the WHOLE file is ignored and rewritten (decision 4); the
-//!   width check below is the second, redundant guard.
+//! * `# identity:` stamps the MODEL, not the store: [`identity`] is the first 20 hex of the SHA-256 over the registry id and the digest of EVERY file of the registry entry.
+//!   A changed stamp means a different model and the WHOLE file is ignored and rewritten (decision 4); the width check below is the second, redundant guard.
 //! * Machine state, regenerable, exactly like `state/markers.csv` and
 //!   `models/`: an unparseable row is skipped and counted, never fatal, and
 //!   a missing (or unreadable) file is the empty cache (decision 5).
 //!
-//! Text in, text out: NOTHING here opens a file. Opening the sidecar and
-//! the atomic full rewrite of decision 10 belong to
-//! [`crate::technical::category_classifier`] (which goes through
-//! [`crate::technical::fs_atomic`], the single owner of atomicity), and
-//! [`cache_path`] only names the path.
+//! Text in, text out: NOTHING here opens a file.
+//! Opening the sidecar and the atomic full rewrite of decision 10 belong to [`crate::technical::category_classifier`] (which goes through [`crate::technical::fs_atomic`], the single owner of atomicity), and [`cache_path`] only names the path.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -69,12 +59,8 @@ pub fn cache_path(dir: &Path) -> PathBuf {
     return dir.join(STATE_DIR_NAME).join(CACHE_FILE_NAME);
 }
 
-/// The model-identity stamp of `model_id`: the first 20 lowercase hex of the
-/// SHA-256 over `model_id + ";" + ` the digest of EVERY file of its registry
-/// entry, `;`-joined (decision 4). [`None`] when the registry does not list
-/// the id (D24's unknown-id case): the caller then runs WITHOUT a cache —
-/// the identity of an unlistable model cannot be stamped, and scoring stays
-/// exactly what it was.
+/// The model-identity stamp of `model_id`: the first 20 lowercase hex of the SHA-256 over `model_id + ";" + ` the digest of EVERY file of its registry entry, `;`-joined (decision 4).
+/// [`None`] when the registry does not list the id (D24's unknown-id case): the caller then runs WITHOUT a cache — the identity of an unlistable model cannot be stamped, and scoring stays exactly what it was.
 pub fn identity(model_id: &str) -> Option<String> {
     let entry = match model_registry::lookup(model_id) {
         None => {
@@ -99,10 +85,8 @@ pub fn identity(model_id: &str) -> Option<String> {
     return Some(first_chars(&sha256_hex(payload.as_str()), HEX_CHARS));
 }
 
-/// The key of one scoring text: the first 20 lowercase hex of the SHA-256 of
-/// the TRIMMED text (decision 15). The trim is part of the key so a caller
-/// that forgot to trim the text it scores still lands on the entry the
-/// (already trimmed) view built.
+/// The key of one scoring text: the first 20 lowercase hex of the SHA-256 of the TRIMMED text (decision 15).
+/// The trim is part of the key so a caller that forgot to trim the text it scores still lands on the entry the (already trimmed) view built.
 pub fn text_key(text: &str) -> String {
     return first_chars(&sha256_hex(text.trim()), HEX_CHARS);
 }
@@ -111,9 +95,8 @@ pub fn text_key(text: &str) -> String {
 /// expected identity, plus the dirty flag decision 10 asks for (a full
 /// rewrite happens only after a command that actually missed).
 pub struct Cache {
-    /// The stamp the entries were read against — the stamp [`render`] writes
-    /// back out. The EMPTY string is the stamp of a cache that is DISABLED
-    /// (an id the registry does not list).
+    /// The stamp the entries were read against — the stamp [`render`] writes back out.
+    /// The EMPTY string is the stamp of a cache that is DISABLED (an id the registry does not list).
     identity: String,
     /// `text_key -> embedding`, in the order of the walk the file is
     /// rendered in ([`render`] sorts, so the file is stable).
@@ -141,14 +124,9 @@ impl Cache {
 
     /// Read the whole text of a sidecar, expecting the stamp `identity`.
     ///
-    /// Comments and blank lines are skipped; the `# identity:` line is the
-    /// wholesale guard of decision 4 — a stamp that differs from `identity`
-    /// (or a file WITHOUT a stamp, which nothing here ever wrote) ignores
-    /// the file and answers [`Cache::empty`]. Every other row is decoded by
-    /// the shared CSV codec and validated: 3 columns, a 20-hex lowercase
-    /// key, a `dim` that equals the number of `f32` values in the embedding.
-    /// A row that fails ANY of that is skipped and counted, never an abort,
-    /// never a panic (decision 5).
+    /// Comments and blank lines are skipped; the `# identity:` line is the wholesale guard of decision 4 — a stamp that differs from `identity` (or a file WITHOUT a stamp, which nothing here ever wrote) ignores the file and answers [`Cache::empty`].
+    /// Every other row is decoded by the shared CSV codec and validated: 3 columns, a 20-hex lowercase key, a `dim` that equals the number of `f32` values in the embedding.
+    /// A row that fails ANY of that is skipped and counted, never an abort, never a panic (decision 5).
     pub fn parse(text: &str, identity: &str) -> Cache {
         let mut cache = Cache::empty(identity);
         // The stamp line must be SEEN (and match) before a single entry of
@@ -219,10 +197,8 @@ impl Cache {
                     }
                 }
             }
-            // The width the row CLAIMS and the width it ACTUALLY holds must
-            // agree: a truncated or padded row is a corrupt row. (The width
-            // the current TREE asks for is guarded by the classifier — see
-            // the miss path of [`crate::technical::category_classifier`].)
+            // The width the row CLAIMS and the width it ACTUALLY holds must agree: a truncated or padded row is a corrupt row.
+            // (The width the current TREE asks for is guarded by the classifier — see the miss path of [`crate::technical::category_classifier`].)
             if broken || vector.len() != dim {
                 cache.skipped += 1;
                 continue;
@@ -236,11 +212,8 @@ impl Cache {
         return cache;
     }
 
-    /// The file the parse read, byte for byte: the two comment lines, then
-    /// one row per entry IN KEY ORDER (deterministic, so a
-    /// render→parse→render round trip is byte-identical). Floats go through
-    /// Rust's `Display` — the shortest text that reads back as the very
-    /// same `f32`.
+    /// The file the parse read, byte for byte: the two comment lines, then one row per entry IN KEY ORDER (deterministic, so a render→parse→render round trip is byte-identical).
+    /// Floats go through Rust's `Display` — the shortest text that reads back as the very same `f32`.
     pub fn render(&self) -> String {
         let mut text = String::new();
         text.push_str("# columns: text_key;dim;embedding\n");
@@ -265,10 +238,8 @@ impl Cache {
             let fields = vec![key.to_string(), vector.len().to_string(), numbers.join(" ")];
             match render_record(&fields) {
                 Err(_) => {
-                    // Unreachable by construction: a hex key, a decimal
-                    // width and space-separated numbers carry no `;`, no
-                    // `"` and no line break. A row that COULD not be
-                    // rendered is a row this module never produced.
+                    // Unreachable by construction: a hex key, a decimal width and space-separated numbers carry no `;`, no `"` and no line break.
+                    // A row that COULD not be rendered is a row this module never produced.
                     continue;
                 }
                 Ok(record) => {
@@ -320,10 +291,8 @@ impl Cache {
     }
 }
 
-/// Whether `text` is exactly [`HEX_CHARS`] LOWERCASE hex characters — the
-/// key shape [`text_key`] produces. An UPPERCASE key is a corrupt row: the
-/// key is a digest, not a thing a hand editor should be able to get away
-/// with typing.
+/// Whether `text` is exactly [`HEX_CHARS`] LOWERCASE hex characters — the key shape [`text_key`] produces.
+/// An UPPERCASE key is a corrupt row: the key is a digest, not a thing a hand editor should be able to get away with typing.
 fn is_hex_key(text: &str) -> bool {
     if text.len() != HEX_CHARS {
         return false;
@@ -337,8 +306,8 @@ fn is_hex_key(text: &str) -> bool {
 }
 
 // ============================================================================
-// Tests: text in, text out — a file the cache never opens. The wiring to
-// the CLASSIFIER (load, score, persist) is the tests of `category_classifier`.
+// Tests: text in, text out — a file the cache never opens.
+// The wiring to the CLASSIFIER (load, score, persist) is the tests of `category_classifier`.
 // ============================================================================
 
 /// The identity stamp of the DEFAULT model, recomputed the way [`identity`]

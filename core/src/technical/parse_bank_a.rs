@@ -1,16 +1,8 @@
 //! The built-in importer of plan item 4.2: a parser for the statement layout of
 //! fixture bank A (`testdata/bank_a.pdf`).
 //!
-//! Per `doc/architecture/architecture.md` ("Import & Extraction") phin has two
-//! built-in statement readers; this is the one of them that reads layout A, i.e.
-//! `DD.MM.YYYY` dates, German amount spelling (`1.234,56`), trailing ` EUR`, and
-//! the whole description in one column. It is built on
-//! [`crate::technical::pdf_text`] (plan item 4.1) and nothing else: date and
-//! amount normalization are delegated to [`crate::domain::date`] and
-//! [`crate::domain::money`], the record is built with
-//! [`crate::domain::transaction::from_parts`] (the importer constructor, never a
-//! minor-unit count), and the provisional id comes from
-//! [`crate::technical::id::transaction_base_id`].
+//! Per `doc/architecture/architecture.md` ("Import & Extraction") phin has two built-in statement readers; this is the one of them that reads layout A, i.e. `DD.MM.YYYY` dates, German amount spelling (`1.234,56`), trailing ` EUR`, and the whole description in one column.
+//! It is built on [`crate::technical::pdf_text`] (plan item 4.1) and nothing else: date and amount normalization are delegated to [`crate::domain::date`] and [`crate::domain::money`], the record is built with [`crate::domain::transaction::from_parts`] (the importer constructor, never a minor-unit count), and the provisional id comes from [`crate::technical::id::transaction_base_id`].
 //!
 //! Two things are deliberately NOT done here:
 //!
@@ -27,10 +19,8 @@
 //!   it (user decision I2, which supersedes planning decision 18). A later,
 //!   specified heuristic would fill the slot in this file and nowhere else.
 //!
-//! The parser is permissive in one direction only: a statement whose rows do not
-//! fit the layout produces a typed [`BankRowWarning`] naming the line and keeps
-//! the rest of the file, and a text that is not a bank A statement at all is
-//! reported as such but still parsed. It never panics and never writes anything.
+//! The parser is permissive in one direction only: a statement whose rows do not fit the layout produces a typed [`BankRowWarning`] naming the line and keeps the rest of the file, and a text that is not a bank A statement at all is reported as such but still parsed.
+//! It never panics and never writes anything.
 
 use std::path::Path;
 
@@ -53,9 +43,8 @@ const STATEMENT_MARKER: &str = "Bank A AG";
 
 /// A problem on one specific line of the statement text.
 ///
-/// `line` is 1-based, except for the whole-file problems (e.g. "this is not a
-/// bank A statement"), which use line 0. `text` is the offending line as read,
-/// so a reviewer can find it in the source document.
+/// `line` is 1-based, except for the whole-file problems (e.g. "this is not a bank A statement"), which use line 0.
+/// `text` is the offending line as read, so a reviewer can find it in the source document.
 #[derive(Debug, Eq, PartialEq)]
 pub struct BankRowWarning {
     /// 1-based line number, or 0 for a statement-wide problem.
@@ -77,12 +66,8 @@ pub struct ParseReport {
 /// Read the PDF at `path` with [`crate::technical::pdf_text::extract_text`] and
 /// parse it as a bank A statement.
 ///
-/// `source` is the provenance string stored in the record (production passes the
-/// file name, e.g. `bank_a.pdf`); [`crate::technical::id::source_basename`]
-/// normalizes a path later, so passing a full path still hashes to the same id.
-/// A missing `pdftotext` or an unreadable file is the typed [`PdfTextError`] of
-/// plan item 4.1, which plan item 4.4/4.8 maps to the `converter-missing` or
-/// `io` error code.
+/// `source` is the provenance string stored in the record (production passes the file name, e.g. `bank_a.pdf`); [`crate::technical::id::source_basename`] normalizes a path later, so passing a full path still hashes to the same id.
+/// A missing `pdftotext` or an unreadable file is the typed [`PdfTextError`] of plan item 4.1, which plan item 4.4/4.8 maps to the `converter-missing` or `io` error code.
 pub fn parse_bank_a(path: &Path, source: &str) -> Result<ParseReport, PdfTextError> {
     let text = match extract_text(path) {
         Err(reason) => {
@@ -93,13 +78,11 @@ pub fn parse_bank_a(path: &Path, source: &str) -> Result<ParseReport, PdfTextErr
     return Ok(parse_bank_a_text(&text, source));
 }
 
-/// Parse the extracted text of a bank A statement. Pure: the same text and the
-/// same `source` yield a byte-identical [`ParseReport`].
+/// Parse the extracted text of a bank A statement.
+/// Pure: the same text and the same `source` yield a byte-identical [`ParseReport`].
 ///
-/// A line is a candidate row when it starts with a `DD.MM.YYYY` date; every
-/// other line (statement header, table header, summary, `Total:` line, blank
-/// line, form feed) is skipped silently. A candidate row whose date, amount or
-/// record cannot be built becomes a [`BankRowWarning`] and the parse continues.
+/// A line is a candidate row when it starts with a `DD.MM.YYYY` date; every other line (statement header, table header, summary, `Total:` line, blank line, form feed) is skipped silently.
+/// A candidate row whose date, amount or record cannot be built becomes a [`BankRowWarning`] and the parse continues.
 pub fn parse_bank_a_text(text: &str, source: &str) -> ParseReport {
     let mut report = ParseReport {
         transactions: Vec::new(),
@@ -142,9 +125,8 @@ pub fn parse_bank_a_text(text: &str, source: &str) -> ParseReport {
     return report;
 }
 
-/// True when `line` begins with a `DD.MM.YYYY` date token, the only marker of a
-/// statement row in layout A. Headers, summaries and the `Total:` line cannot
-/// satisfy it, which is why they are skipped without a warning.
+/// True when `line` begins with a `DD.MM.YYYY` date token, the only marker of a statement row in layout A.
+/// Headers, summaries and the `Total:` line cannot satisfy it, which is why they are skipped without a warning.
 fn starts_with_date(line: &str) -> bool {
     let mut parts = line.split_whitespace();
     match parts.next() {
@@ -180,11 +162,8 @@ fn looks_like_layout_a_date(token: &str) -> bool {
 /// Turn one candidate row (already date-first) into a transaction, or a human
 /// readable reason it is not one.
 ///
-/// The leading date token is cut off, the trailing ` EUR` / `€` marker is
-/// stripped, and the last remaining token is the amount; everything between is
-/// the description. Currency symbols are stripped here, before
-/// [`crate::domain::money::parse`] sees the token, so the parser itself never
-/// knows a currency symbol.
+/// The leading date token is cut off, the trailing ` EUR` / `€` marker is stripped, and the last remaining token is the amount; everything between is the description.
+/// Currency symbols are stripped here, before [`crate::domain::money::parse`] sees the token, so the parser itself never knows a currency symbol.
 fn build_row(line: &str, source: &str) -> Result<Transaction, String> {
     // Strip the printed currency marker of layout A first (case-sensitive
     // `EUR`, with `€` tolerated as the other spelling of the same field), then
@@ -238,12 +217,8 @@ fn build_row(line: &str, source: &str) -> Result<Transaction, String> {
     // value from being re-scaled (see the INVARIANT of `domain::transaction`).
     let canonical_amount = money_print(amount);
 
-    // The counterparty slot stays empty: `doc/architecture/data-files.md`,
-    // section "`transactions.csv`", documents the counterparty column as the
-    // name "as recognized by the importer", and the `counterparty` field of
-    // `crate::domain::transaction::Transaction` documents it as "empty when
-    // unknown". This importer recognizes no counterparty, so nothing goes in;
-    // the description is not copied here (user decision I2).
+    // The counterparty slot stays empty: `doc/architecture/data-files.md`, section "`transactions.csv`", documents the counterparty column as the name "as recognized by the importer", and the `counterparty` field of `crate::domain::transaction::Transaction` documents it as "empty when unknown".
+    // This importer recognizes no counterparty, so nothing goes in; the description is not copied here (user decision I2).
     let counterparty = String::new();
     let built = match transaction_from_parts(
         "",
@@ -401,12 +376,9 @@ fn fixture_a_yields_exact_transactions() {
         assert!(row.source == "bank_a.pdf");
     }
 
-    // The provisional ids: the base id of the fields THIS parser produced
-    // (sha256 of `date|amount-minor-units|EUR|description||bank_a.pdf`, first
-    // 10 hex, counterparty slot empty). They differ from the hand-annotated ids
-    // of `testdata/transactions.csv`, which no Phase-4 parser can derive (see
-    // the findings log); the fixture bytes stay untouched. No occurrence
-    // suffix is ever invented here.
+    // The provisional ids: the base id of the fields THIS parser produced (sha256 of `date|amount-minor-units|EUR|description||bank_a.pdf`, first 10 hex, counterparty slot empty).
+    // They differ from the hand-annotated ids of `testdata/transactions.csv`, which no Phase-4 parser can derive (see the findings log); the fixture bytes stay untouched.
+    // No occurrence suffix is ever invented here.
     let ids: Vec<&str> = report
         .transactions
         .iter()

@@ -1,40 +1,18 @@
 //! The merge-on-read view of the store — plan item 2.6.
 //!
-//! [`read_view`] opens the store's data directory and returns what the store
-//! MEANS, without ever changing what it HOLDS: it reads `transactions.csv`
-//! with [`crate::technical::store_transactions::read`], `annotations.csv` and
-//! `overrides.csv` with [`crate::technical::store_sidefiles`], and the `rules/`
-//! directory, then derives each transaction's category by calling
-//! [`crate::domain::classify::classify`]. Not one byte is written back: the
-//! view is read-only, so two consecutive reads return identical results
-//! (`doc/architecture/data-files.md`, "facts, never edited in place" —
-//! precedence lives in the read, not in the file).
+//! [`read_view`] opens the store's data directory and returns what the store MEANS, without ever changing what it HOLDS: it reads `transactions.csv` with [`crate::technical::store_transactions::read`], `annotations.csv` and `overrides.csv` with [`crate::technical::store_sidefiles`], and the `rules/` directory, then derives each transaction's category by calling [`crate::domain::classify::classify`].
+//! Not one byte is written back: the view is read-only, so two consecutive reads return identical results (`doc/architecture/data-files.md`, "facts, never edited in place" — precedence lives in the read, not in the file).
 //!
 //! RULE ORDER (decision 9, `doc/architecture/data-files.md` "rules/*"): files
-//! under `rules/` are taken in LEXICAL filename order, which is the numeric
-//! prefix order the contract fixes (`10-built-in.rules` before `50-user.rules`
-//! before `90-learned.txt`), and BOTH extensions are accepted — the user
-//! convention `.rules` and the core-appended learned file `.txt`. Their rules
-//! are concatenated in that order, so the LAST-wins scan in
-//! [`crate::domain::classify::classify`] gives learned > user > built-in
-//! without this module knowing anything but the filename order.
+//! under `rules/` are taken in LEXICAL filename order, which is the numeric prefix order the contract fixes (`10-built-in.rules` before `50-user.rules` before `90-learned.txt`), and BOTH extensions are accepted — the user convention `.rules` and the core-appended learned file `.txt`.
+//! Their rules are concatenated in that order, so the LAST-wins scan in [`crate::domain::classify::classify`] gives learned > user > built-in without this module knowing anything but the filename order.
 //!
-//! ORPHANS AND DANGLING REFS (decision 10: typed return values, no events):
-//! an override naming no stored transaction id comes back in
-//! [`View::orphan_overrides`] — [`crate::technical::store_sidefiles::read_overrides`]
-//! already reports it, this module only forwards it — and an annotation whose
-//! non-empty `ref` names no stored transaction id comes back in
-//! [`View::dangling_refs`]. An EMPTY `ref` is the orphan/pending form of
-//! `annotations.csv` (`doc/architecture/data-files.md`, section
-//! "`annotations.csv`", the `ref` column), not a dangling one,
-//! so it is not reported. Both checks use EXACT id equality, the same comparison
-//! [`crate::domain::classify::classify`] applies.
+//! ORPHANS AND DANGLING REFS (decision 10: typed return values, no events): an override naming no stored transaction id comes back in [`View::orphan_overrides`] — [`crate::technical::store_sidefiles::read_overrides`] already reports it, this module only forwards it — and an annotation whose non-empty `ref` names no stored transaction id comes back in [`View::dangling_refs`].
+//! An EMPTY `ref` is the orphan/pending form of `annotations.csv` (`doc/architecture/data-files.md`, section "`annotations.csv`", the `ref` column), not a dangling one, so it is not reported.
+//! Both checks use EXACT id equality, the same comparison [`crate::domain::classify::classify`] applies.
 //!
-//! A file that cannot be opened contributes no text: the store may legitimately
-//! be empty before the first import. A line that fails to parse is counted in
-//! [`View::corrupt_lines`] (the per-line detail stays with the store readers),
-//! and a rule file that fails to parse contributes its [`crate::domain::rule::RuleError`]
-//! to [`View::rule_errors`] instead of half its rules.
+//! A file that cannot be opened contributes no text: the store may legitimately be empty before the first import.
+//! A line that fails to parse is counted in [`View::corrupt_lines`] (the per-line detail stays with the store readers), and a rule file that fails to parse contributes its [`crate::domain::rule::RuleError`] to [`View::rule_errors`] instead of half its rules.
 
 use super::category_classifier::CategoryScorer;
 use super::store_sidefiles::read_annotations;
@@ -97,11 +75,8 @@ fn read_optional(path: &std::path::Path) -> String {
 
 /// The rules of one `rules/` directory, in lexical filename order.
 ///
-/// Only regular files whose name ends in `.rules` or `.txt` are read
-/// (decision 9); the lexical sort of the names is the numeric-prefix order the
-/// contract fixes. A file whose text does not parse yields its
-/// [`crate::domain::rule::RuleError`] and contributes no rules at all, so a
-/// malformed file cannot silently reorder the rules after it.
+/// Only regular files whose name ends in `.rules` or `.txt` are read (decision 9); the lexical sort of the names is the numeric-prefix order the contract fixes.
+/// A file whose text does not parse yields its [`crate::domain::rule::RuleError`] and contributes no rules at all, so a malformed file cannot silently reorder the rules after it.
 fn load_rules(dir: &std::path::Path) -> (Vec<Rule>, Vec<RuleError>) {
     let mut names = Vec::<std::path::PathBuf>::new();
     match std::fs::read_dir(dir) {
@@ -144,12 +119,8 @@ fn load_rules(dir: &std::path::Path) -> (Vec<Rule>, Vec<RuleError>) {
 /// Read the whole store below `dir` and return what it means; read-only and
 /// deterministic.
 ///
-/// `dir` holds `transactions.csv`, `annotations.csv`, `overrides.csv` and the
-/// `rules/` directory (`doc/architecture/data-files.md`). Every stored
-/// transaction becomes one [`Entry`] whose category is derived by
-/// [`crate::domain::classify::classify`] from the rules of `rules/` and the
-/// overrides on file, so an override beats a rule and a later rule file beats
-/// an earlier one without any store file being rewritten.
+/// `dir` holds `transactions.csv`, `annotations.csv`, `overrides.csv` and the `rules/` directory (`doc/architecture/data-files.md`).
+/// Every stored transaction becomes one [`Entry`] whose category is derived by [`crate::domain::classify::classify`] from the rules of `rules/` and the overrides on file, so an override beats a rule and a later rule file beats an earlier one without any store file being rewritten.
 ///
 /// RULES AND OVERRIDES ONLY: the decision model is NOT consulted here —
 /// [`read_view_with`] is where the model of D30 joins, and this stays its
@@ -169,12 +140,8 @@ pub fn read_view(dir: &std::path::Path) -> View {
 /// survive: this function writes not one byte, and the category is whatever
 /// the next read derives again).
 ///
-/// THE PRECEDENCE (D30, and the review focus of T5): the model is consulted
-/// ONLY for rows the override and every rule left `Unknown` — a row a rule
-/// classifies NEVER reaches the scorer — and a below-threshold score (or a
-/// scorer answering [`None`]) leaves the row `Unknown`, the model's "none"
-/// option. A `None` classifier (no `classifier.model`, D17) is exactly
-/// [`read_view`]: `threshold` means nothing without a scorer.
+/// THE PRECEDENCE (D30, and the review focus of T5): the model is consulted ONLY for rows the override and every rule left `Unknown` — a row a rule classifies NEVER reaches the scorer — and a below-threshold score (or a scorer answering [`None`]) leaves the row `Unknown`, the model's "none" option.
+/// A `None` classifier (no `classifier.model`, D17) is exactly [`read_view`]: `threshold` means nothing without a scorer.
 ///
 /// Scoring happens in batches (issue #20), order-preserving: every text
 /// pass A left `Unknown` goes to the scorer in ONE `score_batch` call, and
@@ -226,11 +193,8 @@ pub fn read_view_with(
             category: category,
         });
     }
-    // PASS B: the whole batch of still-`Unknown` texts through the scorer's
-    // batch fast path (issue #20), then the gate at each remembered entry
-    // position. Zero remembered rows means NO scorer call at all, and a
-    // `None` answer at a position leaves that row `Unknown` without
-    // shifting any other.
+    // PASS B: the whole batch of still-`Unknown` texts through the scorer's batch fast path (issue #20), then the gate at each remembered entry position.
+    // Zero remembered rows means NO scorer call at all, and a `None` answer at a position leaves that row `Unknown` without shifting any other.
     match classifier {
         None => {}
         Some(scorer) => {
@@ -313,14 +277,8 @@ const RULES_TEXT: &str = "REWE MARKT -> food:supermarket\n";
 const SCRATCH_PARENT: &str = "test-scratch-view";
 
 /// The scratch ROOT of one test PROCESS: `test-scratch-view/p<process id>`.
-/// The module-private parent alone is NOT collision-proof: `cargo test` runs
-/// the test binary with the PACKAGE directory as its working directory, so
-/// TWO concurrent `cargo test` runs of this workspace (GitHub issue #11)
-/// read and write the SAME `test-scratch-view/<name>` — one run's cleanup
-/// deletes what the other is still comparing. The PROCESS ID segment is what
-/// no other run can name, and it sits BELOW the module's own parent, so the
-/// module-private-parent rule and the hygiene gate (`find . -name
-/// 'test-scratch*'` reads EMPTY after a green run) both still hold.
+/// The module-private parent alone is NOT collision-proof: `cargo test` runs the test binary with the PACKAGE directory as its working directory, so TWO concurrent `cargo test` runs of this workspace (GitHub issue #11) read and write the SAME `test-scratch-view/<name>` — one run's cleanup deletes what the other is still comparing.
+/// The PROCESS ID segment is what no other run can name, and it sits BELOW the module's own parent, so the module-private-parent rule and the hygiene gate (`find . -name 'test-scratch*'` reads EMPTY after a green run) both still hold.
 #[cfg(test)]
 fn scratch_root() -> std::path::PathBuf {
     return std::path::PathBuf::from(SCRATCH_PARENT).join(format!("p{}", std::process::id()));
@@ -333,14 +291,9 @@ fn scratch_root() -> std::path::PathBuf {
 /// the cycle-2 review reproduced under genuinely concurrent
 /// `cargo test --workspace` runs of GitHub issue #11.
 
-/// How many times [`create_scratch_dir`] tries to build its directory, and
-/// how many milliseconds it waits between two attempts. The retry SHAPE is
-/// the one `transport_cfg.rs`'s `scratch_dir` proved against the
-/// parent-level race of the review of plan item 3.6b; the VERIFICATION of
-/// the leaf after every attempt and the fail-loud at the end are what the
-/// cycle-2 review of GitHub issue #11 added. FIVE attempts BOUND the loop
-/// so a genuine failure cannot spin, and the sleep sits ONLY between two
-/// attempts.
+/// How many times [`create_scratch_dir`] tries to build its directory, and how many milliseconds it waits between two attempts.
+/// The retry SHAPE is the one `transport_cfg.rs`'s `scratch_dir` proved against the parent-level race of the review of plan item 3.6b; the VERIFICATION of the leaf after every attempt and the fail-loud at the end are what the cycle-2 review of GitHub issue #11 added.
+/// FIVE attempts BOUND the loop so a genuine failure cannot spin, and the sleep sits ONLY between two attempts.
 #[cfg(test)]
 const SCRATCH_CREATE_ATTEMPTS: u64 = 5;
 
@@ -348,18 +301,11 @@ const SCRATCH_CREATE_ATTEMPTS: u64 = 5;
 #[cfg(test)]
 const SCRATCH_CREATE_SLEEP_MS: u64 = 20;
 
-/// Sweep this module's scratch PARENT down to the `p<pid>` segments of
-/// processes that are GONE (GitHub issue #11, cycle-2 review). A run that
-/// crashed or was killed never runs its own cleanup, so its whole segment
-/// stays below the parent forever and the hygiene gate (`find . -name
-/// 'test-scratch*'` reads EMPTY) remains broken until someone deletes the
-/// residue by hand. The sweep therefore runs at the entry of EVERY creation
-/// of this module. It removes NOTHING but an entry whose WHOLE name is
-/// `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before
-/// the removal, so the segment of a LIVE process (another concurrent
-/// `cargo test` run of this workspace, or this very process's own segment)
-/// is never reachable. If `/proc` cannot be read at all, liveness cannot be
-/// told and the sweep does NOTHING rather than guess.
+/// Sweep this module's scratch PARENT down to the `p<pid>` segments of processes that are GONE (GitHub issue #11, cycle-2 review).
+/// A run that crashed or was killed never runs its own cleanup, so its whole segment stays below the parent forever and the hygiene gate (`find . -name 'test-scratch*'` reads EMPTY) remains broken until someone deletes the residue by hand.
+/// The sweep therefore runs at the entry of EVERY creation of this module.
+/// It removes NOTHING but an entry whose WHOLE name is `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before the removal, so the segment of a LIVE process (another concurrent `cargo test` run of this workspace, or this very process's own segment) is never reachable.
+/// If `/proc` cannot be read at all, liveness cannot be told and the sweep does NOTHING rather than guess.
 #[cfg(test)]
 fn sweep_dead_scratch_segments() {
     match std::fs::metadata("/proc") {
@@ -402,14 +348,8 @@ fn sweep_dead_scratch_segments() {
         if pid == std::process::id() {
             continue;
         }
-        // `/proc/<pid>` read again IMMEDIATELY before the removal: only a
-        // pid with NO entry ANY MORE counts as dead. The window in
-        // which the kernel hands that exact pid NUMBER to a new process
-        // between this check and the removal cannot be closed from user
-        // space and is inherited by any pid-based sweep on Linux — which
-        // is exactly why this sweep is a HYGIENE mechanism (reclaiming
-        // crash residue) and NEVER something a test's correctness
-        // depends on.
+        // `/proc/<pid>` read again IMMEDIATELY before the removal: only a pid with NO entry ANY MORE counts as dead.
+        // The window in which the kernel hands that exact pid NUMBER to a new process between this check and the removal cannot be closed from user space and is inherited by any pid-based sweep on Linux — which is exactly why this sweep is a HYGIENE mechanism (reclaiming crash residue) and NEVER something a test's correctness depends on.
         match std::fs::metadata(format!("/proc/{pid}")) {
             Ok(_) => continue,
             Err(_) => {}
@@ -782,11 +722,8 @@ fn fixture_rules_and_categories_drive_classification() {
 }
 
 // ============================================================================
-// Tests: the DECISION MODEL of D30 — the LAST rung of the read view, gated
-// by the threshold of D18, consulted only for rows the first two rungs left
-// `Unknown`. The scorer is a fixed TABLE of exact texts — the stub answers
-// the texts [`read_view_with`] builds (description, single space,
-// counterparty, trimmed), so the assertion pins the text SHAPE too.
+// Tests: the DECISION MODEL of D30 — the LAST rung of the read view, gated by the threshold of D18, consulted only for rows the first two rungs left `Unknown`.
+// The scorer is a fixed TABLE of exact texts — the stub answers the texts [`read_view_with`] builds (description, single space, counterparty, trimmed), so the assertion pins the text SHAPE too.
 // ============================================================================
 
 #[cfg(test)]
@@ -906,12 +843,8 @@ fn read_view_without_scorer_is_rules_only() {
 
 #[test]
 fn a_batch_of_65_unknown_rows_scores_all_rows() {
-    // Issue #20's TWO-PHASE read through the view: MORE still-`Unknown`
-    // rows than one chunk — 65 rows, two alternating texts — and every
-    // row keeps its OWN answer: an answer spliced one position off would
-    // flip one of the alternating rows. The `Classifier`'s chunk split
-    // itself is pinned by the classifier tests in `category_classifier`;
-    // this `StubScorer` default-routes `score_batch` through `score`.
+    // Issue #20's TWO-PHASE read through the view: MORE still-`Unknown` rows than one chunk — 65 rows, two alternating texts — and every row keeps its OWN answer: an answer spliced one position off would flip one of the alternating rows.
+    // The `Classifier`'s chunk split itself is pinned by the classifier tests in `category_classifier`; this `StubScorer` default-routes `score_batch` through `score`.
     let store = make_store("view-model-batch");
     let mut lines =
         String::from("# columns: id;date;amount;currency;description;counterparty;source\n");

@@ -1,13 +1,9 @@
 //! Dates as normalized `YYYY-MM-DD` strings.
 //!
-//! The fixture bank statements write dates in two layouts: layout A
-//! (`bank_a.pdf`) uses `DD.MM.YYYY`, layout B (`bank_b1.pdf`, `bank_b2.pdf`)
-//! uses `YYYY-MM-DD`. Those are the only accepted input formats. Slash-form
-//! dates such as `01/02/2024` are ambiguous between day-first and month-first
-//! reading and occur in no fixture layout, so they are rejected with an
-//! explicit [`ParseError::Ambiguous`] instead of being guessed. Inputs that are
-//! well-formed but impossible on the calendar (e.g. `31.02.2024`) get
-//! [`ParseError::InvalidDate`]; everything else gets [`ParseError::Malformed`].
+//! The fixture bank statements write dates in two layouts: layout A (`bank_a.pdf`) uses `DD.MM.YYYY`, layout B (`bank_b1.pdf`, `bank_b2.pdf`) uses `YYYY-MM-DD`.
+//! Those are the only accepted input formats.
+//! Slash-form dates such as `01/02/2024` are ambiguous between day-first and month-first reading and occur in no fixture layout, so they are rejected with an explicit [`ParseError::Ambiguous`] instead of being guessed.
+//! Inputs that are well-formed but impossible on the calendar (e.g. `31.02.2024`) get [`ParseError::InvalidDate`]; everything else gets [`ParseError::Malformed`].
 //! Every rejection is a typed error, never a panic.
 
 /// Reason a date string could not be read as a normalized date.
@@ -27,16 +23,14 @@ pub enum ParseError {
 
 /// Parse a date string into the canonical `YYYY-MM-DD` storage form.
 ///
-/// Accepts the two fixture layouts: `DD.MM.YYYY` (layout A) and `YYYY-MM-DD`
-/// (layout B). `"03.01.2024"` and `"2024-01-03"` both yield `"2024-01-03"`.
-/// Fields must have exactly the widths the layout prescribes; the calendar
-/// date must exist, leap years included.
+/// Accepts the two fixture layouts: `DD.MM.YYYY` (layout A) and `YYYY-MM-DD` (layout B).
+/// `"03.01.2024"` and `"2024-01-03"` both yield `"2024-01-03"`.
+/// Fields must have exactly the widths the layout prescribes; the calendar date must exist, leap years included.
 ///
 /// Surrounding whitespace is NOT tolerated: the input must be a strict token
 /// in one of the accepted layouts, so `"2024-01-03 "` and `" 2024-01-03"` are
-/// [`ParseError::Malformed`]. Whitespace stripping is the importer/technical
-/// layer's job, not this parser's; leniency here would mask PDF text-extraction
-/// noise.
+/// [`ParseError::Malformed`].
+/// Whitespace stripping is the importer/technical layer's job, not this parser's; leniency here would mask PDF text-extraction noise.
 pub fn parse(body: &str) -> Result<String, ParseError> {
     if body.len() == 0 {
         return Err(ParseError::Malformed);

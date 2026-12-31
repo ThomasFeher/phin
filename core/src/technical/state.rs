@@ -1,17 +1,10 @@
 //! The import markers of `state/markers.csv` — plan item 2.7.
 //!
-//! One marker per source file (`path;mtime;size;offset`) lets the mail
-//! importer resume incrementally: an unchanged source file is SKIPPED, a
-//! changed one REPROCESSED from its recorded byte offset. The contract is
-//! `doc/architecture/data-files.md`, section "`state/`": the file uses the
-//! 2.1 codec of [`crate::technical::csv`] with columns
-//! `path;mtime;size;offset`, documented in a `# columns:` comment.
+//! One marker per source file (`path;mtime;size;offset`) lets the mail importer resume incrementally: an unchanged source file is SKIPPED, a changed one REPROCESSED from its recorded byte offset.
+//! The contract is `doc/architecture/data-files.md`, section "`state/`": the file uses the 2.1 codec of [`crate::technical::csv`] with columns `path;mtime;size;offset`, documented in a `# columns:` comment.
 //!
-//! Style follows [`crate::technical::store_sidefiles`]: text in, text out,
-//! NO I/O; the file is append-only and the LAST record for a path wins on
-//! read. A corrupt marker file is the plan's "treated as empty with a
-//! warning": [`read_markers`] returns an EMPTY marker set plus typed
-//! [`MarkerWarning`]s, never a panic.
+//! Style follows [`crate::technical::store_sidefiles`]: text in, text out, NO I/O; the file is append-only and the LAST record for a path wins on read.
+//! A corrupt marker file is the plan's "treated as empty with a warning": [`read_markers`] returns an EMPTY marker set plus typed [`MarkerWarning`]s, never a panic.
 
 use super::csv::CodecError;
 use super::csv::Line;
@@ -58,10 +51,8 @@ pub enum ImportDecision {
 /// Read the whole text of a `state/markers.csv` file into document lines,
 /// markers and warnings.
 ///
-/// Comments stay verbatim IN POSITION so [`write_markers`] round-trips the
-/// file; records must hold [`MARKER_COLUMN_COUNT`] numeric fields. Corruption
-/// never aborts or panics, but it empties the marker set — the plan's
-/// "treated as empty with a warning" — while the lines still round-trip.
+/// Comments stay verbatim IN POSITION so [`write_markers`] round-trips the file; records must hold [`MARKER_COLUMN_COUNT`] numeric fields.
+/// Corruption never aborts or panics, but it empties the marker set — the plan's "treated as empty with a warning" — while the lines still round-trip.
 pub fn read_markers(text: &str) -> (Vec<Line>, Vec<Marker>, Vec<MarkerWarning>) {
     match read_document(&text) {
         Err(reason) => {
@@ -102,10 +93,8 @@ pub fn read_markers(text: &str) -> (Vec<Line>, Vec<Marker>, Vec<MarkerWarning>) 
     }
 }
 
-/// Render document lines read by [`read_markers`] back into `state/markers.csv`
-/// text: comments verbatim, records encoded by the codec. Delegates to
-/// [`super::csv::write_document`]; a round trip over fixture-shape text is
-/// byte-identical.
+/// Render document lines read by [`read_markers`] back into `state/markers.csv` text: comments verbatim, records encoded by the codec.
+/// Delegates to [`super::csv::write_document`]; a round trip over fixture-shape text is byte-identical.
 pub fn write_markers(lines: &Vec<Line>) -> Result<String, CodecError> {
     return write_document(lines);
 }
@@ -155,8 +144,7 @@ pub enum AppendOutcome {
 /// Append one marker line to the text of a `state/markers.csv` file.
 ///
 /// Text in, text out — no I/O; the existing text stays an untouched prefix.
-/// SKIPPED only when the EXACT marker is already known; a NEWER marker for a
-/// path on file is appended, so the last-wins read above sees it.
+/// SKIPPED only when the EXACT marker is already known; a NEWER marker for a path on file is appended, so the last-wins read above sees it.
 pub fn append_marker(text: &str, marker: &Marker) -> Result<(String, AppendOutcome), CodecError> {
     let (_, markers, _) = read_markers(text);
     for known in markers {

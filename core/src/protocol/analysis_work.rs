@@ -4,17 +4,9 @@
 //! rendered as Markdown or HTML; PDF and LibreOffice/ODS output is delegated to
 //! external converters.").
 //!
-//! [`interpret::WiredNowhere`] refused `report` and `analyze` with the
-//! `plugin-failed` code naming plan item 5.8; this module is what they
-//! deferred. [`AnalysisWork`] is the [`interpret::Work`] the production daemon
-//! and pipe sessions are handed (see `core/src/main.rs`): it owns the two
-//! analysis verbs, drives each through plan 3.3's [`writer`] primitives exactly
-//! the way [`crate::protocol::import_work::ImportWork`] drives `import` (the wired-phase
-//! precedent `interpret.rs` pins), and delegates EVERY other verb to the
-//! untouched [`ImportWork`] (decision 21), so the chain is
-//! `AnalysisWork → ImportWork → interpret::WiredNowhere` and the refusal table
-//! of that fallback stays the contract it is. The [`interpret::Work`] seam is
-//! NOT widened (phase-4 amendment A6 still holds).
+//! [`interpret::WiredNowhere`] refused `report` and `analyze` with the `plugin-failed` code naming plan item 5.8; this module is what they deferred.
+//! [`AnalysisWork`] is the [`interpret::Work`] the production daemon and pipe sessions are handed (see `core/src/main.rs`): it owns the two analysis verbs, drives each through plan 3.3's [`writer`] primitives exactly the way [`crate::protocol::import_work::ImportWork`] drives `import` (the wired-phase precedent `interpret.rs` pins), and delegates EVERY other verb to the untouched [`ImportWork`] (decision 21), so the chain is `AnalysisWork → ImportWork → interpret::WiredNowhere` and the refusal table of that fallback stays the contract it is.
+//! The [`interpret::Work`] seam is NOT widened (phase-4 amendment A6 still holds).
 //!
 //! The command contract is `doc/architecture/core-protocol.md` ("Commands",
 //! "Events", "Cancellation") plus the examples this task's payload keys agree
@@ -27,19 +19,10 @@
 //!   table of the name asked comes first, and the tables the configured
 //!   analysis plugins return follow it, in plugin order and never deduplicated
 //!   (decision 30).
-//! * `list-analyses` answers ONE `result` whose payload key `analyses` holds
-//!   the pairs `name` and `source` (`doc/architecture/core-protocol.md`, the
-//!   example `core-event-result-list-analyses`): every built-in name in
-//!   [`BUILTIN_ANALYSES`] order with the source `builtin`, then every name a
-//!   configured analysis plugin declares in lister order with the source
-//!   `plugin`, a name BOTH sides names riding exactly once as a built-in
-//!   (decision 8). The command reports and routes nothing (decision 10), and a
-//!   broken plugin is a `log` warning that costs nothing.
-//! * `report` answers ONE `result` whose payload keys are `format`, `year`
-//!   (again only when given) and `path`, and writes the rendered document to
-//!   `report/<year>.<ext>` — `report/all.<ext>` when no year was given
-//!   (decision D-B). The path is RELATIVE to the data directory and the ONE
-//!   progress event after the write carries it.
+//! * `list-analyses` answers ONE `result` whose payload key `analyses` holds the pairs `name` and `source` (`doc/architecture/core-protocol.md`, the example `core-event-result-list-analyses`): every built-in name in [`BUILTIN_ANALYSES`] order with the source `builtin`, then every name a configured analysis plugin declares in lister order with the source `plugin`, a name BOTH sides names riding exactly once as a built-in (decision 8).
+//!   The command reports and routes nothing (decision 10), and a broken plugin is a `log` warning that costs nothing.
+//! * `report` answers ONE `result` whose payload keys are `format`, `year` (again only when given) and `path`, and writes the rendered document to `report/<year>.<ext>` — `report/all.<ext>` when no year was given (decision D-B).
+//!   The path is RELATIVE to the data directory and the ONE progress event after the write carries it.
 //! * an unknown analysis name and an unknown report format are answered by the
 //!   documented `unknown-command` code naming what is known (decision D-H: no
 //!   new error code appears — the fixed list `core-protocol.md` ("Events")
@@ -130,11 +113,8 @@ const SOURCE_BUILTIN: &str = "builtin";
 /// ([`analysis_host::list_plugin_analyses`], issue #14).
 const SOURCE_PLUGIN: &str = "plugin";
 
-/// The store file holding the category tree, read as TEXT by `list-categories`
-/// (`doc/architecture/data-files.md`, section "`categories.csv`"): the file
-/// order is the display order, so this verb reads the file and never the
-/// derived tree. No shared constant names it (the pattern of `import_work.rs`,
-/// which holds its own four), so this module owns this one.
+/// The store file holding the category tree, read as TEXT by `list-categories` (`doc/architecture/data-files.md`, section "`categories.csv`"): the file order is the display order, so this verb reads the file and never the derived tree.
+/// No shared constant names it (the pattern of `import_work.rs`, which holds its own four), so this module owns this one.
 const CATEGORIES_FILE: &str = "categories.csv";
 
 /// The report format the core renders natively as Markdown.
@@ -150,8 +130,8 @@ pub const FORMAT_PDF: &str = "pdf";
 /// The report format delegated to LibreOffice alone (decision D-E).
 pub const FORMAT_ODS: &str = "ods";
 
-/// The four file extensions of the four formats above. They are NOT the format
-/// names: `markdown` writes a `.md` file.
+/// The four file extensions of the four formats above.
+/// They are NOT the format names: `markdown` writes a `.md` file.
 const EXTENSION_MARKDOWN: &str = "md";
 const EXTENSION_HTML: &str = "html";
 const EXTENSION_PDF: &str = "pdf";
@@ -168,13 +148,8 @@ pub const BUILTIN_ANALYSES: [&str; 4] = [
     analyse_stats::NAME_BIGGEST,
 ];
 
-/// The document path of a report, RELATIVE to the data directory, as
-/// `(relative path, extension)` (decision D-B): `report/<year>.<ext>`, or
-/// `report/all.<ext>` when no year was given (decision 17 — `all` cannot
-/// collide with a four-digit year name). An unknown format is the typed
-/// `None` the caller answers with the `unknown-command` code; NOTHING about
-/// the `report/` directory is decided beyond that point, so a refused format
-/// creates no directory at all.
+/// The document path of a report, RELATIVE to the data directory, as `(relative path, extension)` (decision D-B): `report/<year>.<ext>`, or `report/all.<ext>` when no year was given (decision 17 — `all` cannot collide with a four-digit year name).
+/// An unknown format is the typed `None` the caller answers with the `unknown-command` code; NOTHING about the `report/` directory is decided beyond that point, so a refused format creates no directory at all.
 pub fn report_path(format: &str, year: Option<i64>) -> Option<(String, String)> {
     let extension = match format {
         FORMAT_MARKDOWN => EXTENSION_MARKDOWN,
@@ -218,12 +193,8 @@ pub struct AnalysisWork {
     /// Every verb but `analyze` and `report` (decision 21: the wrapper keeps
     /// the existing chain intact and changes one line at each injection site).
     fallback: ImportWork,
-    /// The test seam for [`export`]'s two converter program names, as
-    /// `(office program, pandoc program)`. [`None`] in production, where
-    /// [`export::convert`] decides for itself; the missing-converter case has to
-    /// be testable without removing programs from `PATH` (planning decision 20,
-    /// the `pdf_text::extract_text_with` precedent), and this build has no
-    /// `PATH` search of its own.
+    /// The test seam for [`export`]'s two converter program names, as `(office program, pandoc program)`.
+    /// [`None`] in production, where [`export::convert`] decides for itself; the missing-converter case has to be testable without removing programs from `PATH` (planning decision 20, the `pdf_text::extract_text_with` precedent), and this build has no `PATH` search of its own.
     program_overrides: Option<(String, String)>,
     /// The CLASSIFIER keys of `phin.toml`, read ONCE at construction
     /// ([`transport_cfg::classifier_or_default`], D17/D18): `model` of `None`
@@ -249,13 +220,8 @@ pub struct AnalysisWork {
     /// The FETCH seam of T11's first-use download
     /// ([`AnalysisWork::classifier_for`]): [`Some`] replaces the PRODUCTION
     /// fetcher (the ureq route [`model_store::ureq_fetch`], handed to
-    /// [`model_store::ensure_model_with`]) so that the first-use fetch — and
-    /// its ABSENCE at construction, i.e. at the start of an interface
-    /// session — is unit-testable WITHOUT a network
-    /// (the `program_overrides` seam's shape, T11's documented choice). The
-    /// seam is the FETCHER only: the cache-verification and one-time
-    /// semantics stay in [`model_store::ensure_model_with`], which is still
-    /// what runs on the seam.
+    /// [`model_store::ensure_model_with`]) so that the first-use fetch — and its ABSENCE at construction, i.e. at the start of an interface session — is unit-testable WITHOUT a network (the `program_overrides` seam's shape, T11's documented choice).
+    /// The seam is the FETCHER only: the cache-verification and one-time semantics stay in [`model_store::ensure_model_with`], which is still what runs on the seam.
     classifier_fetch_test: Option<
         Arc<
             dyn Fn(&str) -> Result<(Option<u64>, Box<dyn std::io::Read + Send>), String>
@@ -314,31 +280,12 @@ impl AnalysisWork {
         };
     }
 
-    /// The session's classifier, ensured, loaded ONCE through the
-    /// [`OnceLock`] slot (T11, amendment C7): the FIRST classifier-using
-    /// command ensures the model cache — the fetch of a cold cache is THIS
-    /// act, not the core start-up's, so the download progress of a ~458 MB
-    /// model streams LIVE through the session's event sink (issue #21, D3-A)
-    /// instead of in front of a handshake — then loads the model from the
-    /// cache, and the tree embeddings travel with the scorer. The SAME
-    /// scorer scores every later `analyze`/`report` of the session, and the
-    /// session never refetches. The returned `Option<String>` is the warning
-    /// the session earns AT MOST ONCE: the slot's ensure or load refusal plus
-    /// the typed complaints of a malformed key — NEVER the download's
-    /// progress content, which streams LIVE (issue #21, D3-A) — handed to the
-    /// FIRST analysis that asks, `None` ever after.
+    /// The session's classifier, ensured, loaded ONCE through the [`OnceLock`] slot (T11, amendment C7): the FIRST classifier-using command ensures the model cache — the fetch of a cold cache is THIS act, not the core start-up's, so the download progress of a ~458 MB model streams LIVE through the session's event sink (issue #21, D3-A) instead of in front of a handshake — then loads the model from the cache, and the tree embeddings travel with the scorer.
+    /// The SAME scorer scores every later `analyze`/`report` of the session, and the session never refetches.
+    /// The returned `Option<String>` is the warning the session earns AT MOST ONCE: the slot's ensure or load refusal plus the typed complaints of a malformed key — NEVER the download's progress content, which streams LIVE (issue #21, D3-A) — handed to the FIRST analysis that asks, `None` ever after.
     ///
-    /// `cmd` and `sink` (issue #21, D10-B and D3-A): BOTH slow halves of the
-    /// load stream LIVE through the `writer::stream_phase(cmd)` sub-streams —
-    /// the model DOWNLOAD (one phase per model file, the byte counters of
-    /// that file's `Content-Length` with `unit: "bytes"`, milestone `log`
-    /// lines when the server promised no size) and the TREE-NODE ENCODE (one
-    /// `progress` frame per encoded node, `total` the WHOLE node count known
-    /// before the first encode). The phases live inside the ONE `get_or_init`
-    /// closure and are dropped when the slot initializes, which is exactly
-    /// the OnceLock-once rule: a WARM slot re-runs neither the closure nor
-    /// any phase, so a second classifier verb of the session emits no
-    /// download and no tree phase at all.
+    /// `cmd` and `sink` (issue #21, D10-B and D3-A): BOTH slow halves of the load stream LIVE through the `writer::stream_phase(cmd)` sub-streams — the model DOWNLOAD (one phase per model file, the byte counters of that file's `Content-Length` with `unit: "bytes"`, milestone `log` lines when the server promised no size) and the TREE-NODE ENCODE (one `progress` frame per encoded node, `total` the WHOLE node count known before the first encode).
+    /// The phases live inside the ONE `get_or_init` closure and are dropped when the slot initializes, which is exactly the OnceLock-once rule: a WARM slot re-runs neither the closure nor any phase, so a second classifier verb of the session emits no download and no tree phase at all.
     fn classifier_for(
         &self,
         tree: &category::Tree,
@@ -381,11 +328,8 @@ impl AnalysisWork {
                         // monotonic pair promise of the phase), plus one
                         // phase for the milestone `log` lines. A refused
                         // event (a broken sink, a `done`/`total` pair below
-                        // the phase's own last number) NEVER aborts the
-                        // download — the bytes and the sha256 keep flowing,
-                        // the interface just misses that frame. No
-                        // `Content-Length` from the server means milestone
-                        // lines only, the fallback the brief sanctions.
+                        // the phase's own last number) NEVER aborts the download — the bytes and the sha256 keep flowing, the interface just misses that frame.
+                        // No `Content-Length` from the server means milestone lines only, the fallback the brief sanctions.
                         let mut milestone_phase = writer::stream_phase(cmd);
                         let mut file_phases =
                             Vec::<(String, writer::PhaseStream)>::new();
@@ -460,11 +404,8 @@ impl AnalysisWork {
                     warning: Some(text),
                 },
                 None => {
-                    // The TREE phase of the load (issue #21, D10-B): the
-                    // node-encode events go out LIVE through the sink, the
-                    // phase dropped when the slot initializes. A refused
-                    // encode leaves the events partial — the warning path
-                    // below is unchanged.
+                    // The TREE phase of the load (issue #21, D10-B): the node-encode events go out LIVE through the sink, the phase dropped when the slot initializes.
+                    // A refused encode leaves the events partial — the warning path below is unchanged.
                     let mut phase = writer::stream_phase(cmd);
                     let mut on_node = |done: usize, total: usize| {
                         match phase.progress(done as i64, total as i64, None, sink) {
@@ -544,17 +485,11 @@ impl AnalysisWork {
         return (scorer, warning);
     }
 
-    /// The write every classifier-using read ends with (issue #20, decision
-    /// 10): the FULL atomic rewrite of the embedding sidecar, and ONLY when
-    /// the read encoded something — the scorer's own `persist_cache` answers
-    /// the no-miss case as a no-op. A `None` scorer (no model, D17) persists
-    /// nothing and warns nothing.
+    /// The write every classifier-using read ends with (issue #20, decision 10): the FULL atomic rewrite of the embedding sidecar, and ONLY when the read encoded something — the scorer's own `persist_cache` answers the no-miss case as a no-op.
+    /// A `None` scorer (no model, D17) persists nothing and warns nothing.
     ///
-    /// The failure is NOT a command failure: the sidecar is regenerable
-    /// machine state, and the rows the read already answered stay answered.
-    /// The complaint therefore rides the run's OWN warning path (one `log`
-    /// line beside the classifier's other warnings, no new event type) and
-    /// costs the next run its encoding time — nothing more.
+    /// The failure is NOT a command failure: the sidecar is regenerable machine state, and the rows the read already answered stay answered.
+    /// The complaint therefore rides the run's OWN warning path (one `log` line beside the classifier's other warnings, no new event type) and costs the next run its encoding time — nothing more.
     fn persist_classifier_cache(
         &self,
         scorer: Option<&dyn category_classifier::CategoryScorer>,
@@ -634,10 +569,8 @@ struct AnalysisRun {
     built_in: bool,
 }
 
-/// The rendered report: the tables in document order, BOTH document forms
-/// built exactly ONCE (brief step 2c — a PDF conversion reads the very HTML the
-/// `html` format writes), and the warnings of the run. The level-1 heading the
-/// two forms carry is [`report_title`] of the year (or its `all years` form).
+/// The rendered report: the tables in document order, BOTH document forms built exactly ONCE (brief step 2c — a PDF conversion reads the very HTML the `html` format writes), and the warnings of the run.
+/// The level-1 heading the two forms carry is [`report_title`] of the year (or its `all years` form).
 struct ReportDocument {
     /// The tables in the order they are rendered (decision 16).
     tables: Vec<result::Table>,
@@ -892,21 +825,13 @@ impl AnalysisWork {
     /// whose payload is the doc's `core-event-result-list-analyses` shape — the
     /// `analyses` array of `{"name","source"}` objects (decision 7).
     ///
-    /// The command REPORTS and ROUTES NOTHING (decision 10): dispatch stays
-    /// exactly as decision 22 has it, and the declared names are advisory — a
-    /// plugin that declares nothing loses nothing. A malformed
-    /// `analysis_plugins` key, a plugin that cannot be started, and a plugin
-    /// that answers the listing request wrongly are each ONE `log` warning, and
-    /// the command still answers its ONE `result`: a broken plugin must never
-    /// cost the user the list of the names they DO have.
+    /// The command REPORTS and ROUTES NOTHING (decision 10): dispatch stays exactly as decision 22 has it, and the declared names are advisory — a plugin that declares nothing loses nothing.
+    /// A malformed `analysis_plugins` key, a plugin that cannot be started, and a plugin that answers the listing request wrongly are each ONE `log` warning, and the command still answers its ONE `result`: a broken plugin must never cost the user the list of the names they DO have.
     fn run_list_analyses(&self, verb: &str, sink: &mut dyn EventSink) -> interpret::Answered {
         let (plugins, issues) = analysis_host::analysis_plugins_from_config(&self.data_dir);
         let (declared, lister_warnings) = analysis_host::list_plugin_analyses(&plugins);
-        // The complaints of THIS run: every plugin-config complaint of
-        // `phin.toml` first — the `{:?}` of the typed issue, this module's
-        // listing of a config problem never reaching the CLI's rendering —
-        // then every lister complaint, each naming its plugin. Neither kind is
-        // a failure: the command answers whatever names it has.
+        // The complaints of THIS run: every plugin-config complaint of `phin.toml` first — the `{:?}` of the typed issue, this module's listing of a config problem never reaching the CLI's rendering — then every lister complaint, each naming its plugin.
+        // Neither kind is a failure: the command answers whatever names it has.
         let mut warnings = Vec::<String>::new();
         for issue in issues.iter() {
             warnings.push(format!("config: {issue:?}"));
@@ -936,11 +861,8 @@ impl AnalysisWork {
             }
             rows.push((declared.to_string(), SOURCE_PLUGIN.to_string()));
         }
-        // The `total` the stream promises: one item per listed name. NO
-        // `progress` line is written — the listing is one atomic read of the
-        // plugin configuration and the plugin children — and `writer` allows a
-        // `total` larger than the items actually reported (the `log` events
-        // below are the only way this stream has fewer items than it counted).
+        // The `total` the stream promises: one item per listed name.
+        // NO `progress` line is written — the listing is one atomic read of the plugin configuration and the plugin children — and `writer` allows a `total` larger than the items actually reported (the `log` events below are the only way this stream has fewer items than it counted).
         let mut stream = writer::start(verb.to_string(), rows.len() as i64);
         for warning in warnings.iter() {
             log_line(
@@ -1197,9 +1119,8 @@ impl AnalysisWork {
         let document = self.build_report(year, verb, sink);
         // The `total` the stream promises lives on the TABLES phase (issue
         // #21, D13-A): one item per rendered table PLUS the one write the
-        // report ends with (which is why exactly one further progress event
-        // names the file). The command stream only logs, succeeds, fails and
-        // keeps the cancel rule.
+        // report ends with (which is why exactly one further progress event names the file).
+        // The command stream only logs, succeeds, fails and keeps the cancel rule.
         let mut stream = writer::start(verb.to_string(), 0);
         let mut tables_phase = writer::stream_phase(verb);
         return self.run_report(
@@ -1216,9 +1137,8 @@ impl AnalysisWork {
     /// The report document of one year: the four built-in analyses in
     /// [`BUILTIN_ANALYSES`] order, then the tables of the configured analysis
     /// plugins (asked for those same four names, in config order and never
-    /// deduplicated — decisions 16 and 30), rendered as BOTH document forms
-    /// once. The tables of an empty year are four header-only tables: a report
-    /// of a year that holds nothing is a valid document, not an error.
+    /// deduplicated — decisions 16 and 30), rendered as BOTH document forms once.
+    /// The tables of an empty year are four header-only tables: a report of a year that holds nothing is a valid document, not an error.
     ///
     /// `cmd` and `sink` (issue #21): the tree phase of the classifier load
     /// and the per-text scoring phase stream through them, exactly as in
@@ -1322,9 +1242,8 @@ impl AnalysisWork {
             log_line(stream, sink, LEVEL_WARN.to_string(), warning.to_string());
         }
         if writer::cancel_requested(stream) {
-            // "Cancellation": the one `cancelled` event, the partial result
-            // discarded. NOTHING was written, because nothing is written before
-            // this point (the document text is only in memory so far).
+            // "Cancellation": the one `cancelled` event, the partial result discarded.
+            // NOTHING was written, because nothing is written before this point (the document text is only in memory so far).
             match writer::cancel(stream, sink) {
                 Err(_) => {}
                 Ok(_) => {}
@@ -1352,10 +1271,8 @@ impl AnalysisWork {
             }
         }
         let target = self.data_dir.join(relative);
-        // The bytes of the document. The two text formats are the DOCUMENT forms
-        // of plan item 5.6 (a report is a document, not a bare table fragment —
-        // and the PDF conversion reads the very HTML the `html` format writes);
-        // the two binary formats need the export delegation of plan item 5.7.
+        // The bytes of the document.
+        // The two text formats are the DOCUMENT forms of plan item 5.6 (a report is a document, not a bare table fragment — and the PDF conversion reads the very HTML the `html` format writes); the two binary formats need the export delegation of plan item 5.7.
         let delegated = export_target(format);
         let rendered = match delegated {
             None => {
@@ -1363,9 +1280,7 @@ impl AnalysisWork {
                     FORMAT_MARKDOWN => Rendered::Text(document.markdown.to_string()),
                     FORMAT_HTML => Rendered::Text(document.html.to_string()),
                     other => {
-                        // Unreachable through [`report_verb`]: [`report_path`]
-                        // refused every format that is not one of the four, and
-                        // [`export_target`] answers the two delegated ones.
+                        // Unreachable through [`report_verb`]: [`report_path`] refused every format that is not one of the four, and [`export_target`] answers the two delegated ones.
                         // Answered typed, never a panic.
                         return interpret::Answered::AnswerWith(
                             ErrorReason::UnknownCommand,
@@ -1502,11 +1417,8 @@ impl AnalysisWork {
     }
 }
 
-/// How a report format reaches the data directory: one of the two text
-/// documents the core renders itself, or the bytes a converter produced.
-/// The pair with [`export_target`] is what decides which of the two an
-/// extension is written with ([`fs_atomic::write_atomic`] for the first,
-/// [`fs_atomic::write_atomic_bytes`] for the second, decision 18).
+/// How a report format reaches the data directory: one of the two text documents the core renders itself, or the bytes a converter produced.
+/// The pair with [`export_target`] is what decides which of the two an extension is written with ([`fs_atomic::write_atomic`] for the first, [`fs_atomic::write_atomic_bytes`] for the second, decision 18).
 enum Rendered {
     /// The Markdown or HTML document text of plan item 5.6.
     Text(String),
@@ -1529,9 +1441,8 @@ enum ConvertFailure {
     Io(String),
 }
 
-/// The export [`export::Target`] a report format is delegated to, [`None`] for
-/// the two formats the core renders itself. The pair with [`report_path`] and
-/// [`report_title`] is the whole format vocabulary of this verb.
+/// The export [`export::Target`] a report format is delegated to, [`None`] for the two formats the core renders itself.
+/// The pair with [`report_path`] and [`report_title`] is the whole format vocabulary of this verb.
 fn export_target(format: &str) -> Option<export::Target> {
     if format == FORMAT_PDF {
         return Some(export::Target::Pdf);
@@ -1558,9 +1469,8 @@ fn export_workspace(target: &Path) -> PathBuf {
     return absolute.join(format!(".phin-export-{}", std::process::id()));
 }
 
-/// Write the document text once, atomically, keeping the previous version as
-/// `<path>.bak` (decision D-B's "rewritten in place"). A failure is the text
-/// the `io` code names.
+/// Write the document text once, atomically, keeping the previous version as `<path>.bak` (decision D-B's "rewritten in place").
+/// A failure is the text the `io` code names.
 fn write_document_text(path: &Path, text: &str) -> Result<(), String> {
     match fs_atomic::write_atomic(path, text) {
         Err(reason) => {
@@ -1752,12 +1662,8 @@ use super::interpret::Work;
 #[cfg(test)]
 const SCRATCH_PARENT: &str = "test-scratch-analysis-work";
 
-/// The scratch ROOT of one test PROCESS: `test-scratch-analysis-work
-/// /p<process id>`. The module-private parent alone is NOT collision-proof:
-/// two concurrent `cargo test` runs of this workspace (GitHub issue #11)
-/// share even the parent, so the per-process segment below it — the pattern
-/// of `fs_atomic.rs` — is what keeps two runs from colliding on one test's
-/// directory.
+/// The scratch ROOT of one test PROCESS: `test-scratch-analysis-work /p<process id>`.
+/// The module-private parent alone is NOT collision-proof: two concurrent `cargo test` runs of this workspace (GitHub issue #11) share even the parent, so the per-process segment below it — the pattern of `fs_atomic.rs` — is what keeps two runs from colliding on one test's directory.
 #[cfg(test)]
 fn scratch_root() -> std::path::PathBuf {
     return std::path::PathBuf::from(SCRATCH_PARENT).join(format!("p{}", std::process::id()));
@@ -1770,14 +1676,9 @@ fn scratch_root() -> std::path::PathBuf {
 /// the cycle-2 review reproduced under genuinely concurrent
 /// `cargo test --workspace` runs of GitHub issue #11.
 
-/// How many times [`create_scratch_dir`] tries to build its directory, and
-/// how many milliseconds it waits between two attempts. The retry SHAPE is
-/// the one `transport_cfg.rs`'s `scratch_dir` proved against the
-/// parent-level race of the review of plan item 3.6b; the VERIFICATION of
-/// the leaf after every attempt and the fail-loud at the end are what the
-/// cycle-2 review of GitHub issue #11 added. FIVE attempts BOUND the loop
-/// so a genuine failure cannot spin, and the sleep sits ONLY between two
-/// attempts.
+/// How many times [`create_scratch_dir`] tries to build its directory, and how many milliseconds it waits between two attempts.
+/// The retry SHAPE is the one `transport_cfg.rs`'s `scratch_dir` proved against the parent-level race of the review of plan item 3.6b; the VERIFICATION of the leaf after every attempt and the fail-loud at the end are what the cycle-2 review of GitHub issue #11 added.
+/// FIVE attempts BOUND the loop so a genuine failure cannot spin, and the sleep sits ONLY between two attempts.
 #[cfg(test)]
 const SCRATCH_CREATE_ATTEMPTS: u64 = 5;
 
@@ -1785,18 +1686,11 @@ const SCRATCH_CREATE_ATTEMPTS: u64 = 5;
 #[cfg(test)]
 const SCRATCH_CREATE_SLEEP_MS: u64 = 20;
 
-/// Sweep this module's scratch PARENT down to the `p<pid>` segments of
-/// processes that are GONE (GitHub issue #11, cycle-2 review). A run that
-/// crashed or was killed never runs its own cleanup, so its whole segment
-/// stays below the parent forever and the hygiene gate (`find . -name
-/// 'test-scratch*'` reads EMPTY) remains broken until someone deletes the
-/// residue by hand. The sweep therefore runs at the entry of EVERY creation
-/// of this module. It removes NOTHING but an entry whose WHOLE name is
-/// `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before
-/// the removal, so the segment of a LIVE process (another concurrent
-/// `cargo test` run of this workspace, or this very process's own segment)
-/// is never reachable. If `/proc` cannot be read at all, liveness cannot be
-/// told and the sweep does NOTHING rather than guess.
+/// Sweep this module's scratch PARENT down to the `p<pid>` segments of processes that are GONE (GitHub issue #11, cycle-2 review).
+/// A run that crashed or was killed never runs its own cleanup, so its whole segment stays below the parent forever and the hygiene gate (`find . -name 'test-scratch*'` reads EMPTY) remains broken until someone deletes the residue by hand.
+/// The sweep therefore runs at the entry of EVERY creation of this module.
+/// It removes NOTHING but an entry whose WHOLE name is `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before the removal, so the segment of a LIVE process (another concurrent `cargo test` run of this workspace, or this very process's own segment) is never reachable.
+/// If `/proc` cannot be read at all, liveness cannot be told and the sweep does NOTHING rather than guess.
 #[cfg(test)]
 fn sweep_dead_scratch_segments() {
     match std::fs::metadata("/proc") {
@@ -1839,14 +1733,8 @@ fn sweep_dead_scratch_segments() {
         if pid == std::process::id() {
             continue;
         }
-        // `/proc/<pid>` read again IMMEDIATELY before the removal: only a
-        // pid with NO entry ANY MORE counts as dead. The window in
-        // which the kernel hands that exact pid NUMBER to a new process
-        // between this check and the removal cannot be closed from user
-        // space and is inherited by any pid-based sweep on Linux — which
-        // is exactly why this sweep is a HYGIENE mechanism (reclaiming
-        // crash residue) and NEVER something a test's correctness
-        // depends on.
+        // `/proc/<pid>` read again IMMEDIATELY before the removal: only a pid with NO entry ANY MORE counts as dead.
+        // The window in which the kernel hands that exact pid NUMBER to a new process between this check and the removal cannot be closed from user space and is inherited by any pid-based sweep on Linux — which is exactly why this sweep is a HYGIENE mechanism (reclaiming crash residue) and NEVER something a test's correctness depends on.
         match std::fs::metadata(format!("/proc/{pid}")) {
             Ok(_) => continue,
             Err(_) => {}
@@ -2446,10 +2334,8 @@ echo '{"v":1,"event":"end"}'
     .replace("__NAMES_", names);
 }
 
-/// The scratch plugin of the listing tests: an executable SHELL WRAPPER around
-/// `fake_analysis.py <mode>`, below the data directory. `analysis_plugins` is an
-/// array of executable PATHS (one argv element each), so a plugin taking an
-/// argument is configured as a wrapper — the shape `data-files.md` spells.
+/// The scratch plugin of the listing tests: an executable SHELL WRAPPER around `fake_analysis.py <mode>`, below the data directory.
+/// `analysis_plugins` is an array of executable PATHS (one argv element each), so a plugin taking an argument is configured as a wrapper — the shape `data-files.md` spells.
 #[cfg(test)]
 #[cfg(unix)]
 fn fake_plugin_wrapper(store: &std::path::PathBuf, rel: &str, mode: &str) {
@@ -2548,10 +2434,8 @@ fn list_analyses_lists_the_four_builtins_when_no_plugins_configured() {
 #[test]
 #[cfg(unix)]
 fn list_analyses_lists_plugin_declared_names() {
-    // The plugin half of decision 7: the fake fixture that ANSWERS the listing
-    // request declares `fake-alpha` and `fake-beta`, and they ride AFTER the
-    // four built-ins, in the plugin's own declaration order, sourced `plugin`. A
-    // clean listing logs nothing and writes no `progress`.
+    // The plugin half of decision 7: the fake fixture that ANSWERS the listing request declares `fake-alpha` and `fake-beta`, and they ride AFTER the four built-ins, in the plugin's own declaration order, sourced `plugin`.
+    // A clean listing logs nothing and writes no `progress`.
     let store = fixture_store("list_analyses_plugin_names".to_string());
     fake_plugin_wrapper(&store, "analysis-plugins/declares", "analyses-answer");
     write_file(
@@ -2583,10 +2467,8 @@ fn list_analyses_lists_plugin_declared_names() {
 #[test]
 #[cfg(unix)]
 fn list_analyses_dedupes_plugin_name_that_collides_with_builtin() {
-    // Decision 8 in BOTH pinned halves, through TWO plugins: the plugin naming a
-    // built-in (`cashflow`) contributes nothing at all, and the plugin name the
-    // two plugins declare rides exactly ONCE, the FIRST occurrence winning. The
-    // four built-ins keep their places at the front either way.
+    // Decision 8 in BOTH pinned halves, through TWO plugins: the plugin naming a built-in (`cashflow`) contributes nothing at all, and the plugin name the two plugins declare rides exactly ONCE, the FIRST occurrence winning.
+    // The four built-ins keep their places at the front either way.
     let store = fixture_store("list_analyses_dedupe".to_string());
     write_executable(
         &store,
@@ -2627,12 +2509,8 @@ fn list_analyses_dedupes_plugin_name_that_collides_with_builtin() {
 #[test]
 #[cfg(unix)]
 fn list_analyses_warns_as_log_events_when_plugin_broken() {
-    // A plugin that does not answer the listing request (the fake fixture's
-    // `analyses-error` mode, the old-plugin shape the doc's Versioning rule
-    // names) is ONE `log` warning naming it, and the command STILL answers its
-    // one `result`: a broken plugin never costs the user the built-ins. The
-    // `log` precedes the `result`, and the lister's own warning wears the
-    // `analyses:` prefix.
+    // A plugin that does not answer the listing request (the fake fixture's `analyses-error` mode, the old-plugin shape the doc's Versioning rule names) is ONE `log` warning naming it, and the command STILL answers its one `result`: a broken plugin never costs the user the built-ins.
+    // The `log` precedes the `result`, and the lister's own warning wears the `analyses:` prefix.
     let store = fixture_store("list_analyses_broken_plugin".to_string());
     fake_plugin_wrapper(&store, "analysis-plugins/errors", "analyses-error");
     write_file(
@@ -2864,13 +2742,8 @@ fn list_categories_of_a_store_without_categories_is_a_header_only_result() {
 
 #[test]
 fn list_unclassified_lists_the_rows_the_rules_leave_unknown_in_date_id_order() {
-    // NO classifier is configured in this fixture store (D17: absent ⇒ off), so
-    // "after the model layer" here is the rules-and-overrides view — and the
-    // table holds exactly those rows, sorted by date and then by `id`, under the
-    // pinned columns and column types. (The model-classified case is T5's own
-    // `read_view_with` test; this verb reads through that function, and the
-    // integration test `core/tests/category_commands_lifecycle.rs` pins the
-    // no-classifier end to end.)
+    // NO classifier is configured in this fixture store (D17: absent ⇒ off), so "after the model layer" here is the rules-and-overrides view — and the table holds exactly those rows, sorted by date and then by `id`, under the pinned columns and column types.
+    // (The model-classified case is T5's own `read_view_with` test; this verb reads through that function, and the integration test `core/tests/category_commands_lifecycle.rs` pins the no-classifier end to end.)
     let store = fixture_store("list_unclassified_rules_only".to_string());
     let mut work = AnalysisWork::new(store.to_path_buf());
     let mut out = collecting();
@@ -2933,9 +2806,8 @@ fn list_unclassified_lists_the_rows_the_rules_leave_unknown_in_date_id_order() {
 
 #[test]
 fn list_unclassified_of_a_year_that_holds_none_is_a_header_only_result() {
-    // The edge case of the plan: a `year` filter with no matching row is NOT an
-    // error — one result, the header, no rows. Every fixture row is 2024, so the
-    // year that holds them lists what no year lists.
+    // The edge case of the plan: a `year` filter with no matching row is NOT an error — one result, the header, no rows.
+    // Every fixture row is 2024, so the year that holds them lists what no year lists.
     let store = fixture_store("list_unclassified_year_that_holds_none".to_string());
     let mut work = AnalysisWork::new(store.to_path_buf());
     let mut out = collecting();
@@ -2984,10 +2856,8 @@ fn list_unclassified_of_a_year_that_holds_none_is_a_header_only_result() {
 
 #[test]
 fn report_markdown_writes_the_expected_file_and_payload() {
-    // D-B in both halves: the payload names `report/2024.md` and the file that
-    // lands THERE is the rendered DOCUMENT — the title heading plus the four
-    // built-in tables in decision 16's order, each under a level-2 heading of
-    // its own display name. Exactly one progress event carries the file.
+    // D-B in both halves: the payload names `report/2024.md` and the file that lands THERE is the rendered DOCUMENT — the title heading plus the four built-in tables in decision 16's order, each under a level-2 heading of its own display name.
+    // Exactly one progress event carries the file.
     let store = fixture_store("report_markdown_writes_the_file".to_string());
     let mut work = AnalysisWork::new(store.to_path_buf());
     let mut out = collecting();
@@ -3109,12 +2979,8 @@ fn report_unknown_format_is_an_error_and_writes_nothing() {
 
 #[test]
 fn report_pdf_uses_the_converter_or_reports_converter_missing() {
-    // The machine this phase runs on: `pandoc` is NOT installed and LibreOffice
-    // is, so the second half of this test is the NORMAL path of D-E (LibreOffice
-    // from the rendered HTML). The first half pins the same command on a machine
-    // with NEITHER converter, through the documented `program_overrides` seam:
-    // the warning names both programs, the code is `converter-missing`, and no
-    // file and no export workspace is left behind.
+    // The machine this phase runs on: `pandoc` is NOT installed and LibreOffice is, so the second half of this test is the NORMAL path of D-E (LibreOffice from the rendered HTML).
+    // The first half pins the same command on a machine with NEITHER converter, through the documented `program_overrides` seam: the warning names both programs, the code is `converter-missing`, and no file and no export workspace is left behind.
     let store = fixture_store("report_pdf_missing_converter".to_string());
     let bogus_office = "phin-test-bogus-office-program".to_string();
     let bogus_pandoc = "phin-test-bogus-pandoc-program".to_string();
@@ -3170,10 +3036,8 @@ fn report_pdf_uses_the_converter_or_reports_converter_missing() {
     assert!(!is_readable(&report_dir.join("2024.pdf")));
     scratch_release(&store);
 
-    // And the exercised fallback of D-E on THIS machine: LibreOffice reads the
-    // rendered HTML, and the bytes that land in the data directory really are a
-    // PDF. The LibreOffice start-up this leg pays for is seconds, and no
-    // assertion of this test depends on how long any part of it takes.
+    // And the exercised fallback of D-E on THIS machine: LibreOffice reads the rendered HTML, and the bytes that land in the data directory really are a PDF.
+    // The LibreOffice start-up this leg pays for is seconds, and no assertion of this test depends on how long any part of it takes.
     let store = fixture_store("report_pdf_through_libreoffice".to_string());
     let mut work = AnalysisWork::new(store.to_path_buf());
     let mut out = collecting();
@@ -3348,14 +3212,8 @@ fn the_documented_report_example_payload_shape_holds() {
 
 #[test]
 fn the_overflow_marker_row_survives_the_wire_and_refuses_the_sum() {
-    // Decision 34's end-to-end contract, the signal plan 5.8 hands the user: an
-    // analysis whose money fold exceeded `i64` replaced that row's money cells
-    // with the pinned `overflow` marker (the row enters through the table's
-    // public `rows` field, past `add_row`), the wire payload carries those
-    // marker cells as TEXT — no number is dropped or wrapped — and
-    // [`result::money_sum`] refuses the marked column with `NotMoney`, which is
-    // the warning a caller logs. The store here is a scratch store holding two
-    // income rows that only overflow together: i64::MAX and 1.
+    // Decision 34's end-to-end contract, the signal plan 5.8 hands the user: an analysis whose money fold exceeded `i64` replaced that row's money cells with the pinned `overflow` marker (the row enters through the table's public `rows` field, past `add_row`), the wire payload carries those marker cells as TEXT — no number is dropped or wrapped — and [`result::money_sum`] refuses the marked column with `NotMoney`, which is the warning a caller logs.
+    // The store here is a scratch store holding two income rows that only overflow together: i64::MAX and 1.
     let store = scratch("the_overflow_marker_row".to_string());
     write_file(
         &store,
@@ -3406,9 +3264,8 @@ fn the_overflow_marker_row_survives_the_wire_and_refuses_the_sum() {
     expected_rows.push("[\"food:supermarket\",\"overflow\",\"overflow\",\"overflow\"]".to_string());
     assert!(rows_of(&tables[0]) == expected_rows);
     // 2. The same table as the analysis produced it: its money column refuses to
-    // be summed, typed, at the pinned column index. The marker cells are text,
-    // so `NotMoney(column, Kind::Text)` is the loss signal — never a wrapped,
-    // truncated or silently skipped number.
+    // be summed, typed, at the pinned column index.
+    // The marker cells are text, so `NotMoney(column, Kind::Text)` is the loss signal — never a wrapped, truncated or silently skipped number.
     let view = view::read_view(&store);
     let (tree, complaints) = analyse_categories::category_tree_at(&store);
     assert!(complaints.is_empty());
@@ -3436,14 +3293,10 @@ fn the_wrong_type_refusal_text_is_pinned_in_full() {
     // is this renderer's sentence PLUS the complaint the variant carries, so the
     // whole text is pinned here. `WrongType` carries more than a wrong JSON
     // type — a refused RANGE, refused CONTENT inside a TEXT key, and the NAME of
-    // a SECTION — so the sentence may name nothing but the refusal itself; a
-    // sentence claiming a type lies about three of the four. This is one of the
-    // FOUR renderers that must agree word-for-word. The `range` and `content`
-    // texts below are verbatim out of the producers of `transport_cfg`; the bare
-    // `root` text is NOT: no producer emits a bare file name, and it is kept
-    // exactly to pin the renderer over a name with nothing around it (the
-    // variant accepts any string). Mutating this renderer's sentence fails this
-    // test.
+    // a SECTION — so the sentence may name nothing but the refusal itself; a sentence claiming a type lies about three of the four.
+    // This is one of the FOUR renderers that must agree word-for-word.
+    // The `range` and `content` texts below are verbatim out of the producers of `transport_cfg`; the bare `root` text is NOT: no producer emits a bare file name, and it is kept exactly to pin the renderer over a name with nothing around it (the variant accepts any string).
+    // Mutating this renderer's sentence fails this test.
     let range = "core.idle_timeout must be a POSITIVE number of seconds, saw -5".to_string();
     let content = "core.address has an empty host".to_string();
     let root = "phin.toml".to_string();
@@ -3467,12 +3320,8 @@ fn the_wrong_type_refusal_text_is_pinned_in_full() {
 
 #[test]
 fn the_not_readable_refusal_text_is_pinned_in_full() {
-    // The sentence below is what the `log` event of an analysis run shows for one
-    // `transport_cfg::ConfigIssue::NotReadable`, so the WHOLE text is pinned
-    // here. `NotReadable` carries the OS's OWN message for a configuration file
-    // that EXISTS but cannot be READ (that variant's doc); the text below is the
-    // SHAPE of that message (`read_to_string` of a `phin.toml` that is a
-    // DIRECTORY answers `Is a directory`), not a literal any producer contains.
+    // The sentence below is what the `log` event of an analysis run shows for one `transport_cfg::ConfigIssue::NotReadable`, so the WHOLE text is pinned here.
+    // `NotReadable` carries the OS's OWN message for a configuration file that EXISTS but cannot be READ (that variant's doc); the text below is the SHAPE of that message (`read_to_string` of a `phin.toml` that is a DIRECTORY answers `Is a directory`), not a literal any producer contains.
     // Mutating this renderer's `NotReadable` sentence fails this test.
     let shown = config_issue_text(&transport_cfg::ConfigIssue::NotReadable(
         "Is a directory (os error 21)".to_string(),
@@ -3485,13 +3334,8 @@ fn the_not_readable_refusal_text_is_pinned_in_full() {
 
 #[test]
 fn the_not_toml_refusal_text_is_pinned_in_full() {
-    // One `transport_cfg::ConfigIssue::NotTOML` carries `basic_toml`'s OWN
-    // message, which names its line and column in the PARSER'S OWN, 1-based
-    // wording and carries NO second location (that variant's doc: the producers
-    // append nothing). The text below is VERBATIM out of the producer for a
-    // `phin.toml` reading `bareword`; the PRODUCER's own text is pinned in
-    // `transport_cfg::the_not_toml_text_carries_the_parser_message_alone`, and
-    // what THIS test pins is the renderer's sentence: mutating it fails here.
+    // One `transport_cfg::ConfigIssue::NotTOML` carries `basic_toml`'s OWN message, which names its line and column in the PARSER'S OWN, 1-based wording and carries NO second location (that variant's doc: the producers append nothing).
+    // The text below is VERBATIM out of the producer for a `phin.toml` reading `bareword`; the PRODUCER's own text is pinned in `transport_cfg::the_not_toml_text_carries_the_parser_message_alone`, and what THIS test pins is the renderer's sentence: mutating it fails here.
     let shown = config_issue_text(&transport_cfg::ConfigIssue::NotTOML(
         "expected an equals, found a newline at line 1 column 9".to_string(),
     ));
@@ -3508,8 +3352,8 @@ fn the_port_out_of_range_refusal_text_is_pinned_in_full() {
     // `i64`, not a complaint text) and exists exactly because this rendering must
     // not be bypassed by a `WrongType` mapping. BOTH refused edges of the range
     // rule (`int_of`: below ZERO, above 65_535) are pinned, since the value is
-    // the whole payload and the sentence must show it. Mutating this renderer's
-    // port sentence fails this test.
+    // the whole payload and the sentence must show it.
+    // Mutating this renderer's port sentence fails this test.
     let shown_high = config_issue_text(&transport_cfg::ConfigIssue::PortOutOfRange(70_000));
     let shown_low = config_issue_text(&transport_cfg::ConfigIssue::PortOutOfRange(-1));
     assert!(
@@ -3524,12 +3368,7 @@ fn the_port_out_of_range_refusal_text_is_pinned_in_full() {
 
 #[test]
 fn the_plugins_not_strings_refusal_text_is_pinned_in_full() {
-    // One `transport_cfg::ConfigIssue::PluginsNotStrings` names WHICH plugin key
-    // is at fault and WHICH shape rule it broke — BOTH plugin keys of
-    // `data-files.md` ("Configuration (TOML)") and BOTH shape refusals (not an
-    // ARRAY at all, an ENTRY that is not a STRING) ride in this one variant, and
-    // the carried texts below are verbatim out of the producers of
-    // `transport_cfg` (the `analysis_plugins` key is the one THIS command reads).
+    // One `transport_cfg::ConfigIssue::PluginsNotStrings` names WHICH plugin key is at fault and WHICH shape rule it broke — BOTH plugin keys of `data-files.md` ("Configuration (TOML)") and BOTH shape refusals (not an ARRAY at all, an ENTRY that is not a STRING) ride in this one variant, and the carried texts below are verbatim out of the producers of `transport_cfg` (the `analysis_plugins` key is the one THIS command reads).
     // Mutating this renderer's plugin-list sentence fails this test.
     let shown_shape = config_issue_text(&transport_cfg::ConfigIssue::PluginsNotStrings(
         "analysis_plugins is not an array of executable path strings".to_string(),
@@ -3551,12 +3390,9 @@ fn the_plugins_not_strings_refusal_text_is_pinned_in_full() {
 
 #[test]
 fn the_plugin_not_found_refusal_text_is_pinned_in_full() {
-    // One `transport_cfg::ConfigIssue::PluginNotFound` carries the CONFIGURED
-    // path exactly as `data-files.md` spelled it (`plugin_program_issue`: the
-    // resolved path cannot be METADATA'd, or exists but is not a FILE). The
-    // sentence puts that path in BRACKETS, so the brackets are part of the
-    // user-facing text and are pinned with it. Mutating this renderer's
-    // missing-plugin sentence fails this test.
+    // One `transport_cfg::ConfigIssue::PluginNotFound` carries the CONFIGURED path exactly as `data-files.md` spelled it (`plugin_program_issue`: the resolved path cannot be METADATA'd, or exists but is not a FILE).
+    // The sentence puts that path in BRACKETS, so the brackets are part of the user-facing text and are pinned with it.
+    // Mutating this renderer's missing-plugin sentence fails this test.
     let shown = config_issue_text(&transport_cfg::ConfigIssue::PluginNotFound(
         "./analysers/bank-x".to_string(),
     ));
@@ -3568,12 +3404,9 @@ fn the_plugin_not_found_refusal_text_is_pinned_in_full() {
 
 #[test]
 fn the_plugin_not_executable_refusal_text_is_pinned_in_full() {
-    // One `transport_cfg::ConfigIssue::PluginNotExecutable` carries the
-    // CONFIGURED path of a file that EXISTS but whose mode carries no bit of
-    // `0o111` (upstream issue #2, planning decision 29). Distinct from
-    // `PluginNotFound` above: the file is THERE, it cannot be RUN, and the
-    // sentence says so. Mutating this renderer's unrunnable-plugin sentence fails
-    // this test.
+    // One `transport_cfg::ConfigIssue::PluginNotExecutable` carries the CONFIGURED path of a file that EXISTS but whose mode carries no bit of `0o111` (upstream issue #2, planning decision 29).
+    // Distinct from `PluginNotFound` above: the file is THERE, it cannot be RUN, and the sentence says so.
+    // Mutating this renderer's unrunnable-plugin sentence fails this test.
     let shown = config_issue_text(&transport_cfg::ConfigIssue::PluginNotExecutable(
         "./analysers/unrunnable".to_string(),
     ));
@@ -3584,21 +3417,12 @@ fn the_plugin_not_executable_refusal_text_is_pinned_in_full() {
 }
 
 // ---------------------------------------------------------------------------
-// Tests: the classifier keys of `phin.toml` and T11's lazy fetch (D17/D18/
-// D30, amendment C7). A configured model whose CACHE is NOT there is the
-// warn-and-continue case: the FIRST classifier-using command fetches (never
-// start-up, never construction), the fetcher is the injected seam so no test
-// touches a network, and the genuine complaint — the typed complaints of a
-// malformed key and the ensure or load refusal, NEVER progress content, that
-// issue #21 (D3-A) streams LIVE as log and progress events — is logged AT
-// MOST ONCE per session, not once per analyze.
+// Tests: the classifier keys of `phin.toml` and T11's lazy fetch (D17/D18/ D30, amendment C7).
+// A configured model whose CACHE is NOT there is the warn-and-continue case: the FIRST classifier-using command fetches (never start-up, never construction), the fetcher is the injected seam so no test touches a network, and the genuine complaint — the typed complaints of a malformed key and the ensure or load refusal, NEVER progress content, that issue #21 (D3-A) streams LIVE as log and progress events — is logged AT MOST ONCE per session, not once per analyze.
 // ---------------------------------------------------------------------------
 
-/// The `log` texts of the collected events that are classifier complaints
-/// (T11: the load refusal AND the download refusal both start their sentence
-/// with `classifier model`). Issue #21 (D3-A) narrowed this to the WARN-level
-/// complaint: the download's progress content streams LIVE as `info` lines
-/// and byte events now, so only a genuine problem — level `warning` — counts.
+/// The `log` texts of the collected events that are classifier complaints (T11: the load refusal AND the download refusal both start their sentence with `classifier model`).
+/// Issue #21 (D3-A) narrowed this to the WARN-level complaint: the download's progress content streams LIVE as `info` lines and byte events now, so only a genuine problem — level `warning` — counts.
 #[cfg(test)]
 fn classifier_warning_count(events: &Vec<proto::event::Event>) -> usize {
     let mut found = 0;
@@ -3743,12 +3567,8 @@ fn classifier_model_download_failure_warns_once_per_session() {
 
 #[test]
 fn the_model_fetch_is_the_first_classifier_uses_act_not_the_sessions_start() {
-    // T11's pin, both halves: construction (the start of an interface
-    // session) fetches NOTHING, and the first classifier-using analysis
-    // DOES call the fetcher — then still answers its table (rules-only, the
-    // seam's bytes are not the pinned ones, so the ensure refuses and the
-    // session never loads a model), with the one warn line naming the
-    // checksum complaint. The second analysis fetches nothing a second time.
+    // T11's pin, both halves: construction (the start of an interface session) fetches NOTHING, and the first classifier-using analysis DOES call the fetcher — then still answers its table (rules-only, the seam's bytes are not the pinned ones, so the ensure refuses and the session never loads a model), with the one warn line naming the checksum complaint.
+    // The second analysis fetches nothing a second time.
     let store = fixture_store("model_fetch_at_first_classifier_use".to_string());
     write_file(
         &store,
@@ -3858,12 +3678,8 @@ fn the_model_fetch_is_the_first_classifier_uses_act_not_the_sessions_start() {
 }
 
 // ---------------------------------------------------------------------------
-// Tests: the LIVE phases of issue #21 — the tree-node encode, the per-text
-// scoring and the tables all stream `progress` while the command WORKS, not
-// after it. The stub ENCODER seam (D10-B's visibility, no model file, no
-// network) loads a real session classifier whose every score sits under the
-// 0.4 gate, so the store's `Unknown` set stays the rules-only set the
-// fixtures pin while all three phases still stream.
+// Tests: the LIVE phases of issue #21 — the tree-node encode, the per-text scoring and the tables all stream `progress` while the command WORKS, not after it.
+// The stub ENCODER seam (D10-B's visibility, no model file, no network) loads a real session classifier whose every score sits under the 0.4 gate, so the store's `Unknown` set stays the rules-only set the fixtures pin while all three phases still stream.
 // ---------------------------------------------------------------------------
 
 /// The recording stub ENCODER of the phase tests (the shape of the
@@ -3942,15 +3758,8 @@ fn unknown_rows(store: &std::path::PathBuf) -> usize {
 
 #[test]
 fn analyze_with_a_stub_model_streams_tree_then_scoring_then_tables() {
-    // Issue #21's WHOLE point, `analyze` half (D1-A, D8-A, D10-B, D13-A):
-    // the FIRST analyze of the session emits the tree phase (1..=11 of 11 —
-    // the eleven nodes of the fixture `categories.csv`, before the FIRST
-    // scored text), the scoring phase (1..=N of N, N the store's `Unknown`
-    // rows), and the tables phase (1..=1 of 1) — ALL strictly before the
-    // one `result`. The WARM session (second analyze, same `AnalysisWork`)
-    // emits NO tree line at all (the OnceLock slot re-runs neither the load
-    // nor the tree phase) and the FULL scoring phase again — cache hits
-    // resolve immediately and still report per text.
+    // Issue #21's WHOLE point, `analyze` half (D1-A, D8-A, D10-B, D13-A): the FIRST analyze of the session emits the tree phase (1..=11 of 11 — the eleven nodes of the fixture `categories.csv`, before the FIRST scored text), the scoring phase (1..=N of N, N the store's `Unknown` rows), and the tables phase (1..=1 of 1) — ALL strictly before the one `result`.
+    // The WARM session (second analyze, same `AnalysisWork`) emits NO tree line at all (the OnceLock slot re-runs neither the load nor the tree phase) and the FULL scoring phase again — cache hits resolve immediately and still report per text.
     let store = fixture_store("analyze_stub_model_streams_phases".to_string());
     write_file(&store, "phin.toml", PHIN_MODEL_TOML);
     let encoder = std::sync::Arc::new(PhaseStubEncoder::new());
@@ -4124,8 +3933,8 @@ impl category_classifier::CategoryScorer for RefusingCacheScorer {
     }
 }
 
-/// The scorer whose sidecar is CLEAN — either nothing to persist (the trait
-/// DEFAULT) or a write that works. Neither earns a warning.
+/// The scorer whose sidecar is CLEAN — either nothing to persist (the trait DEFAULT) or a write that works.
+/// Neither earns a warning.
 #[cfg(test)]
 struct QuietCacheScorer {}
 
@@ -4138,13 +3947,8 @@ impl category_classifier::CategoryScorer for QuietCacheScorer {
 
 #[test]
 fn a_sidecar_that_refuses_the_write_rides_the_run_warnings() {
-    // Issue #20, decision 10's warn path: EVERY classifier-using read ends
-    // with the sidecar rewrite, and the rewrite's failure is ONE warning
-    // beside the classifier's other warnings — the same `log` line the
-    // stream already renders, never a new event type, never a refused
-    // command. The helper of the three read sites is what this pins (the
-    // REAL write of a REAL model is the ignored route of the classifier
-    // module; the workspace gate loads no model).
+    // Issue #20, decision 10's warn path: EVERY classifier-using read ends with the sidecar rewrite, and the rewrite's failure is ONE warning beside the classifier's other warnings — the same `log` line the stream already renders, never a new event type, never a refused command.
+    // The helper of the three read sites is what this pins (the REAL write of a REAL model is the ignored route of the classifier module; the workspace gate loads no model).
     let store = fixture_store("sidecar_refusal_rides_the_warnings".to_string());
     let work = AnalysisWork::new(store.to_path_buf());
     // A `None` scorer — D17's no-model session — persists nothing and owes

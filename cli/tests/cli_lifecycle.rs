@@ -1,12 +1,8 @@
 // ============================================================================
 // Plan item 6.1b — THE COMMAND-LINE CLIENT AGAINST A REAL DAEMON.
 //
-// What THIS file pins is the interface flow of `architecture.md`, "Interface
-// start-up (connect or spawn)", seen as a PROCESS: the `cli` executable runs,
-// finds or starts the `core` daemon,
-// handshakes, sends the ONE command of the verb, renders the events, and picks
-// the exit code of D3. Nothing here talks to a library: every assertion goes
-// through a `std::process` run of the built `cli` and the bytes it writes.
+// What THIS file pins is the interface flow of `architecture.md`, "Interface start-up (connect or spawn)", seen as a PROCESS: the `cli` executable runs, finds or starts the `core` daemon, handshakes, sends the ONE command of the verb, renders the events, and picks the exit code of D3.
+// Nothing here talks to a library: every assertion goes through a `std::process` run of the built `cli` and the bytes it writes.
 //
 // THE ACCEPTANCE OF 6.1 IS THE SECOND CALL: "a second CLI invocation while a
 // daemon runs reuses it". That is pinned by the NONCE of `state/core.lock` —
@@ -15,16 +11,8 @@
 // never reuses a stale nonce), so an equal nonce before and after the second
 // call is the proof that NOTHING was spawned and the running daemon answered.
 //
-// WHY THE SCRATCH DATA DIR IS THE DATA DIRECTORY AND `testdata/` IS ONLY READ:
-// `plan.md:20-21` and `testdata/README.md` make the fixtures read-only, and the
-// daemon child writes its store under the `--data-dir` it was handed. So the
-// scratch dir below the MODULE-PRIVATE parent `test-scratch-cli-lifecycle`
-// becomes the data directory (`--data-dir=`), carries a `phin.toml` naming a
-// FREE port and a SHORT idle timeout, and is gone at the end — after the
-// `shutdown` that ends the daemon (D9: an interface never removes the lock, so
-// ending the daemon is what the test asks for; the idle timeout is only the
-// backstop of a FAILED test, 30 seconds rather than the documented 15 minutes
-// of a real data directory).
+// WHY THE SCRATCH DATA DIR IS THE DATA DIRECTORY AND `testdata/` IS ONLY READ: `plan.md:20-21` and `testdata/README.md` make the fixtures read-only, and the daemon child writes its store under the `--data-dir` it was handed.
+// So the scratch dir below the MODULE-PRIVATE parent `test-scratch-cli-lifecycle` becomes the data directory (`--data-dir=`), carries a `phin.toml` naming a FREE port and a SHORT idle timeout, and is gone at the end — after the `shutdown` that ends the daemon (D9: an interface never removes the lock, so ending the daemon is what the test asks for; the idle timeout is only the backstop of a FAILED test, 30 seconds rather than the documented 15 minutes of a real data directory).
 //
 // THE PROCESS ID SEGMENT of the scratch root (GitHub issue #11): `cargo test`
 // starts this binary with the `cli` package directory as its working
@@ -66,31 +54,19 @@ fn scratch_root() -> PathBuf {
 /// the cycle-2 review reproduced under genuinely concurrent
 /// `cargo test --workspace` runs of GitHub issue #11.
 
-/// How many times [`create_scratch_dir`] tries to build its directory, and
-/// how many milliseconds it waits between two attempts. The retry SHAPE is
-/// the one `transport_cfg.rs`'s `scratch_dir` proved against the
-/// parent-level race of the review of plan item 3.6b; the VERIFICATION of
-/// the leaf after every attempt and the fail-loud at the end are what the
-/// cycle-2 review of GitHub issue #11 added. FIVE attempts BOUND the loop
-/// so a genuine failure cannot spin, and the sleep sits ONLY between two
-/// attempts.
+/// How many times [`create_scratch_dir`] tries to build its directory, and how many milliseconds it waits between two attempts.
+/// The retry SHAPE is the one `transport_cfg.rs`'s `scratch_dir` proved against the parent-level race of the review of plan item 3.6b; the VERIFICATION of the leaf after every attempt and the fail-loud at the end are what the cycle-2 review of GitHub issue #11 added.
+/// FIVE attempts BOUND the loop so a genuine failure cannot spin, and the sleep sits ONLY between two attempts.
 const SCRATCH_CREATE_ATTEMPTS: u64 = 5;
 
 /// Milliseconds [`create_scratch_dir`] waits before it retries.
 const SCRATCH_CREATE_SLEEP_MS: u64 = 20;
 
-/// Sweep this module's scratch PARENT down to the `p<pid>` segments of
-/// processes that are GONE (GitHub issue #11, cycle-2 review). A run that
-/// crashed or was killed never runs its own cleanup, so its whole segment
-/// stays below the parent forever and the hygiene gate (`find . -name
-/// 'test-scratch*'` reads EMPTY) remains broken until someone deletes the
-/// residue by hand. The sweep therefore runs at the entry of EVERY creation
-/// of this module. It removes NOTHING but an entry whose WHOLE name is
-/// `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before
-/// the removal, so the segment of a LIVE process (another concurrent
-/// `cargo test` run of this workspace, or this very process's own segment)
-/// is never reachable. If `/proc` cannot be read at all, liveness cannot be
-/// told and the sweep does NOTHING rather than guess.
+/// Sweep this module's scratch PARENT down to the `p<pid>` segments of processes that are GONE (GitHub issue #11, cycle-2 review).
+/// A run that crashed or was killed never runs its own cleanup, so its whole segment stays below the parent forever and the hygiene gate (`find . -name 'test-scratch*'` reads EMPTY) remains broken until someone deletes the residue by hand.
+/// The sweep therefore runs at the entry of EVERY creation of this module.
+/// It removes NOTHING but an entry whose WHOLE name is `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before the removal, so the segment of a LIVE process (another concurrent `cargo test` run of this workspace, or this very process's own segment) is never reachable.
+/// If `/proc` cannot be read at all, liveness cannot be told and the sweep does NOTHING rather than guess.
 fn sweep_dead_scratch_segments() {
     match std::fs::metadata("/proc") {
         Err(_) => return,
@@ -131,14 +107,8 @@ fn sweep_dead_scratch_segments() {
         if pid == std::process::id() {
             continue;
         }
-        // `/proc/<pid>` read again IMMEDIATELY before the removal: only a
-        // pid with NO entry ANY MORE counts as dead. The window in
-        // which the kernel hands that exact pid NUMBER to a new process
-        // between this check and the removal cannot be closed from user
-        // space and is inherited by any pid-based sweep on Linux — which
-        // is exactly why this sweep is a HYGIENE mechanism (reclaiming
-        // crash residue) and NEVER something a test's correctness
-        // depends on.
+        // `/proc/<pid>` read again IMMEDIATELY before the removal: only a pid with NO entry ANY MORE counts as dead.
+        // The window in which the kernel hands that exact pid NUMBER to a new process between this check and the removal cannot be closed from user space and is inherited by any pid-based sweep on Linux — which is exactly why this sweep is a HYGIENE mechanism (reclaiming crash residue) and NEVER something a test's correctness depends on.
         match std::fs::metadata(format!("/proc/{pid}")) {
             Ok(_) => continue,
             Err(_) => {}
@@ -223,15 +193,8 @@ fn cleanup(dir: &PathBuf) {
     }
 }
 
-/// The configuration of the scratch data directory: the endpoint the daemon
-/// binds, and the idle timeout the client hands the SPAWNED child (the client
-/// reads `core.idle_timeout` back with `transport_cfg::idle_timeout_or_default`
-/// and passes it as `--idle-timeout=`, for the daemon an interface starts
-/// per `architecture.md` ("Interface start-up (connect or spawn)"). The
-/// idle timeout is 30 SECONDS here so a leaked daemon of a FAILED test is
-/// gone in half a minute instead of holding the documented 15 minutes —
-/// and still far too long to end the daemon between the first call of a
-/// reuse test and its second.
+/// The configuration of the scratch data directory: the endpoint the daemon binds, and the idle timeout the client hands the SPAWNED child (the client reads `core.idle_timeout` back with `transport_cfg::idle_timeout_or_default` and passes it as `--idle-timeout=`, for the daemon an interface starts per `architecture.md` ("Interface start-up (connect or spawn)").
+/// The idle timeout is 30 SECONDS here so a leaked daemon of a FAILED test is gone in half a minute instead of holding the documented 15 minutes — and still far too long to end the daemon between the first call of a reuse test and its second.
 fn write_data_config(dir: &PathBuf, port: i64) {
     let text = format!(
         "core.address = \"127.0.0.1:{at}\"\ncore.idle_timeout = 30\n",
@@ -292,14 +255,8 @@ fn cli_executable() -> String {
 
 /// The `core` daemon executable THIS suite spawns through the client.
 ///
-/// `CARGO_BIN_EXE_phin-core` names the daemon for the tests of a package that
-/// owns the `phin-core` BINARY target; the `cli` package has `core` as a library
-/// dependency only, so that variable is NOT set for this suite (it is checked
-/// first, and honoured if a future toolchain does set it). The documented
-/// fallback of D2 applies instead: the `phin-core` sibling of this package's own
-/// `phin-cli` executable — exactly the location `cli::args` looks in,
-/// `target/debug/phin-core` next to `target/debug/phin-cli`, both built by the
-/// same `cargo test` of the workspace.
+/// `CARGO_BIN_EXE_phin-core` names the daemon for the tests of a package that owns the `phin-core` BINARY target; the `cli` package has `core` as a library dependency only, so that variable is NOT set for this suite (it is checked first, and honoured if a future toolchain does set it).
+/// The documented fallback of D2 applies instead: the `phin-core` sibling of this package's own `phin-cli` executable — exactly the location `cli::args` looks in, `target/debug/phin-core` next to `target/debug/phin-cli`, both built by the same `cargo test` of the workspace.
 fn core_executable() -> String {
     match option_env!("CARGO_BIN_EXE_phin-core") {
         Some(held) => {
@@ -554,11 +511,8 @@ fn t2_usage_exit_of_an_unknown_verb() {
 
 #[test]
 fn t2_spawn_refusal_names_the_configured_address_and_writes_nothing() {
-    // The edge case of the brief: a `--core-executable` that is not there. No
-    // daemon can be started, so the client exits 1 with the configured address
-    // on stderr (`architecture.md`, "Interface start-up (connect or spawn)":
-    // "reported as an error naming the configured address") and NOTHING on
-    // stdout — no half-rendered session.
+    // The edge case of the brief: a `--core-executable` that is not there.
+    // No daemon can be started, so the client exits 1 with the configured address on stderr (`architecture.md`, "Interface start-up (connect or spawn)": "reported as an error naming the configured address") and NOTHING on stdout — no half-rendered session.
     let dir = scratch("spawn-refused");
     let port = free_port();
     write_data_config(&dir, port);
@@ -602,20 +556,11 @@ fn t2_spawn_refusal_names_the_configured_address_and_writes_nothing() {
 
 #[test]
 fn t10_a_piped_cli_stdout_drains_though_a_spawned_daemon_lives() {
-    // T10 of the plan (the GitHub-issue-#11 family, found in T2's review):
-    // `SpawnByArgv::start` used to hand its daemon child INHERITED stdio, so
-    // the child kept the CLI's OWN descriptors open — a CLI whose STDOUT is
-    // a PIPE (`phin import | grep`) held every downstream reader until the
-    // daemon's idle timeout. The streams are Nulled now
-    // (`core/src/technical/transport.rs`): the pipe reader sees EOF the
-    // MOMENT the cli exits, the spawned daemon being alive and irrelevant.
+    // T10 of the plan (the GitHub-issue-#11 family, found in T2's review): `SpawnByArgv::start` used to hand its daemon child INHERITED stdio, so the child kept the CLI's OWN descriptors open — a CLI whose STDOUT is a PIPE (`phin import | grep`) held every downstream reader until the daemon's idle timeout.
+    // The streams are Nulled now (`core/src/technical/transport.rs`): the pipe reader sees EOF the MOMENT the cli exits, the spawned daemon being alive and irrelevant.
     //
-    // The FIRST call takes the SPAWN path: a fresh data directory on a
-    // probed, UNLISTENED port. The pipe is read on a helper thread and the
-    // channel's `recv_timeout` BOUNDS the check — the unfixed bug makes the
-    // reader block and the timeout report it; nothing can hang this test
-    // (the config's idle timeout is 30 s, so even waiting for the daemon to
-    // die is far beyond the 3 s allowed here).
+    // The FIRST call takes the SPAWN path: a fresh data directory on a probed, UNLISTENED port.
+    // The pipe is read on a helper thread and the channel's `recv_timeout` BOUNDS the check — the unfixed bug makes the reader block and the timeout report it; nothing can hang this test (the config's idle timeout is 30 s, so even waiting for the daemon to die is far beyond the 3 s allowed here).
     let dir = scratch("piped-stdout");
     let port = free_port();
     write_data_config(&dir, port);
@@ -706,23 +651,12 @@ fn t10_a_piped_cli_stdout_drains_though_a_spawned_daemon_lives() {
 
 #[test]
 fn t6_piped_cli_stdout_delivers_the_first_progress_line_while_the_import_runs() {
-    // T6 of the issue-#21 plan (D9-A): the LIVE progress lines reach a pipe
-    // reader PER EVENT, never batched to the process exit. The observable:
-    // the reader CONSUMES the FIRST rendered `progress` line while the CLI
-    // PROCESS IS STILL RUNNING (`try_wait` says NOT YET EXITED) — an output
-    // path that buffered stdout until the exit (the premise the plan's
-    // research REFUTED for `Stdout`'s `LineWriter`, pinned anyway per D9-A)
-    // would hand the first line over only once the process is gone, and the
-    // `try_wait` below would report an EXITED child.
+    // T6 of the issue-#21 plan (D9-A): the LIVE progress lines reach a pipe reader PER EVENT, never batched to the process exit.
+    // The observable: the reader CONSUMES the FIRST rendered `progress` line while the CLI PROCESS IS STILL RUNNING (`try_wait` says NOT YET EXITED) — an output path that buffered stdout until the exit (the premise the plan's research REFUTED for `Stdout`'s `LineWriter`, pinned anyway per D9-A) would hand the first line over only once the process is gone, and the `try_wait` below would report an EXITED child.
     //
-    // THE FIXTURE: an import of a directory of 400 one-line files NO wired
-    // importer accepts. Every file still counts in the walk, so the daemon
-    // streams 400 `progress` lines (one per file, `import_work`'s
-    // `process_files` loop) each followed by T16's nobody-claims-it `warn`
-    // `log` line, and THE WINDOW under test is the 399 files still to walk
-    // between the first progress event and the terminal `result`. Nothing
-    // lands in the store (`added=0`), which keeps the fixture cheap: the
-    // STREAMING of the events, not their payload, is what is pinned.
+    // THE FIXTURE: an import of a directory of 400 one-line files NO wired importer accepts.
+    // Every file still counts in the walk, so the daemon streams 400 `progress` lines (one per file, `import_work`'s `process_files` loop) each followed by T16's nobody-claims-it `warn` `log` line, and THE WINDOW under test is the 399 files still to walk between the first progress event and the terminal `result`.
+    // Nothing lands in the store (`added=0`), which keeps the fixture cheap: the STREAMING of the events, not their payload, is what is pinned.
     //
     // NO HANG, as everywhere in this file: the first line is awaited with a
     // `recv_timeout` (the SPAWN of the daemon plus the 400-file walk fit
@@ -736,11 +670,8 @@ fn t6_piped_cli_stdout_delivers_the_first_progress_line_while_the_import_runs() 
     let dir = scratch("piped-progress");
     let port = free_port();
     write_data_config(&dir, port);
-    // THE IMPORT SOURCE: 400 files inside the scratch data directory (gone
-    // with it at cleanup), handed to the CLI as the ABSOLUTE path — the
-    // daemon child reads the import path through its OWN process (the
-    // pattern of `fixture_dir`). The content is read-only filler; no wired
-    // importer claims it.
+    // THE IMPORT SOURCE: 400 files inside the scratch data directory (gone with it at cleanup), handed to the CLI as the ABSOLUTE path — the daemon child reads the import path through its OWN process (the pattern of `fixture_dir`).
+    // The content is read-only filler; no wired importer claims it.
     let src = dir.join("piped-progress-src");
     match std::fs::remove_dir_all(&src) {
         Err(_reason) => {}
@@ -811,9 +742,8 @@ fn t6_piped_cli_stdout_delivers_the_first_progress_line_while_the_import_runs() 
         }
     });
     let mut complaints = Vec::<String>::new();
-    // THE OBSERVATION, bounded: the first progress line, then the state of
-    // the PROCESS at that moment. An EXITED child at this point means the
-    // line was NOT delivered live — it was batched behind the exit.
+    // THE OBSERVATION, bounded: the first progress line, then the state of the PROCESS at that moment.
+    // An EXITED child at this point means the line was NOT delivered live — it was batched behind the exit.
     match first_receiver.recv_timeout(std::time::Duration::from_secs(15)) {
         Err(_reason) => {
             complaints.push(
@@ -888,10 +818,8 @@ fn t6_piped_cli_stdout_delivers_the_first_progress_line_while_the_import_runs() 
 
 #[test]
 fn t2_error_exit_of_an_unknown_analysis() {
-    // A DAEMON is spawned (the first CLI call is what starts it), and the
-    // unknown analysis name comes back as an `error` EVENT, not as a crash:
-    // exit 1, the rendered error on stdout. The CODE of that error is phase-5
-    // territory, so this test pins the shape, never the name of the code.
+    // A DAEMON is spawned (the first CLI call is what starts it), and the unknown analysis name comes back as an `error` EVENT, not as a crash: exit 1, the rendered error on stdout.
+    // The CODE of that error is phase-5 territory, so this test pins the shape, never the name of the code.
     let dir = scratch("error-exit");
     let port = free_port();
     write_data_config(&dir, port);
@@ -991,18 +919,9 @@ fn import_lifecycle_check(dir: &PathBuf) -> Vec<String> {
         ));
     }
     let shown = out.out.to_string();
-    // The rendered `result` event of the import, and the counters of these
-    // fixtures. `added` is pinned exactly; `annotations` and `linked` are
-    // pinned WITH THEIR NUMBERS, as T2's acceptance words it (`added=29`
-    // since tasks T14 and T16 added the GLS fixtures' eleven and four rows to
-    // the five fixture
-    // statements, `annotations>=10`, `linked=1`-shaped render): the mail
-    // fixtures
-    // annotate AT LEAST ten facts, and GitHub issue #9's January receipt of
-    // mail_paypal.mbox is the ONE annotation that links (it fell inside the
-    // +-3-day window of the 2024-01-03 REWE row), so `linked` is exactly 1.
-    // THIS is the update T2's comment anticipated for task T4, made here
-    // together with the core-side pins of `core/tests/import_lifecycle.rs`.
+    // The rendered `result` event of the import, and the counters of these fixtures.
+    // `added` is pinned exactly; `annotations` and `linked` are pinned WITH THEIR NUMBERS, as T2's acceptance words it (`added=29` since tasks T14 and T16 added the GLS fixtures' eleven and four rows to the five fixture statements, `annotations>=10`, `linked=1`-shaped render): the mail fixtures annotate AT LEAST ten facts, and GitHub issue #9's January receipt of mail_paypal.mbox is the ONE annotation that links (it fell inside the +-3-day window of the 2024-01-03 REWE row), so `linked` is exactly 1.
+    // THIS is the update T2's comment anticipated for task T4, made here together with the core-side pins of `core/tests/import_lifecycle.rs`.
     let import_line = shown.lines().find(|line| line.starts_with("import:"));
     if import_line.is_none() {
         complaints.push(format!("the import result line is missing: {shown}"));
@@ -1104,11 +1023,8 @@ fn import_lifecycle_check(dir: &PathBuf) -> Vec<String> {
     return complaints;
 }
 
-/// The client never hangs: the `shutdown` the protocol answers with NOTHING
-/// ends the client's loop with exit 0 (`cli/src/session.rs::Outcome::Ended`),
-/// because the CLOSED stream is the signal
-/// (`core-protocol.md`, "Shutdown"). Pinned by itself: the end of the stream
-/// is the one place a wrong reading of the protocol could hang an interface.
+/// The client never hangs: the `shutdown` the protocol answers with NOTHING ends the client's loop with exit 0 (`cli/src/session.rs::Outcome::Ended`), because the CLOSED stream is the signal (`core-protocol.md`, "Shutdown").
+/// Pinned by itself: the end of the stream is the one place a wrong reading of the protocol could hang an interface.
 #[test]
 fn t2_shutdown_verb_ends_the_daemon_with_exit_zero_and_no_hang() {
     let dir = scratch("shutdown-verb");

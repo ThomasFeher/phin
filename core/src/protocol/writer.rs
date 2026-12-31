@@ -1,54 +1,21 @@
 //! The core side of the event stream of the core protocol — plan item 3.3.
 //!
-//! `doc/architecture/core-protocol.md` ("Events", accepted): the interface
-//! consumes `progress`, `log`, `result`, `error` and `cancelled`; the core answers
-//! one command with exactly one `result` (or `error` / `cancelled`) and `progress`
-//! and `log` may appear any number of times in between. This module owns that
-//! framing: [`CommandStream`] is the state of the event stream of ONE running
-//! command — the command name, the item counter behind the `done`/`total` numbers,
-//! the cancel flag of "Cancellation" and whether the terminal event has been
-//! written — and [`run`] drives the item loop, calling the caller's work for one
-//! item at a time and checking the cancel flag BETWEEN the items, so a cancelled
-//! command finishes the current item, discards the partial result and answers
-//! `cancelled` instead of a `result`.
+//! `doc/architecture/core-protocol.md` ("Events", accepted): the interface consumes `progress`, `log`, `result`, `error` and `cancelled`; the core answers one command with exactly one `result` (or `error` / `cancelled`) and `progress` and `log` may appear any number of times in between.
+//! This module owns that framing: [`CommandStream`] is the state of the event stream of ONE running command — the command name, the item counter behind the `done`/`total` numbers, the cancel flag of "Cancellation" and whether the terminal event has been written — and [`run`] drives the item loop, calling the caller's work for one item at a time and checking the cancel flag BETWEEN the items, so a cancelled command finishes the current item, discards the partial result and answers `cancelled` instead of a `result`.
 //!
-//! Framing and the JSON text of every line come from `proto`
-//! ([`proto::codec::encode_frame`] over [`proto::event::Event`]), so the wire form
-//! of an event is written nowhere else in core: an event the doc does not define
-//! cannot be produced here, and a `result` payload is the free map of
-//! [`proto::event::Event::Result`], whose reserved keys `proto` refuses with
-//! [`proto::codec::CodecError::ReservedField`]. Nothing here is compared byte for
-//! byte with a doc example: without the `preserve_order` feature serde_json writes
-//! the keys of a frame in lexicographic order, so the tests of this module decode
-//! the frames they emitted back with [`proto::codec::decode_line`] and check the
-//! typed [`proto::event::Event`].
+//! Framing and the JSON text of every line come from `proto` ([`proto::codec::encode_frame`] over [`proto::event::Event`]), so the wire form of an event is written nowhere else in core: an event the doc does not define cannot be produced here, and a `result` payload is the free map of [`proto::event::Event::Result`], whose reserved keys `proto` refuses with [`proto::codec::CodecError::ReservedField`].
+//! Nothing here is compared byte for byte with a doc example: without the `preserve_order` feature serde_json writes the keys of a frame in lexicographic order, so the tests of this module decode the frames they emitted back with [`proto::codec::decode_line`] and check the typed [`proto::event::Event`].
 //!
-//! The module performs NO I/O — no file, no socket, no stdout — so it is unit-testable
-//! without starting the core (plan rule 4). Where the frames go is the
-//! [`EventSink`] the caller injects: plan item 3.4 ("write events to stdout, flush
-//! per line") and the transport of plan item 3.6 hand in their own sink, and the
-//! tests of this module collect the lines. A sink is injected rather than an
-//! internal buffer because the doc wants the interface to see progress WHILE the
-//! command runs, which a buffer that is flushed only when the command ends cannot
-//! do. Everything that can go wrong is a typed [`WriteError`], never a panic: NOTHING
-//! here unwraps a `Result` or an `Option`, and NO number is forced through a cast.
+//! The module performs NO I/O — no file, no socket, no stdout — so it is unit-testable without starting the core (plan rule 4).
+//! Where the frames go is the [`EventSink`] the caller injects: plan item 3.4 ("write events to stdout, flush per line") and the transport of plan item 3.6 hand in their own sink, and the tests of this module collect the lines.
+//! A sink is injected rather than an internal buffer because the doc wants the interface to see progress WHILE the command runs, which a buffer that is flushed only when the command ends cannot do.
+//! Everything that can go wrong is a typed [`WriteError`], never a panic: NOTHING here unwraps a `Result` or an `Option`, and NO number is forced through a cast.
 //!
-//! Two rules of the doc are held by the state of [`CommandStream`] rather than by
-//! a caller's diligence. The terminal event of a command is remembered, so a SECOND
-//! one is [`WriteError::AlreadyFinished`] and after it no event of any kind reaches
-//! the sink; and once a cancellation was requested the only event still allowed is
-//! the `cancelled` event itself — anything else is [`WriteError::CancelRequested`] —
-//! which also says that an item the work finished off AFTER the interface asked to
-//! stop is not counted and gets no further `progress` line.
+//! Two rules of the doc are held by the state of [`CommandStream`] rather than by a caller's diligence.
+//! The terminal event of a command is remembered, so a SECOND one is [`WriteError::AlreadyFinished`] and after it no event of any kind reaches the sink; and once a cancellation was requested the only event still allowed is the `cancelled` event itself — anything else is [`WriteError::CancelRequested`] — which also says that an item the work finished off AFTER the interface asked to stop is not counted and gets no further `progress` line.
 //!
-//! The third number a command stream holds is the `total` promised at [`start`],
-//! which arrives independently of the items [`run`] is handed; nothing at [`start`]
-//! can cross-check them, so this module does it where both are known: an item list
-//! longer than `total` is refused with [`WriteError::TotalPassed`] BEFORE the first
-//! item of [`run`], and so is the item of a directly driven [`progress`] whose
-//! `done` number would pass `total`. A `total` LARGER than the items is allowed —
-//! an item never started reports nothing — and only that cross-check keeps the
-//! `done`/`total` pair of a stream from reporting more items than were promised.
+//! The third number a command stream holds is the `total` promised at [`start`], which arrives independently of the items [`run`] is handed; nothing at [`start`] can cross-check them, so this module does it where both are known: an item list longer than `total` is refused with [`WriteError::TotalPassed`] BEFORE the first item of [`run`], and so is the item of a directly driven [`progress`] whose `done` number would pass `total`.
+//! A `total` LARGER than the items is allowed — an item never started reports nothing — and only that cross-check keeps the `done`/`total` pair of a stream from reporting more items than were promised.
 //!
 //! A codec refusal is returned, never swallowed: [`run`] then leaves the command
 //! OPEN, because the codec builds the whole line BEFORE handing anything over, so
@@ -66,45 +33,23 @@ use serde_json::Value;
 
 /// Where the frames of one event stream are handed over.
 ///
-/// One method, because a frame of the protocol is already a complete, `\n`-terminated
-/// line when the writer hands it over ([`proto::codec::encode_frame`] writes the
-/// terminator), so the only thing a stream can be asked for is "take this line, in
-/// this order". The sink of plan item 3.4 writes each line to stdout and flushes
-/// per line — which is what lets the interface watch `progress` WHILE a command runs —
-/// and the sink of the transport of plan item 3.6 writes it to the connection it
-/// opened; the tests of this module collect the lines, which is what makes the writer
-/// unit-testable without starting the core (plan rule 4); plan item 3.6 is the one
-/// that supplies the socket-backed sink of the transport.
+/// One method, because a frame of the protocol is already a complete, `\n`-terminated line when the writer hands it over ([`proto::codec::encode_frame`] writes the terminator), so the only thing a stream can be asked for is "take this line, in this order".
+/// The sink of plan item 3.4 writes each line to stdout and flushes per line — which is what lets the interface watch `progress` WHILE a command runs — and the sink of the transport of plan item 3.6 writes it to the connection it opened; the tests of this module collect the lines, which is what makes the writer unit-testable without starting the core (plan rule 4); plan item 3.6 is the one that supplies the socket-backed sink of the transport.
 ///
-/// [`EventSink::write_line`] returning nothing is NOT a claim that the write worked
-/// out: a sink failure cannot be reported to this module at all, so the writer
-/// commits its `progress` counter and marks the command terminal for a frame that
-/// may never have reached the interface. An implementation therefore MUST record
-/// its own write failure and refuse or drop every later line of the stream, because
-/// the writer cannot observe the failure and will already have considered the
-/// command finished. That obligation becomes live with plan item 3.4, whose sink
-/// lives in `interpret.rs` and writes to a stream the interface may close in the
-/// middle of a command; the same obligation applies to the sink of item 3.6.
+/// [`EventSink::write_line`] returning nothing is NOT a claim that the write worked out: a sink failure cannot be reported to this module at all, so the writer commits its `progress` counter and marks the command terminal for a frame that may never have reached the interface.
+/// An implementation therefore MUST record its own write failure and refuse or drop every later line of the stream, because the writer cannot observe the failure and will already have considered the command finished.
+/// That obligation becomes live with plan item 3.4, whose sink lives in `interpret.rs` and writes to a stream the interface may close in the middle of a command; the same obligation applies to the sink of item 3.6.
 pub trait EventSink {
     /// Write one complete frame.
     fn write_line(&mut self, line: String);
 }
 
-/// Which terminal event of `doc/architecture/core-protocol.md` ("Events") a command
-/// stream ended with, and [`Terminal::Open`] while it is still running. The
-/// "exactly one" rule of that section is held by this field: every terminal event
-/// of [`CommandStream`] is refused once the stream is no longer open, and every
-/// event at all is refused once it ended.
+/// Which terminal event of `doc/architecture/core-protocol.md` ("Events") a command stream ended with, and [`Terminal::Open`] while it is still running.
+/// The "exactly one" rule of that section is held by this field: every terminal event of [`CommandStream`] is refused once the stream is no longer open, and every event at all is refused once it ended.
 #[derive(Debug, Eq, PartialEq, Clone, Copy)]
 pub enum Terminal {
-    /// The command is running: no terminal event written yet. This value never
-    /// escapes as the payload of [`WriteError::AlreadyFinished`], which [`refused`]
-    /// produces only from a stream that is no longer open, handing over the terminal
-    /// event actually written and never this one; [`Terminal::Open`] is the state of
-    /// [`CommandStream`] and the answer of [`terminal_of`] for a `progress` or a
-    /// `log` event, so the meaningless "already finished with nothing" error is
-    /// unreachable from any path of this module, though it stays constructible
-    /// from outside it.
+    /// The command is running: no terminal event written yet.
+    /// This value never escapes as the payload of [`WriteError::AlreadyFinished`], which [`refused`] produces only from a stream that is no longer open, handing over the terminal event actually written and never this one; [`Terminal::Open`] is the state of [`CommandStream`] and the answer of [`terminal_of`] for a `progress` or a `log` event, so the meaningless "already finished with nothing" error is unreachable from any path of this module, though it stays constructible from outside it.
     Open,
     /// Ended with the `result` event.
     Result,
@@ -114,14 +59,12 @@ pub enum Terminal {
     Cancelled,
 }
 
-/// What the work of ONE item came down to. The item loop of [`run`] turns this
-/// into the events of the stream, so the work itself stays outside this module
-/// (plan item 3.4) while the framing of the stream stays inside it.
+/// What the work of ONE item came down to.
+/// The item loop of [`run`] turns this into the events of the stream, so the work itself stays outside this module (plan item 3.4) while the framing of the stream stays inside it.
 #[derive(Debug, Eq, PartialEq)]
 pub enum ItemOutcome {
-    /// The item was done. The text names the file it worked on for the `file`
-    /// field of the `progress` event ("Events": the field is present only when the
-    /// command processes files), [`None`] when it did not work on a file.
+    /// The item was done.
+    /// The text names the file it worked on for the `file` field of the `progress` event ("Events": the field is present only when the command processes files), [`None`] when it did not work on a file.
     Done(Option<String>),
     /// The command cannot finish: [`run`] ends the stream with the `error` event
     /// of the draft code of `doc/architecture/core-protocol.md` ("Events") and the
@@ -144,21 +87,16 @@ pub enum RunOutcome {
     /// and no `result` was written ("Cancellation": nothing is half written,
     /// because the command discards the partial result).
     Cancelled(i64),
-    /// An item failed: the stream ended with the `error` event. The code and the
-    /// message are the ones the work itself chose (see [`ItemOutcome::Failed`]), so
-    /// they are not repeated here.
+    /// An item failed: the stream ended with the `error` event.
+    /// The code and the message are the ones the work itself chose (see [`ItemOutcome::Failed`]), so they are not repeated here.
     Failed,
 }
 
-/// What can stop an event from being written. Every failure is typed; this module
-/// has NO failing path that panics, so a broken event never takes the daemon down
-/// with it ("Unknown input" of `doc/architecture/core-protocol.md`: the daemon
-/// stays alive).
+/// What can stop an event from being written.
+/// Every failure is typed; this module has NO failing path that panics, so a broken event never takes the daemon down with it ("Unknown input" of `doc/architecture/core-protocol.md`: the daemon stays alive).
 ///
-/// Naming note: this type and `core::technical::fs_atomic::WriteError` are two
-/// DIFFERENT types with the same name. Plan item 3.4 (`interpret.rs`) is the first
-/// module likely to need both — it writes data files and it writes events — and so
-/// must alias one of them at its `use` lines instead of importing both bare.
+/// Naming note: this type and `core::technical::fs_atomic::WriteError` are two DIFFERENT types with the same name.
+/// Plan item 3.4 (`interpret.rs`) is the first module likely to need both — it writes data files and it writes events — and so must alias one of them at its `use` lines instead of importing both bare.
 #[derive(Debug, Eq, PartialEq)]
 pub enum WriteError {
     /// The stream is still running, but a `cancel` command was already seen, so
@@ -171,22 +109,11 @@ pub enum WriteError {
     /// event already written is carried, so a caller's own bug is diagnosable
     /// without reading the stream back.
     AlreadyFinished(Terminal),
-    /// `proto` refused to frame the event, [`proto::codec::CodecError::ReservedField`]
-    /// being the realistic case: a payload key named `v`, `event` or `cmd` would
-    /// be overwritten by the framing of the line, so the frame is refused instead
-    /// of silently losing the field. The codec's own error is kept, NOT swallowed:
-    /// the interpreter of plan item 3.4 turns it into the `text` of an `error` event
-    /// with [`proto::codec::error_text`], and a refused emission does NOT end the
-    /// command, so the terminal event can still be written by the caller.
+    /// `proto` refused to frame the event, [`proto::codec::CodecError::ReservedField`] being the realistic case: a payload key named `v`, `event` or `cmd` would be overwritten by the framing of the line, so the frame is refused instead of silently losing the field.
+    /// The codec's own error is kept, NOT swallowed: the interpreter of plan item 3.4 turns it into the `text` of an `error` event with [`proto::codec::error_text`], and a refused emission does NOT end the command, so the terminal event can still be written by the caller.
     Codec(CodecError),
-    /// The command was asked to report more items than the `total` promised at
-    /// [`start`] allows: [`run`] refuses an item list longer than `total` BEFORE
-    /// working on its first item, and [`progress`] refuses the item whose `done`
-    /// number would pass `total`, which is what keeps the claim of [`progress`] that
-    /// the numbers of a stream cannot pass `total` true by construction even though
-    /// [`start`] and [`run`] take `total` and the items as independent inputs.
-    /// The payload is the promised `total`; the stream is left [`Terminal::Open`],
-    /// like a refused frame, so the caller can still end the command properly.
+    /// The command was asked to report more items than the `total` promised at [`start`] allows: [`run`] refuses an item list longer than `total` BEFORE working on its first item, and [`progress`] refuses the item whose `done` number would pass `total`, which is what keeps the claim of [`progress`] that the numbers of a stream cannot pass `total` true by construction even though [`start`] and [`run`] take `total` and the items as independent inputs.
+    /// The payload is the promised `total`; the stream is left [`Terminal::Open`], like a refused frame, so the caller can still end the command properly.
     TotalPassed(i64),
 }
 
@@ -220,10 +147,8 @@ pub struct CommandStream {
 
 /// Start the event stream of one command.
 ///
-/// `total` is the number of items the command will be given; a command that works
-/// on nothing is started with a `total` of `0`, which writes no
-/// `progress` event, and one item is enough for the non-file commands of the
-/// command table. `cmd` is the name the terminal events of the stream carry.
+/// `total` is the number of items the command will be given; a command that works on nothing is started with a `total` of `0`, which writes no `progress` event, and one item is enough for the non-file commands of the command table.
+/// `cmd` is the name the terminal events of the stream carry.
 ///
 /// The rule about `total`: a stream may report FEWER items than it promised —
 /// nothing a promise stops is wrong — but never MORE. `total` and the items handed
@@ -243,13 +168,8 @@ pub fn start(cmd: String, total: i64) -> CommandStream {
 
 /// Request the cancellation of this command ("Cancellation").
 ///
-/// The request is remembered, NOT acted on here: the running item is finished off
-/// first, because the doc requires that the core "finishes the current item, discards
-/// the partial result and answers `cancelled`". [`run`] looks at the flag BETWEEN the
-/// items, which is where a `cancel` command of plan item 3.4 lands in a single
-/// threaded daemon; a work implementation that notices the cancel itself says so with
-/// [`ItemOutcome::Cancelled`], and a cancel requested before the command was even
-/// started stops it before its first item.
+/// The request is remembered, NOT acted on here: the running item is finished off first, because the doc requires that the core "finishes the current item, discards the partial result and answers `cancelled`".
+/// [`run`] looks at the flag BETWEEN the items, which is where a `cancel` command of plan item 3.4 lands in a single threaded daemon; a work implementation that notices the cancel itself says so with [`ItemOutcome::Cancelled`], and a cancel requested before the command was even started stops it before its first item.
 pub fn request_cancel(stream: &mut CommandStream) {
     stream.cancel_requested = true;
 }
@@ -261,28 +181,17 @@ pub fn cancel_requested(stream: &CommandStream) -> bool {
 
 /// Write the `progress` event of the item just done, and raise the item counter.
 ///
-/// `done` is THIS command's counter, so the numbers of one stream cannot repeat,
-/// go backwards or pass `total` — they are not supplied by the caller, which is
-/// what makes the invariant hold by construction: the number written is always
-/// `done` plus one, and the counter is raised only AFTER a frame the
-/// sink accepted, so a refused event leaves it where it was. The one thing the
-/// counter cannot decide on its own is an item BEYOND the `total` promised at
-/// [`start`], and it refuses that one as well, with [`WriteError::TotalPassed`],
-/// rather than writing a `done` number greater than the `total` of the line. `file`
-/// is the optional `file` field of the doc's progress example; the `cmd` field names
-/// this command.
+/// `done` is THIS command's counter, so the numbers of one stream cannot repeat, go backwards or pass `total` — they are not supplied by the caller, which is what makes the invariant hold by construction: the number written is always `done` plus one, and the counter is raised only AFTER a frame the sink accepted, so a refused event leaves it where it was.
+/// The one thing the counter cannot decide on its own is an item BEYOND the `total` promised at [`start`], and it refuses that one as well, with [`WriteError::TotalPassed`], rather than writing a `done` number greater than the `total` of the line.
+/// `file` is the optional `file` field of the doc's progress example; the `cmd` field names this command.
 pub fn progress(
     stream: &mut CommandStream,
     sink: &mut dyn EventSink,
     file: Option<String>,
 ) -> Result<i64, WriteError> {
     let done_now = stream.done + 1;
-    // The state of the stream is judged by [`refused`] inside [`frame_of`], and it
-    // comes first here too: an ended command or a seen `cancel` is reported as
-    // such even when the item would ALSO have passed `total`. What the counter
-    // cannot judge on its own is an item BEYOND the `total` promised at [`start`],
-    // which is refused here instead of writing a `done` number greater than the
-    // `total` of the line.
+    // The state of the stream is judged by [`refused`] inside [`frame_of`], and it comes first here too: an ended command or a seen `cancel` is reported as such even when the item would ALSO have passed `total`.
+    // What the counter cannot judge on its own is an item BEYOND the `total` promised at [`start`], which is refused here instead of writing a `done` number greater than the `total` of the line.
     if stream.terminal == Terminal::Open && !stream.cancel_requested && done_now > stream.total {
         return Err(WriteError::TotalPassed(stream.total));
     }
@@ -320,12 +229,8 @@ pub fn log(
 /// worked (`doc/architecture/core-protocol.md`, "Events": exactly one `result`, or
 /// `error` / `cancelled`, per command).
 ///
-/// `cmd` names this command and `payload` holds the remaining top-level fields of
-/// the line, which is how the doc's examples come out (`"cmd":"set-category",
-/// "affected":183`); an empty payload writes the `cmd` field only. A payload key the
-/// framing of a line also writes for itself is refused by `proto` with
-/// [`WriteError::Codec`] and leaves the command open, so the terminal event can
-/// still be written once the payload is fixed.
+/// `cmd` names this command and `payload` holds the remaining top-level fields of the line, which is how the doc's examples come out (`"cmd":"set-category", "affected":183`); an empty payload writes the `cmd` field only.
+/// A payload key the framing of a line also writes for itself is refused by `proto` with [`WriteError::Codec`] and leaves the command open, so the terminal event can still be written once the payload is fixed.
 pub fn succeed(
     stream: &mut CommandStream,
     sink: &mut dyn EventSink,
@@ -361,10 +266,8 @@ pub fn fail(
 
 /// End the command with its `cancelled` event.
 ///
-/// The one event still allowed once a `cancel` command was seen ("Cancellation"): the
-/// `cmd` field names the command whose partial result was discarded. The command
-/// name is always known here, so the event always carries it, unlike an `error`
-/// event for a line whose command was never resolved.
+/// The one event still allowed once a `cancel` command was seen ("Cancellation"): the `cmd` field names the command whose partial result was discarded.
+/// The command name is always known here, so the event always carries it, unlike an `error` event for a line whose command was never resolved.
 pub fn cancel(stream: &mut CommandStream, sink: &mut dyn EventSink) -> Result<(), WriteError> {
     return frame_of(stream, Event::Cancelled(Some(stream.cmd.to_string())), sink);
 }
@@ -376,17 +279,9 @@ pub fn cancel(stream: &mut CommandStream, sink: &mut dyn EventSink) -> Result<()
 /// only when the phase begins, so a phase stream takes the `done`/`total` pair
 /// as an EXPLICIT, caller-pinned input per event and validates it here.
 ///
-/// The frames a [`PhaseStream`] writes are byte-identical in shape to the
-/// `progress` lines of [`progress`] ([`Event::Progress`], the same `cmd` name,
-/// the same `done`/`total`/`file` fields), which is why the wire of
-/// `doc/architecture/core-protocol.md` needs no new event for phases. The
-/// validation mirrors the promise of [`CommandStream`] where a counter cannot
-/// do it: within ONE [`PhaseStream`], a `done` number must be STRICTLY GREATER
-/// than the last one reported (no duplicate, no backwards), and may never pass
-/// the `total` of that very call — either way the event is refused with
-/// [`WriteError::TotalPassed`] and NOTHING is written, so the numbers of a
-/// stream can never repeat, go backwards or overshoot. A `total` of `0` writes
-/// NO progress line, the rule [`start`] applies to a command of no items.
+/// The frames a [`PhaseStream`] writes are byte-identical in shape to the `progress` lines of [`progress`] ([`Event::Progress`], the same `cmd` name, the same `done`/`total`/`file` fields), which is why the wire of `doc/architecture/core-protocol.md` needs no new event for phases.
+/// The validation mirrors the promise of [`CommandStream`] where a counter cannot do it: within ONE [`PhaseStream`], a `done` number must be STRICTLY GREATER than the last one reported (no duplicate, no backwards), and may never pass the `total` of that very call — either way the event is refused with [`WriteError::TotalPassed`] and NOTHING is written, so the numbers of a stream can never repeat, go backwards or overshoot.
+/// A `total` of `0` writes NO progress line, the rule [`start`] applies to a command of no items.
 ///
 /// A [`PhaseStream`] carries no terminal or cancel state of its own: the
 /// "exactly one terminal event, nothing after it" rule of the command stays
@@ -396,15 +291,13 @@ pub fn cancel(stream: &mut CommandStream, sink: &mut dyn EventSink) -> Result<()
 pub struct PhaseStream {
     /// The `cmd` field of every progress event of this phase.
     cmd: String,
-    /// The `done` number last reported through this phase; the next one must
-    /// be strictly greater. `0` before the first event.
+    /// The `done` number last reported through this phase; the next one must be strictly greater.
+    /// `0` before the first event.
     last_done: i64,
 }
 
-/// Start the progress sub-stream of ONE phase of a running command (issue #21,
-/// D13-A): `cmd` is the name the progress frames carry, the SAME name the
-/// command's terminal event carries. Counters start empty; every
-/// [`PhaseStream::progress`] call pins its own `(done, total)` pair.
+/// Start the progress sub-stream of ONE phase of a running command (issue #21, D13-A): `cmd` is the name the progress frames carry, the SAME name the command's terminal event carries.
+/// Counters start empty; every [`PhaseStream::progress`] call pins its own `(done, total)` pair.
 pub fn stream_phase(cmd: &str) -> PhaseStream {
     return PhaseStream {
         cmd: cmd.to_string(),
@@ -418,12 +311,8 @@ impl PhaseStream {
     /// tree phase knows `total` from the walk, the scoring phase from the
     /// batch, and neither can know it at [`stream_phase`]).
     ///
-    /// The pair is validated, not trusted: `done` strictly greater than this
-    /// phase's last `done`, `done` at most `total` of this very call, and a
-    /// `total` of `0` (or less) refuses the line — the first two refusals
-    /// answering [`WriteError::TotalPassed`] with the `total` asked for, the
-    /// `total` of `0` writing NOTHING and answering `Ok`. `file` is the
-    /// optional `file` field, the way [`progress`] spells it.
+    /// The pair is validated, not trusted: `done` strictly greater than this phase's last `done`, `done` at most `total` of this very call, and a `total` of `0` (or less) refuses the line — the first two refusals answering [`WriteError::TotalPassed`] with the `total` asked for, the `total` of `0` writing NOTHING and answering `Ok`.
+    /// `file` is the optional `file` field, the way [`progress`] spells it.
     pub fn progress(
         &mut self,
         done: i64,
@@ -434,12 +323,8 @@ impl PhaseStream {
         return self.progress_with_unit(done, total, file, None, sink);
     }
 
-    /// Write the `progress` event of one phase entry that counts something
-    /// OTHER than items, carrying the doc's optional `unit` field (issue #21,
-    /// D3-A): `Some("bytes")` for a byte-counted phase (the model download),
-    /// `None` for the item-counted shape [`PhaseStream::progress`] writes.
-    /// The validation is the very same of [`PhaseStream::progress`] — the
-    /// `unit` changes the FRAME, never the counter promise.
+    /// Write the `progress` event of one phase entry that counts something OTHER than items, carrying the doc's optional `unit` field (issue #21, D3-A): `Some("bytes")` for a byte-counted phase (the model download), `None` for the item-counted shape [`PhaseStream::progress`] writes.
+    /// The validation is the very same of [`PhaseStream::progress`] — the `unit` changes the FRAME, never the counter promise.
     pub fn progress_with_unit(
         &mut self,
         done: i64,
@@ -449,8 +334,8 @@ impl PhaseStream {
         sink: &mut dyn EventSink,
     ) -> Result<(), WriteError> {
         if total == 0 {
-            // The rule of [`start`]: a phase that promised nothing reports
-            // nothing. Validation is moot when nothing is promised.
+            // The rule of [`start`]: a phase that promised nothing reports nothing.
+            // Validation is moot when nothing is promised.
             return Ok(());
         }
         if total < 0 || done <= self.last_done || done > total {
@@ -531,28 +416,12 @@ pub trait CommandWork {
 
 /// Run the item loop of one command, ending its event stream.
 ///
-/// The command is ended here, by the stream and NOT by the caller, so the
-/// "exactly one terminal event per command" rule of
-/// `doc/architecture/core-protocol.md` ("Events") cannot be forgotten on one path:
-/// every item is done in order, `cancel` is looked for BETWEEN the items
-/// ("Cancellation": the item already started is finished off, the rest never started),
-/// an item that fails ends the command with the `error` event and no further item is
-/// started, and running out of items ends it with the `result` event of `payload`.
-/// A cancelled command therefore writes no `result`, and every path returns the
-/// [`RunOutcome`] of the command, whose stream is already terminal. An item the
-/// work finished off AFTER the cancel arrived is neither counted nor followed by a
-/// `progress` line, because the doc allows no further `progress` line then, so the
-/// last number the interface saw is the last item it may still believe in.
+/// The command is ended here, by the stream and NOT by the caller, so the "exactly one terminal event per command" rule of `doc/architecture/core-protocol.md` ("Events") cannot be forgotten on one path: every item is done in order, `cancel` is looked for BETWEEN the items ("Cancellation": the item already started is finished off, the rest never started), an item that fails ends the command with the `error` event and no further item is started, and running out of items ends it with the `result` event of `payload`.
+/// A cancelled command therefore writes no `result`, and every path returns the [`RunOutcome`] of the command, whose stream is already terminal.
+/// An item the work finished off AFTER the cancel arrived is neither counted nor followed by a `progress` line, because the doc allows no further `progress` line then, so the last number the interface saw is the last item it may still believe in.
 ///
-/// The boundary of what [`run`] can express, and what plan item 3.4 works around:
-/// the item loop collects NO per-item value and takes `payload` immutably up front,
-/// so a command whose `result` summarizes the items it worked on — the `affected`
-/// of `set-category`, the `path`/`format`/`year` of `report`, the written path of
-/// `import`, per `doc/architecture/core-protocol.md` lines 143-176 — cannot be
-/// driven through it yet. Item 3.4 will either extend [`CommandWork::do_item`] to
-/// hand back per-item data, or drive such a command through [`start`],
-/// [`progress`], [`log`] and [`succeed`] with [`cancel_requested`] checked between
-/// the items, which is why those remain public.
+/// The boundary of what [`run`] can express, and what plan item 3.4 works around: the item loop collects NO per-item value and takes `payload` immutably up front, so a command whose `result` summarizes the items it worked on — the `affected` of `set-category`, the `path`/`format`/`year` of `report`, the written path of `import`, per `doc/architecture/core-protocol.md` lines 143-176 — cannot be driven through it yet.
+/// Item 3.4 will either extend [`CommandWork::do_item`] to hand back per-item data, or drive such a command through [`start`], [`progress`], [`log`] and [`succeed`] with [`cancel_requested`] checked between the items, which is why those remain public.
 pub fn run(
     stream: &mut CommandStream,
     sink: &mut dyn EventSink,
@@ -560,13 +429,9 @@ pub fn run(
     payload: &Map<String, Value>,
     work: &mut dyn CommandWork,
 ) -> Result<RunOutcome, WriteError> {
-    // `total` was set at [`start`] and `items` arrives here, so this is the only
-    // place both are known, and nothing else keeps them consistent. A `total`
-    // smaller than the item list would otherwise let the counter of the stream
-    // report more items than were promised, so the mismatch is refused BEFORE the
-    // first item is started, with nothing written and the stream left
-    // [`Terminal::Open`]. The two counts are walked down together because this
-    // module turns no length into a protocol number and no number into a length.
+    // `total` was set at [`start`] and `items` arrives here, so this is the only place both are known, and nothing else keeps them consistent.
+    // A `total` smaller than the item list would otherwise let the counter of the stream report more items than were promised, so the mismatch is refused BEFORE the first item is started, with nothing written and the stream left [`Terminal::Open`].
+    // The two counts are walked down together because this module turns no length into a protocol number and no number into a length.
     let mut promised = stream.total;
     let mut left = items.len();
     while promised > 0 && left > 0 {
@@ -660,10 +525,8 @@ fn refused(stream: &CommandStream, event: &Event) -> Option<WriteError> {
     return None;
 }
 
-/// Which terminal event one event would end the command with, [`Terminal::Open`] for
-/// a `progress` or a `log` event. This is what lets [`frame_of`] close the stream
-/// itself, so the terminal event of a command is remembered WITHOUT a second rule
-/// that every caller has to remember on top of writing the event.
+/// Which terminal event one event would end the command with, [`Terminal::Open`] for a `progress` or a `log` event.
+/// This is what lets [`frame_of`] close the stream itself, so the terminal event of a command is remembered WITHOUT a second rule that every caller has to remember on top of writing the event.
 fn terminal_of(event: &Event) -> Terminal {
     match event {
         Event::Result(_, _) => {
@@ -1164,15 +1027,8 @@ fn progress_numbers_of_a_full_run_are_strictly_monotonic_and_never_pass_total() 
 
 #[test]
 fn an_item_list_longer_than_the_promised_total_is_refused_before_any_item_starts() {
-    // The mismatch case of the two INDEPENDENT inputs of [`start`] and [`run`]: a
-    // `total` of two for a list of five files cannot be caught at [`start`], so
-    // [`run`] refuses it with [`WriteError::TotalPassed`] — NO item of the list is
-    // started, NO line is written and the stream stays OPEN, so the caller of
-    // plan item 3.4 can still end such a command with its `error` event. The same
-    // rule then holds on the path of a caller that drives the loop itself: after
-    // the one item a `total` of one allows, the next [`progress`] is refused
-    // instead of writing "2 of 1", so no stream can ever report `done` greater
-    // than `total`.
+    // The mismatch case of the two INDEPENDENT inputs of [`start`] and [`run`]: a `total` of two for a list of five files cannot be caught at [`start`], so [`run`] refuses it with [`WriteError::TotalPassed`] — NO item of the list is started, NO line is written and the stream stays OPEN, so the caller of plan item 3.4 can still end such a command with its `error` event.
+    // The same rule then holds on the path of a caller that drives the loop itself: after the one item a `total` of one allows, the next [`progress`] is refused instead of writing "2 of 1", so no stream can ever report `done` greater than `total`.
     let mut collected = collector();
     let mut stream = start("import".to_string(), 2);
     let mut worker = Worker {
@@ -1267,10 +1123,8 @@ fn error_event_carries_the_name_of_the_command_that_failed() {
 
 #[test]
 fn a_second_terminal_event_of_one_command_is_a_typed_error_that_writes_no_line() {
-    // "Events" (draft, inferred from the Runtime View examples): exactly one `result`,
-    // or `error` / `cancelled`, per command. The stream remembers that it ended, so
-    // every second terminal event comes back as the typed error naming the terminal
-    // event already written, and the sink is not written to a second time.
+    // "Events" (draft, inferred from the Runtime View examples): exactly one `result`, or `error` / `cancelled`, per command.
+    // The stream remembers that it ended, so every second terminal event comes back as the typed error naming the terminal event already written, and the sink is not written to a second time.
     let mut collected = collector();
     let mut stream = start("set-category".to_string(), 0);
     assert!(succeed(&mut stream, &mut collected, &payload_of(183)) == Ok(()));
@@ -1403,11 +1257,8 @@ fn a_cancel_requested_before_the_items_ends_the_command_without_starting_any_wor
 
 #[test]
 fn log_and_progress_lines_may_appear_any_number_of_times_in_between() {
-    // "Events": `progress` and `log` may appear any number of times between the
-    // start of a command and its one terminal event. Here the work of each item
-    // showed the user one line WHILE it ran, so the stream of a three item command
-    // alternates log/progress three times and then ends once; a command may also
-    // log twice without any item, and end with a `result` of no payload.
+    // "Events": `progress` and `log` may appear any number of times between the start of a command and its one terminal event.
+    // Here the work of each item showed the user one line WHILE it ran, so the stream of a three item command alternates log/progress three times and then ends once; a command may also log twice without any item, and end with a `result` of no payload.
     let mut collected = collector();
     let mut stream = start("import".to_string(), 3);
     let mut worker = Worker {

@@ -103,12 +103,8 @@ fn decode_event(line: &str) -> Event {
 
 #[test]
 fn events_render_into_log() {
-    // Every event the daemon sent is ONE rendered line, in order, by the
-    // shared `cli::render::render_event` (D4) — EXCEPT a `progress` frame,
-    // whose line is trimmed from the log (D2-A, T1): the view has the
-    // structured snapshot, the log does not repeat the fraction. The
-    // assertion compares against the very same renderer on the very same doc
-    // lines.
+    // Every event the daemon sent is ONE rendered line, in order, by the shared `cli::render::render_event` (D4) — EXCEPT a `progress` frame, whose line is trimmed from the log (D2-A, T1): the view has the structured snapshot, the log does not repeat the fraction.
+    // The assertion compares against the very same renderer on the very same doc lines.
     let ids = [
         "core-handshake-response",
         "core-event-progress",
@@ -189,9 +185,8 @@ fn live_status_and_busy_track_a_running_command() {
 }
 
 // ----------------------------------------------------------------------------
-// T1 (GUI progress bar): the structured progress snapshot — the latest wire
-// frame retained raw, the D2-A log trim, and the outcome clear. The view (T2)
-// reads `UiModel::progress`; nothing here computes a percentage.
+// T1 (GUI progress bar): the structured progress snapshot — the latest wire frame retained raw, the D2-A log trim, and the outcome clear.
+// The view (T2) reads `UiModel::progress`; nothing here computes a percentage.
 // ----------------------------------------------------------------------------
 
 #[test]
@@ -217,8 +212,8 @@ fn progress_snapshot_tracks_latest_frame_across_phase_reset() {
     );
     // The status rewrite stands unchanged: the rendered line, byte-identical.
     assert_eq!(model.status, "progress import 25/30 bank_a.pdf");
-    // Frame 2: a NEW phase — the cmd changes and `done` resets. The latest
-    // frame replaces unconditionally (no monotonicity check in the model).
+    // Frame 2: a NEW phase — the cmd changes and `done` resets.
+    // The latest frame replaces unconditionally (no monotonicity check in the model).
     model.apply_event(&Event::Progress("analyze".to_string(), 1, 40, None, None));
     assert_eq!(
         model.progress,
@@ -690,10 +685,8 @@ fn dispatch_maps_inputs_to_commands() {
 
 #[test]
 fn browse_state_still_runs_nothing_when_closed() {
-    // The browse popup is pure UI state: opening it and browsing a real
-    // directory asks for NO command — the popup never feeds
-    // `dispatch_requests`. Only a filled path plus a clicked `import`
-    // sends one (the pinned import rule, unchanged by the popup).
+    // The browse popup is pure UI state: opening it and browsing a real directory asks for NO command — the popup never feeds `dispatch_requests`.
+    // Only a filled path plus a clicked `import` sends one (the pinned import rule, unchanged by the popup).
     let mut model = UiModel::new();
     let mut inputs = Inputs::default();
     inputs.import_browse.open = true;
@@ -847,12 +840,8 @@ fn result_events_populate_assign_state() {
 
 #[test]
 fn list_unclassified_result_does_not_overwrite_last_tables() {
-    // Issue #34 / D2-B: the `last_tables` capture is gated to `analyze`
-    // results, so the assign window's post-assign refresh — a
-    // `list-unclassified` result — must NOT overwrite the tables block;
-    // the block keeps the last analyze result. The 451 generated rows
-    // below ARE the wire size of the refresh that used to fill the block
-    // with one uncapped label per row — the reproducing test data of D5.
+    // Issue #34 / D2-B: the `last_tables` capture is gated to `analyze` results, so the assign window's post-assign refresh — a `list-unclassified` result — must NOT overwrite the tables block; the block keeps the last analyze result.
+    // The 451 generated rows below ARE the wire size of the refresh that used to fill the block with one uncapped label per row — the reproducing test data of D5.
     let mut model = UiModel::new();
     // Seed the block with a small analyze result — the doc's own example,
     // the same feed `analyze_tables_captured_as_json` pins.
@@ -1075,11 +1064,8 @@ fn assign_window_closes_without_clearing_the_data() {
 
 #[test]
 fn model_module_does_not_import_eframe() {
-    // The headless gate of plan.md:300: the model module reaches for NO
-    // window toolkit and NO I/O — the whole point of the model/view split is
-    // that this module is testable (and compilable) without either. The
-    // source itself is the fact the test pins, mirroring the 0.2
-    // domain-hygiene test convention.
+    // The headless gate of plan.md:300: the model module reaches for NO window toolkit and NO I/O — the whole point of the model/view split is that this module is testable (and compilable) without either.
+    // The source itself is the fact the test pins, mirroring the 0.2 domain-hygiene test convention.
     let source = match std::fs::read_to_string("src/model.rs") {
         Ok(text) => text,
         Err(_reason) => match std::fs::read_to_string("gui/src/model.rs") {

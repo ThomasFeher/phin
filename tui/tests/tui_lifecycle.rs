@@ -2,14 +2,8 @@
 // Plan item 6.4 — THE TUI SCREEN MODEL, SCRIPTED (and, at the end, one real
 // process of it).
 //
-// "Test the renderer, not the terminal" (plan.md:298): the acceptance of this
-// task is the SCRIPTED session of `tui::model::SessionModel` against a FAKE
-// `CommandRunner`: an import session whose events are decoded from the doc's
-// own example lines (`doc/architecture/core-protocol.md`, exactly like the
-// `cli` render tests read them) must yield the exact expected screen model in
-// `SessionModel::out`. The fake feeds events to `on_event` the way
-// `cli::session::Client::run` does — the terminal event INCLUDED — so the
-// model is tested against the real event contract, not an invention.
+// "Test the renderer, not the terminal" (plan.md:298): the acceptance of this task is the SCRIPTED session of `tui::model::SessionModel` against a FAKE `CommandRunner`: an import session whose events are decoded from the doc's own example lines (`doc/architecture/core-protocol.md`, exactly like the `cli` render tests read them) must yield the exact expected screen model in `SessionModel::out`.
+// The fake feeds events to `on_event` the way `cli::session::Client::run` does — the terminal event INCLUDED — so the model is tested against the real event contract, not an invention.
 //
 // The local-quit rule (D9), the usage-and-stay-alive rule, the reopen-on-lost
 // rule (the model half: the next command runs and shows after a `lost:` line;
@@ -62,13 +56,8 @@ enum Step {
     Ended,
 }
 
-/// The scripted `CommandRunner` (T4's SPLIT seam): `start` expands one
-/// scripted step into the very activity `cli::session::Client::run` would
-/// hand out — every event one [`Activity::Event`], the terminal event
-/// INCLUDED (the real client renders the terminal event too), followed by
-/// the scripted [`Activity::Outcome`] — and `poll` releases it ONE piece at
-/// a time. `SessionModel::handle_line` pumps to the outcome, exactly like
-/// the blocking REPL; the live frames pin below drives the pieces by hand.
+/// The scripted `CommandRunner` (T4's SPLIT seam): `start` expands one scripted step into the very activity `cli::session::Client::run` would hand out — every event one [`Activity::Event`], the terminal event INCLUDED (the real client renders the terminal event too), followed by the scripted [`Activity::Outcome`] — and `poll` releases it ONE piece at a time.
+/// `SessionModel::handle_line` pumps to the outcome, exactly like the blocking REPL; the live frames pin below drives the pieces by hand.
 struct FakeRunner {
     script: Vec<Step>,
     pending: VecDeque<Activity>,
@@ -349,9 +338,8 @@ fn t5_shutdown_shows_the_ended_line_and_the_repl_lives() {
 
 #[test]
 fn quit_returns_false_and_nothing_runs() {
-    // D9: the local end of the REPL sends NOTHING — no verb, no frame, no
-    // `shutdown`. EOF (the loop in `main`) is the third local end, pinned by
-    // the process test falling off the script.
+    // D9: the local end of the REPL sends NOTHING — no verb, no frame, no `shutdown`.
+    // EOF (the loop in `main`) is the third local end, pinned by the process test falling off the script.
     let mut runner = FakeRunner::new(Vec::<Step>::new());
     let mut model = SessionModel { out: Vec::new() };
     if model.handle_line("quit", &mut runner) {
@@ -455,12 +443,8 @@ fn split_words_splits_on_whitespace_never_on_quotes() {
 
 #[test]
 fn lost_outcome_restarts_transparently() {
-    // First command: events and then the connection breaks (the daemon's idle
-    // timeout of `architecture.md` ("Daemon transport and discovery") between
-    // two lines); second command: the
-    // session the runner re-opened answers normally. The screen shows the
-    // events of BOTH sessions with only a `lost:` line between them, and the
-    // REPL never died.
+    // First command: events and then the connection breaks (the daemon's idle timeout of `architecture.md` ("Daemon transport and discovery") between two lines); second command: the session the runner re-opened answers normally.
+    // The screen shows the events of BOTH sessions with only a `lost:` line between them, and the REPL never died.
     let script = vec![
         Step::Lost(
             "the connection ended without answering the command".to_string(),
@@ -505,11 +489,8 @@ fn lost_outcome_restarts_transparently() {
 }
 
 // ----------------------------------------------------------------------------
-// T4 — the LIVE screen: `start` answers at once, the key handler never
-// blocks, and the busy `working…` state plus the progress entries draw in
-// frames BEFORE the result frame. The gated fake below releases its
-// activity one poll at a time — the `None` pieces are the "the worker is
-// still reading" polls of the real binary's loop.
+// T4 — the LIVE screen: `start` answers at once, the key handler never blocks, and the busy `working…` state plus the progress entries draw in frames BEFORE the result frame.
+// The gated fake below releases its activity one poll at a time — the `None` pieces are the "the worker is still reading" polls of the real binary's loop.
 // ----------------------------------------------------------------------------
 
 /// The gated scripted runner of the live-screen pins: `start` records the
@@ -772,9 +753,8 @@ fn t4_submits_while_busy_are_ignored_until_the_outcome() {
 }
 
 // ============================================================================
-// THE PROCESS TEST: the TUI binary against a real daemon, stdin piped from a
-// script file. Keep it only while it runs in seconds; the scripted model tests
-// above stay the gate.
+// THE PROCESS TEST: the TUI binary against a real daemon, stdin piped from a script file.
+// Keep it only while it runs in seconds; the scripted model tests above stay the gate.
 // ============================================================================
 
 /// The MODULE-PRIVATE scratch parent of this suite, below the package
@@ -1114,11 +1094,8 @@ fn lock_is_present(dir: &PathBuf) -> bool {
 
 #[test]
 fn t5_process_repl_imports_and_ends_the_daemon() {
-    // One REPL process: `import <testdata>` then `exit` (the local end, D9 —
-    // the daemon survives the client), then a SECOND REPL run ending the daemon
-    // through the `shutdown` VERB (and its `ended:` line), then the lock is
-    // gone. The handshake is consumed INSIDE the client, so the screen never
-    // shows a `hello` line.
+    // One REPL process: `import <testdata>` then `exit` (the local end, D9 — the daemon survives the client), then a SECOND REPL run ending the daemon through the `shutdown` VERB (and its `ended:` line), then the lock is gone.
+    // The handshake is consumed INSIDE the client, so the screen never shows a `hello` line.
     let dir = scratch("repl");
     let port = free_port();
     write_data_config(&dir, port);
@@ -1172,8 +1149,8 @@ fn t5_process_repl_imports_and_ends_the_daemon() {
         );
     }
 
-    // The `shutdown` VERB through the REPL: the `ended:` status line, exit 0,
-    // and the lock goes with the daemon. EOF (no `exit` line) is the end too.
+    // The `shutdown` VERB through the REPL: the `ended:` status line, exit 0, and the lock goes with the daemon.
+    // EOF (no `exit` line) is the end too.
     let script2 = script_file(&dir, "shutdown.txt", &["shutdown".to_string()].to_vec());
     let second = run_repl(&dir, &script2);
     if second.code != 0 {

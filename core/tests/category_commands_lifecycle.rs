@@ -1,40 +1,15 @@
 // ============================================================================
 // Plan item T6 — THE THREE CATEGORY VERBS THROUGH THE DAEMON.
 //
-// `proto` names them (`list-categories`, `list-unclassified`, `add-category`,
-// appended to the command table at positions 10, 11 and 12 — decision D32), and
-// `core/src/protocol/{analysis_work,refine_work}.rs` runs them: the two listing
-// verbs answer ONE `result` each with a table payload (decision D32's
-// `analysis_host::json_of_table` shape), and the append verb writes the ONE row
-// it adds to `categories.csv` (decision D28: the file is never rewritten, only
-// appended). What THIS file pins is all three across a PROCESS boundary: a real
-// daemon child (`CARGO_BIN_EXE_phin-core`, the spawn seam's executable AS DATA),
-// a real TCP session behind a real handshake, and real store files under a
-// scratch data directory. `add-category`'s refusal path is pinned HERE too
-// because writing NOTHING to the store is what the review focus of the task
-// asks about, and it is only checkable against the daemon's own view of the
-// tree.
+// `proto` names them (`list-categories`, `list-unclassified`, `add-category`, appended to the command table at positions 10, 11 and 12 — decision D32), and `core/src/protocol/{analysis_work,refine_work}.rs` runs them: the two listing verbs answer ONE `result` each with a table payload (decision D32's `analysis_host::json_of_table` shape), and the append verb writes the ONE row it adds to `categories.csv` (decision D28: the file is never rewritten, only appended).
+// What THIS file pins is all three across a PROCESS boundary: a real daemon child (`CARGO_BIN_EXE_phin-core`, the spawn seam's executable AS DATA), a real TCP session behind a real handshake, and real store files under a scratch data directory.
+// `add-category`'s refusal path is pinned HERE too because writing NOTHING to the store is what the review focus of the task asks about, and it is only checkable against the daemon's own view of the tree.
 //
-// WHY the daemon SEEDS the category tree instead of the fixture copying it:
-// T2 made `main.rs` seed `categories.csv` from
-// `analyse_categories::STARTER_CATEGORIES` when the file is ABSENT, and the
-// `list-categories` payload is the FILE, so this scenario copies ONLY
-// `transactions.csv` of the READ-ONLY `testdata/` fixtures (`plan.md:20-21` and
-// the fixtures' own `README.md` forbid writing there) and reads back the tree
-// the daemon seeded for itself. That is also what makes the append half of the
-// scenario honest: the starter tree is the tree a real fresh store has, and
-// `leisure` is a root of it.
+// WHY the daemon SEEDS the category tree instead of the fixture copying it: T2 made `main.rs` seed `categories.csv` from `analyse_categories::STARTER_CATEGORIES` when the file is ABSENT, and the `list-categories` payload is the FILE, so this scenario copies ONLY `transactions.csv` of the READ-ONLY `testdata/` fixtures (`plan.md:20-21` and the fixtures' own `README.md` forbid writing there) and reads back the tree the daemon seeded for itself.
+// That is also what makes the append half of the scenario honest: the starter tree is the tree a real fresh store has, and `leisure` is a root of it.
 //
-// Scratch dirs live under the MODULE-PRIVATE parent
-// `test-scratch-category-commands-lifecycle` (the pattern of
-// `technical/view.rs` and `tests/import_lifecycle.rs`: no shared parent, so no
-// test's cleanup can delete another module's tree), AND below the PER-PROCESS
-// segment `p<pid>` under that parent (GitHub issue #11, the pattern of
-// `core/src/technical/fs_atomic.rs`): two concurrent `cargo test --workspace`
-// runs share even the module-private parent, so the process id is what no other
-// run can name or remove. EVERY wait is BOUNDED — a socket deadline on every
-// read, a budgeted `try_wait` poll on every child — and `teardown` runs on EVERY
-// path, so no daemon child outlives its test and no scratch dir is left behind.
+// Scratch dirs live under the MODULE-PRIVATE parent `test-scratch-category-commands-lifecycle` (the pattern of `technical/view.rs` and `tests/import_lifecycle.rs`: no shared parent, so no test's cleanup can delete another module's tree), AND below the PER-PROCESS segment `p<pid>` under that parent (GitHub issue #11, the pattern of `core/src/technical/fs_atomic.rs`): two concurrent `cargo test --workspace` runs share even the module-private parent, so the process id is what no other run can name or remove.
+// EVERY wait is BOUNDED — a socket deadline on every read, a budgeted `try_wait` poll on every child — and `teardown` runs on EVERY path, so no daemon child outlives its test and no scratch dir is left behind.
 // ============================================================================
 
 use std::io::BufRead;
@@ -61,9 +36,7 @@ use proto::event::reason_name;
 use serde_json::Value;
 
 /// The event frames of one session, read as far as the session has answered.
-/// Every frame is DECODED with `proto` (`decode_line`), never compared as
-/// bytes: `serde_json` writes the keys of a line in lexicographic order, so a
-/// byte comparison against a doc example would be wrong on both sides.
+/// Every frame is DECODED with `proto` (`decode_line`), never compared as bytes: `serde_json` writes the keys of a line in lexicographic order, so a byte comparison against a doc example would be wrong on both sides.
 #[cfg(test)]
 struct Session {
     /// The read side, with a deadline set at connect time so no read can wait
@@ -86,20 +59,12 @@ fn scratch_root() -> PathBuf {
     return scratch_parent().join(format!("p{}", std::process::id()));
 }
 
-/// The scratch MACHINERY of this module — its OWN copy, like every other
-/// module's, so no module's test setup depends on another module's file: a
-/// DEAD-PID SWEEP of the scratch parent plus a creation that is ROBUST and, if
-/// it cannot be made robust, FAILS LOUD. Both exist because of the flake the
-/// cycle-2 review reproduced under genuinely concurrent `cargo test
-/// --workspace` runs of GitHub issue #11.
+/// The scratch MACHINERY of this module — its OWN copy, like every other module's, so no module's test setup depends on another module's file: a DEAD-PID SWEEP of the scratch parent plus a creation that is ROBUST and, if it cannot be made robust, FAILS LOUD.
+/// Both exist because of the flake the cycle-2 review reproduced under genuinely concurrent `cargo test --workspace` runs of GitHub issue #11.
 
-/// How many times [`create_scratch_dir`] tries to build its directory, and how
-/// many milliseconds it waits between two attempts. The retry SHAPE is the one
-/// `transport_cfg.rs`'s `scratch_dir` proved against the parent-level race of
-/// the review of plan item 3.6b; the VERIFICATION of the leaf after every
-/// attempt and the fail-loud at the end are what the cycle-2 review of GitHub
-/// issue #11 added. FIVE attempts BOUND the loop so a genuine failure cannot
-/// spin, and the sleep sits ONLY between two attempts.
+/// How many times [`create_scratch_dir`] tries to build its directory, and how many milliseconds it waits between two attempts.
+/// The retry SHAPE is the one `transport_cfg.rs`'s `scratch_dir` proved against the parent-level race of the review of plan item 3.6b; the VERIFICATION of the leaf after every attempt and the fail-loud at the end are what the cycle-2 review of GitHub issue #11 added.
+/// FIVE attempts BOUND the loop so a genuine failure cannot spin, and the sleep sits ONLY between two attempts.
 #[cfg(test)]
 const SCRATCH_CREATE_ATTEMPTS: u64 = 5;
 
@@ -107,18 +72,11 @@ const SCRATCH_CREATE_ATTEMPTS: u64 = 5;
 #[cfg(test)]
 const SCRATCH_CREATE_SLEEP_MS: u64 = 20;
 
-/// Sweep this module's scratch PARENT down to the `p<pid>` segments of
-/// processes that are GONE (GitHub issue #11, cycle-2 review). A run that
-/// crashed or was killed never runs its own cleanup, so its whole segment stays
-/// below the parent forever and the hygiene gate (`find . -name
-/// 'test-scratch*'` reads EMPTY) remains broken until someone deletes the
-/// residue by hand. The sweep therefore runs at the entry of EVERY creation of
-/// this module. It removes NOTHING but an entry whose WHOLE name is `p<digits>`
-/// whose `/proc/<pid>` entry is gone — read IMMEDIATELY before the removal, so
-/// the segment of a LIVE process (another concurrent `cargo test` run of this
-/// workspace, or this very process's own segment) is never reachable. If
-/// `/proc` cannot be read at all, liveness cannot be told and the sweep does
-/// NOTHING rather than guess.
+/// Sweep this module's scratch PARENT down to the `p<pid>` segments of processes that are GONE (GitHub issue #11, cycle-2 review).
+/// A run that crashed or was killed never runs its own cleanup, so its whole segment stays below the parent forever and the hygiene gate (`find . -name 'test-scratch*'` reads EMPTY) remains broken until someone deletes the residue by hand.
+/// The sweep therefore runs at the entry of EVERY creation of this module.
+/// It removes NOTHING but an entry whose WHOLE name is `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before the removal, so the segment of a LIVE process (another concurrent `cargo test` run of this workspace, or this very process's own segment) is never reachable.
+/// If `/proc` cannot be read at all, liveness cannot be told and the sweep does NOTHING rather than guess.
 #[cfg(test)]
 fn sweep_dead_scratch_segments() {
     match std::fs::metadata("/proc") {
@@ -159,13 +117,8 @@ fn sweep_dead_scratch_segments() {
         if pid == std::process::id() {
             continue;
         }
-        // `/proc/<pid>` read again IMMEDIATELY before the removal: only a pid
-        // with NO entry ANY MORE counts as dead. The window in which the kernel
-        // hands that exact pid NUMBER to a new process between this check and
-        // the removal cannot be closed from user space and is inherited by any
-        // pid-based sweep on Linux — which is exactly why this sweep is a
-        // HYGIENE mechanism (reclaiming crash residue) and NEVER something a
-        // test's correctness depends on.
+        // `/proc/<pid>` read again IMMEDIATELY before the removal: only a pid with NO entry ANY MORE counts as dead.
+        // The window in which the kernel hands that exact pid NUMBER to a new process between this check and the removal cannot be closed from user space and is inherited by any pid-based sweep on Linux — which is exactly why this sweep is a HYGIENE mechanism (reclaiming crash residue) and NEVER something a test's correctness depends on.
         match std::fs::metadata(format!("/proc/{pid}")) {
             Ok(_) => continue,
             Err(_) => {}
@@ -182,15 +135,9 @@ fn sweep_dead_scratch_segments() {
 /// fix of the reproduced cycle-2 flake of GitHub issue #11. A SIBLING test's
 /// cleanup does an EMPTY-CHECK-then-remove of the TRANSIENTLY EMPTY `p<pid>`
 /// root (and then of the parent) while this test sits INSIDE `create_dir_all`,
-/// so the segment under our feet vanishes mid-call and the child creation dies
-/// with ENOENT. The swallowed `Err(_) => {}` of the creation helper turned that
-/// into the failure the reviewer saw: the test RAN WITH NO DIRECTORY AT ALL and
-/// failed its own read-back. `create_dir_all` RECREATES the missing segments, so
-/// ONE MORE ATTEMPT succeeds; at most [`SCRATCH_CREATE_ATTEMPTS`] attempts BOUND
-/// the loop, [`SCRATCH_CREATE_SLEEP_MS`] milliseconds separate them, the leaf is
-/// CHECKED after every attempt, and a leaf still missing at the end PANICS
-/// naming the directory — so no test of this module can run against a scratch
-/// directory that is not there.
+/// so the segment under our feet vanishes mid-call and the child creation dies with ENOENT.
+/// The swallowed `Err(_) => {}` of the creation helper turned that into the failure the reviewer saw: the test RAN WITH NO DIRECTORY AT ALL and failed its own read-back.
+/// `create_dir_all` RECREATES the missing segments, so ONE MORE ATTEMPT succeeds; at most [`SCRATCH_CREATE_ATTEMPTS`] attempts BOUND the loop, [`SCRATCH_CREATE_SLEEP_MS`] milliseconds separate them, the leaf is CHECKED after every attempt, and a leaf still missing at the end PANICS naming the directory — so no test of this module can run against a scratch directory that is not there.
 #[cfg(test)]
 fn create_scratch_dir(dir: &std::path::Path) {
     sweep_dead_scratch_segments();
@@ -258,10 +205,8 @@ fn free_port() -> i64 {
     // 32768-60999, so an OS-assigned port CAN land on the very port
     // `data-files.md` fixes. THE SAME EXCLUSION `transport.rs`'s own `free_port`
     // applies (`port != DEFAULT_PORT`, the retry loop of that module): the probe
-    // runs again while it names the default. The probe listener is DROPPED
-    // before the next attempt either way, and the loop is BOUNDED — a host that
-    // keeps handing out the default port is reported by the caller's own bind,
-    // not spun on here.
+    // runs again while it names the default.
+    // The probe listener is DROPPED before the next attempt either way, and the loop is BOUNDED — a host that keeps handing out the default port is reported by the caller's own bind, not spun on here.
     let mut tries: i64 = 0;
     let mut last: i64 = 0;
     while tries < 20 {
@@ -293,9 +238,8 @@ fn free_port() -> i64 {
 
 #[cfg(test)]
 fn executable_path() -> String {
-    // `CARGO_BIN_EXE_phin-core`: the executable of the spawn seam AS DATA (this
-    // toolchain has no `std::process::self_exe_path`). A MISSING variable is an
-    // empty string here, and every caller asserts on the child IT produces.
+    // `CARGO_BIN_EXE_phin-core`: the executable of the spawn seam AS DATA (this toolchain has no `std::process::self_exe_path`).
+    // A MISSING variable is an empty string here, and every caller asserts on the child IT produces.
     match std::env::var("CARGO_BIN_EXE_phin-core") {
         Err(_) => {
             return String::new();
@@ -314,13 +258,8 @@ struct DaemonChild {
     pub nonce: String,
 }
 
-/// Start a REAL daemon child for one scratch data directory: the `phin.toml`
-/// points at the host and the FREE port given, the argv is the one
-/// [`transport::spawn_arguments`] itself builds (so this file pins that
-/// `main.rs`'s `daemon_settings` AGREES on every flag), and the readiness signal
-/// is the daemon's OWN `state/core.lock`, polled through the transport's OWN
-/// `read_lock`. The poll is BOUNDED: a child that never came up hands back an
-/// empty nonce, and every caller asserts on it.
+/// Start a REAL daemon child for one scratch data directory: the `phin.toml` points at the host and the FREE port given, the argv is the one [`transport::spawn_arguments`] itself builds (so this file pins that `main.rs`'s `daemon_settings` AGREES on every flag), and the readiness signal is the daemon's OWN `state/core.lock`, polled through the transport's OWN `read_lock`.
+/// The poll is BOUNDED: a child that never came up hands back an empty nonce, and every caller asserts on it.
 #[cfg(test)]
 fn start_daemon(dir: &PathBuf, host: String, port: i64, idle_seconds: i64) -> DaemonChild {
     match std::fs::write(
@@ -412,13 +351,8 @@ fn daemon_exited(child: &mut std::process::Child) -> bool {
     return false;
 }
 
-/// The ONE teardown every test runs on every path: the child is gone (exited
-/// politely after a `shutdown`, or KILLED as the failure path), the wait for it
-/// stayed bounded, `state/core.lock` is gone when the scenario asked for the
-/// documented exit, and the scratch dir is removed. `complaint` is the
-/// scenario's own failure text, or `None` when the scenario had none — the
-/// teardown never LOSES it, which is what makes a failing assertion still clean
-/// up.
+/// The ONE teardown every test runs on every path: the child is gone (exited politely after a `shutdown`, or KILLED as the failure path), the wait for it stayed bounded, `state/core.lock` is gone when the scenario asked for the documented exit, and the scratch dir is removed.
+/// `complaint` is the scenario's own failure text, or `None` when the scenario had none — the teardown never LOSES it, which is what makes a failing assertion still clean up.
 #[cfg(test)]
 fn teardown(
     daemon: &mut DaemonChild,
@@ -475,9 +409,8 @@ fn teardown(
     return kept;
 }
 
-/// The `testdata/` directory as an ABSOLUTE path. The walk up the current
-/// directory matches the pattern of the store tests, which look for `testdata`
-/// next to the package root.
+/// The `testdata/` directory as an ABSOLUTE path.
+/// The walk up the current directory matches the pattern of the store tests, which look for `testdata` next to the package root.
 #[cfg(test)]
 fn fixture_dir() -> PathBuf {
     let start = match std::env::current_dir() {
@@ -510,12 +443,9 @@ fn fixture_dir() -> PathBuf {
     }
 }
 
-/// Copy the ONE store file the scenario needs into the daemon's data directory:
-/// `transactions.csv` of the READ-ONLY `testdata/` fixtures. `categories.csv` is
-/// deliberately NOT copied — the daemon's OWN seeding (T2) is what writes it,
-/// and `list-categories` lists the FILE, so the scenario then pins the seed
-/// against the wire. `false` when the copy failed, which every caller asserts
-/// on.
+/// Copy the ONE store file the scenario needs into the daemon's data directory: `transactions.csv` of the READ-ONLY `testdata/` fixtures.
+/// `categories.csv` is deliberately NOT copied — the daemon's OWN seeding (T2) is what writes it, and `list-categories` lists the FILE, so the scenario then pins the seed against the wire.
+/// `false` when the copy failed, which every caller asserts on.
 #[cfg(test)]
 fn copy_transactions(fixtures: &PathBuf, dir: &PathBuf) -> bool {
     let held = match std::fs::read(&fixtures.join("transactions.csv")) {
@@ -715,10 +645,8 @@ fn read_until_terminal(session: &mut Session, gathered: &mut Vec<Event>) -> bool
     }
 }
 
-/// Write ONE command and read back exactly ITS OWN events: every command of the
-/// scenario asks for one answer, so the events of the previous command are never
-/// mixed into the next assertion. `None` when the answer never landed (the
-/// session died or the read deadline passed — both BOUNDED failures).
+/// Write ONE command and read back exactly ITS OWN events: every command of the scenario asks for one answer, so the events of the previous command are never mixed into the next assertion.
+/// `None` when the answer never landed (the session died or the read deadline passed — both BOUNDED failures).
 #[cfg(test)]
 fn ask(session: &mut Session, command: Command) -> Option<Vec<Event>> {
     if !write_frame(&mut session.writer, &frame_of(command)) {
@@ -847,11 +775,8 @@ fn text_of(events: &Vec<Event>, key: &str) -> Option<String> {
     return None;
 }
 
-/// The wire payload's ONE table of a listing verb, as `(name, columns,
-/// column_types, rows-as-text)`: the `analysis_host::json_of_table` shape of
-/// decision D32 is read through JSON, never through a Rust struct, so this pins
-/// what an INTERFACE on the other side of the socket sees. A missing or extra
-/// table is a failure, and so is a cell that is not text.
+/// The wire payload's ONE table of a listing verb, as `(name, columns, column_types, rows-as-text)`: the `analysis_host::json_of_table` shape of decision D32 is read through JSON, never through a Rust struct, so this pins what an INTERFACE on the other side of the socket sees.
+/// A missing or extra table is a failure, and so is a cell that is not text.
 #[cfg(test)]
 fn one_table(
     events: &Vec<Event>,
@@ -1000,10 +925,8 @@ fn stored_rows(dir: &PathBuf) -> Vec<core::domain::transaction::Transaction> {
     return rows;
 }
 
-/// The `(parent, name)` pairs of `categories.csv` as the store's OWN reader sees
-/// them, in FILE order — the same order `run_list_categories` promises on the
-/// wire. The comment lines the seeding writes are NOT rows and never reach the
-/// wire.
+/// The `(parent, name)` pairs of `categories.csv` as the store's OWN reader sees them, in FILE order — the same order `run_list_categories` promises on the wire.
+/// The comment lines the seeding writes are NOT rows and never reach the wire.
 #[cfg(test)]
 fn file_category_rows(dir: &PathBuf) -> Vec<Vec<String>> {
     let (lines, rows, errors) =
@@ -1039,12 +962,8 @@ fn starter_rows() -> Vec<Vec<String>> {
     return rendered;
 }
 
-/// The ids of the store's rows the CURRENT view leaves `unknown`, in the order
-/// the wire table promises: `date` first, then `id`. `read_view` is the
-/// rules-and-overrides view (no classifier is configured in this data
-/// directory — D17 makes an absent `classifier.model` mean off), which is what
-/// the scenario needs: the listing must be exactly the rows the tree cannot
-/// place.
+/// The ids of the store's rows the CURRENT view leaves `unknown`, in the order the wire table promises: `date` first, then `id`.
+/// `read_view` is the rules-and-overrides view (no classifier is configured in this data directory — D17 makes an absent `classifier.model` mean off), which is what the scenario needs: the listing must be exactly the rows the tree cannot place.
 #[cfg(test)]
 fn unknown_ids_in_order(dir: &PathBuf) -> Vec<String> {
     let read = view::read_view(dir);
@@ -1128,12 +1047,8 @@ fn category_in_view(dir: &PathBuf, id: &str) -> String {
     return String::new();
 }
 
-/// The id of the FIRST row of the copied store, `""` when it names none (every
-/// caller asserts on it). Learning a rule needs a description that shares a
-/// leading token run with at least one other row of the store (the
-/// `UniqueDescription` refusal of `domain::learn`), and the first fixture row is
-/// the row the `set-category` test of `tests/set_category_lifecycle.rs` shows
-/// shares its description with three siblings.
+/// The id of the FIRST row of the copied store, `""` when it names none (every caller asserts on it).
+/// Learning a rule needs a description that shares a leading token run with at least one other row of the store (the `UniqueDescription` refusal of `domain::learn`), and the first fixture row is the row the `set-category` test of `tests/set_category_lifecycle.rs` shows shares its description with three siblings.
 #[cfg(test)]
 fn first_stored_id(dir: &PathBuf) -> String {
     let rows = stored_rows(dir);
@@ -1152,11 +1067,8 @@ fn first_stored_id(dir: &PathBuf) -> String {
 // whether the scenario passed or failed.
 // ----------------------------------------------------------------------------
 
-/// The THREE category verbs THROUGH THE DAEMON, in the order the GUI needs them:
-/// the tree the store has, the rows the tree cannot place, the new node appended
-/// to the tree, and — after the correction that uses it — the listing WITHOUT
-/// the row it placed. Every refusal writes NOTHING, which is the review focus of
-/// the task, and every answer carries exactly ONE terminal event.
+/// The THREE category verbs THROUGH THE DAEMON, in the order the GUI needs them: the tree the store has, the rows the tree cannot place, the new node appended to the tree, and — after the correction that uses it — the listing WITHOUT the row it placed.
+/// Every refusal writes NOTHING, which is the review focus of the task, and every answer carries exactly ONE terminal event.
 #[cfg(test)]
 fn scenario_category_commands(dir: &PathBuf, daemon: &mut DaemonChild) -> Option<String> {
     let fixtures = fixture_dir();
@@ -1174,10 +1086,8 @@ fn scenario_category_commands(dir: &PathBuf, daemon: &mut DaemonChild) -> Option
     if nonce.len() != 16 {
         return Some("the daemon child never wrote its lock file".to_string());
     }
-    // (0) THE SEED the daemon runs for itself (T2): a fresh data directory has
-    // no `categories.csv`, and the startup seeding writes the starter tree. The
-    // scenario copied ONLY `transactions.csv`, so anything the file holds came
-    // from the daemon.
+    // (0) THE SEED the daemon runs for itself (T2): a fresh data directory has no `categories.csv`, and the startup seeding writes the starter tree.
+    // The scenario copied ONLY `transactions.csv`, so anything the file holds came from the daemon.
     let categories_path = dir.join("categories.csv");
     if !exists(&categories_path) {
         return Some("the daemon seeded no categories.csv into its own data directory".to_string());
@@ -1530,12 +1440,8 @@ fn scenario_category_commands(dir: &PathBuf, daemon: &mut DaemonChild) -> Option
         }
     }
 
-    // (6) `set-category` with the NEW node: the correction is the reason the
-    // append exists (issue #16's prompt flow), and a fresh tree read per command
-    // is what makes the new path VALID here. The rule the correction teaches
-    // reaches BEYOND its seed (that is what the `affected` counter counts), so
-    // the listing below shrinks by more than one row and is pinned against the
-    // store's own view rather than against a row count.
+    // (6) `set-category` with the NEW node: the correction is the reason the append exists (issue #16's prompt flow), and a fresh tree read per command is what makes the new path VALID here.
+    // The rule the correction teaches reaches BEYOND its seed (that is what the `affected` counter counts), so the listing below shrinks by more than one row and is pinned against the store's own view rather than against a row count.
     let id = first_stored_id(dir);
     if id.len() == 0 {
         return Some("the copied store names no transaction at all".to_string());

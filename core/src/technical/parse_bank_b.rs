@@ -1,29 +1,14 @@
 //! The built-in importer of plan item 4.3: a parser for the statement layout
 //! of fixture bank B (`testdata/bank_b1.pdf`, `testdata/bank_b2.pdf`).
 //!
-//! Per `doc/architecture/architecture.md` ("Import & Extraction") phin has two
-//! built-in statement readers; this is the one of them that reads layout B,
-//! i.e. `YYYY-MM-DD` dates, a `Card-Number` column between date and
-//! description, point-decimal amounts (`-89.90`) with trailing ` EUR`. It is
-//! built on [`crate::technical::pdf_text`] (plan item 4.1) and nothing else:
-//! date and amount normalization are delegated to [`crate::domain::date`] and
-//! [`crate::domain::money`], the record is built with
-//! [`crate::domain::transaction::from_parts`] (the importer constructor, never
-//! a minor-unit count), and the provisional id comes from
-//! [`crate::technical::id::transaction_base_id`]. Per
-//! `doc/architecture/architecture.md` ("one importer per bank") this is a
-//! SEPARATE parser from [`crate::technical::parse_bank_a`], not a parameterized
-//! shared one; only the report and warning TYPES are shared, imported from
-//! [`crate::technical::parse_bank_a`].
+//! Per `doc/architecture/architecture.md` ("Import & Extraction") phin has two built-in statement readers; this is the one of them that reads layout B, i.e. `YYYY-MM-DD` dates, a `Card-Number` column between date and description, point-decimal amounts (`-89.90`) with trailing ` EUR`.
+//! It is built on [`crate::technical::pdf_text`] (plan item 4.1) and nothing else: date and amount normalization are delegated to [`crate::domain::date`] and [`crate::domain::money`], the record is built with [`crate::domain::transaction::from_parts`] (the importer constructor, never a minor-unit count), and the provisional id comes from [`crate::technical::id::transaction_base_id`].
+//! Per `doc/architecture/architecture.md` ("one importer per bank") this is a SEPARATE parser from [`crate::technical::parse_bank_a`], not a parameterized shared one; only the report and warning TYPES are shared, imported from [`crate::technical::parse_bank_a`].
 //!
 //! Two things are deliberately NOT done here:
 //!
-//! * **No occurrence suffix.** The id returned is the bare base id; the `#N`
-//!   suffix of duplicated content is assigned by the store when a line is
-//!   appended, because it depends on the ids already on file
-//!   (`doc/architecture/data-files.md`, `core/src/technical/id.rs::occurrence_id`).
-//!   The byte-identical `REWE MARKT 12` pair of `bank_b2.pdf` therefore both
-//!   survive this parser with the same provisional id.
+//! * **No occurrence suffix.** The id returned is the bare base id; the `#N` suffix of duplicated content is assigned by the store when a line is appended, because it depends on the ids already on file (`doc/architecture/data-files.md`, `core/src/technical/id.rs::occurrence_id`).
+//!   The byte-identical `REWE MARKT 12` pair of `bank_b2.pdf` therefore both survive this parser with the same provisional id.
 //! * **No counterparty recognition.** `doc/architecture/data-files.md`,
 //!   section "`transactions.csv`", documents the counterparty column as the
 //!   counterparty name "as recognized by the importer", and the `counterparty`
@@ -33,11 +18,8 @@
 //!   it (user decision I2, which supersedes planning decision 18). A later,
 //!   specified heuristic would fill the slot in this file and nowhere else.
 //!
-//! The parser is permissive in one direction only: a statement whose rows do
-//! not fit the layout produces a typed [`crate::technical::parse_bank_a::BankRowWarning`]
-//! naming the line and keeps the rest of the file, and a text that is not a
-//! bank B statement at all is reported as such but still parsed. It never
-//! panics and never writes anything.
+//! The parser is permissive in one direction only: a statement whose rows do not fit the layout produces a typed [`crate::technical::parse_bank_a::BankRowWarning`] naming the line and keeps the rest of the file, and a text that is not a bank B statement at all is reported as such but still parsed.
+//! It never panics and never writes anything.
 
 use std::path::Path;
 
@@ -65,12 +47,8 @@ const STATEMENT_MARKER: &str = "Bank B N";
 /// Read the PDF at `path` with [`crate::technical::pdf_text::extract_text`] and
 /// parse it as a bank B statement.
 ///
-/// `source` is the provenance string stored in the record (production passes the
-/// file name, e.g. `bank_b1.pdf`); [`crate::technical::id::source_basename`]
-/// normalizes a path later, so passing a full path still hashes to the same id.
-/// A missing `pdftotext` or an unreadable file is the typed [`PdfTextError`] of
-/// plan item 4.1, which plan item 4.4/4.8 maps to the `converter-missing` or
-/// `io` error code.
+/// `source` is the provenance string stored in the record (production passes the file name, e.g. `bank_b1.pdf`); [`crate::technical::id::source_basename`] normalizes a path later, so passing a full path still hashes to the same id.
+/// A missing `pdftotext` or an unreadable file is the typed [`PdfTextError`] of plan item 4.1, which plan item 4.4/4.8 maps to the `converter-missing` or `io` error code.
 pub fn parse_bank_b(path: &Path, source: &str) -> Result<ParseReport, PdfTextError> {
     let text = match extract_text(path) {
         Err(reason) => {
@@ -81,15 +59,12 @@ pub fn parse_bank_b(path: &Path, source: &str) -> Result<ParseReport, PdfTextErr
     return Ok(parse_bank_b_text(&text, source));
 }
 
-/// Parse the extracted text of a bank B statement. Pure: the same text and the
-/// same `source` yield a byte-identical [`ParseReport`].
+/// Parse the extracted text of a bank B statement.
+/// Pure: the same text and the same `source` yield a byte-identical [`ParseReport`].
 ///
-/// A line is a candidate row when it starts with a `YYYY-MM-DD` date; every
-/// other line (statement header, `Kredit:`/`Monat:` lines, table header,
-/// footer, summary, `Total:` line, blank line, form feed) is skipped silently.
-/// A candidate row whose date, card-number token, amount or record cannot be
-/// built becomes a [`BankRowWarning`] and the parse continues. Duplicate rows
-/// both survive in order (deduplication happens at append time, in the store).
+/// A line is a candidate row when it starts with a `YYYY-MM-DD` date; every other line (statement header, `Kredit:`/`Monat:` lines, table header, footer, summary, `Total:` line, blank line, form feed) is skipped silently.
+/// A candidate row whose date, card-number token, amount or record cannot be built becomes a [`BankRowWarning`] and the parse continues.
+/// Duplicate rows both survive in order (deduplication happens at append time, in the store).
 pub fn parse_bank_b_text(text: &str, source: &str) -> ParseReport {
     let mut report = ParseReport {
         transactions: Vec::new(),
@@ -132,9 +107,8 @@ pub fn parse_bank_b_text(text: &str, source: &str) -> ParseReport {
     return report;
 }
 
-/// True when `line` begins with a `YYYY-MM-DD` date token, the only marker of a
-/// statement row in layout B. Headers, footers, summaries and the `Total:` line
-/// cannot satisfy it, which is why they are skipped without a warning.
+/// True when `line` begins with a `YYYY-MM-DD` date token, the only marker of a statement row in layout B.
+/// Headers, footers, summaries and the `Total:` line cannot satisfy it, which is why they are skipped without a warning.
 fn starts_with_date(line: &str) -> bool {
     let mut parts = line.split_whitespace();
     match parts.next() {
@@ -204,9 +178,8 @@ fn looks_like_card_number(token: &str) -> bool {
 /// marker is stripped, and the last remaining token is the amount; everything
 /// between is the description — including a `;` inside the merchant text such
 /// as `TAXI AIRPORT; NIGHT`, which is part of the description and never a
-/// field separator. Currency symbols are stripped here, before
-/// [`crate::domain::money::parse`] sees the token, so the parser itself never
-/// knows a currency symbol.
+/// field separator.
+/// Currency symbols are stripped here, before [`crate::domain::money::parse`] sees the token, so the parser itself never knows a currency symbol.
 fn build_row(line: &str, source: &str) -> Result<Transaction, String> {
     // Strip the printed currency marker of layout B first (case-sensitive
     // `EUR`, with `€` tolerated as the other spelling of the same field), then
@@ -275,12 +248,8 @@ fn build_row(line: &str, source: &str) -> Result<Transaction, String> {
     // value from being re-scaled (see the INVARIANT of `domain::transaction`).
     let canonical_amount = money_print(amount);
 
-    // The counterparty slot stays empty: `doc/architecture/data-files.md`,
-    // section "`transactions.csv`", documents the counterparty column as the
-    // name "as recognized by the importer", and the `counterparty` field of
-    // `crate::domain::transaction::Transaction` documents it as "empty when
-    // unknown". This importer recognizes no counterparty, so nothing goes in;
-    // the description is not copied here (user decision I2).
+    // The counterparty slot stays empty: `doc/architecture/data-files.md`, section "`transactions.csv`", documents the counterparty column as the name "as recognized by the importer", and the `counterparty` field of `crate::domain::transaction::Transaction` documents it as "empty when unknown".
+    // This importer recognizes no counterparty, so nothing goes in; the description is not copied here (user decision I2).
     let counterparty = String::new();
     let built = match transaction_from_parts(
         "",
@@ -297,10 +266,8 @@ fn build_row(line: &str, source: &str) -> Result<Transaction, String> {
         Ok(record) => record,
     };
 
-    // Decision 7: the provisional base id of the record as built, never an
-    // occurrence-suffixed id (that suffix needs the ids already on file). The
-    // byte-identical pair of `bank_b2.pdf` therefore gets the SAME provisional
-    // id twice; the store of task 4.8 turns the second one into `base#2`.
+    // Decision 7: the provisional base id of the record as built, never an occurrence-suffixed id (that suffix needs the ids already on file).
+    // The byte-identical pair of `bank_b2.pdf` therefore gets the SAME provisional id twice; the store of task 4.8 turns the second one into `base#2`.
     let base = transaction_base_id(&built);
     let mut record = built;
     record.id = base;
@@ -438,11 +405,9 @@ fn fixture_b1_exact() {
         assert!(row.source == "bank_b1.pdf");
     }
 
-    // The provisional ids: the base id of the fields THIS parser produced
-    // (verified by sha256 with an empty counterparty slot). They differ from
-    // the hand-annotated ids of `testdata/transactions.csv`, which no Phase-4
-    // parser can derive (the fixture pins a non-empty counterparty there); the
-    // fixture bytes stay untouched. No occurrence suffix is ever invented here.
+    // The provisional ids: the base id of the fields THIS parser produced (verified by sha256 with an empty counterparty slot).
+    // They differ from the hand-annotated ids of `testdata/transactions.csv`, which no Phase-4 parser can derive (the fixture pins a non-empty counterparty there); the fixture bytes stay untouched.
+    // No occurrence suffix is ever invented here.
     let ids: Vec<&str> = report
         .transactions
         .iter()
@@ -468,11 +433,8 @@ fn fixture_b1_exact() {
 
 #[test]
 fn fixture_b2_duplicate_pair_kept() {
-    // The byte-identical adjacent `REWE MARKT 12 -15.00` pair of
-    // `testdata/bank_b2.pdf`: BOTH rows survive the parser, with the same
-    // provisional base id twice. The `#2` suffix of the pair on file
-    // (`testdata/transactions.csv`) is assigned by the store at append time
-    // (task 4.8), never by the parser.
+    // The byte-identical adjacent `REWE MARKT 12 -15.00` pair of `testdata/bank_b2.pdf`: BOTH rows survive the parser, with the same provisional base id twice.
+    // The `#2` suffix of the pair on file (`testdata/transactions.csv`) is assigned by the store at append time (task 4.8), never by the parser.
     let text = fixture_text("bank_b2");
     let report = parse_bank_b_text(&text, "bank_b2.pdf");
     assert!(

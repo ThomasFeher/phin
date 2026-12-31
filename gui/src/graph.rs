@@ -12,11 +12,8 @@
 //! [`money_text`] and [`money_text_with_currency`] (D2=C — the TUI precedent:
 //! core VALUE types + money printer, NO transport or daemon logic).
 //!
-//! Value semantics: a [`Series`] value is `Some(f64)` for a plottable cell —
-//! a JSON integer in minor units (money) or a whole count — and `None` for
-//! every skipped cell: the per-cell `"overflow"` marker (money columns only;
-//! count cells are never markers) and any non-numeric cell. Rendering must
-//! treat `None` as "no point/no bar", NEVER as 0.
+//! Value semantics: a [`Series`] value is `Some(f64)` for a plottable cell — a JSON integer in minor units (money) or a whole count — and `None` for every skipped cell: the per-cell `"overflow"` marker (money columns only; count cells are never markers) and any non-numeric cell.
+//! Rendering must treat `None` as "no point/no bar", NEVER as 0.
 
 use serde_json::Value;
 
@@ -35,10 +32,8 @@ use egui_plot::PlotPoint;
 use egui_plot::PlotPoints;
 use egui_plot::Text;
 
-/// The cell text an analysis writes when a money fold overflowed `i64` (the
-/// emitters' `OVERFLOW_MARKER` — `analyse_categories.rs:103`,
-/// `analyse_cashflow.rs:58`, `analyse_stats.rs:83`). It only ever appears in
-/// Money cells; a marker cell becomes a `None` value here.
+/// The cell text an analysis writes when a money fold overflowed `i64` (the emitters' `OVERFLOW_MARKER` — `analyse_categories.rs:103`, `analyse_cashflow.rs:58`, `analyse_stats.rs:83`).
+/// It only ever appears in Money cells; a marker cell becomes a `None` value here.
 const OVERFLOW_MARKER: &str = "overflow";
 
 /// The graph kind a wire table maps to — decided by the exact column shape,
@@ -63,10 +58,8 @@ pub enum GraphKind {
     ExpenseCount,
 }
 
-/// The quantity one plot axis carries: money minor units (rendered through
-/// [`money_text`]) or a whole count. `axes[0]` of a [`GraphSpec`] is the
-/// PRIMARY axis; monthly-stats is the only dual-axis kind (`[Money, Count]`,
-/// D3=A).
+/// The quantity one plot axis carries: money minor units (rendered through [`money_text`]) or a whole count.
+/// `axes[0]` of a [`GraphSpec`] is the PRIMARY axis; monthly-stats is the only dual-axis kind (`[Money, Count]`, D3=A).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AxisKind {
     /// An amount in minor units of the settlement currency.
@@ -98,8 +91,8 @@ pub struct GraphSpec {
     pub x_labels: Vec<String>,
     /// The numeric columns to plot, in wire column order.
     pub series: Vec<Series>,
-    /// The axes to draw; `axes[0]` is the primary axis. monthly-stats is
-    /// `[Money, Count]` (D3=A), every other kind a single-element vec.
+    /// The axes to draw; `axes[0]` is the primary axis.
+    /// monthly-stats is `[Money, Count]` (D3=A), every other kind a single-element vec.
     pub axes: Vec<AxisKind>,
     /// The per-row date strings of the in-bar text (C3), aligned 1:1 with
     /// the kept rows and `x_labels` — filled from the date column (column
@@ -197,11 +190,8 @@ fn string_list<'a>(table: &'a Value, key: &str) -> Option<Vec<&'a str>> {
     return Some(list);
 }
 
-/// The catalog whose exact `columns` + `column_types` the wire table carries,
-/// or [`None`] for every other shape — a missing `column_types` key, a wrong
-/// array length, or one differing name/type means "unknown table → no graph".
-/// (A catalog match requires the EXACT column list, so duplicate column
-/// names never match a known catalog.)
+/// The catalog whose exact `columns` + `column_types` the wire table carries, or [`None`] for every other shape — a missing `column_types` key, a wrong array length, or one differing name/type means "unknown table → no graph".
+/// (A catalog match requires the EXACT column list, so duplicate column names never match a known catalog.)
 fn catalog_for(table: &Value) -> Option<&'static Catalog> {
     let columns = string_list(table, "columns")?;
     let types = string_list(table, "column_types")?;
@@ -224,12 +214,8 @@ fn catalog_for(table: &Value) -> Option<&'static Catalog> {
     return None;
 }
 
-/// One cell of a numeric column as a plottable value: a JSON integer (the
-/// wire contract for money minor units and counts) → `Some(v as f64)`; the
-/// `"overflow"` marker and every other non-numeric cell — including a
-/// non-integer JSON number — → [`None`] (defensive; the wire never sends
-/// them). i64 values beyond 2^53 lose f64 precision — unrealistic for minor
-/// units, accepted.
+/// One cell of a numeric column as a plottable value: a JSON integer (the wire contract for money minor units and counts) → `Some(v as f64)`; the `"overflow"` marker and every other non-numeric cell — including a non-integer JSON number — → [`None`] (defensive; the wire never sends them).
+/// i64 values beyond 2^53 lose f64 precision — unrealistic for minor units, accepted.
 fn numeric_cell(cell: &Value) -> Option<f64> {
     match cell {
         Value::Number(number) => match number.as_i64() {
@@ -255,11 +241,8 @@ fn label_cell(cell: &Value) -> String {
 /// onto its [`GraphSpec`], or [`None`] for every shape that is not one of
 /// the five exact catalogs — unknown tables get no graph and stay plain rows.
 ///
-/// Rows are walked in wire order; a row whose cell count differs from the
-/// column count is skipped ENTIRELY (defensive — it feeds neither `x_labels`,
-/// `date_labels`, nor any [`Series`], so all of them stay aligned 1:1).
-/// Empty `rows` — or a missing `rows` key — yields empty `x_labels`/
-/// `date_labels`/`values`; the rendering side (T2) skips the graph then.
+/// Rows are walked in wire order; a row whose cell count differs from the column count is skipped ENTIRELY (defensive — it feeds neither `x_labels`, `date_labels`, nor any [`Series`], so all of them stay aligned 1:1).
+/// Empty `rows` — or a missing `rows` key — yields empty `x_labels`/ `date_labels`/`values`; the rendering side (T2) skips the graph then.
 pub fn graph_spec_for(table: &Value) -> Option<GraphSpec> {
     let catalog = catalog_for(table)?;
     let columns = string_list(table, "columns")?;
@@ -312,28 +295,20 @@ pub fn graph_spec_for(table: &Value) -> Option<GraphSpec> {
     });
 }
 
-/// Render minor units as the canonical money text — a direct delegation to
-/// [`money::print_with_currency`] with the default settlement currency EUR
-/// (D2=C: the GUI reaches the ONE canonical formatter, the TUI precedent;
-/// this module is view-side, outside model.rs's hygiene gate). The graphs'
-/// axis labels and tooltips (T2/T3) go through here.
+/// Render minor units as the canonical money text — a direct delegation to [`money::print_with_currency`] with the default settlement currency EUR (D2=C: the GUI reaches the ONE canonical formatter, the TUI precedent; this module is view-side, outside model.rs's hygiene gate).
+/// The graphs' axis labels and tooltips (T2/T3) go through here.
 pub fn money_text(minor_units: i64) -> String {
     return money::print_with_currency(minor_units, "EUR");
 }
 
-/// The currency-aware form of the canonical money text — a direct delegation
-/// to [`money::print_with_currency`] with the record's OWN currency code:
-/// EUR/empty renders the default ` €`, any other code REPLACES it (`12,34
-/// USD`). The assign window's entry labels and detail pane (T4) go through
-/// here — view-side, outside model.rs's hygiene gate (D2=C).
+/// The currency-aware form of the canonical money text — a direct delegation to [`money::print_with_currency`] with the record's OWN currency code: EUR/empty renders the default ` €`, any other code REPLACES it (`12,34 USD`).
+/// The assign window's entry labels and detail pane (T4) go through here — view-side, outside model.rs's hygiene gate (D2=C).
 pub fn money_text_with_currency(minor_units: i64, currency: &str) -> String {
     return money::print_with_currency(minor_units, currency);
 }
 
-/// The table's `column_types` as owned strings — the typed input of
-/// [`join_cells_typed`]. EMPTY when the key is missing, is not an array, or
-/// holds a non-string entry (a malformed wire table: every column then
-/// renders untyped — exactly the behavior without the key, never a panic).
+/// The table's `column_types` as owned strings — the typed input of [`join_cells_typed`].
+/// EMPTY when the key is missing, is not an array, or holds a non-string entry (a malformed wire table: every column then renders untyped — exactly the behavior without the key, never a panic).
 pub fn column_types_of(table: &Value) -> Vec<String> {
     return string_list(table, "column_types")
         .map(|types| types.into_iter().map(String::from).collect())
@@ -348,11 +323,9 @@ pub fn column_types_of(table: &Value) -> Vec<String> {
 /// wire carries no per-row currency, `Kind::Money` IS the settlement
 /// currency). String cells pass through BARE — the per-cell `"overflow"`
 /// marker (a string cell, even in a money column) and every text cell are
-/// untouched; every other cell renders as the JSON says (counts/dates keep
-/// raw digits). A cell without a type entry (column-count mismatch) falls
-/// back to untyped; a non-integer money cell falls back to `cell.to_string()`
-/// (never a panic). Non-array input → `String::new()` — the untyped joiner's
-/// `_other` arm.
+/// untouched; every other cell renders as the JSON says (counts/dates keep raw digits).
+/// A cell without a type entry (column-count mismatch) falls back to untyped; a non-integer money cell falls back to `cell.to_string()` (never a panic).
+/// Non-array input → `String::new()` — the untyped joiner's `_other` arm.
 pub fn join_cells_typed(cells: &Value, column_types: &[String]) -> String {
     let row = match cells {
         Value::Array(row) => row,
@@ -392,12 +365,8 @@ pub fn grouped_bar_argument(slot: f64, index: usize, count: usize, width: f64, g
     return slot + (index as f64 - (count as f64 - 1.0) / 2.0) * (width + gap);
 }
 
-/// The pre-scale of the monthly-stats dual axes (D3=A): egui_plot's y-axes
-/// share ONE transform, so the count series is multiplied by `factor` into
-/// the money range before plotting, and the secondary axis formatter inverts
-/// it. `factor == 0.0` — a table whose money values are all zero — means
-/// "plot counts UNSCALED": [`scale_count`] and [`unscale_count`] are then the
-/// identity.
+/// The pre-scale of the monthly-stats dual axes (D3=A): egui_plot's y-axes share ONE transform, so the count series is multiplied by `factor` into the money range before plotting, and the secondary axis formatter inverts it.
+/// `factor == 0.0` — a table whose money values are all zero — means "plot counts UNSCALED": [`scale_count`] and [`unscale_count`] are then the identity.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DualAxisScale {
     /// The multiplication factor of the count series (0.0 = unscaled).
@@ -433,10 +402,8 @@ pub fn unscale_count(plot_value: f64, scale: &DualAxisScale) -> f64 {
 }
 
 // ----------------------------------------------------------------------------
-// T2/T3 — the rendering entries: [`mode_labels`] and [`draw_graph`], the GUI's
-// ONE egui_plot reach (view-side; model.rs stays toolkit-free, the hygiene
-// gate). T2 built the framework (the cashflow graph); T3 filled in the four
-// remaining kinds — every known table shape renders now.
+// T2/T3 — the rendering entries: [`mode_labels`] and [`draw_graph`], the GUI's ONE egui_plot reach (view-side; model.rs stays toolkit-free, the hygiene gate).
+// T2 built the framework (the cashflow graph); T3 filled in the four remaining kinds — every known table shape renders now.
 // ----------------------------------------------------------------------------
 
 /// The gap between the bars of one grouped row slot, in slot-width units
@@ -444,10 +411,8 @@ pub fn unscale_count(plot_value: f64, scale: &DualAxisScale) -> f64 {
 /// `gap` this).
 const BAR_GAP: f64 = 0.02;
 
-/// The two mode labels of a kind: `(default-mode label, alternate-mode
-/// label)`. The per-table toggle button offers the label of the mode the
-/// click switches TO (the view shows the default label while the table is in
-/// its alternate mode, and vice versa).
+/// The two mode labels of a kind: `(default-mode label, alternate-mode label)`.
+/// The per-table toggle button offers the label of the mode the click switches TO (the view shows the default label while the table is in its alternate mode, and vice versa).
 pub fn mode_labels(kind: GraphKind) -> (&'static str, &'static str) {
     return match kind {
         GraphKind::Cashflow
@@ -488,12 +453,9 @@ pub fn plot_id(index: usize, kind: GraphKind) -> String {
 /// the plot id from [`plot_id`] — unique per table position AND kind, so
 /// same-named tables never collide and an analysis switch starts from a
 /// fresh (default) view. `reset` is the ONE-SHOT reset-view flag (T6, user
-/// item 3): when true, the plot's egui_plot memory is rebuilt with the
-/// default bounds and a fresh transform THIS frame (`Plot::reset` →
-/// `load_or_init_memory`); the view passes a frame-local flag set only by
-/// the `reset view` button click — never per frame. An empty spec (no kept
-/// rows, or every cell skipped) draws nothing. `None` values are omitted — a
-/// line gap or a missing bar, NEVER a 0 point (the module's value semantics).
+/// item 3): when true, the plot's egui_plot memory is rebuilt with the default bounds and a fresh transform THIS frame (`Plot::reset` → `load_or_init_memory`); the view passes a frame-local flag set only by the `reset view` button click — never per frame.
+/// An empty spec (no kept rows, or every cell skipped) draws nothing.
+/// `None` values are omitted — a line gap or a missing bar, NEVER a 0 point (the module's value semantics).
 pub fn draw_graph(ui: &mut egui::Ui, id: &str, spec: &GraphSpec, toggled: bool, reset: bool) {
     let plottable = spec
         .series
@@ -518,15 +480,10 @@ pub fn draw_graph(ui: &mut egui::Ui, id: &str, spec: &GraphSpec, toggled: bool, 
     }
 }
 
-/// The line (default) / grouped-bar (alternate) rendering T2 established for
-/// the cashflow graph, reused for the other single-scale kinds: one line per
-/// series or one grouped-bar chart PER SERIES (distinct names → distinct
-/// legend entries/colors), the categorical x-axis from `spec.x_labels`, and
-/// the PRIMARY axis (`spec.axes[0]` — money for the money kinds, count for
-/// expense-count) formatted by [`axis_text`]. `bar_width` is the decided bar
-/// width of the kind; the slot gap is [`BAR_GAP`]. `None` cells are OMITTED —
-/// a line gap or a missing bar, never a 0 point. `reset` rebuilds the plot's
-/// memory with the default bounds this frame (T6's one-shot reset-view flag).
+/// The line (default) / grouped-bar (alternate) rendering T2 established for the cashflow graph, reused for the other single-scale kinds: one line per series or one grouped-bar chart PER SERIES (distinct names → distinct legend entries/colors), the categorical x-axis from `spec.x_labels`, and the PRIMARY axis (`spec.axes[0]` — money for the money kinds, count for expense-count) formatted by [`axis_text`].
+/// `bar_width` is the decided bar width of the kind; the slot gap is [`BAR_GAP`].
+/// `None` cells are OMITTED — a line gap or a missing bar, never a 0 point.
+/// `reset` rebuilds the plot's memory with the default bounds this frame (T6's one-shot reset-view flag).
 fn draw_line_or_grouped_bars(
     ui: &mut egui::Ui,
     id: &str,
@@ -631,14 +588,10 @@ fn draw_line_or_grouped_bars(
 /// single `compute_bounds`), so [`dual_axis_scale`] stretches the count range
 /// onto the money range from THIS table's data (factor = max |money| /
 /// max(count, 1.0); 0.0 when every money value is zero — the counts then
-/// plot unscaled, the T1 helper behavior) and the right-hand axis formatter
-/// INVERTS the scale. The legend shows all four series; line mode hovers via
-/// the label formatter (the INVERSE scale applied to the hovered plot value),
-/// bar mode via the per-chart element formatter. A money cell that carried
-/// the `"overflow"` marker is a `None` from T1 — a line gap / a missing bar,
-/// never a 0 point (the transactions count is never a marker). `reset`
-/// rebuilds the plot's memory with the default bounds this frame (T6's
-/// one-shot reset-view flag).
+/// plot unscaled, the T1 helper behavior) and the right-hand axis formatter INVERTS the scale.
+/// The legend shows all four series; line mode hovers via the label formatter (the INVERSE scale applied to the hovered plot value), bar mode via the per-chart element formatter.
+/// A money cell that carried the `"overflow"` marker is a `None` from T1 — a line gap / a missing bar, never a 0 point (the transactions count is never a marker).
+/// `reset` rebuilds the plot's memory with the default bounds this frame (T6's one-shot reset-view flag).
 fn draw_monthly_stats(ui: &mut egui::Ui, id: &str, spec: &GraphSpec, toggled: bool, reset: bool) {
     // The catalog pins monthly-stats' column order: series[0] is
     // `transactions` — the ONLY count column — and series[1..] are the three
@@ -802,12 +755,9 @@ fn draw_monthly_stats(ui: &mut egui::Ui, id: &str, spec: &GraphSpec, toggled: bo
 /// are the descriptions (`x_labels`), the x-axis reads money, and each row's
 /// date (`spec.date_labels`, C3) is painted INSIDE its bar at the bar
 /// midpoint (`amount / 2` for a bar spanning `[amount, 0]`), CENTER-anchored.
-/// The alternate mode is vertical bars — descriptions on the categorical
-/// x-axis, money on the y — and ALSO carries the in-bar date text at the bar
-/// midpoint, transposed (T6, user item 2: the date text belongs to BOTH
-/// modes now). Hover in BOTH modes: "<description>: <money_text(amount)>"
-/// via the element formatter. `reset` rebuilds the plot's memory with the
-/// default bounds this frame (T6's one-shot reset-view flag).
+/// The alternate mode is vertical bars — descriptions on the categorical x-axis, money on the y — and ALSO carries the in-bar date text at the bar midpoint, transposed (T6, user item 2: the date text belongs to BOTH modes now).
+/// Hover in BOTH modes: "<description>: <money_text(amount)>" via the element formatter.
+/// `reset` rebuilds the plot's memory with the default bounds this frame (T6's one-shot reset-view flag).
 fn draw_biggest_spendings(
     ui: &mut egui::Ui,
     id: &str,
@@ -831,15 +781,9 @@ fn draw_biggest_spendings(
         let mut plot = Plot::new(id)
             .height(220.0)
             .legend(Legend::default().follow_insertion_order(true))
-            // The categorical x-axis (T7): the descriptions TRUNCATED to the
-            // short form — the FULL description stays in the bar hover — with
-            // a LOWERED label_spacing. The ~10 categories have a ~40-55px
-            // pitch, at/below egui_plot's default 60px X label-spacing
-            // minimum, whose thinning hid every label but the row-0 mark (the
-            // mark de-dup keeps the row-0 mark's outsized step_size —
-            // grid.rs `generate_marks`, axis.rs `add_tick_labels`). The
-            // truncation keeps each galley NARROWER than the pitch, so the
-            // galley check passes too (tick labels cannot be rotated).
+            // The categorical x-axis (T7): the descriptions TRUNCATED to the short form — the FULL description stays in the bar hover — with a LOWERED label_spacing.
+            // The ~10 categories have a ~40-55px pitch, at/below egui_plot's default 60px X label-spacing minimum, whose thinning hid every label but the row-0 mark (the mark de-dup keeps the row-0 mark's outsized step_size — grid.rs `generate_marks`, axis.rs `add_tick_labels`).
+            // The truncation keeps each galley NARROWER than the pitch, so the galley check passes too (tick labels cannot be rotated).
             .custom_x_axes(vec![
                 AxisHints::new_x()
                     .label_spacing(Rangef::new(20.0, 40.0))
@@ -897,23 +841,15 @@ fn draw_biggest_spendings(
     } else {
         // Horizontal bars (default mode): the argument (y) is the row index
         // in table row order, the value (x) is the amount — negative money,
-        // the bars extend left from 0, the auto bounds handle the range. The
-        // bar width stays the egui_plot default (0.5 argument units). The
-        // legend follows the INSERTION order (T6, user item 1) — one series
-        // here, so the order is trivial, but the rule stays consistent.
+        // the bars extend left from 0, the auto bounds handle the range.
+        // The bar width stays the egui_plot default (0.5 argument units).
+        // The legend follows the INSERTION order (T6, user item 1) — one series here, so the order is trivial, but the rule stays consistent.
         let mut plot = Plot::new(id)
             .height(220.0)
             .legend(Legend::default().follow_insertion_order(true))
             .x_axis_formatter(move |mark, _range| money_text(mark.value as i64))
-            // The categorical y-axis (the argument axis of a horizontal bar)
-            // (T7): the FULL descriptions — they fit vertically (~15px tall
-            // at the ~20px pitch of 10 categories) — with a LOWERED
-            // label_spacing: the default 20px Y minimum sits at the ~20px
-            // pitch, whose thinning hid every label but the row-0 mark (the
-            // mark de-dup keeps the row-0 mark's outsized step_size —
-            // grid.rs `generate_marks`, axis.rs `add_tick_labels`). The
-            // lowered range puts the pitch above `.min` (labels paint) and at
-            // or above `.max` (full opacity).
+            // The categorical y-axis (the argument axis of a horizontal bar) (T7): the FULL descriptions — they fit vertically (~15px tall at the ~20px pitch of 10 categories) — with a LOWERED label_spacing: the default 20px Y minimum sits at the ~20px pitch, whose thinning hid every label but the row-0 mark (the mark de-dup keeps the row-0 mark's outsized step_size — grid.rs `generate_marks`, axis.rs `add_tick_labels`).
+            // The lowered range puts the pitch above `.min` (labels paint) and at or above `.max` (full opacity).
             .custom_y_axes(vec![
                 AxisHints::new_y()
                     .label_spacing(Rangef::new(8.0, 16.0))
@@ -971,8 +907,8 @@ fn draw_biggest_spendings(
 
 /// The hover text of a biggest-spendings bar: "<description>: <
 /// money_text(amount)>" — the description is the row at the bar's argument
-/// (the row index, in table row order). The FULL description — the axis
-/// labels of the vertical variant are truncated (T7), the hover is not.
+/// (the row index, in table row order).
+/// The FULL description — the axis labels of the vertical variant are truncated (T7), the hover is not.
 fn biggest_spendings_hover(labels: &[String], bar: &Bar) -> String {
     let row = bar.argument as usize;
     let description = match labels.get(row) {
@@ -988,25 +924,12 @@ fn biggest_spendings_hover(labels: &[String], bar: &Bar) -> String {
 /// check hides it anyway (axis.rs `add_tick_labels`: a tick label is skipped
 /// when the pitch is smaller than the label's rendered width).
 ///
-/// MEASURED headless at 860×640 with the app's actual font stack (egui's
-/// built-in Ubuntu-Light 13px — eframe's SystemFontProvider is a
-/// FALLBACK-ONLY provider, it never replaces the built-in proportional
-/// font): the steady-state vertical pitch is ~49px (the y-axis strip
-/// remembers the money-axis thickness after the first frame post-toggle;
-/// plot.rs `compute_bounds`/axis-thickness memory). The widest N=3
-/// truncation is ~41px ("AMA…") — a ~8px (16%) margin; N=4 would fit by
-/// only ~0.5px and would paint just 5/10 labels on the one transient frame
-/// right after the toggle (pitch ~41px there), so N=3 is the robust choice.
+/// MEASURED headless at 860×640 with the app's actual font stack (egui's built-in Ubuntu-Light 13px — eframe's SystemFontProvider is a FALLBACK-ONLY provider, it never replaces the built-in proportional font): the steady-state vertical pitch is ~49px (the y-axis strip remembers the money-axis thickness after the first frame post-toggle; plot.rs `compute_bounds`/axis-thickness memory).
+/// The widest N=3 truncation is ~41px ("AMA…") — a ~8px (16%) margin; N=4 would fit by only ~0.5px and would paint just 5/10 labels on the one transient frame right after the toggle (pitch ~41px there), so N=3 is the robust choice.
 const VERTICAL_AXIS_LABEL_MAX_CHARS: usize = 3;
 
-/// The short form of a categorical description for the VERTICAL variant's
-/// x-axis tick labels (T7): the first `max_chars` CHARS of `label` plus a
-/// "…" ellipsis — UTF-8-SAFE (counted and taken in `char`s, NEVER bytes;
-/// descriptions carry multi-byte chars like "ä"/"ü"), and the ellipsis is
-/// appended ONLY when the label is actually longer than `max_chars` (a label
-/// that already fits comes back VERBATIM). This is the axis-label rendering
-/// concern ONLY: `GraphSpec.x_labels` keeps the full descriptions, and the
-/// bar hover ([`biggest_spendings_hover`]) shows the full description too.
+/// The short form of a categorical description for the VERTICAL variant's x-axis tick labels (T7): the first `max_chars` CHARS of `label` plus a "…" ellipsis — UTF-8-SAFE (counted and taken in `char`s, NEVER bytes; descriptions carry multi-byte chars like "ä"/"ü"), and the ellipsis is appended ONLY when the label is actually longer than `max_chars` (a label that already fits comes back VERBATIM).
+/// This is the axis-label rendering concern ONLY: `GraphSpec.x_labels` keeps the full descriptions, and the bar hover ([`biggest_spendings_hover`]) shows the full description too.
 pub fn truncate_label(label: &str, max_chars: usize) -> String {
     if label.chars().count() <= max_chars {
         return label.to_string();

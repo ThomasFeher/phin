@@ -1,10 +1,7 @@
 //! The commands an interface process sends to the core daemon.
 //!
-//! The vocabulary is exactly the command table of
-//! `doc/architecture/core-protocol.md` ("Commands", "All known commands"): verb
-//! first, the JSON field `cmd` names the command, and the parameter names the
-//! table fixes are the JSON fields of the line. All thirteen documented
-//! commands are modelled; nothing that the doc does not name exists here.
+//! The vocabulary is exactly the command table of `doc/architecture/core-protocol.md` ("Commands", "All known commands"): verb first, the JSON field `cmd` names the command, and the parameter names the table fixes are the JSON fields of the line.
+//! All thirteen documented commands are modelled; nothing that the doc does not name exists here.
 //!
 //! [`Command`] is the TYPED VIEW of one row of that table, which plan item 3.2
 //! keeps as data in [`crate::commands`]: [`crate::commands::take_fields`] checks
@@ -13,29 +10,12 @@
 //! side of the table ([`crate::commands::text_value`] and
 //! [`crate::commands::optional_int_value`]) converts those values by the wire
 //! type the row declares for them, and
-//! [`crate::commands::put_fields`] writes a frame under the parameter names of a
-//! row, so the encoder of [`crate::codec::encode_frame`] can only write names
-//! the table holds. Consequently NEITHER the command names NOR the parameter
-//! names of the vocabulary, and no field presence or type check, appear in this
-//! module: a typed command relates to its row by POSITION in the table (see
-//! [`command_parameters`]), and
-//! [`crate::commands::row_name`] reads the name back from the row. That
-//! position is the position of the row in the order the doc lists its
-//! commands, so a row inserted into the doc's table shifts the positions of
-//! the rows behind it: `analyze` stands at position 3 because the doc lists it
-//! directly after `report`, `set-category` through `shutdown` are at 4 through
-//! 8, and a row may only be appended at the end of the table (`list-analyses`
-//! stands at 9, and the three category verbs of the GUI-missing-categories
-//! plan — `list-categories`, `list-unclassified`, `add-category` — follow it
-//! at 10, 11 and 12) — in [`command_parameters`] and in
-//! [`read_typed_command`] alike, which the test
-//! `every_typed_command_writes_the_parameters_of_the_row_it_names` checks.
+//! [`crate::commands::put_fields`] writes a frame under the parameter names of a row, so the encoder of [`crate::codec::encode_frame`] can only write names the table holds.
+//! Consequently NEITHER the command names NOR the parameter names of the vocabulary, and no field presence or type check, appear in this module: a typed command relates to its row by POSITION in the table (see [`command_parameters`]), and [`crate::commands::row_name`] reads the name back from the row.
+//! That position is the position of the row in the order the doc lists its commands, so a row inserted into the doc's table shifts the positions of the rows behind it: `analyze` stands at position 3 because the doc lists it directly after `report`, `set-category` through `shutdown` are at 4 through 8, and a row may only be appended at the end of the table (`list-analyses` stands at 9, and the three category verbs of the GUI-missing-categories plan — `list-categories`, `list-unclassified`, `add-category` — follow it at 10, 11 and 12) — in [`command_parameters`] and in [`read_typed_command`] alike, which the test `every_typed_command_writes_the_parameters_of_the_row_it_names` checks.
 //!
-//! A command name that the table does not contain is the typed error
-//! [`crate::codec::CodecError::UnknownCommand`], never a panic, and the daemon
-//! answers with an `error` event and stays alive. A field the table does not
-//! mention is ignored, which is what lets an older core read a line written by
-//! a newer interface.
+//! A command name that the table does not contain is the typed error [`crate::codec::CodecError::UnknownCommand`], never a panic, and the daemon answers with an `error` event and stays alive.
+//! A field the table does not mention is ignored, which is what lets an older core read a line written by a newer interface.
 //!
 //! There is no I/O here: the codec turns a text line into values and back.
 
@@ -100,27 +80,15 @@ pub enum Command {
     /// table `unclassified` (see `doc/architecture/core-protocol.md`,
     /// "Commands").
     ListUnclassified(Option<i64>),
-    /// `add-category` — append one node to `categories.csv`: the required
-    /// `name` under the optional `parent` path (`parent:child:grandchild`, the
-    /// last segment being the immediate parent). The `result` payload of the
-    /// command names the new node under `category` (see
-    /// `doc/architecture/core-protocol.md`, "Commands").
+    /// `add-category` — append one node to `categories.csv`: the required `name` under the optional `parent` path (`parent:child:grandchild`, the last segment being the immediate parent).
+    /// The `result` payload of the command names the new node under `category` (see `doc/architecture/core-protocol.md`, "Commands").
     AddCategory(String, Option<String>),
 }
 
 /// What a `confirm-annotation` command refers to.
 ///
-/// The row of `crate::commands::command_rows` for `confirm-annotation` writes
-/// the parameters of the command as `id` | `reject` (see
-/// `doc/architecture/core-protocol.md`, and [`crate::commands::CommandSpec::either`]
-/// which carries that pair), so the line carries either the `id` of the link
-/// the user accepts or the `reject` marker (JSON `true`) for the link the user
-/// rejects. A line carrying neither is
-/// [`crate::codec::CodecError::MissingField`], a line carrying both is
-/// [`crate::codec::CodecError::ConflictingFields`] (the table writes the two as
-/// alternatives, so neither may be dropped), and `reject` is only the marker
-/// when it is the JSON value `true` (the [`crate::commands::ValueKind`] the row
-/// declares for that parameter).
+/// The row of `crate::commands::command_rows` for `confirm-annotation` writes the parameters of the command as `id` | `reject` (see `doc/architecture/core-protocol.md`, and [`crate::commands::CommandSpec::either`] which carries that pair), so the line carries either the `id` of the link the user accepts or the `reject` marker (JSON `true`) for the link the user rejects.
+/// A line carrying neither is [`crate::codec::CodecError::MissingField`], a line carrying both is [`crate::codec::CodecError::ConflictingFields`] (the table writes the two as alternatives, so neither may be dropped), and `reject` is only the marker when it is the JSON value `true` (the [`crate::commands::ValueKind`] the row declares for that parameter).
 #[derive(Debug, Eq, PartialEq)]
 pub enum ConfirmTarget {
     /// The `id` of the annotation link accepted.
@@ -163,15 +131,8 @@ pub fn command_fields(command: &Command) -> Map<String, Value> {
     return fields;
 }
 
-/// Which row of the command table a typed command is the view of — the position
-/// of that row in the order of the table — and the values of the parameters of
-/// that row, in the order of the row, as the JSON values the row declares for
-/// them; `Value::Null` is the absent marker
-/// [`crate::commands::put_fields`] leaves out of the line, which is how the
-/// optional `year` of a `report` without a year and the alternative of
-/// `confirm-annotation` that was not taken are written. No parameter name is
-/// written here — the position of a value in this list is the position of that
-/// parameter in the row.
+/// Which row of the command table a typed command is the view of — the position of that row in the order of the table — and the values of the parameters of that row, in the order of the row, as the JSON values the row declares for them; `Value::Null` is the absent marker [`crate::commands::put_fields`] leaves out of the line, which is how the optional `year` of a `report` without a year and the alternative of `confirm-annotation` that was not taken are written.
+/// No parameter name is written here — the position of a value in this list is the position of that parameter in the row.
 ///
 /// This is the only relation this module makes between a typed command and the
 /// table on the way out; the way in is [`read_typed_command`], which is keyed
@@ -268,17 +229,9 @@ fn command_parameters(command: &Command) -> (usize, Vec<Value>) {
 
 /// Decode the parameter fields of the command named `name`.
 ///
-/// [`crate::commands::take_fields`] is the vocabulary check of plan item 3.2:
-/// it refuses a `name` the command table does not contain as
-/// [`crate::codec::CodecError::UnknownCommand`], checks the fields against the
-/// row the line named (a required parameter that is missing is
-/// [`crate::codec::CodecError::MissingField`] naming that parameter, a value of
-/// the wrong JSON type is [`crate::codec::CodecError::WrongType`], and the
-/// `id` | `reject` alternative of `confirm-annotation` must be present exactly
-/// once), and takes the parameters out of `fields` in the order of that row.
-/// Fields the row does not name are ignored, so the caller does not have to
-/// know every parameter of a newer interface. The typed command is then built
-/// from the row's values in the order of the row.
+/// [`crate::commands::take_fields`] is the vocabulary check of plan item 3.2: it refuses a `name` the command table does not contain as [`crate::codec::CodecError::UnknownCommand`], checks the fields against the row the line named (a required parameter that is missing is [`crate::codec::CodecError::MissingField`] naming that parameter, a value of the wrong JSON type is [`crate::codec::CodecError::WrongType`], and the `id` | `reject` alternative of `confirm-annotation` must be present exactly once), and takes the parameters out of `fields` in the order of that row.
+/// Fields the row does not name are ignored, so the caller does not have to know every parameter of a newer interface.
+/// The typed command is then built from the row's values in the order of the row.
 pub fn command_from_fields(
     name: &str,
     fields: &mut Map<String, Value>,
@@ -292,14 +245,8 @@ pub fn command_from_fields(
 /// [`crate::commands::take_fields`] took for it, addressed by position in the
 /// order of that row.
 ///
-/// The table has already checked presence and wire type, so the values read
-/// here are the row's own parameters, converted by the read side of the table
-/// ([`crate::commands::text_value`] and
-/// [`crate::commands::optional_int_value`]), which name a parameter that is
-/// nevertheless absent or of the wrong shape by what the row holds at that
-/// position; this module names none of them. A row of the table this build has
-/// no typed view of is answered with the typed error an unknown command name is
-/// answered with, because this build cannot carry such a command out.
+/// The table has already checked presence and wire type, so the values read here are the row's own parameters, converted by the read side of the table ([`crate::commands::text_value`] and [`crate::commands::optional_int_value`]), which name a parameter that is nevertheless absent or of the wrong shape by what the row holds at that position; this module names none of them.
+/// A row of the table this build has no typed view of is answered with the typed error an unknown command name is answered with, because this build cannot carry such a command out.
 fn read_typed_command(
     rows: &Vec<CommandSpec>,
     name: String,
@@ -374,17 +321,8 @@ fn read_typed_command(
 /// The typed form of the `id` | `reject` alternative of the `confirm-annotation`
 /// command: the annotation the command is about, plus which link is meant.
 ///
-/// [`crate::commands::take_alternative`] says which parameter of the row's
-/// `either` pair the line carries, together with the
-/// [`crate::commands::ValueKind`] the row declares for it, so the reject marker
-/// (JSON `true`) and the accepted `id` are told apart BY THE TABLE, without this
-/// module naming either parameter. [`crate::commands::check_parameters`] has
-/// already refused a line carrying both of them
-/// ([`crate::codec::CodecError::ConflictingFields`]) or neither of them
-/// ([`crate::codec::CodecError::MissingField`] naming the parameter the doc lists
-/// first, which is the error [`crate::commands::take_alternative`] answers with
-/// here too), and a value that is neither the marker nor a text is the typed
-/// error naming the parameter the line carried it under.
+/// [`crate::commands::take_alternative`] says which parameter of the row's `either` pair the line carries, together with the [`crate::commands::ValueKind`] the row declares for it, so the reject marker (JSON `true`) and the accepted `id` are told apart BY THE TABLE, without this module naming either parameter.
+/// [`crate::commands::check_parameters`] has already refused a line carrying both of them ([`crate::codec::CodecError::ConflictingFields`]) or neither of them ([`crate::codec::CodecError::MissingField`] naming the parameter the doc lists first, which is the error [`crate::commands::take_alternative`] answers with here too), and a value that is neither the marker nor a text is the typed error naming the parameter the line carried it under.
 fn confirm_annotation(
     rows: &Vec<CommandSpec>,
     name: String,

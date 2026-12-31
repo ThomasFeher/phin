@@ -2,25 +2,14 @@
 //! item 5.3, the second built-in analysis of requirement 005
 //! (`doc/architecture/architecture.md`, "Analysis").
 //!
-//! Like [`crate::technical::analyse_categories::income_expense_by_category`]
-//! this does NOT read a store on its own: [`cash_flow`] takes the entries
-//! [`crate::technical::view::read_view`] already derived and hands back one
-//! [`crate::domain::result::Table`]. It performs no I/O and writes nothing, so
-//! two runs over the same store return the same numbers (Q1).
+//! Like [`crate::technical::analyse_categories::income_expense_by_category`] this does NOT read a store on its own: [`cash_flow`] takes the entries [`crate::technical::view::read_view`] already derived and hands back one [`crate::domain::result::Table`].
+//! It performs no I/O and writes nothing, so two runs over the same store return the same numbers (Q1).
 //!
-//! CATEGORY-FREE ON PURPOSE: cash flow never looks at the category tree, an
-//! entry's `category` or `categories.csv`. A month's numbers only depend on
-//! the amounts of the transactions in it, which is also why this module reads
-//! nothing outside the entries it is given.
+//! CATEGORY-FREE ON PURPOSE: cash flow never looks at the category tree, an entry's `category` or `categories.csv`.
+//! A month's numbers only depend on the amounts of the transactions in it, which is also why this module reads nothing outside the entries it is given.
 //!
-//! MONTHS (planning decision 10 reused): a month is the `YYYY-MM` prefix
-//! `&date[..7]` of the canonical `YYYY-MM-DD` date
-//! ([`crate::domain::transaction`]); the year filter is
-//! [`crate::technical::analyse_categories::belongs_to_year`], the ONE year
-//! filter of this phase, not a second one. Months are emitted ASCENDING
-//! (lexicographic on the ISO key is chronological) and are NOT padded: a store
-//! whose only transactions are in February yields one row, no synthesised
-//! empty months.
+//! MONTHS (planning decision 10 reused): a month is the `YYYY-MM` prefix `&date[..7]` of the canonical `YYYY-MM-DD` date ([`crate::domain::transaction`]); the year filter is [`crate::technical::analyse_categories::belongs_to_year`], the ONE year filter of this phase, not a second one.
+//! Months are emitted ASCENDING (lexicographic on the ISO key is chronological) and are NOT padded: a store whose only transactions are in February yields one row, no synthesised empty months.
 //!
 //! THE RUNNING BALANCE (plan 5.3 "sum of income minus expenses equals final
 //! balance"): `balance[n] = balance[n-1] + net[n]`, started at 0 and folded
@@ -29,15 +18,9 @@
 //! balance is written as-is, never clamped (plan 5.3 "negative balance
 //! represented (no clamp)").
 //!
-//! OVERFLOW (Q1 exactness, planning decision 34): every fold — the monthly
-//! income/expense sums, each month's net, the running balance — uses
-//! [`i64`]::checked_add. From the first money column whose fold exceeded `i64`
-//! on, the row carries [`crate::domain::result::Cell::Text`] `"overflow"`
-//! markers instead of numbers, and once the running balance itself broke, the
-//! balance of THAT month and of every later month is a marker too (it can no
-//! longer be continued). No row is dropped, no number wraps around, and
-//! [`crate::domain::result::money_sum`] on a marked column refuses with
-//! `NotMoney` — the signal plan 5.8 logs as a warning.
+//! OVERFLOW (Q1 exactness, planning decision 34): every fold — the monthly income/expense sums, each month's net, the running balance — uses [`i64`]::checked_add.
+//! From the first money column whose fold exceeded `i64` on, the row carries [`crate::domain::result::Cell::Text`] `"overflow"` markers instead of numbers, and once the running balance itself broke, the balance of THAT month and of every later month is a marker too (it can no longer be continued).
+//! No row is dropped, no number wraps around, and [`crate::domain::result::money_sum`] on a marked column refuses with `NotMoney` — the signal plan 5.8 logs as a warning.
 
 use super::analyse_categories::belongs_to_year;
 use super::view;
@@ -63,17 +46,11 @@ const MONTH_KEY_LEN: usize = 7;
 
 /// The income/expense/net/balance table per month of the store.
 ///
-/// The buckets: an entry of the year (its date passes
-/// [`belongs_to_year`]) falls into the month `&date[..7]` of its date. Income
-/// is the sum of the positive amounts, expense the sum of the negative ones
-/// (kept NEGATIVE), net `income + expense`, `balance` the running total over
-/// the filtered months in ascending order — every sum of minor units, exact,
-/// never a float (planning decision 11).
+/// The buckets: an entry of the year (its date passes [`belongs_to_year`]) falls into the month `&date[..7]` of its date.
+/// Income is the sum of the positive amounts, expense the sum of the negative ones (kept NEGATIVE), net `income + expense`, `balance` the running total over the filtered months in ascending order — every sum of minor units, exact, never a float (planning decision 11).
 ///
-/// A month with no transaction has NO row (months are not padded), and the
-/// running balance only ever covers months the year filter kept. The table
-/// name carries the year when one was given, e.g. `"cash flow 2024"`
-/// (planning decision 16).
+/// A month with no transaction has NO row (months are not padded), and the running balance only ever covers months the year filter kept.
+/// The table name carries the year when one was given, e.g. `"cash flow 2024"` (planning decision 16).
 pub fn cash_flow(entries: &[view::Entry], year: Option<i64>) -> result::Table {
     let suffix = match year {
         None => String::new(),
@@ -97,11 +74,8 @@ pub fn cash_flow(entries: &[view::Entry], year: Option<i64>) -> result::Table {
         if !belongs_to_year(date, year) {
             continue;
         }
-        // The month key is the `YYYY-MM` prefix of the canonical date. A date
-        // short enough to have no such prefix cannot come from the store
-        // (`crate::domain::transaction` stores canonical dates only); skipping
-        // the entry keeps this function free of any panic on a caller hand-
-        // built entry.
+        // The month key is the `YYYY-MM` prefix of the canonical date.
+        // A date short enough to have no such prefix cannot come from the store (`crate::domain::transaction` stores canonical dates only); skipping the entry keeps this function free of any panic on a caller hand- built entry.
         let key = match date.get(..MONTH_KEY_LEN) {
             None => {
                 continue;
@@ -139,9 +113,8 @@ struct Totals {
     expense_overflowed: bool,
 }
 
-/// A month key (`YYYY-MM`) and the transactions that fall in it. A month only
-/// ever becomes a bucket when a transaction lands in it — an empty month is
-/// never synthesised.
+/// A month key (`YYYY-MM`) and the transactions that fall in it.
+/// A month only ever becomes a bucket when a transaction lands in it — an empty month is never synthesised.
 struct Month {
     key: String,
     totals: Totals,
@@ -168,8 +141,7 @@ fn month_with<'a>(months: &'a mut Vec<Month>, key: &str) -> &'a mut Month {
 }
 
 /// Fold one amount into a month's sums, exactly, with [`i64`]::checked_add.
-/// Income sums the positive amounts, expense the negative ones (kept
-/// negative); a zero amount contributes to neither sum.
+/// Income sums the positive amounts, expense the negative ones (kept negative); a zero amount contributes to neither sum.
 fn add_amount(totals: &mut Totals, amount: i64) {
     if amount > 0 {
         match totals.income.checked_add(amount) {
@@ -199,12 +171,8 @@ fn add_amount(totals: &mut Totals, amount: i64) {
 /// A balance that already broke stays broken: `balance_valid` is what carries
 /// the failure into every later month, whose balance cell is a marker too.
 ///
-/// When any fold of this row exceeded `i64`, the row enters through
-/// `table.rows` DIRECTLY, because [`add_row`] would reject a marker cell in a
-/// money column (planning decision 34 — the pinned convention also used by
-/// [`crate::technical::analyse_categories`]): from the first overflowed money
-/// column on, the money cells carry [`OVERFLOW_MARKER`]; cells before it keep
-/// their exact numbers. No row is dropped and no number is wrapped.
+/// When any fold of this row exceeded `i64`, the row enters through `table.rows` DIRECTLY, because [`add_row`] would reject a marker cell in a money column (planning decision 34 — the pinned convention also used by [`crate::technical::analyse_categories`]): from the first overflowed money column on, the money cells carry [`OVERFLOW_MARKER`]; cells before it keep their exact numbers.
+/// No row is dropped and no number is wrapped.
 fn push_row(
     table: &mut Table,
     key: &str,
@@ -247,22 +215,14 @@ fn push_row(
             Cell::Money(net),
             Cell::Money(*balance),
         ];
-        // Five cells, one per column, of the five pinned kinds: the check
-        // inside `add_row` cannot fail here, and there is nothing else an
-        // analysis that returns a table could do with the typed rejection.
-        // The call runs in EVERY build (it is the row's ONE entry), only the
-        // assertion is debug: a debug build PANICS on the impossible row that
-        // would name a bug at THIS call site, a release build adds the row and
-        // discards the outcome — exactly what the swallowed `match` did.
+        // Five cells, one per column, of the five pinned kinds: the check inside `add_row` cannot fail here, and there is nothing else an analysis that returns a table could do with the typed rejection.
+        // The call runs in EVERY build (it is the row's ONE entry), only the assertion is debug: a debug build PANICS on the impossible row that would name a bug at THIS call site, a release build adds the row and discards the outcome — exactly what the swallowed `match` did.
         let outcome = add_row(table, row);
         debug_assert_eq!(outcome, Ok(()));
         return;
     }
-    // The first money column whose fold broke starts the marker run; the
-    // cells before it keep their exact numbers, which is why the row cannot
-    // pass through `add_row` and goes through the public `rows` field instead
-    // (decision 34). `money_sum` on the column then refuses with `NotMoney` —
-    // the exact signal plan 5.8 logs as a warning.
+    // The first money column whose fold broke starts the marker run; the cells before it keep their exact numbers, which is why the row cannot pass through `add_row` and goes through the public `rows` field instead (decision 34).
+    // `money_sum` on the column then refuses with `NotMoney` — the exact signal plan 5.8 logs as a warning.
     let marker_from: usize = if totals.income_overflowed {
         1
     } else if totals.expense_overflowed {
@@ -293,10 +253,8 @@ fn marker_or_money(index: usize, marker_from: usize, value: i64) -> Cell {
 }
 
 // ============================================================================
-// Tests: a scratch store the test builds and removes. The fixture texts are
-// copied HERE (the consts of `view.rs` and of `analyse_categories.rs` are
-// `#[cfg(test)]`-private to their modules and cannot be reused), verbatim from
-// `testdata/`.
+// Tests: a scratch store the test builds and removes.
+// The fixture texts are copied HERE (the consts of `view.rs` and of `analyse_categories.rs` are `#[cfg(test)]`-private to their modules and cannot be reused), verbatim from `testdata/`.
 // ============================================================================
 
 /// The SCRATCH PARENT of THIS module, module-private like every other module's
@@ -305,13 +263,9 @@ fn marker_or_money(index: usize, marker_from: usize, value: i64) -> Cell {
 #[cfg(test)]
 const SCRATCH_PARENT: &str = "test-scratch-analyse-cashflow";
 
-/// The scratch ROOT of one test PROCESS: `test-scratch-analyse-cashflow
-/// /p<process id>`. The module-private parent alone is NOT collision-proof:
-/// `cargo test` runs the test binary with the PACKAGE directory as its
-/// working directory, so TWO concurrent `cargo test` runs of this workspace
-/// (GitHub issue #11) read and write the SAME scratch store; the PROCESS ID
-/// segment is what no other run can name. It sits BELOW the module's own
-/// parent, so the module-private-parent rule and the hygiene gate both hold.
+/// The scratch ROOT of one test PROCESS: `test-scratch-analyse-cashflow /p<process id>`.
+/// The module-private parent alone is NOT collision-proof: `cargo test` runs the test binary with the PACKAGE directory as its working directory, so TWO concurrent `cargo test` runs of this workspace (GitHub issue #11) read and write the SAME scratch store; the PROCESS ID segment is what no other run can name.
+/// It sits BELOW the module's own parent, so the module-private-parent rule and the hygiene gate both hold.
 #[cfg(test)]
 fn scratch_root() -> std::path::PathBuf {
     return std::path::PathBuf::from(SCRATCH_PARENT).join(format!("p{}", std::process::id()));
@@ -324,14 +278,9 @@ fn scratch_root() -> std::path::PathBuf {
 /// the cycle-2 review reproduced under genuinely concurrent
 /// `cargo test --workspace` runs of GitHub issue #11.
 
-/// How many times [`create_scratch_dir`] tries to build its directory, and
-/// how many milliseconds it waits between two attempts. The retry SHAPE is
-/// the one `transport_cfg.rs`'s `scratch_dir` proved against the
-/// parent-level race of the review of plan item 3.6b; the VERIFICATION of
-/// the leaf after every attempt and the fail-loud at the end are what the
-/// cycle-2 review of GitHub issue #11 added. FIVE attempts BOUND the loop
-/// so a genuine failure cannot spin, and the sleep sits ONLY between two
-/// attempts.
+/// How many times [`create_scratch_dir`] tries to build its directory, and how many milliseconds it waits between two attempts.
+/// The retry SHAPE is the one `transport_cfg.rs`'s `scratch_dir` proved against the parent-level race of the review of plan item 3.6b; the VERIFICATION of the leaf after every attempt and the fail-loud at the end are what the cycle-2 review of GitHub issue #11 added.
+/// FIVE attempts BOUND the loop so a genuine failure cannot spin, and the sleep sits ONLY between two attempts.
 #[cfg(test)]
 const SCRATCH_CREATE_ATTEMPTS: u64 = 5;
 
@@ -339,18 +288,11 @@ const SCRATCH_CREATE_ATTEMPTS: u64 = 5;
 #[cfg(test)]
 const SCRATCH_CREATE_SLEEP_MS: u64 = 20;
 
-/// Sweep this module's scratch PARENT down to the `p<pid>` segments of
-/// processes that are GONE (GitHub issue #11, cycle-2 review). A run that
-/// crashed or was killed never runs its own cleanup, so its whole segment
-/// stays below the parent forever and the hygiene gate (`find . -name
-/// 'test-scratch*'` reads EMPTY) remains broken until someone deletes the
-/// residue by hand. The sweep therefore runs at the entry of EVERY creation
-/// of this module. It removes NOTHING but an entry whose WHOLE name is
-/// `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before
-/// the removal, so the segment of a LIVE process (another concurrent
-/// `cargo test` run of this workspace, or this very process's own segment)
-/// is never reachable. If `/proc` cannot be read at all, liveness cannot be
-/// told and the sweep does NOTHING rather than guess.
+/// Sweep this module's scratch PARENT down to the `p<pid>` segments of processes that are GONE (GitHub issue #11, cycle-2 review).
+/// A run that crashed or was killed never runs its own cleanup, so its whole segment stays below the parent forever and the hygiene gate (`find . -name 'test-scratch*'` reads EMPTY) remains broken until someone deletes the residue by hand.
+/// The sweep therefore runs at the entry of EVERY creation of this module.
+/// It removes NOTHING but an entry whose WHOLE name is `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before the removal, so the segment of a LIVE process (another concurrent `cargo test` run of this workspace, or this very process's own segment) is never reachable.
+/// If `/proc` cannot be read at all, liveness cannot be told and the sweep does NOTHING rather than guess.
 #[cfg(test)]
 fn sweep_dead_scratch_segments() {
     match std::fs::metadata("/proc") {
@@ -393,14 +335,8 @@ fn sweep_dead_scratch_segments() {
         if pid == std::process::id() {
             continue;
         }
-        // `/proc/<pid>` read again IMMEDIATELY before the removal: only a
-        // pid with NO entry ANY MORE counts as dead. The window in
-        // which the kernel hands that exact pid NUMBER to a new process
-        // between this check and the removal cannot be closed from user
-        // space and is inherited by any pid-based sweep on Linux — which
-        // is exactly why this sweep is a HYGIENE mechanism (reclaiming
-        // crash residue) and NEVER something a test's correctness
-        // depends on.
+        // `/proc/<pid>` read again IMMEDIATELY before the removal: only a pid with NO entry ANY MORE counts as dead.
+        // The window in which the kernel hands that exact pid NUMBER to a new process between this check and the removal cannot be closed from user space and is inherited by any pid-based sweep on Linux — which is exactly why this sweep is a HYGIENE mechanism (reclaiming crash residue) and NEVER something a test's correctness depends on.
         match std::fs::metadata(format!("/proc/{pid}")) {
             Ok(_) => continue,
             Err(_) => {}
@@ -518,9 +454,8 @@ fn remove_scratch(store: std::path::PathBuf) {
     }
 }
 
-/// The verbatim text of `testdata/rules/sample.rules`. Cash flow never reads
-/// it; it is here so the fixture store is the SAME store as T2's, proving the
-/// analysis ignores it.
+/// The verbatim text of `testdata/rules/sample.rules`.
+/// Cash flow never reads it; it is here so the fixture store is the SAME store as T2's, proving the analysis ignores it.
 #[cfg(test)]
 const FIXTURE_SAMPLE_RULES_TEXT: &str = r#"# Phin sample rules -- one rule per line: pattern -> category
 # '#' starts a comment, empty lines are ignored, file order = precedence.
@@ -539,9 +474,8 @@ regex:^PAYMENT TO -> finance:income
 CLIENT PAYMENT -> finance:income
 "#;
 
-/// The verbatim text of `testdata/categories.csv`. Cash flow never reads it —
-/// not one of its rows comes from the category tree — it is the fixture
-/// store's proof of that.
+/// The verbatim text of `testdata/categories.csv`.
+/// Cash flow never reads it — not one of its rows comes from the category tree — it is the fixture store's proof of that.
 #[cfg(test)]
 const FIXTURE_CATEGORIES_TEXT: &str = r#"# Phin categories -- tree of parent:child names, order is preserved.
 # columns: parent;name
@@ -598,10 +532,8 @@ fn fill_fixture_store(store: &std::path::PathBuf) {
     write_file(store, "categories.csv", FIXTURE_CATEGORIES_TEXT);
 }
 
-/// The rows of a table as `(month, income, expense, net, balance)`, the five
-/// pinned cells of every row of this analysis. Money cells are read as the
-/// minor units the table holds; a marker row fails the test rather than being
-/// silently read as a number.
+/// The rows of a table as `(month, income, expense, net, balance)`, the five pinned cells of every row of this analysis.
+/// Money cells are read as the minor units the table holds; a marker row fails the test rather than being silently read as a number.
 #[cfg(test)]
 fn rows_of(table: &Table) -> Vec<(String, i64, i64, i64, i64)> {
     let mut found = Vec::<(String, i64, i64, i64, i64)>::new();
@@ -794,9 +726,8 @@ fn empty_month_is_not_synthesised() {
 
 #[test]
 fn cash_flow_name_and_columns_are_pinned() {
-    // The canonical slug (decision D-C) and the display-name rule (decision
-    // 16): "<base name>< year>" with a leading space, empty base suffix when
-    // no year. No store is needed: the name and header are set before any row.
+    // The canonical slug (decision D-C) and the display-name rule (decision 16): "<base name>< year>" with a leading space, empty base suffix when no year.
+    // No store is needed: the name and header are set before any row.
     assert_eq!(NAME, "cashflow");
     let named = cash_flow(&[], Some(2024));
     assert!(named.name == "cash flow 2024");

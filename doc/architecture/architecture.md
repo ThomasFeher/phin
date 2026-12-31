@@ -56,41 +56,30 @@ title: Phin Architecture Documentation
 
 ## Technical Context
 
-Currently no external parts outside the user's computer are planned, with
-one exception: the weights of the optional decision model are downloaded
-once from a built-in, hash-pinned registry (sha256-verified before use); no
-user data ever leaves the machine and all inference runs locally on the
-user's CPU. The mail
-data of the user is large (≈ 4.4 GB of mbox files across four accounts), so
-the mail importer has to be incremental. The Thunderbird databases may be
-locked while Thunderbird is running, so they must be opened read-only and
-treated as optional.
+Currently no external parts outside the user's computer are planned, with one exception: the weights of the optional decision model are downloaded once from a built-in, hash-pinned registry (sha256-verified before use); no user data ever leaves the machine and all inference runs locally on the user's CPU.
+The mail data of the user is large (≈ 4.4 GB of mbox files across four accounts), so the mail importer has to be incremental.
+The Thunderbird databases may be locked while Thunderbird is running, so they must be opened read-only and treated as optional.
 
-The detailed specifications of the interfaces are separate files next to this
-file, part of the architecture documentation: the [Plugin
-Protocol](plugin-protocol.md) and the [Data File Interface](data-files.md)
-describe the environment interfaces around the core; the [Core
-Protocol](core-protocol.md) is the client–server interface used by the User
-Interface and the core daemon (see the Building Block View). These files are
-the **source of truth** for the two wire protocols and for the on-disk data
-files: where this file records an accepted decision, they restate it; where a
-detail was not decided here, their text marks it as **draft, not yet
-accepted**; if code and these files disagree, the files win (implementation
-plan, ground rule 6). Every JSON example in these files sits in a fenced
+The detailed specifications of the interfaces are separate files next to this file, part of the architecture documentation: the [Plugin Protocol](plugin-protocol.md) and the [Data File Interface](data-files.md) describe the environment interfaces around the core; the [Core Protocol](core-protocol.md) is the client–server interface used by the User Interface and the core daemon (see the Building Block View).
+These files are the **source of truth** for the two wire protocols and for the on-disk data files: where this file records an accepted decision, they restate it; where a detail was not decided here, their text marks it as **draft, not yet accepted**; if code and these files disagree, the files win (implementation plan, ground rule 6).
+Every JSON example in these files sits in a fenced
 block preceded by an HTML marker `<!-- test-example id=… -->` so that the
 doc-reading tests of plan item 3.1 can extract them.
 
 # Solution Strategy
 
-Phin is a small, personal, single-user accounting tool. The whole system is a **data pipeline over plain text files**:
+Phin is a small, personal, single-user accounting tool.
+The whole system is a **data pipeline over plain text files**:
 
 `extract → deduplicate → store → (derive classification) → analyse → document`
 
 The pipeline is **idempotent**: it can be re-run at any time and produces the same result, which makes crash recovery and re-imports trivial and removes the need for an "update in place" strategy.
 
-The **domain model** (financial transaction, category tree, annotation, rule) is kept separate from the technical parts (parsing, file access, process management) and is expressed as pure functions over data. Everything that a user can change – categories, rules, overrides, annotations – is *data*, never code.
+The **domain model** (financial transaction, category tree, annotation, rule) is kept separate from the technical parts (parsing, file access, process management) and is expressed as pure functions over data.
+Everything that a user can change – categories, rules, overrides, annotations – is *data*, never code.
 
-Communication inside the system uses exactly **one interchange format, JSON-Lines**, in two vocabularies: the *Core Protocol* (UI ⇄ core daemon, command-shaped, with interleaved progress/log/error events) and the *Plugin Protocol* (core ⇄ plugin process). The core itself stays single-threaded; progress reporting and cancellation are provided by the event stream, not by concurrency.
+Communication inside the system uses exactly **one interchange format, JSON-Lines**, in two vocabularies: the *Core Protocol* (UI ⇄ core daemon, command-shaped, with interleaved progress/log/error events) and the *Plugin Protocol* (core ⇄ plugin process).
+The core itself stays single-threaded; progress reporting and cancellation are provided by the event stream, not by concurrency.
 
 # Building Block View
 
@@ -126,11 +115,15 @@ Motivation
 
 Contained Building Blocks
 
-:   **User Interface** (see Level 2), **Phin Core** (see Level 2). The plugin processes, the data files and the external converters are part of the environment, not of the system.
+:   **User Interface** (see Level 2), **Phin Core** (see Level 2).
+The plugin processes, the data files and the external converters are part of the environment, not of the system.
 
 Important Interfaces
 
-:   **Core Protocol** (JSON-Lines over a pipe/socket): commands in, events out. **Plugin Protocol** (JSON-Lines over a pipe): `probe` / `extract` for importers, `analyse` for analyses. **Data File Interface**: the human editable text files in the working directory. Each has a detailed specification next to this file: [Core Protocol](core-protocol.md), [Plugin Protocol](plugin-protocol.md), [Data File Interface](data-files.md).
+:   **Core Protocol** (JSON-Lines over a pipe/socket): commands in, events out.
+**Plugin Protocol** (JSON-Lines over a pipe): `probe` / `extract` for importers, `analyse` for analyses.
+**Data File Interface**: the human editable text files in the working directory.
+Each has a detailed specification next to this file: [Core Protocol](core-protocol.md), [Plugin Protocol](plugin-protocol.md), [Data File Interface](data-files.md).
 
 ## Level 1
 
@@ -138,11 +131,13 @@ Important Interfaces
 
 Purpose/Responsibility
 
-:   Present the current state to the user and translate what the user wants into core commands. It owns no financial knowledge at all: it only knows the protocol.
+:   Present the current state to the user and translate what the user wants into core commands.
+It owns no financial knowledge at all: it only knows the protocol.
 
 Interfaces
 
-:   Implements the Core Protocol as client: sends commands, consumes events (`result`, `progress`, `log`, `error`, `cancelled`). See [core-protocol.md](core-protocol.md) for the full specification.
+:   Implements the Core Protocol as client: sends commands, consumes events (`result`, `progress`, `log`, `error`, `cancelled`).
+See [core-protocol.md](core-protocol.md) for the full specification.
 
 Directory/Location
 
@@ -156,7 +151,8 @@ Fulfilled Requirements
 
 Purpose/Responsibility
 
-:   Owns the whole pipeline, the session state, the data files and the rule engine. Runs as a daemon that speaks JSON-Lines over a local TCP address and is found through the lock file.
+:   Owns the whole pipeline, the session state, the data files and the rule engine.
+Runs as a daemon that speaks JSON-Lines over a local TCP address and is found through the lock file.
 
 Interfaces
 
@@ -172,11 +168,20 @@ Fulfilled Requirements
 
 ### Interface Core Protocol
 
-:   Line based, one JSON object per line, versioned by a `v` field. See [core-protocol.md](core-protocol.md) for the full specification. Commands are verb first (`{"cmd":"import","path":"…"}`). Events are `{"event":"progress",…}`, `{"event":"result",…}`, `{"event":"log","level":"info",…}`, `{"event":"error",…}`. A `cancel` command is honoured between items. The vocabulary is data driven: command names and their parameters are described in a table that both sides read, so adding a command does not require changes in the interface layer.
+:   Line based, one JSON object per line, versioned by a `v` field.
+See [core-protocol.md](core-protocol.md) for the full specification.
+Commands are verb first (`{"cmd":"import","path":"…"}`).
+Events are `{"event":"progress",…}`, `{"event":"result",…}`, `{"event":"log","level":"info",…}`, `{"event":"error",…}`.
+A `cancel` command is honoured between items.
+The vocabulary is data driven: command names and their parameters are described in a table that both sides read, so adding a command does not require changes in the interface layer.
 
 ### Interface Plugin Protocol
 
-:   Same JSON-Lines encoding, different vocabulary. See [plugin-protocol.md](plugin-protocol.md) for the full specification. Importer: `probe {file} -> {supported: bool, kind}` and `extract {file} -> transactions`. Analysis: `analyse {transactions, categories} -> table`. Plugins are discovered from the configuration; they must be executable and are started as separate processes.
+:   Same JSON-Lines encoding, different vocabulary.
+See [plugin-protocol.md](plugin-protocol.md) for the full specification.
+Importer: `probe {file} -> {supported: bool, kind}` and `extract {file} -> transactions`.
+Analysis: `analyse {transactions, categories} -> table`.
+Plugins are discovered from the configuration; they must be executable and are started as separate processes.
 
 ## Level 2
 
@@ -209,27 +214,40 @@ CFG -> ANA
 
 #### Command Interpreter
 
-:   Reads one command, drives the corresponding pipeline step, emits events, checks for cancellation between items. The only place where the protocol is understood on the core side.
+:   Reads one command, drives the corresponding pipeline step, emits events, checks for cancellation between items.
+The only place where the protocol is understood on the core side.
 
 #### Import & Extraction
 
-:   Host framework that hands a file to the importers: `probe` every configured importer, then `extract` from the ones that accepted it. Contains the built-in importers — three statement readers (the layout-A fixture bank, the layout-B fixture bank, and the GLS Gemeinschaftsbank eG Kontokorrent reader, each recognizing its statement by a content marker: `Bank A AG`, `Bank B N`, `GLS Gemeinschaftsbank eG`) plus the Thunderbird mbox reader — and the contract for plugin importers. The mbox importer is incremental: it remembers a marker per mbox file in the data directory. Fulfils 001 and 002.
+:   Host framework that hands a file to the importers: `probe` every configured importer, then `extract` from the ones that accepted it.
+Contains the built-in importers — three statement readers (the layout-A fixture bank, the layout-B fixture bank, and the GLS Gemeinschaftsbank eG Kontokorrent reader, each recognizing its statement by a content marker: `Bank A AG`, `Bank B N`, `GLS Gemeinschaftsbank eG`) plus the Thunderbird mbox reader — and the contract for plugin importers.
+The mbox importer is incremental: it remembers a marker per mbox file in the data directory.
+Fulfils 001 and 002.
 
 #### Domain Model
 
-:   The pure part: `Financial Transaction` (id, date, amount as integer minor units, currency, description, counterparty, source), `Category` tree, `Annotation`, `Rule`, and the rule engine that derives the category of a transaction from rules plus overrides, extended by the Decision Model's score when a model is configured. No file access, no process management, no protocol. Everything here is unit testable on its own.
+:   The pure part: `Financial Transaction` (id, date, amount as integer minor units, currency, description, counterparty, source), `Category` tree, `Annotation`, `Rule`, and the rule engine that derives the category of a transaction from rules plus overrides, extended by the Decision Model's score when a model is configured.
+No file access, no process management, no protocol.
+Everything here is unit testable on its own.
 
 #### Decision Model
 
-:   Optional: present only when the configuration names a model (`classifier.model`); without that key the layer is off and classification stays rules plus overrides. A multilingual sentence-embedding encoder running locally on the user's CPU: transaction descriptions the rules did not match are embedded and scored against the embeddings of the category names; the result is used only when its best score reaches the configured threshold (`classifier.threshold`, default `0.4`), otherwise the transaction stays `unknown`. The weights and (regenerable) transaction embeddings are cached in the data directory — the weights in `models/`, the embeddings in `state/classifier-cache.csv`, see `data-files.md`; the weights are downloaded once and sha256-verified against a built-in, hash-pinned registry. The score is derived on every read and never stored.
+:   Optional: present only when the configuration names a model (`classifier.model`); without that key the layer is off and classification stays rules plus overrides.
+A multilingual sentence-embedding encoder running locally on the user's CPU: transaction descriptions the rules did not match are embedded and scored against the embeddings of the category names; the result is used only when its best score reaches the configured threshold (`classifier.threshold`, default `0.4`), otherwise the transaction stays `unknown`.
+The weights and (regenerable) transaction embeddings are cached in the data directory — the weights in `models/`, the embeddings in `state/classifier-cache.csv`, see `data-files.md`; the weights are downloaded once and sha256-verified against a built-in, hash-pinned registry.
+The score is derived on every read and never stored.
 
 #### Data Store
 
-:   Append-only reader/writer for the text files: `transactions.csv` (facts, never rewritten), `annotations.csv`, `overrides.csv`, `categories.csv` (still hand-editable, but now seeded by the core when the file is absent and appended by the `add-category` command), `rules/` (plain text rule files). Writes are atomic (write temporary file, rename). Merges the side files on read. The data directory also holds the `models/` cache of downloaded decision-model weights (machine state, regenerable; see `data-files.md`).
+:   Append-only reader/writer for the text files: `transactions.csv` (facts, never rewritten), `annotations.csv`, `overrides.csv`, `categories.csv` (still hand-editable, but now seeded by the core when the file is absent and appended by the `add-category` command), `rules/` (plain text rule files).
+Writes are atomic (write temporary file, rename).
+Merges the side files on read.
+The data directory also holds the `models/` cache of downloaded decision-model weights (machine state, regenerable; see `data-files.md`).
 
 #### Analysis
 
-:   Built-in analyses (income/expense per category per year, cash flow, monthly statistics, biggest spendings) plus the host for analysis plugins. Fulfils 005.
+:   Built-in analyses (income/expense per category per year, cash flow, monthly statistics, biggest spendings) plus the host for analysis plugins.
+Fulfils 005.
 
 #### Document Generation
 
@@ -241,7 +259,10 @@ CFG -> ANA
 
 ### White Box User Interface
 
-:   Three sibling black boxes at this level: **CLI** (argument parsing, renders events as text), **TUI** (terminal UI, same), **GUI** (windowed UI, toolkit: `egui`). They contain no financial logic; they only map user actions to commands and events to screen. The GUI's analyze verb picks its name from a drop-down fed by the daemon's `list-analyses` answer (the built-ins and the plugin-declared names, fetched once at startup) — still purely UI-state, no financial logic. The GUI import row offers an egui-drawn file/directory browser that fills the path — no native dialog, no new dependency.
+:   Three sibling black boxes at this level: **CLI** (argument parsing, renders events as text), **TUI** (terminal UI, same), **GUI** (windowed UI, toolkit: `egui`).
+They contain no financial logic; they only map user actions to commands and events to screen.
+The GUI's analyze verb picks its name from a drop-down fed by the daemon's `list-analyses` answer (the built-ins and the plugin-declared names, fetched once at startup) — still purely UI-state, no financial logic.
+The GUI import row offers an egui-drawn file/directory browser that fills the path — no native dialog, no new dependency.
 
 # Runtime View
 
@@ -251,15 +272,20 @@ CFG -> ANA
 - The Command Interpreter asks the Import & Extraction block to `probe` the file against every configured importer; the PDF importer of the matching bank answers `supported`.
 - The importer is started as a process, `extract` returns candidate transactions as JSON-Lines.
 - The Data Store computes the content-hash id for every candidate and appends only the ones whose id is not yet known (idempotence).
-- For every file the core emits `{"event":"progress","done":12,"total":30,…}`; the UI renders the latest-phase fraction — the `done/total` of the most recent frame, never a whole-command percentage — as a progress bar. The GUI draws the bar below the status line (percentage + fraction + context label, MiB for `unit:"bytes"`; an animated `working…` while busy with no fraction yet) and clears it on the command terminal, keeping progress events out of its event log — the live status line still carries them. The TUI Prompt screen shows the same fraction as a gauge row (its Assign screen appends it as text) and likewise trims progress lines from its live log; the CLI draws it as a bar on stderr only when stdout and stderr are both terminals (`TERM` usable), trimming stdout progress lines in that case only — piped CLI output keeps its text progress lines byte-for-byte.
+- For every file the core emits `{"event":"progress","done":12,"total":30,…}`; the UI renders the latest-phase fraction — the `done/total` of the most recent frame, never a whole-command percentage — as a progress bar.
+  The GUI draws the bar below the status line (percentage + fraction + context label, MiB for `unit:"bytes"`; an animated `working…` while busy with no fraction yet) and clears it on the command terminal, keeping progress events out of its event log — the live status line still carries them.
+  The TUI Prompt screen shows the same fraction as a gauge row (its Assign screen appends it as text) and likewise trims progress lines from its live log; the CLI draws it as a bar on stderr only when stdout and stderr are both terminals (`TERM` usable), trimming stdout progress lines in that case only — piped CLI output keeps its text progress lines byte-for-byte.
 - Classification is *not* stored; it is derived on every read from `rules/` plus `overrides.csv` plus, when a model is configured, the optional Decision Model (see "Classification is Derived, never Stored").
 
 ## Interface start-up (connect or spawn)
 
 - The interface process reads `core.address`/`core.port` from the configuration and `state/core.lock` from the data directory.
-- Before it reads any configuration, the interface seeds a default `phin.toml` into a data directory that has none: the seeded file names the built-in default decision model and its default gate (`data-files.md`, "Configuration (TOML)", the seeded text). A `phin.toml` that already exists is never rewritten, and a store whose directory cannot be written keeps the seed's stderr warning and opens anyway — the write is atomic (temporary file plus rename, the data directory created when missing), in the same spirit as the `categories.csv` seed of the core.
-- If a lock file exists, the interface connects and sends the handshake (`version` + nonce). On success it reuses the running daemon and does not remove the lock file on exit.
-- On a failed or missing handshake the interface starts a core daemon process, which connects to the configured address, performs the handshake and writes the lock file. The daemon child is started with its standard streams detached, so it never holds an interface's pipes or terminal open.
+- Before it reads any configuration, the interface seeds a default `phin.toml` into a data directory that has none: the seeded file names the built-in default decision model and its default gate (`data-files.md`, "Configuration (TOML)", the seeded text).
+  A `phin.toml` that already exists is never rewritten, and a store whose directory cannot be written keeps the seed's stderr warning and opens anyway — the write is atomic (temporary file plus rename, the data directory created when missing), in the same spirit as the `categories.csv` seed of the core.
+- If a lock file exists, the interface connects and sends the handshake (`version` + nonce).
+  On success it reuses the running daemon and does not remove the lock file on exit.
+- On a failed or missing handshake the interface starts a core daemon process, which connects to the configured address, performs the handshake and writes the lock file.
+  The daemon child is started with its standard streams detached, so it never holds an interface's pipes or terminal open.
 - A lock file that exists but cannot be read is neither an absent one nor a failed handshake: the interface reports an error naming the configured address and starts no daemon, because the daemon that wrote the lock is not known to be gone.
 - A port occupied by an unrelated process fails the handshake and is reported as an error naming the configured address; the interface never sends commands to an unknown process.
 - The handshake answer also carries the daemon's store identity token (see `core-protocol.md`, "Handshake"), so a stale lock pointing at a *different* store's running daemon is refused by name: the error names the configured address and both store identities, and no second daemon is started at the taken address, because the listener IS a phin daemon and commands must never go to the wrong store.
@@ -289,14 +315,16 @@ UI -> CORE : {"cmd":"report","format":"html","year":2024}
 
 ## Cancellation and shutdown
 
-- The UI sends `cancel`; the core finishes the current item, discards the partial result and answers `{"event":"cancelled"}`. Nothing is half written to the data files because writes happen per file, atomically.
+- The UI sends `cancel`; the core finishes the current item, discards the partial result and answers `{"event":"cancelled"}`.
+  Nothing is half written to the data files because writes happen per file, atomically.
 
 # Deployment View
 
 ## Infrastructure Level 1
 
 - One machine, one user, no network for the user's data and computations: the only outbound connection is the one-time download of hash-pinned model weights for the optional decision model.
-- Process topology at runtime: exactly one core process plus one interface process; plugin processes are started and stopped on demand by the core; converter processes are started for export only. The core listens on one configurable local address (`127.0.0.1`, default port `47623`) and records it in `state/core.lock`.
+- Process topology at runtime: exactly one core process plus one interface process; plugin processes are started and stopped on demand by the core; converter processes are started for export only.
+  The core listens on one configurable local address (`127.0.0.1`, default port `47623`) and records it in `state/core.lock`.
 - The data directory (default: current directory, configurable) holds all state; deleting it loses everything, copying it to another machine is a full backup.
 - The Thunderbird profile is read-only input and is never modified.
 
@@ -304,29 +332,37 @@ UI -> CORE : {"cmd":"report","format":"html","year":2024}
 
 ### Core daemon
 
-:   Started by the interface process; stays alive for the whole session. Single-threaded.
+:   Started by the interface process; stays alive for the whole session.
+Single-threaded.
 
 ### Data directory
 
-:   `transactions.csv`, `annotations.csv`, `overrides.csv`, `categories.csv`, `rules/` (user rule files `*.rules`, the core-appended learned file `rules/90-learned.txt`), `state/` (import markers and the regenerable classifier embedding cache `state/classifier-cache.csv`), `report/` (generated documents: the rendered analysis documents, which are core-written output and are never read back), `models/` (cached decision-model weights, re-downloadable machine state). The store files are all human editable, all plain text; `report/` is regenerated, see `data-files.md` ("Generated documents").
+:   `transactions.csv`, `annotations.csv`, `overrides.csv`, `categories.csv`, `rules/` (user rule files `*.rules`, the core-appended learned file `rules/90-learned.txt`), `state/` (import markers and the regenerable classifier embedding cache `state/classifier-cache.csv`), `report/` (generated documents: the rendered analysis documents, which are core-written output and are never read back), `models/` (cached decision-model weights, re-downloadable machine state).
+The store files are all human editable, all plain text; `report/` is regenerated, see `data-files.md` ("Generated documents").
 
 ### External converters
 
-:   Optional. Missing converters mean missing export formats, which is reported as a warning, not as an error.
+:   Optional.
+Missing converters mean missing export formats, which is reported as a warning, not as an error.
 
 # Cross-cutting Concepts
 
 ## Domain Driven Design
 
-The domain (transaction, category, annotation, rule) is separated from the technical parts. The domain model is a pure, I/O-free package inside the core; parsing, file access and process management never appear in it.
+The domain (transaction, category, annotation, rule) is separated from the technical parts.
+The domain model is a pure, I/O-free package inside the core; parsing, file access and process management never appear in it.
 
 ## Financial Transaction
 
-The single domain type that flows through the whole system: importers produce it, the data store persists it, the rule engine decorates it, analyses consume it, plugins exchange it. Every interface is defined in terms of it.
+The single domain type that flows through the whole system: importers produce it, the data store persists it, the rule engine decorates it, analyses consume it, plugins exchange it.
+Every interface is defined in terms of it.
 
 ## Transaction ID
 
-A short hash over the normalized content of a transaction (date, amount, currency, description, counterparty, source identity), written as hexadecimal in the first column of every file. It is the join key in every file and in every protocol message (annotations, overrides, rules results). Because it is derived from the content, re-importing the same statement from a different path yields the same id, and a transaction that is edited by hand gets a new id – see Risks. Transactions whose content is identical get an occurrence suffix (`#2`).
+A short hash over the normalized content of a transaction (date, amount, currency, description, counterparty, source identity), written as hexadecimal in the first column of every file.
+It is the join key in every file and in every protocol message (annotations, overrides, rules results).
+Because it is derived from the content, re-importing the same statement from a different path yields the same id, and a transaction that is edited by hand gets a new id – see Risks.
+Transactions whose content is identical get an occurrence suffix (`#2`).
 
 ## Category Tree
 
@@ -334,49 +370,65 @@ Categories are a user-extensible tree (`food:supermarket`), stored as data in `c
 
 ## Classification is Derived, never Stored
 
-The category of a transaction is a pure function of (transaction, rules, overrides) plus, as an optional fourth input, a configured sentence-embedding decision model. Nothing stores a category, therefore re-running the pipeline after a rule change updates everything at once, which is what makes R004 ("current *and* future") work.
+The category of a transaction is a pure function of (transaction, rules, overrides) plus, as an optional fourth input, a configured sentence-embedding decision model.
+Nothing stores a category, therefore re-running the pipeline after a rule change updates everything at once, which is what makes R004 ("current *and* future") work.
 
-Precedence: **user override > rules > decision model (only when its best score reaches the configured threshold) > unknown**. The model is consulted only when neither an override nor any rule matched, and its result is derived on every read and **never stored**: the model never writes an override or a rule, and `set-category` still stores an override and learns a rule, so R003 and R004 survive unchanged.
+Precedence: **user override > rules > decision model (only when its best score reaches the configured threshold) > unknown**.
+The model is consulted only when neither an override nor any rule matched, and its result is derived on every read and **never stored**: the model never writes an override or a rule, and `set-category` still stores an override and learns a rule, so R003 and R004 survive unchanged.
 
 The decision model may persist its *intermediate embeddings* in the regenerable `state/classifier-cache.csv` (machine state, see `data-files.md`); the category itself stays derived from (transaction, rules, overrides, model, threshold) on every read.
 
 ## Optional Decision Model
 
-The decision model is an optional classification layer: no `classifier.model` key in the configuration means no model, exactly the rules-plus-overrides behaviour of today. It is a multilingual sentence-embedding encoder running locally on the user's CPU; its weights and (regenerable) transaction embeddings are cached in the data directory — the weights in `models/`, the embeddings in `state/classifier-cache.csv` — and the weights are downloaded into that one-time cache, sha256-verified against a built-in hash-pinned registry, at the first classifier use, never at core start-up: a core that starts with a configured model and a cold cache answers its handshake without any network. A failed or unverified download, and an unknown model id, are warnings: the session then runs rules-and-overrides-only. Nothing about the model changes what is stored on disk: classification stays derived (above), and the embedding cache of `state/` holds no category, no threshold and no rule — deleting it loses encoding time and nothing else.
+The decision model is an optional classification layer: no `classifier.model` key in the configuration means no model, exactly the rules-plus-overrides behaviour of today.
+It is a multilingual sentence-embedding encoder running locally on the user's CPU; its weights and (regenerable) transaction embeddings are cached in the data directory — the weights in `models/`, the embeddings in `state/classifier-cache.csv` — and the weights are downloaded into that one-time cache, sha256-verified against a built-in hash-pinned registry, at the first classifier use, never at core start-up: a core that starts with a configured model and a cold cache answers its handshake without any network.
+A failed or unverified download, and an unknown model id, are warnings: the session then runs rules-and-overrides-only.
+Nothing about the model changes what is stored on disk: classification stays derived (above), and the embedding cache of `state/` holds no category, no threshold and no rule — deleting it loses encoding time and nothing else.
 
 ## Rules as Text Files
 
-One rule per line (`pattern → category`), `#` comments, several files with an explicit order. Learned rules are written to a separate file so that hand written and generated rules stay distinguishable.
+One rule per line (`pattern → category`), `#` comments, several files with an explicit order.
+Learned rules are written to a separate file so that hand written and generated rules stay distinguishable.
 
 ## Provenance
 
-Every transaction records which file it came from; every annotation records which mail it came from. This is what makes re-imports idempotent and what makes a wrong link traceable.
+Every transaction records which file it came from; every annotation records which mail it came from.
+This is what makes re-imports idempotent and what makes a wrong link traceable.
 
 ## One Interchange Format
 
-JSON-Lines is used for the Core Protocol and for the Plugin Protocol. Only the vocabulary differs, the encoding and the parsers are shared.
+JSON-Lines is used for the Core Protocol and for the Plugin Protocol.
+Only the vocabulary differs, the encoding and the parsers are shared.
 
 ## Money
 
-Amounts are integer minor units (`i64`), never floating point. The currency is carried as a field although only one currency is supported for now.
+Amounts are integer minor units (`i64`), never floating point.
+The currency is carried as a field although only one currency is supported for now.
 
 # Architecture Decisions
 
-Detailed architecture decision records (ADRs) live as separate files in `doc/architecture/adr/`, numbered `NNNN-<slug>.md` (zero-padded, sequential; the next number follows the highest existing file). Each ADR file is the full record: a `# ADR: <title>` heading, the context and decision, the considered options, the consequences, and a `Source:` line referencing the plan directory and decision it comes from. The summaries below stay as they are; new decisions are recorded as ADR files rather than growing this document.
+Detailed architecture decision records (ADRs) live as separate files in `doc/architecture/adr/`, numbered `NNNN-<slug>.md` (zero-padded, sequential; the next number follows the highest existing file).
+Each ADR file is the full record: a `# ADR: <title>` heading, the context and decision, the considered options, the consequences, and a `Source:` line referencing the plan directory and decision it comes from.
+The summaries below stay as they are; new decisions are recorded as ADR files rather than growing this document.
 
 ## File based storage
 
 **Status:** accepted.
 
-Use simple CSV/text files for storage as long as feasible. Everything stays human editable and diff-able.
+Use simple CSV/text files for storage as long as feasible.
+Everything stays human editable and diff-able.
 
-Consequence: no locking, no atomic multi-file updates, performance degrades with the number of transactions. The append-only variant (facts are only ever appended, refinements live in side files keyed by transaction id) was chosen over a rewrite-on-change variant because it never destroys hand edits and makes idempotence trivial. The migration path (SQLite) is a change of the Data Store block only.
+Consequence: no locking, no atomic multi-file updates, performance degrades with the number of transactions.
+The append-only variant (facts are only ever appended, refinements live in side files keyed by transaction id) was chosen over a rewrite-on-change variant because it never destroys hand edits and makes idempotence trivial.
+The migration path (SQLite) is a change of the Data Store block only.
 
 ## Separate user interface / two processes
 
 **Status:** accepted.
 
-The core runs as a daemon; the interface (CLI, TUI, GUI) is a separate process that speaks a serialized, command-shaped protocol. Consequence: the interface carries no financial logic and can be replaced by any program in any language; progress reporting and cancellation come for free from the event stream. The cost is that the protocol has to be defined and versioned explicitly, and that the core cannot be used as a plain library any more.
+The core runs as a daemon; the interface (CLI, TUI, GUI) is a separate process that speaks a serialized, command-shaped protocol.
+Consequence: the interface carries no financial logic and can be replaced by any program in any language; progress reporting and cancellation come for free from the event stream.
+The cost is that the protocol has to be defined and versioned explicitly, and that the core cannot be used as a plain library any more.
 
 ## Daemon transport and discovery
 
@@ -384,56 +436,82 @@ The core runs as a daemon; the interface (CLI, TUI, GUI) is a separate process t
 
 Strategy: **connect to an existing daemon, otherwise start one.**
 
-- Transport: JSON-Lines over a stream on `127.0.0.1`, one connection per session. TCP is chosen over a Unix domain socket because Windows and macOS must stay possible without platform specific code.
-- Address: `core.address` and `core.port` in the TOML configuration, default `127.0.0.1:47623`. Both keys are configuration, the framing (newline) is not.
-- Discovery: the core writes a lock file `state/core.lock` in the data directory containing the address and a nonce. An interface process reads the lock file, connects and performs a handshake (`version` + nonce). A successful handshake means *our* daemon of *this store* is running (the answer's store identity token names the store it serves, see `core-protocol.md`, "Handshake"); a failed one means the lock file is stale and a new daemon is started — EXCEPT when the listener proves itself a phin daemon of another store, which is refused by name with no new daemon at the taken address. Liveness of a process id is never used as the test, because a port can be reused by an unrelated process.
+- Transport: JSON-Lines over a stream on `127.0.0.1`, one connection per session.
+  TCP is chosen over a Unix domain socket because Windows and macOS must stay possible without platform specific code.
+- Address: `core.address` and `core.port` in the TOML configuration, default `127.0.0.1:47623`.
+  Both keys are configuration, the framing (newline) is not.
+- Discovery: the core writes a lock file `state/core.lock` in the data directory containing the address and a nonce.
+  An interface process reads the lock file, connects and performs a handshake (`version` + nonce).
+  A successful handshake means *our* daemon of *this store* is running (the answer's store identity token names the store it serves, see `core-protocol.md`, "Handshake"); a failed one means the lock file is stale and a new daemon is started — EXCEPT when the listener proves itself a phin daemon of another store, which is refused by name with no new daemon at the taken address.
+  Liveness of a process id is never used as the test, because a port can be reused by an unrelated process.
 - Sharing: several interface processes may use the same daemon at the same time; the core serializes commands, so commands from different interfaces are simply interleaved.
-- Shutdown: the core exits after an idle timeout (configurable, default 15 minutes without commands) or on an explicit `shutdown` command. The lock file is removed on exit.
+- Shutdown: the core exits after an idle timeout (configurable, default 15 minutes without commands) or on an explicit `shutdown` command.
+  The lock file is removed on exit.
 - Cost: the protocol now has a transport layer beneath it, and the daemon has a lifecycle that the interfaces must cope with.
 
 ## PDF text layer via external tool
 
 **Status:** accepted, alternative recorded.
 
-The core calls `pdftotext -layout` (poppler-utils) to obtain the text layer of a bank statement. Chosen over a native library because it matches the already accepted pattern of delegating to external tools, keeps the core free of a PDF parser, and poppler handles the subset fonts and custom character maps that bank statements use. Recorded alternative: `pdfium-render` (or `pdfium`), which would make the core self-contained at the cost of a C++ build. Switching is contained in the Import & Extraction block. A pure Rust parser (`pdf-extract`) was rejected: it is cheap but historically weak exactly on the encodings bank statements use.
+The core calls `pdftotext -layout` (poppler-utils) to obtain the text layer of a bank statement.
+Chosen over a native library because it matches the already accepted pattern of delegating to external tools, keeps the core free of a PDF parser, and poppler handles the subset fonts and custom character maps that bank statements use.
+Recorded alternative: `pdfium-render` (or `pdfium`), which would make the core self-contained at the cost of a C++ build.
+Switching is contained in the Import & Extraction block.
+A pure Rust parser (`pdf-extract`) was rejected: it is cheap but historically weak exactly on the encodings bank statements use.
 
 ## Plugin interface as external process
 
 **Status:** accepted.
 
-Plugins (importers, analyses) are external executables speaking the Plugin Protocol. Chosen over an embedded scripting engine (Lua/WASM) because the core↔UI protocol already forces us to define one serialized interchange format, so a second mechanism would be redundant. Costs: no type checking across the boundary, plugin authors must know the protocol, and the user needs their interpreter installed.
+Plugins (importers, analyses) are external executables speaking the Plugin Protocol.
+Chosen over an embedded scripting engine (Lua/WASM) because the core↔UI protocol already forces us to define one serialized interchange format, so a second mechanism would be redundant.
+Costs: no type checking across the boundary, plugin authors must know the protocol, and the user needs their interpreter installed.
 
 ## Content-hash transaction ids
 
 **Status:** accepted.
 
-The id of a transaction is a short content hash over its normalized fields plus the identity of the source it came from, with an occurrence suffix for identical content. Chosen over sequential numbers because the data files are explicitly human editable: a positional id breaks as soon as a line is deleted or reordered, a content hash does not. Consequences: ids are not readable as references by hand, re-imports deduplicate across moved files for free, and a hand edited transaction silently becomes a different transaction.
+The id of a transaction is a short content hash over its normalized fields plus the identity of the source it came from, with an occurrence suffix for identical content.
+Chosen over sequential numbers because the data files are explicitly human editable: a positional id breaks as soon as a line is deleted or reordered, a content hash does not.
+Consequences: ids are not readable as references by hand, re-imports deduplicate across moved files for free, and a hand edited transaction silently becomes a different transaction.
 
 ## Delegated PDF and ODS export
 
 **Status:** accepted.
 
-Markdown and HTML are generated natively; PDF and LibreOffice/ODS are produced by calling `pandoc` / LibreOffice. PDF comes from `pandoc` when it is installed and otherwise from LibreOffice reading the rendered HTML, ODS comes from LibreOffice only (reading the HTML through its `HTML (StarCalc)` import filter), and a converter that is not installed means a missing export format, reported as a warning rather than an error. Keeps the core free of a PDF/ODS writer, at the cost of an external dependency.
+Markdown and HTML are generated natively; PDF and LibreOffice/ODS are produced by calling `pandoc` / LibreOffice.
+PDF comes from `pandoc` when it is installed and otherwise from LibreOffice reading the rendered HTML, ODS comes from LibreOffice only (reading the HTML through its `HTML (StarCalc)` import filter), and a converter that is not installed means a missing export format, reported as a warning rather than an error.
+Keeps the core free of a PDF/ODS writer, at the cost of an external dependency.
 
 ## GUI toolkit: egui
 
 **Status:** accepted.
 
-The GUI process uses `egui` (immediate mode, pure Rust, no system toolchain fight), because Linux is the main target but Windows and macOS must stay possible without a second toolchain. Cost: the GUI does not look native on any desktop.
+The GUI process uses `egui` (immediate mode, pure Rust, no system toolchain fight), because Linux is the main target but Windows and macOS must stay possible without a second toolchain.
+Cost: the GUI does not look native on any desktop.
 
-Analyze results are additionally rendered as graphs beside the tables, using the `egui_plot` plotting crate — the version-matched companion of the pinned egui line (added to the GUI's dependency set; the GUI still contains no financial logic). Each known table — the four built-in analyses plus the in-repo analysis plugin's expense-count — has a default graph type and one toggle type, switched by a per-table toggle; the toggle is UI state held by the GUI's model, session-only. Money on axes and tooltips is formatted by core's canonical money formatter (`core::domain::money::print`), reached through a direct GUI→core dependency for value types and rendering helpers — no transport or daemon logic, the same boundary the TUI's core dependency records. Tables from unknown analyses stay plain rows. Graphs are display-only: no protocol or wire change, no persistence or export.
+Analyze results are additionally rendered as graphs beside the tables, using the `egui_plot` plotting crate — the version-matched companion of the pinned egui line (added to the GUI's dependency set; the GUI still contains no financial logic).
+Each known table — the four built-in analyses plus the in-repo analysis plugin's expense-count — has a default graph type and one toggle type, switched by a per-table toggle; the toggle is UI state held by the GUI's model, session-only.
+Money on axes and tooltips is formatted by core's canonical money formatter (`core::domain::money::print`), reached through a direct GUI→core dependency for value types and rendering helpers — no transport or daemon logic, the same boundary the TUI's core dependency records.
+Tables from unknown analyses stay plain rows.
+Graphs are display-only: no protocol or wire change, no persistence or export.
 
 ## Plugin implementation language
 
 **Status:** convention, not a constraint.
 
-The first importer and analysis plugin are written in Rust, because the protocol has to be learned once and can then be reused; a Python example is provided to show users that any language works. The three worked examples are `plugins/importer-rust/` and `plugins/analysis-rust/` (the Rust ones, workspace members of the same build) and `plugins/importer-python/` (the Python one, never a Cargo package).
+The first importer and analysis plugin are written in Rust, because the protocol has to be learned once and can then be reused; a Python example is provided to show users that any language works.
+The three worked examples are `plugins/importer-rust/` and `plugins/analysis-rust/` (the Rust ones, workspace members of the same build) and `plugins/importer-python/` (the Python one, never a Cargo package).
 
 ## Plugin annotation events
 
 **Status:** accepted.
 
-An `annotation` event on the plugin wire is stored as a PENDING annotation: empty `ref`, confidence forced to the automatic link's pending value `0.4`, and the id recomputed with the mail formula (`sha256(source|text|items)`, first 10 hex characters). The confidence a plugin declares is IGNORED — the wire carries no link evidence, and `list-pending` lists only rows at exactly 0.4, which is what the user decides on. A plugin annotation is never auto-linked: `auto_link` needs date, amount and counterparty, none of which the `annotation` event carries, so confirmation stays a `confirm-annotation` decision. Rationale: keeping the plugin channel out of the linking path means one pending-and-confirm mechanism for every annotation source, and it means a plugin cannot mint a `0.9` link the user never approved. Consequence: a plugin importer must not claim the `mbox` dialect, which the core routes through its own mail-annotation path (see `plugin-protocol.md`).
+An `annotation` event on the plugin wire is stored as a PENDING annotation: empty `ref`, confidence forced to the automatic link's pending value `0.4`, and the id recomputed with the mail formula (`sha256(source|text|items)`, first 10 hex characters).
+The confidence a plugin declares is IGNORED — the wire carries no link evidence, and `list-pending` lists only rows at exactly 0.4, which is what the user decides on.
+A plugin annotation is never auto-linked: `auto_link` needs date, amount and counterparty, none of which the `annotation` event carries, so confirmation stays a `confirm-annotation` decision.
+Rationale: keeping the plugin channel out of the linking path means one pending-and-confirm mechanism for every annotation source, and it means a plugin cannot mint a `0.9` link the user never approved.
+Consequence: a plugin importer must not claim the `mbox` dialect, which the core routes through its own mail-annotation path (see `plugin-protocol.md`).
 
 ## Single currency
 

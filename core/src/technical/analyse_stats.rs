@@ -1,36 +1,18 @@
-//! Monthly statistics and the biggest spendings of a store — plan item 5.4,
-//! the third and fourth built-in analyses of requirement 005
-//! (`doc/architecture/architecture.md`, "Analysis": "monthly statistics,
-//! biggest spendings"). They live in ONE module because they share the
-//! month/aggregation
-//! shape and belong to one plan item.
+//! Monthly statistics and the biggest spendings of a store — plan item 5.4, the third and fourth built-in analyses of requirement 005 (`doc/architecture/architecture.md`, "Analysis": "monthly statistics, biggest spendings").
+//! They live in ONE module because they share the month/aggregation shape and belong to one plan item.
 //!
-//! Like [`crate::technical::analyse_categories::income_expense_by_category`]
-//! and [`crate::technical::analyse_cashflow::cash_flow`] neither analysis
-//! reads a store on its own: [`monthly_stats`] and
-//! [`biggest_spendings`] take the entries
-//! [`crate::technical::view::read_view`] already derived and hand back one
-//! [`crate::domain::result::Table`]. They perform no I/O and write nothing, so
-//! two runs over the same store return the same numbers and rows (Q1).
+//! Like [`crate::technical::analyse_categories::income_expense_by_category`] and [`crate::technical::analyse_cashflow::cash_flow`] neither analysis reads a store on its own: [`monthly_stats`] and [`biggest_spendings`] take the entries [`crate::technical::view::read_view`] already derived and hand back one [`crate::domain::result::Table`].
+//! They perform no I/O and write nothing, so two runs over the same store return the same numbers and rows (Q1).
 //!
-//! CATEGORY-FREE ON PURPOSE: neither table classifies anything. This module
-//! reads NEITHER the category tree NOR a `Classification` — a month's numbers
-//! and the list of largest expenses depend on the amounts alone.
+//! CATEGORY-FREE ON PURPOSE: neither table classifies anything.
+//! This module reads NEITHER the category tree NOR a `Classification` — a month's numbers and the list of largest expenses depend on the amounts alone.
 //!
-//! MONTHS AND THE YEAR FILTER (planning decision 10 reused): a month is the
-//! `YYYY-MM` prefix `&date[..7]` of the canonical `YYYY-MM-DD` date
-//! ([`crate::domain::transaction`]); the year filter is
-//! [`crate::technical::analyse_categories::belongs_to_year`], the ONE year
-//! filter of this phase, not a second one. Months are emitted ASCENDING
-//! (lexicographic on the ISO key is chronological) and are NOT padded.
+//! MONTHS AND THE YEAR FILTER (planning decision 10 reused): a month is the `YYYY-MM` prefix `&date[..7]` of the canonical `YYYY-MM-DD` date ([`crate::domain::transaction`]); the year filter is [`crate::technical::analyse_categories::belongs_to_year`], the ONE year filter of this phase, not a second one.
+//! Months are emitted ASCENDING (lexicographic on the ISO key is chronological) and are NOT padded.
 //!
-//! THE AVERAGE EXPENSE (planning decision 13): `average expense (truncated)`
-//! is the sum of the month's negative amounts divided by the number of that
-//! month's EXPENSE transactions — not the transaction count — with `i64`
-//! division, which in Rust truncates toward zero. A month whose transactions
-//! are all income therefore has expense `0` and average `0`, never a divide-
-//! by-zero panic. The truncation is part of the column header itself because
-//! Q1 forbids floats and no exact form of an average exists.
+//! THE AVERAGE EXPENSE (planning decision 13): `average expense (truncated)` is the sum of the month's negative amounts divided by the number of that month's EXPENSE transactions — not the transaction count — with `i64` division, which in Rust truncates toward zero.
+//! A month whose transactions are all income therefore has expense `0` and average `0`, never a divide- by-zero panic.
+//! The truncation is part of the column header itself because Q1 forbids floats and no exact form of an average exists.
 //!
 //! THE BIGGEST SPENDINGS (planning decision 14): the row set is EXPENSES ONLY
 //! (`amount < 0`) of the filtered year — an income row is never a "spending".
@@ -44,16 +26,10 @@
 //! yields zero rows under a present header, and fewer expenses than `top`
 //! show all of them.
 //!
-//! OVERFLOW (Q1 exactness, planning decision 34): every fold of the monthly
-//! table — the income sum, the expense sum — uses [`i64`]::checked_add. From
-//! the first money column whose fold exceeded `i64` on, the row carries
-//! [`crate::domain::result::Cell::Text`] `"overflow"` markers instead of
-//! numbers and enters through the table's public `rows` field, because
-//! [`crate::domain::result::add_row`] would reject the kind mismatch; the
-//! [`crate::domain::result::money_sum`] of that column then refuses with
-//! `NotMoney` — the signal plan 5.8 logs as a warning. No row is dropped, no
-//! number wraps around. The biggest-spendings table sums nothing at all, so
-//! it has no overflowing fold to begin with.
+//! OVERFLOW (Q1 exactness, planning decision 34): every fold of the monthly table — the income sum, the expense sum — uses [`i64`]::checked_add.
+//! From the first money column whose fold exceeded `i64` on, the row carries [`crate::domain::result::Cell::Text`] `"overflow"` markers instead of numbers and enters through the table's public `rows` field, because [`crate::domain::result::add_row`] would reject the kind mismatch; the [`crate::domain::result::money_sum`] of that column then refuses with `NotMoney` — the signal plan 5.8 logs as a warning.
+//! No row is dropped, no number wraps around.
+//! The biggest-spendings table sums nothing at all, so it has no overflowing fold to begin with.
 
 use super::analyse_categories::belongs_to_year;
 use super::view;
@@ -98,9 +74,8 @@ const MONTH_KEY_LEN: usize = 7;
 /// transaction (planning decision 13; the column header names the
 /// truncation).
 ///
-/// A month with no transaction has NO row (months are not padded). The table
-/// name carries the year when one was given, e.g. `"monthly statistics 2024"`
-/// (planning decision 16).
+/// A month with no transaction has NO row (months are not padded).
+/// The table name carries the year when one was given, e.g. `"monthly statistics 2024"` (planning decision 16).
 pub fn monthly_stats(entries: &[view::Entry], year: Option<i64>) -> result::Table {
     let suffix = match year {
         None => String::new(),
@@ -124,11 +99,8 @@ pub fn monthly_stats(entries: &[view::Entry], year: Option<i64>) -> result::Tabl
         if !belongs_to_year(date, year) {
             continue;
         }
-        // The month key is the `YYYY-MM` prefix of the canonical date. A date
-        // short enough to have no such prefix cannot come from the store
-        // (`crate::domain::transaction` stores canonical dates only); skipping
-        // the entry keeps this function free of any panic on a caller hand-
-        // built entry.
+        // The month key is the `YYYY-MM` prefix of the canonical date.
+        // A date short enough to have no such prefix cannot come from the store (`crate::domain::transaction` stores canonical dates only); skipping the entry keeps this function free of any panic on a caller hand- built entry.
         let key = match date.get(..MONTH_KEY_LEN) {
             None => {
                 continue;
@@ -149,19 +121,13 @@ pub fn monthly_stats(entries: &[view::Entry], year: Option<i64>) -> result::Tabl
 /// The biggest-spendings table: the `top` largest expenses of the filtered
 /// year, one row per expense (`date`, `description`, `amount`).
 ///
-/// The row set holds EXPENSES ONLY (`amount < 0`): an income row is never a
-/// "spending" (planning decision 14). The rows are sorted by magnitude
-/// ([`i64`]::checked_abs of the amount) DESCENDING; `None` — the magnitude of
-/// `i64::MIN` does not fit an `i64`, and `.abs()` is never used — orders
-/// FIRST. Equal magnitude breaks to `date` ascending, then `description`
-/// ascending, then `id` ascending, a total order, so the same input always
-/// produces the same sequence (Q1).
+/// The row set holds EXPENSES ONLY (`amount < 0`): an income row is never a "spending" (planning decision 14).
+/// The rows are sorted by magnitude ([`i64`]::checked_abs of the amount) DESCENDING; `None` — the magnitude of `i64::MIN` does not fit an `i64`, and `.abs()` is never used — orders FIRST.
+/// Equal magnitude breaks to `date` ascending, then `description` ascending, then `id` ascending, a total order, so the same input always produces the same sequence (Q1).
 ///
 /// `top` caps the row count: `top = 0` yields zero rows under the present
-/// header, and when fewer expenses exist than `top`, all are shown. The table
-/// name carries the year when one was given, e.g. `"biggest spendings 2024"`
-/// (planning decision 16; that is the display text of the doc example
-/// `doc/architecture/plugin-protocol.md`, too).
+/// header, and when fewer expenses exist than `top`, all are shown.
+/// The table name carries the year when one was given, e.g. `"biggest spendings 2024"` (planning decision 16; that is the display text of the doc example `doc/architecture/plugin-protocol.md`, too).
 pub fn biggest_spendings(entries: &[view::Entry], year: Option<i64>, top: usize) -> result::Table {
     let suffix = match year {
         None => String::new(),
@@ -199,13 +165,8 @@ pub fn biggest_spendings(entries: &[view::Entry], year: Option<i64>, top: usize)
             Cell::Text(entry.transaction.description.to_string()),
             Cell::Money(entry.transaction.money.amount),
         ];
-        // Three cells, one per column, of the three pinned kinds: the check
-        // inside `add_row` cannot fail here, and there is nothing else an
-        // analysis that returns a table could do with the typed rejection.
-        // The call runs in EVERY build (it is the row's ONE entry), only the
-        // assertion is debug: a debug build PANICS on the impossible row that
-        // would name a bug at THIS call site, a release build adds the row and
-        // discards the outcome — exactly what the swallowed `match` did.
+        // Three cells, one per column, of the three pinned kinds: the check inside `add_row` cannot fail here, and there is nothing else an analysis that returns a table could do with the typed rejection.
+        // The call runs in EVERY build (it is the row's ONE entry), only the assertion is debug: a debug build PANICS on the impossible row that would name a bug at THIS call site, a release build adds the row and discards the outcome — exactly what the swallowed `match` did.
         let outcome = add_row(&mut table, row);
         debug_assert_eq!(outcome, Ok(()));
     }
@@ -217,13 +178,8 @@ pub fn biggest_spendings(entries: &[view::Entry], year: Option<i64>, top: usize)
 /// `date` ascending, then `description` ascending, then `id` ascending
 /// (planning decision 14).
 ///
-/// The tie-break reaching the `id` is what makes the sequence deterministic:
-/// the duplicate fixture pair (`80c63211a8` and `80c63211a8#2`, both `-1500`,
-/// same date and description) orders by the bare id first, because `#`
-/// (`0x23`) sorts before a digit (`0x30`…`0x39`) and the bare id is a prefix
-/// of the suffixed one. Only called for expenses, so `checked_abs` of a
-/// `Some` value is its positive magnitude; equal magnitudes of expenses are
-/// equal amounts.
+/// The tie-break reaching the `id` is what makes the sequence deterministic: the duplicate fixture pair (`80c63211a8` and `80c63211a8#2`, both `-1500`, same date and description) orders by the bare id first, because `#` (`0x23`) sorts before a digit (`0x30`…`0x39`) and the bare id is a prefix of the suffixed one.
+/// Only called for expenses, so `checked_abs` of a `Some` value is its positive magnitude; equal magnitudes of expenses are equal amounts.
 fn spendings_order(left: &view::Entry, right: &view::Entry) -> std::cmp::Ordering {
     // `.abs()` panics on i64::MIN (the debug overflow check) and is never
     // used here: checked_abs is the pinned mechanism, and its None —
@@ -274,9 +230,8 @@ struct Totals {
     expense_overflowed: bool,
 }
 
-/// A month key (`YYYY-MM`) and the transactions that fall in it. A month only
-/// ever becomes a bucket when a transaction lands in it — an empty month is
-/// never synthesised.
+/// A month key (`YYYY-MM`) and the transactions that fall in it.
+/// A month only ever becomes a bucket when a transaction lands in it — an empty month is never synthesised.
 struct Month {
     key: String,
     totals: Totals,
@@ -305,10 +260,8 @@ fn month_with<'a>(months: &'a mut Vec<Month>, key: &str) -> &'a mut Month {
 }
 
 /// Fold one amount into a month's sums, exactly, with [`i64`]::checked_add.
-/// Income sums the positive amounts, expense the negative ones (kept
-/// negative); a zero amount contributes to neither sum. `count` counts ALL
-/// transactions of the month, `expense_count` only the negative ones — the
-/// average divides by the latter (planning decision 13).
+/// Income sums the positive amounts, expense the negative ones (kept negative); a zero amount contributes to neither sum.
+/// `count` counts ALL transactions of the month, `expense_count` only the negative ones — the average divides by the latter (planning decision 13).
 ///
 /// A count fold never reaches `i64::MAX` for a slice that exists in memory
 /// (every entry needs at least one byte, so the slice length stays far below
@@ -349,12 +302,8 @@ fn add_amount(totals: &mut Totals, amount: i64) {
     }
 }
 
-/// The truncated average expense of a month: the expense sum divided by the
-/// number of its EXPENSE transactions (decision 13 — NOT the transaction
-/// count), `i64` division which in Rust truncates toward zero, and `0` when
-/// the month holds no expense transaction (never a divide-by-zero). The
-/// dividend is negative and the divisor positive, so the truncation moves
-/// toward zero, e.g. `-148282 / 5` is `-29656`, not `-29657`.
+/// The truncated average expense of a month: the expense sum divided by the number of its EXPENSE transactions (decision 13 — NOT the transaction count), `i64` division which in Rust truncates toward zero, and `0` when the month holds no expense transaction (never a divide-by-zero).
+/// The dividend is negative and the divisor positive, so the truncation moves toward zero, e.g. `-148282 / 5` is `-29656`, not `-29657`.
 fn average_expense(totals: &Totals) -> i64 {
     if totals.expense_count == 0 {
         return 0;
@@ -366,13 +315,8 @@ fn average_expense(totals: &Totals) -> i64 {
 /// expense and the truncated average expense — or, when a money fold of this
 /// month exceeded `i64`, the pinned `overflow` marker row.
 ///
-/// When the row is whole numbers it goes through [`add_row`]; a marker row
-/// enters through `table.rows` DIRECTLY because `add_row` would reject the
-/// kind mismatch (planning decision 34 — the pinned convention of T2/T3):
-/// from the first overflowed money column on the money cells carry
-/// [`OVERFLOW_MARKER`]; cells before it keep their exact numbers (the count
-/// cell is never a money fold and stays exact). `money_sum` on a marked
-/// column then refuses with `NotMoney` — the signal plan 5.8 logs.
+/// When the row is whole numbers it goes through [`add_row`]; a marker row enters through `table.rows` DIRECTLY because `add_row` would reject the kind mismatch (planning decision 34 — the pinned convention of T2/T3): from the first overflowed money column on the money cells carry [`OVERFLOW_MARKER`]; cells before it keep their exact numbers (the count cell is never a money fold and stays exact).
+/// `money_sum` on a marked column then refuses with `NotMoney` — the signal plan 5.8 logs.
 fn push_month_row(table: &mut Table, key: &str, totals: &Totals) {
     if !totals.income_overflowed && !totals.expense_overflowed {
         let row = vec![
@@ -382,21 +326,14 @@ fn push_month_row(table: &mut Table, key: &str, totals: &Totals) {
             Cell::Money(totals.expense),
             Cell::Money(average_expense(totals)),
         ];
-        // Five cells, one per column, of the five pinned kinds: the check
-        // inside `add_row` cannot fail here, and there is nothing else an
-        // analysis that returns a table could do with the typed rejection.
-        // The call runs in EVERY build (it is the row's ONE entry), only the
-        // assertion is debug: a debug build PANICS on the impossible row that
-        // would name a bug at THIS call site, a release build adds the row and
-        // discards the outcome — exactly what the swallowed `match` did.
+        // Five cells, one per column, of the five pinned kinds: the check inside `add_row` cannot fail here, and there is nothing else an analysis that returns a table could do with the typed rejection.
+        // The call runs in EVERY build (it is the row's ONE entry), only the assertion is debug: a debug build PANICS on the impossible row that would name a bug at THIS call site, a release build adds the row and discards the outcome — exactly what the swallowed `match` did.
         let outcome = add_row(table, row);
         debug_assert_eq!(outcome, Ok(()));
         return;
     }
-    // The money columns are income (2), expense (3), average (4); the first
-    // broken fold starts the marker run (decision 34, exactly as in
-    // `analyse_cashflow`). An overflowed expense sum makes the average
-    // unreadable, so the average is only computed in the whole-number branch.
+    // The money columns are income (2), expense (3), average (4); the first broken fold starts the marker run (decision 34, exactly as in `analyse_cashflow`).
+    // An overflowed expense sum makes the average unreadable, so the average is only computed in the whole-number branch.
     let marker_from: usize = if totals.income_overflowed { 2 } else { 3 };
     let cells: Vec<Cell> = vec![
         Cell::Text(key.to_string()),
@@ -419,10 +356,8 @@ fn marker_or_money(index: usize, marker_from: usize, value: i64) -> Cell {
 }
 
 // ============================================================================
-// Tests: a scratch store the test builds and removes. The fixture texts are
-// copied HERE (the consts of `view.rs`, `analyse_categories.rs` and
-// `analyse_cashflow.rs` are `#[cfg(test)]`-private to their modules and
-// cannot be reused), verbatim from `testdata/`.
+// Tests: a scratch store the test builds and removes.
+// The fixture texts are copied HERE (the consts of `view.rs`, `analyse_categories.rs` and `analyse_cashflow.rs` are `#[cfg(test)]`-private to their modules and cannot be reused), verbatim from `testdata/`.
 // ============================================================================
 
 /// The SCRATCH PARENT of THIS module, module-private like every other
@@ -432,13 +367,9 @@ fn marker_or_money(index: usize, marker_from: usize, value: i64) -> Cell {
 #[cfg(test)]
 const SCRATCH_PARENT: &str = "test-scratch-analyse-stats";
 
-/// The scratch ROOT of one test PROCESS: `test-scratch-analyse-stats/p<process
-/// id>`. The module-private parent alone is NOT collision-proof: `cargo test`
-/// runs the test binary with the PACKAGE directory as its working directory,
-/// so TWO concurrent `cargo test` runs of this workspace (GitHub issue #11)
-/// read and write the SAME `test-scratch-analyse-stats/<name>`; the PROCESS
-/// ID segment is what no other run can name. It sits BELOW the module's own
-/// parent, so the module-private-parent rule and the hygiene gate both hold.
+/// The scratch ROOT of one test PROCESS: `test-scratch-analyse-stats/p<process id>`.
+/// The module-private parent alone is NOT collision-proof: `cargo test` runs the test binary with the PACKAGE directory as its working directory, so TWO concurrent `cargo test` runs of this workspace (GitHub issue #11) read and write the SAME `test-scratch-analyse-stats/<name>`; the PROCESS ID segment is what no other run can name.
+/// It sits BELOW the module's own parent, so the module-private-parent rule and the hygiene gate both hold.
 #[cfg(test)]
 fn scratch_root() -> std::path::PathBuf {
     return std::path::PathBuf::from(SCRATCH_PARENT).join(format!("p{}", std::process::id()));
@@ -451,14 +382,9 @@ fn scratch_root() -> std::path::PathBuf {
 /// the cycle-2 review reproduced under genuinely concurrent
 /// `cargo test --workspace` runs of GitHub issue #11.
 
-/// How many times [`create_scratch_dir`] tries to build its directory, and
-/// how many milliseconds it waits between two attempts. The retry SHAPE is
-/// the one `transport_cfg.rs`'s `scratch_dir` proved against the
-/// parent-level race of the review of plan item 3.6b; the VERIFICATION of
-/// the leaf after every attempt and the fail-loud at the end are what the
-/// cycle-2 review of GitHub issue #11 added. FIVE attempts BOUND the loop
-/// so a genuine failure cannot spin, and the sleep sits ONLY between two
-/// attempts.
+/// How many times [`create_scratch_dir`] tries to build its directory, and how many milliseconds it waits between two attempts.
+/// The retry SHAPE is the one `transport_cfg.rs`'s `scratch_dir` proved against the parent-level race of the review of plan item 3.6b; the VERIFICATION of the leaf after every attempt and the fail-loud at the end are what the cycle-2 review of GitHub issue #11 added.
+/// FIVE attempts BOUND the loop so a genuine failure cannot spin, and the sleep sits ONLY between two attempts.
 #[cfg(test)]
 const SCRATCH_CREATE_ATTEMPTS: u64 = 5;
 
@@ -466,18 +392,11 @@ const SCRATCH_CREATE_ATTEMPTS: u64 = 5;
 #[cfg(test)]
 const SCRATCH_CREATE_SLEEP_MS: u64 = 20;
 
-/// Sweep this module's scratch PARENT down to the `p<pid>` segments of
-/// processes that are GONE (GitHub issue #11, cycle-2 review). A run that
-/// crashed or was killed never runs its own cleanup, so its whole segment
-/// stays below the parent forever and the hygiene gate (`find . -name
-/// 'test-scratch*'` reads EMPTY) remains broken until someone deletes the
-/// residue by hand. The sweep therefore runs at the entry of EVERY creation
-/// of this module. It removes NOTHING but an entry whose WHOLE name is
-/// `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before
-/// the removal, so the segment of a LIVE process (another concurrent
-/// `cargo test` run of this workspace, or this very process's own segment)
-/// is never reachable. If `/proc` cannot be read at all, liveness cannot be
-/// told and the sweep does NOTHING rather than guess.
+/// Sweep this module's scratch PARENT down to the `p<pid>` segments of processes that are GONE (GitHub issue #11, cycle-2 review).
+/// A run that crashed or was killed never runs its own cleanup, so its whole segment stays below the parent forever and the hygiene gate (`find . -name 'test-scratch*'` reads EMPTY) remains broken until someone deletes the residue by hand.
+/// The sweep therefore runs at the entry of EVERY creation of this module.
+/// It removes NOTHING but an entry whose WHOLE name is `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before the removal, so the segment of a LIVE process (another concurrent `cargo test` run of this workspace, or this very process's own segment) is never reachable.
+/// If `/proc` cannot be read at all, liveness cannot be told and the sweep does NOTHING rather than guess.
 #[cfg(test)]
 fn sweep_dead_scratch_segments() {
     match std::fs::metadata("/proc") {
@@ -520,14 +439,8 @@ fn sweep_dead_scratch_segments() {
         if pid == std::process::id() {
             continue;
         }
-        // `/proc/<pid>` read again IMMEDIATELY before the removal: only a
-        // pid with NO entry ANY MORE counts as dead. The window in
-        // which the kernel hands that exact pid NUMBER to a new process
-        // between this check and the removal cannot be closed from user
-        // space and is inherited by any pid-based sweep on Linux — which
-        // is exactly why this sweep is a HYGIENE mechanism (reclaiming
-        // crash residue) and NEVER something a test's correctness
-        // depends on.
+        // `/proc/<pid>` read again IMMEDIATELY before the removal: only a pid with NO entry ANY MORE counts as dead.
+        // The window in which the kernel hands that exact pid NUMBER to a new process between this check and the removal cannot be closed from user space and is inherited by any pid-based sweep on Linux — which is exactly why this sweep is a HYGIENE mechanism (reclaiming crash residue) and NEVER something a test's correctness depends on.
         match std::fs::metadata(format!("/proc/{pid}")) {
             Ok(_) => continue,
             Err(_) => {}
@@ -645,9 +558,8 @@ fn remove_scratch(store: std::path::PathBuf) {
     }
 }
 
-/// The verbatim text of `testdata/rules/sample.rules`. Neither analysis reads
-/// it — neither table classifies anything; it is here so the fixture store is
-/// the SAME store as T2's and T3's, proving the analyses ignore it.
+/// The verbatim text of `testdata/rules/sample.rules`.
+/// Neither analysis reads it — neither table classifies anything; it is here so the fixture store is the SAME store as T2's and T3's, proving the analyses ignore it.
 #[cfg(test)]
 const FIXTURE_SAMPLE_RULES_TEXT: &str = r#"# Phin sample rules -- one rule per line: pattern -> category
 # '#' starts a comment, empty lines are ignored, file order = precedence.
@@ -666,9 +578,8 @@ regex:^PAYMENT TO -> finance:income
 CLIENT PAYMENT -> finance:income
 "#;
 
-/// The verbatim text of `testdata/categories.csv`. Neither analysis reads it —
-/// not one number comes from the category tree — it is the fixture store's
-/// proof of that.
+/// The verbatim text of `testdata/categories.csv`.
+/// Neither analysis reads it — not one number comes from the category tree — it is the fixture store's proof of that.
 #[cfg(test)]
 const FIXTURE_CATEGORIES_TEXT: &str = r#"# Phin categories -- tree of parent:child names, order is preserved.
 # columns: parent;name
@@ -726,11 +637,8 @@ fn fill_fixture_store(store: &std::path::PathBuf) {
     write_file(store, "categories.csv", FIXTURE_CATEGORIES_TEXT);
 }
 
-/// The rows of the monthly table as `(month, transactions, income, expense,
-/// average expense)`, the five pinned cells of every row of this analysis.
-/// Money cells are read as the minor units the table holds, the count cell as
-/// its whole number; a marker row fails the test rather than being silently
-/// read as a number.
+/// The rows of the monthly table as `(month, transactions, income, expense, average expense)`, the five pinned cells of every row of this analysis.
+/// Money cells are read as the minor units the table holds, the count cell as its whole number; a marker row fails the test rather than being silently read as a number.
 #[cfg(test)]
 fn monthly_rows_of(table: &Table) -> Vec<(String, i64, i64, i64, i64)> {
     let mut found = Vec::<(String, i64, i64, i64, i64)>::new();
@@ -748,10 +656,8 @@ fn monthly_rows_of(table: &Table) -> Vec<(String, i64, i64, i64, i64)> {
     return found;
 }
 
-/// The rows of the biggest-spendings table as `(date, description, amount)`,
-/// the three pinned cells of every row. The date cell must really be a
-/// `Cell::Date` (T5 renders and T10 round-trips the type), so a plain text
-/// cell fails the test.
+/// The rows of the biggest-spendings table as `(date, description, amount)`, the three pinned cells of every row.
+/// The date cell must really be a `Cell::Date` (T5 renders and T10 round-trips the type), so a plain text cell fails the test.
 #[cfg(test)]
 fn spending_rows_of(table: &Table) -> Vec<(String, String, i64)> {
     let mut found = Vec::<(String, String, i64)>::new();
@@ -901,11 +807,8 @@ fn fixture_monthly_stats_are_hand_computed() {
     assert!(monthly_rows_of(&table)[1].4 == -4982);
     assert!(monthly_rows_of(&table)[2].4 == -2844);
     assert!(monthly_rows_of(&table)[3].4 == -2574);
-    // THE YEAR FILTER OVER THE FIXTURE, the pair of assertions the review of
-    // plan 5.4 found missing (T13 sweep, test-only addition: every fixture row
-    // is 2024, so a `Some(2023)` run must leave the header standing ALONE).
-    // [`belongs_to_year`] says NO to the other year, and the stats for that
-    // year hold no row.
+    // THE YEAR FILTER OVER THE FIXTURE, the pair of assertions the review of plan 5.4 found missing (T13 sweep, test-only addition: every fixture row is 2024, so a `Some(2023)` run must leave the header standing ALONE).
+    // [`belongs_to_year`] says NO to the other year, and the stats for that year hold no row.
     assert!(
         !belongs_to_year("2024-01-03", Some(2023)),
         "a fixture date of 2024 does not belong to 2023"
@@ -978,11 +881,8 @@ fn the_duplicate_pair_orders_by_id() {
     let rows = spending_rows_of(&table);
     assert!(rows[13] == ("2024-03-05".to_string(), "REWE MARKT 12".to_string(), -1500));
     assert!(rows[14] == ("2024-03-05".to_string(), "REWE MARKT 12".to_string(), -1500));
-    // The two rows carry the SAME date, description and amount, so the row
-    // cells cannot tell them apart — what orders them is the total order, and
-    // that order is pinned on the ids: `80c63211a8` before `80c63211a8#2`
-    // (the bare id is a prefix of the suffixed id, and `#` at 0x23 sorts
-    // before a digit). Checked on the two fixture entries themselves.
+    // The two rows carry the SAME date, description and amount, so the row cells cannot tell them apart — what orders them is the total order, and that order is pinned on the ids: `80c63211a8` before `80c63211a8#2` (the bare id is a prefix of the suffixed id, and `#` at 0x23 sorts before a digit).
+    // Checked on the two fixture entries themselves.
     let bare = expense_entry("80c63211a8", "2024-03-05", -1500, "REWE MARKT 12");
     let suffixed = expense_entry("80c63211a8#2", "2024-03-05", -1500, "REWE MARKT 12");
     assert_eq!(spendings_order(&bare, &suffixed), std::cmp::Ordering::Less);
@@ -1080,9 +980,8 @@ fn income_rows_never_appear_in_biggest_spendings() {
 
 #[test]
 fn names_and_slugs_are_pinned() {
-    // The canonical slugs (decision D-C), the default cap (decision 14) and
-    // the display-name rule (decision 16): "<base name>< year>". No store is
-    // needed: the names and headers are set before any row.
+    // The canonical slugs (decision D-C), the default cap (decision 14) and the display-name rule (decision 16): "<base name>< year>".
+    // No store is needed: the names and headers are set before any row.
     assert_eq!(NAME_MONTHLY, "monthly-stats");
     assert_eq!(NAME_BIGGEST, "biggest-spendings");
     assert_eq!(TOP_DEFAULT, 10);
@@ -1110,13 +1009,9 @@ fn biggest_spendings_top_zero_is_an_empty_table() {
 
 #[test]
 fn i64_min_orders_first_and_abs_is_never_used() {
-    // `i64::MIN` is the largest expense that can exist; its magnitude does
-    // not fit an `i64`, `checked_abs` yields `None`, and the pinned order
-    // puts such a row FIRST (that is the decision guarding this against a
-    // `.abs()` panic — `.abs()` is never called anywhere in this module).
-    // A fold never happens in the biggest-spendings table, only the order
-    // matters. Hand-built entries: `view::Entry` is not `Clone`, so each
-    // call gets its own pair.
+    // `i64::MIN` is the largest expense that can exist; its magnitude does not fit an `i64`, `checked_abs` yields `None`, and the pinned order puts such a row FIRST (that is the decision guarding this against a `.abs()` panic — `.abs()` is never called anywhere in this module).
+    // A fold never happens in the biggest-spendings table, only the order matters.
+    // Hand-built entries: `view::Entry` is not `Clone`, so each call gets its own pair.
     let first_pair = [
         expense_entry("2b5a9d2799", "2024-01-24", -123456, "MEGA MART 04"),
         expense_entry("5555555555", "2024-01-01", i64::MIN, "MERCHANT ONE"),

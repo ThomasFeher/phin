@@ -1,10 +1,6 @@
-//! The EXAMPLE analysis plugin of plan item 7.3: a shipped, runnable analysis
-//! plugin spoken to over the JSON-Lines framing of
-//! `doc/architecture/plugin-protocol.md`. It is an EXAMPLE — it computes ONE
-//! documented analysis (`expense-count`) from the dataset the core hands it, and
-//! declines every other name. Like every plugin of decision D1 it is a black
-//! box: it imports NO workspace crate, only `serde_json`, and knows the wire
-//! from the protocol document alone.
+//! The EXAMPLE analysis plugin of plan item 7.3: a shipped, runnable analysis plugin spoken to over the JSON-Lines framing of `doc/architecture/plugin-protocol.md`.
+//! It is an EXAMPLE — it computes ONE documented analysis (`expense-count`) from the dataset the core hands it, and declines every other name.
+//! Like every plugin of decision D1 it is a black box: it imports NO workspace crate, only `serde_json`, and knows the wire from the protocol document alone.
 //!
 //! The request shape (`plugin-protocol.md`, "`analyse` (analysis plugin)") is
 //! one line per requested analysis, carrying the FULL current dataset:
@@ -54,28 +50,21 @@
 //!
 //! # `expense-count` (the one analysis this example implements)
 //!
-//! Over the request's `transactions`: when `year` is a number keep only the
-//! rows whose `date` starts with `"{year}-"`, and when `year` is `null` keep
-//! every row (the whole dataset, NOT year 0). Keep only NEGATIVE amounts
-//! (`amount < 0`, the stored minor-unit convention of `data-files.md`), group
-//! them by the `YYYY-MM` prefix of their `date`, and print one row per month
-//! sorted ascending by the month string: `[month, how many expenses]`. The
-//! table is named `expense count`, or `expense count <year>` when a year was
-//! given; its columns are `month` and `count`, explicitly typed `text` and
-//! `count` — never `date`, because a month key is not a calendar date and the
-//! built-in `cashflow` analysis types its month column `text` too.
+//! Over the request's `transactions`: when `year` is a number keep only the rows whose `date` starts with `"{year}-"`, and when `year` is `null` keep every row (the whole dataset, NOT year 0).
+//! Keep only NEGATIVE amounts (`amount < 0`, the stored minor-unit convention of `data-files.md`), group them by the `YYYY-MM` prefix of their `date`, and print one row per month sorted ascending by the month string: `[month, how many expenses]`.
+//! The table is named `expense count`, or `expense count <year>` when a year was given; its columns are `month` and `count`, explicitly typed `text` and `count` — never `date`, because a month key is not a calendar date and the built-in `cashflow` analysis types its month column `text` too.
 
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::io::BufRead;
 use std::io::Write;
 
-/// The name this example plugin reports in its own answers. The CORE's
-/// identity for the plugin is the configured `phin.toml` path, never this.
+/// The name this example plugin reports in its own answers.
+/// The CORE's identity for the plugin is the configured `phin.toml` path, never this.
 const PLUGIN: &str = "analysis-rust";
 
-/// The one analysis name this plugin implements. Every other name is declined
-/// with a bare `end` (decision D7).
+/// The one analysis name this plugin implements.
+/// Every other name is declined with a bare `end` (decision D7).
 const ANALYSIS: &str = "expense-count";
 
 /// The only protocol version this plugin speaks (`plugin-protocol.md`,
@@ -101,18 +90,13 @@ struct Month {
 enum Counting {
     /// The months that hold at least one expense, ascending by month key.
     Months(Vec<Month>),
-    /// The `transactions` value is no array at all, or one row of it carries a
-    /// missing/non-integer `amount` or a missing, too-short or non-string
-    /// `date`. This is the `invalid-request` answer, not a result with fewer
-    /// rows: guessing a date prefix from a malformed row would be a wrong
-    /// number on paper.
+    /// The `transactions` value is no array at all, or one row of it carries a missing/non-integer `amount` or a missing, too-short or non-string `date`.
+    /// This is the `invalid-request` answer, not a result with fewer rows: guessing a date prefix from a malformed row would be a wrong number on paper.
     Invalid,
 }
 
-/// The `error` answer line of the pinned shape
-/// `{"v":1,"event":"error","plugin":...,"code":...,"text":...}`
-/// (`plugin-protocol.md`, the error example). `code` and `text` are the
-/// caller's; the plugin's own name is put in the `plugin` slot.
+/// The `error` answer line of the pinned shape `{"v":1,"event":"error","plugin":...,"code":...,"text":...}` (`plugin-protocol.md`, the error example).
+/// `code` and `text` are the caller's; the plugin's own name is put in the `plugin` slot.
 fn error_line(code: &str, text: &str) -> Value {
     let mut fields = serde_json::Map::new();
     fields.insert("v".to_string(), Value::from(PROTOCOL));
@@ -123,9 +107,8 @@ fn error_line(code: &str, text: &str) -> Value {
     return Value::Object(fields);
 }
 
-/// The `end` terminator, `{"v":1,"event":"end"}`. It also stands ALONE as the
-/// silent decline of a name this plugin does not implement: the core reads an
-/// `end` with no table as "nothing to add", with no warning.
+/// The `end` terminator, `{"v":1,"event":"end"}`.
+/// It also stands ALONE as the silent decline of a name this plugin does not implement: the core reads an `end` with no table as "nothing to add", with no warning.
 fn end_line() -> Value {
     let mut fields = serde_json::Map::new();
     fields.insert("v".to_string(), Value::from(PROTOCOL));
@@ -133,11 +116,8 @@ fn end_line() -> Value {
     return Value::Object(fields);
 }
 
-/// The `analyses` answer line, the LISTING answer of
-/// `plugin-protocol.md`'s "`analyses` (analysis plugin)": the `names` array
-/// holds exactly the one name of [`ANALYSIS`] — this plugin's single source
-/// of truth about itself. The declaration is listing-only: it tells the core
-/// which name this plugin implements, it never routes or grants anything.
+/// The `analyses` answer line, the LISTING answer of `plugin-protocol.md`'s "`analyses` (analysis plugin)": the `names` array holds exactly the one name of [`ANALYSIS`] — this plugin's single source of truth about itself.
+/// The declaration is listing-only: it tells the core which name this plugin implements, it never routes or grants anything.
 fn analyses_answer_line() -> Value {
     let mut fields = serde_json::Map::new();
     fields.insert("v".to_string(), Value::from(PROTOCOL));
@@ -196,12 +176,8 @@ fn request_year(request: &Value) -> Result<Option<i64>, ()> {
 /// The [`Month`]s of the request's `transactions` array, filtered by the
 /// `year` filter and grouped by their `YYYY-MM` prefix, ascending.
 ///
-/// The `categories` list, the `currency`, `description`, `counterparty` and
-/// `source` fields and the derived `category` (including the `"unknown"`
-/// spelling the core uses for an unclassifiable row) are IRRELEVANT here and are
-/// never required: an absent `counterparty` or `category` reads as nothing to
-/// skip. `amount` and `date` are the two fields the counting needs, and they
-/// need it exactly: no amount guessing, no date prefix cut short.
+/// The `categories` list, the `currency`, `description`, `counterparty` and `source` fields and the derived `category` (including the `"unknown"` spelling the core uses for an unclassifiable row) are IRRELEVANT here and are never required: an absent `counterparty` or `category` reads as nothing to skip.
+/// `amount` and `date` are the two fields the counting needs, and they need it exactly: no amount guessing, no date prefix cut short.
 fn month_counts(transactions: &Value, year: Option<i64>) -> Counting {
     let rows = match transactions {
         Value::Array(rows) => rows,
@@ -339,11 +315,8 @@ fn answer_analyse(request: &Value) -> Vec<Value> {
 
 /// Every answer line of one parsed request object, in the order they go out.
 ///
-/// An unknown `cmd` is the `unknown-command` error line and the plugin KEEPS
-/// RUNNING (`plugin-protocol.md`, "Versioning": an unknown `cmd` must be
-/// answered and survived). The importer verb `probe` is one of those unknown
-/// commands here: this plugin never answers `probe`, because the core refuses
-/// an analysis plugin that does.
+/// An unknown `cmd` is the `unknown-command` error line and the plugin KEEPS RUNNING (`plugin-protocol.md`, "Versioning": an unknown `cmd` must be answered and survived).
+/// The importer verb `probe` is one of those unknown commands here: this plugin never answers `probe`, because the core refuses an analysis plugin that does.
 fn answer_request(request: &Value) -> Vec<Value> {
     match request.get("v") {
         None => {}
@@ -386,10 +359,8 @@ fn answer_request(request: &Value) -> Vec<Value> {
     }
 }
 
-/// The plugin's whole life: read one request line at a time from stdin and
-/// answer it on stdout, flushing after every answer, until stdin ends. THE LOOP
-/// IS THE CONTRACT: the core writes one `analyse` line per requested name on
-/// the SAME child, so every answer returns to the top of the loop.
+/// The plugin's whole life: read one request line at a time from stdin and answer it on stdout, flushing after every answer, until stdin ends.
+/// THE LOOP IS THE CONTRACT: the core writes one `analyse` line per requested name on the SAME child, so every answer returns to the top of the loop.
 ///
 /// An empty or unparsable line is the `invalid-request` error line and the
 /// plugin keeps running; a read error means the request pipe is gone, which is

@@ -1,19 +1,8 @@
 //! The ONLY candle/tokenizer call site of phin's core (issue #16, D26): the
 //! sentence-embedding encoder of the decision model.
 //!
-//! [`SentenceEncoder`] loads the three cached files of a registry entry —
-//! `tokenizer.json`, `config.json` and `model.safetensors` (T1's `models/`
-//! section of `doc/architecture/data-files.md`, written by
-//! [`crate::technical::model_store`]) — and turns one text into ONE
-//! L2-normalized sentence embedding: tokenize (special tokens ON), run the
-//! BERT forward of the candle-transformers crate (the very implementation
-//! candle's own BERT/embeddings examples use), MEAN-POOL the hidden state
-//! over the attention mask, then L2-normalize — the mean-pooling sentence
-//! embedding of the `sentence-transformers` layout the default model of
-//! D16/D23 was exported with. Every arithmetic detail of that recipe lives
-//! HERE and nowhere else: D26's fallback (an ONNX runtime running the same
-//! model) replaces this ONE file, and [`super::category_classifier`] never
-//! sees a candle type.
+//! [`SentenceEncoder`] loads the three cached files of a registry entry — `tokenizer.json`, `config.json` and `model.safetensors` (T1's `models/` section of `doc/architecture/data-files.md`, written by [`crate::technical::model_store`]) — and turns one text into ONE L2-normalized sentence embedding: tokenize (special tokens ON), run the BERT forward of the candle-transformers crate (the very implementation candle's own BERT/embeddings examples use), MEAN-POOL the hidden state over the attention mask, then L2-normalize — the mean-pooling sentence embedding of the `sentence-transformers` layout the default model of D16/D23 was exported with.
+//! Every arithmetic detail of that recipe lives HERE and nowhere else: D26's fallback (an ONNX runtime running the same model) replaces this ONE file, and [`super::category_classifier`] never sees a candle type.
 //!
 //! CPU-ONLY, always: the device is `Device::Cpu`, no CUDA/Metal feature is
 //! enabled, and the tokenization truncates at [`MAX_TOKENS`] tokens so a
@@ -21,14 +10,8 @@
 //! pinned 128 (the model's own maximum is larger; the classification of a
 //! long merchant line only needs its first tokens).
 //!
-//! MANY TEXTS AT ONCE (issue #20): [`SentenceEncoder::encode_batch`] hands a
-//! whole batch of texts to ONE tokenizer call and ONE BERT forward. It is not
-//! a second recipe: every row of the batch goes through the SAME manual
-//! truncate-then-pad and the SAME pooling [`SentenceEncoder::encode`]
-//! (decision 7 of the issue-#20 plan), so the batched embedding of a text and
-//! its single-text embedding are the same vector up to the ulp-level float
-//! difference a batched matmul allows (decision 16 — pinned by the ignored
-//! equivalence test at the END of this file).
+//! MANY TEXTS AT ONCE (issue #20): [`SentenceEncoder::encode_batch`] hands a whole batch of texts to ONE tokenizer call and ONE BERT forward.
+//! It is not a second recipe: every row of the batch goes through the SAME manual truncate-then-pad and the SAME pooling [`SentenceEncoder::encode`] (decision 7 of the issue-#20 plan), so the batched embedding of a text and its single-text embedding are the same vector up to the ulp-level float difference a batched matmul allows (decision 16 — pinned by the ignored equivalence test at the END of this file).
 //!
 //! LOADS ONLY: nothing here downloads — a missing or unreadable file is the
 //! plain-text error the caller renders into its warn-and-continue log line
@@ -132,12 +115,8 @@ impl SentenceEncoder {
         });
     }
 
-    /// The ONE sentence embedding of `text`: tokenize (special tokens ON),
-    /// truncate to [`MAX_TOKENS`] tokens, forward, mean-pool over the
-    /// attention mask, L2-normalize. The result is exactly
-    /// [`MAX_TOKENS`]-bounded in cost and exactly the hidden size of the
-    /// loaded model long; failures (an empty tokenization, a broken forward)
-    /// are the plain text the caller warns with, never a panic.
+    /// The ONE sentence embedding of `text`: tokenize (special tokens ON), truncate to [`MAX_TOKENS`] tokens, forward, mean-pool over the attention mask, L2-normalize.
+    /// The result is exactly [`MAX_TOKENS`]-bounded in cost and exactly the hidden size of the loaded model long; failures (an empty tokenization, a broken forward) are the plain text the caller warns with, never a panic.
     pub fn encode(&self, text: &str) -> Result<Vec<f32>, String> {
         // The tokenizer's OWN special tokens and post-processing from the
         // loaded `tokenizer.json`; the batch this call hands holds the one
@@ -235,11 +214,8 @@ impl SentenceEncoder {
         return self.pool_and_normalize(&first_row, &mask);
     }
 
-    /// The embeddings of MANY texts at once (issue #20): ONE tokenizer call
-    /// over the whole slice, ONE BERT forward over the padded batch, then the
-    /// pooling tail of [`SentenceEncoder::encode`] for every row. The batch
-    /// is the whole slice — chunking is the CALLER's job, this function
-    /// invents no chunk size (decision 6 of the issue-#20 plan).
+    /// The embeddings of MANY texts at once (issue #20): ONE tokenizer call over the whole slice, ONE BERT forward over the padded batch, then the pooling tail of [`SentenceEncoder::encode`] for every row.
+    /// The batch is the whole slice — chunking is the CALLER's job, this function invents no chunk size (decision 6 of the issue-#20 plan).
     ///
     /// The batch replicates the single-text semantics EXACTLY (decision 7): no
     /// tokenizer-side padding and no tokenizer-side truncation is ever used,
@@ -251,20 +227,14 @@ impl SentenceEncoder {
     /// allows (decision 16), which the ignored test at the end of this file
     /// pins by cosine similarity.
     ///
-    /// An EMPTY slice is the empty answer `Ok(vec![])`, never an error. Any
-    /// tokenizer failure (a refused text, a row that tokenizes to no token at
-    /// all, a broken forward) aborts the WHOLE batch with the same plain
-    /// `String` voice the single text uses — a partially embedded batch is
-    /// never handed back, the caller warns and falls back to its own.
+    /// An EMPTY slice is the empty answer `Ok(vec![])`, never an error.
+    /// Any tokenizer failure (a refused text, a row that tokenizes to no token at all, a broken forward) aborts the WHOLE batch with the same plain `String` voice the single text uses — a partially embedded batch is never handed back, the caller warns and falls back to its own.
     pub fn encode_batch(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, String> {
         if texts.is_empty() {
             return Ok(Vec::new());
         }
-        // The tokenizer's OWN special tokens and post-processing, padding
-        // OFF: every row keeps its own length and [`pad_rows`] does the
-        // manual, single-path-identical padding (decision 7). The handle of a
-        // batch yields its encodings in COMPLETION order, so the index it
-        // carries places every row back into the input order.
+        // The tokenizer's OWN special tokens and post-processing, padding OFF: every row keeps its own length and [`pad_rows`] does the manual, single-path-identical padding (decision 7).
+        // The handle of a batch yields its encodings in COMPLETION order, so the index it carries places every row back into the input order.
         let options = EncodeOptions::default().without_padding();
         let mut slots: Vec<Option<Encoding>> = vec![None; texts.len()];
         for (index, outcome) in self.tokenizer.encode(texts.to_vec(), &options).into_iter() {
@@ -393,12 +363,8 @@ impl SentenceEncoder {
     /// — the SAME tail [`SentenceEncoder::encode`] has always run, now shared
     /// with the batched path of [`SentenceEncoder::encode_batch`] (issue
     /// #20). `sequence` is the hidden state of ONE row (the `sequence.i(row)`
-    /// of a forward result, [`MAX_TOKENS`] or fewer tokens wide) and `mask`
-    /// is the attention mask that very row was forwarded with, one entry per
-    /// column. Nothing of the recipe moved out of here: the f64 accumulate,
-    /// the count divide, the zero/NaN passthrough and the error voice are
-    /// byte-for-byte what the single path did, and a change to this function
-    /// changes EVERY embedding phin produces.
+    /// of a forward result, [`MAX_TOKENS`] or fewer tokens wide) and `mask` is the attention mask that very row was forwarded with, one entry per column.
+    /// Nothing of the recipe moved out of here: the f64 accumulate, the count divide, the zero/NaN passthrough and the error voice are byte-for-byte what the single path did, and a change to this function changes EVERY embedding phin produces.
     fn pool_and_normalize(&self, sequence: &Tensor, mask: &[u8]) -> Result<Vec<f32>, String> {
         let rows = match sequence.to_vec2::<f32>() {
             Err(reason) => {
@@ -478,9 +444,8 @@ impl SentenceEncoder {
 /// (the single path builds its one row with `Tensor::zeros`), so the padding
 /// needs no type-id vector: the caller builds an all-zero one.
 ///
-/// The returned vectors are ROW-MAJOR and flat: row `r` starts at
-/// `r * longest`. An EMPTY batch is the empty padding — zero rows, `longest`
-/// `0`, empty vectors — never an error.
+/// The returned vectors are ROW-MAJOR and flat: row `r` starts at `r * longest`.
+/// An EMPTY batch is the empty padding — zero rows, `longest` `0`, empty vectors — never an error.
 fn pad_rows(batch_ids: &[Vec<u32>], batch_masks: &[Vec<u8>]) -> (Vec<u32>, Vec<u8>, usize) {
     let mut longest: usize = 0;
     for ids in batch_ids.iter() {
@@ -525,13 +490,8 @@ fn pad_rows(batch_ids: &[Vec<u32>], batch_masks: &[Vec<u8>]) -> (Vec<u32>, Vec<u
 }
 
 // ============================================================================
-// Tests: the ONE constant the truncation pins, and the batch padding of
-// [`pad_rows`] — plain values, no model. The pooling arithmetic itself is
-// pinned against the REAL model by the ignored test
-// [`super::category_classifier::measures_multilingual_model_on_fixture_text`]
-// and the batch-vs-single equivalence by the ignored test at the END of this
-// module — there is no stand-in for a BERT forward pass, and inventing a fake
-// one would pin nothing.
+// Tests: the ONE constant the truncation pins, and the batch padding of [`pad_rows`] — plain values, no model.
+// The pooling arithmetic itself is pinned against the REAL model by the ignored test [`super::category_classifier::measures_multilingual_model_on_fixture_text`] and the batch-vs-single equivalence by the ignored test at the END of this module — there is no stand-in for a BERT forward pass, and inventing a fake one would pin nothing.
 // ============================================================================
 
 #[test]
@@ -717,17 +677,10 @@ fn batch_fixture_texts() -> Vec<String> {
     ];
 }
 
-/// The batched path of [`SentenceEncoder::encode_batch`] against the single
-/// path of [`SentenceEncoder::encode`] on the REAL default model: the ignored
-/// run of the issue-#20 plan (decision 16). IGNORED on purpose (the workspace
-/// gate never loads a model); run it manually with
-/// `cargo test -p core -- --ignored the_batched_encoding`. It fetches the
-/// pinned cache through [`crate::technical::model_store::ensure_model`] (the
-/// T4 route, warm cache after the FIRST run), encodes every fixture text
-/// singly, encodes the SAME texts in ONE batch call, and pins that every
-/// pair is the same vector within the cosine similarity decision 16 allows
-/// (a batched matmul moves the arithmetic at the ulp level, never at the
-/// 0.4 gate). The line it prints is the throughput line a human reads.
+/// The batched path of [`SentenceEncoder::encode_batch`] against the single path of [`SentenceEncoder::encode`] on the REAL default model: the ignored run of the issue-#20 plan (decision 16).
+/// IGNORED on purpose (the workspace gate never loads a model); run it manually with `cargo test -p core -- --ignored the_batched_encoding`.
+/// It fetches the pinned cache through [`crate::technical::model_store::ensure_model`] (the T4 route, warm cache after the FIRST run), encodes every fixture text singly, encodes the SAME texts in ONE batch call, and pins that every pair is the same vector within the cosine similarity decision 16 allows (a batched matmul moves the arithmetic at the ulp level, never at the 0.4 gate).
+/// The line it prints is the throughput line a human reads.
 #[test]
 #[ignore]
 fn the_batched_encoding_matches_the_single_encoding_on_fixture_text() {

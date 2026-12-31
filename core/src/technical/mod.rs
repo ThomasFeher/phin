@@ -1,9 +1,8 @@
 //! The technical half of phin's core: parsing files and PDFs, talking to the
 //! front ends over the wire protocol, and running helper processes.
 //!
-//! This is the counterpart of [`crate::domain`], which stays pure. Anything that
-//! performs I/O belongs here; the domain only ever sees the data this side
-//! produces.
+//! This is the counterpart of [`crate::domain`], which stays pure.
+//! Anything that performs I/O belongs here; the domain only ever sees the data this side produces.
 
 pub mod analyse_cashflow;
 pub mod analyse_categories;
@@ -40,12 +39,8 @@ fn technical_module_compiles() {}
 
 /// Locate `core/src/domain` relative to the test's working directory.
 ///
-/// `cargo test` runs the test binary with the package root (`core/`) as its
-/// working directory, so the plain relative path resolves on the first try;
-/// the `core/` prefix covers a run started one level up, at the workspace root.
-/// Only those two candidates are tried per directory, and the search walks up
-/// the parents of the current directory, so it never scans anything beyond the
-/// handful of files under `core/src/domain/`.
+/// `cargo test` runs the test binary with the package root (`core/`) as its working directory, so the plain relative path resolves on the first try; the `core/` prefix covers a run started one level up, at the workspace root.
+/// Only those two candidates are tried per directory, and the search walks up the parents of the current directory, so it never scans anything beyond the handful of files under `core/src/domain/`.
 #[cfg(test)]
 fn find_domain_dir() -> std::path::PathBuf {
     let start = std::env::current_dir().unwrap_or(std::path::PathBuf::new());
@@ -75,10 +70,8 @@ fn find_domain_dir() -> std::path::PathBuf {
 /// Offending lines under `dir`: one entry per line that names a module the
 /// domain must not use.
 ///
-/// Walks the `.rs` files below `dir` and returns `file:line:source` for every
-/// line that mentions a forbidden standard-library module. The check is textual
-/// on purpose: the plan asks for a grep, and a source-level mention is enough
-/// to tell a reviewer that the domain has started doing I/O.
+/// Walks the `.rs` files below `dir` and returns `file:line:source` for every line that mentions a forbidden standard-library module.
+/// The check is textual on purpose: the plan asks for a grep, and a source-level mention is enough to tell a reviewer that the domain has started doing I/O.
 #[cfg(test)]
 fn collect_offenders(dir: std::path::PathBuf) -> Vec<String> {
     const FORBIDDEN: [&str; 2] = ["std::fs", "std::net"];

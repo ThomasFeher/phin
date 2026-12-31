@@ -25,30 +25,11 @@
 //!   bug of cycle 3: the endpoint always fell back to 47623); a test pins
 //!   the applied port.
 //! * **Lock file** (`core-protocol.md`, "Lock file and discovery",
-//! `data-files.md` ("`state/`")):
-//!   `state/core.lock` inside the data directory, holding the address the
-//!   daemon listens on plus its nonce, WRITTEN at daemon start-up and
-//!   REMOVED on exit. Reading it answers with the typed [`LockReading`]:
-//!   ABSENT (only `NotFound` reads as absent), UNREADABLE (the file EXISTS
-//!   but `std::io` refused it — NEVER folded into ABSENT:
-//!   `architecture.md` ("Interface start-up (connect or spawn)") forbids the
-//!   SECOND daemon an absent reading would start), MALFORMED
-//!   (`proto` refused the text; the partial record survives) and READ.
-//!   The TEXT itself is encoded and parsed by
-//!   `proto/src/handshake.rs` (`render_lock`/`parse_lock`), which is
-//!   `proto`'s half of this row; every WRITE of the file goes through
-//!   plan 2.5's `core::technical::fs_atomic::write_atomic`.
-//! * **The nonce** (`architecture.md`, "Interface start-up (connect or
-//!   spawn)"): the DAEMON writes the lock,
-//!   the interface READS it — so the daemon MINTS its own nonce from its
-//!   own identity with this package's `technical/id.rs` helpers
-//!   (decision 33, which dropped `proto`'s digest-to-nonce route for
-//!   implying an undocumented interface -> child channel; decision 37
-//!   moved the minting onto `id::sha256_hex`). The 16-lowercase-hex-char
-//!   SHAPE rule itself stays in `proto::handshake::is_wellformed_nonce`
-//!   (a recorded invention matching the doc example), and the test
-//!   `the_minted_nonce_has_the_shape_proto_validates` pins the two
-//!   halves together.
+//! `data-files.md` ("`state/`")): `state/core.lock` inside the data directory, holding the address the daemon listens on plus its nonce, WRITTEN at daemon start-up and REMOVED on exit.
+//! Reading it answers with the typed [`LockReading`]: ABSENT (only `NotFound` reads as absent), UNREADABLE (the file EXISTS but `std::io` refused it — NEVER folded into ABSENT: `architecture.md` ("Interface start-up (connect or spawn)") forbids the SECOND daemon an absent reading would start), MALFORMED (`proto` refused the text; the partial record survives) and READ.
+//! The TEXT itself is encoded and parsed by `proto/src/handshake.rs` (`render_lock`/`parse_lock`), which is `proto`'s half of this row; every WRITE of the file goes through plan 2.5's `core::technical::fs_atomic::write_atomic`.
+//! * **The nonce** (`architecture.md`, "Interface start-up (connect or spawn)"): the DAEMON writes the lock, the interface READS it — so the daemon MINTS its own nonce from its own identity with this package's `technical/id.rs` helpers (decision 33, which dropped `proto`'s digest-to-nonce route for implying an undocumented interface -> child channel; decision 37 moved the minting onto `id::sha256_hex`).
+//!   The 16-lowercase-hex-char SHAPE rule itself stays in `proto::handshake::is_wellformed_nonce` (a recorded invention matching the doc example), and the test `the_minted_nonce_has_the_shape_proto_validates` pins the two halves together.
 
 //! # Recorded decisions of this half
 
@@ -57,27 +38,10 @@
 //!   discovery", the `address=` line);
 //!   `core.port` then OVERRIDES the port inside it, because two keys
 //!   cannot both be "the address" of `core-protocol.md`'s "Transport" address row.
-//! * **A configuration is READ, never guessed.** An ABSENT `phin.toml`
-//!   is not a complaint — the endpoint is the documented default;
-//!   `basic_toml`'s parse failure, a file that EXISTS but CANNOT BE READ
-//!   (`ConfigIssue.NotReadable`, "the OS's own message") and a key that
-//!   is PRESENT with the wrong type are typed `ConfigIssue`s and NEVER
-//!   fall back to a default endpoint. The other readings of `phin.toml` below
-//!   — [`idle_timeout_or_default`], [`plugins_from_config`] and
-//!   [`analysis_plugins_from_config`] — carry the SAME rule for the keys they
-//!   read, so this bullet's endpoint-default sentence speaks about the ENDPOINT
-//!   default only.
-//! * **The handshake-request contract (3.6a review finding 4; the OBLIGATION
-//!   ON THE CALLER that `proto::handshake::version_request_frame` states in
-//!   its own doc):** `version_request_frame` SWALLOWS a codec refusal into
-//!   `String::new`, so a builder of a handshake request MUST validate the
-//!   nonce with `proto::handshake::is_wellformed_nonce` BEFORE asking for the
-//!   frame and must treat the empty string as "no handshake request". THIS
-//!   module builds NO frame — the only builder in this build is the
-//!   sibling's `open_session`, which RE-CHECKS whatever a lock file
-//!   handed it before writing ANYTHING; what THIS module guarantees is
-//!   that the nonce IT MINTS passes that check BY CONSTRUCTION, which
-//!   `the_minted_nonce_has_the_shape_proto_validates` pins.
+//! * **A configuration is READ, never guessed.** An ABSENT `phin.toml` is not a complaint — the endpoint is the documented default; `basic_toml`'s parse failure, a file that EXISTS but CANNOT BE READ (`ConfigIssue.NotReadable`, "the OS's own message") and a key that is PRESENT with the wrong type are typed `ConfigIssue`s and NEVER fall back to a default endpoint.
+//!   The other readings of `phin.toml` below — [`idle_timeout_or_default`], [`plugins_from_config`] and [`analysis_plugins_from_config`] — carry the SAME rule for the keys they read, so this bullet's endpoint-default sentence speaks about the ENDPOINT default only.
+//! * **The handshake-request contract (3.6a review finding 4; the OBLIGATION ON THE CALLER that `proto::handshake::version_request_frame` states in its own doc):** `version_request_frame` SWALLOWS a codec refusal into `String::new`, so a builder of a handshake request MUST validate the nonce with `proto::handshake::is_wellformed_nonce` BEFORE asking for the frame and must treat the empty string as "no handshake request".
+//!   THIS module builds NO frame — the only builder in this build is the sibling's `open_session`, which RE-CHECKS whatever a lock file handed it before writing ANYTHING; what THIS module guarantees is that the nonce IT MINTS passes that check BY CONSTRUCTION, which `the_minted_nonce_has_the_shape_proto_validates` pins.
 
 //! # Deferred, and who owes it
 
@@ -97,10 +61,8 @@ use serde_json::Value;
 /// default).
 pub const DEFAULT_ADDRESS: &str = "127.0.0.1";
 
-/// The default port of the core address (`core-protocol.md`, "Transport", the address
-/// default). NEVER bound by
-/// a test — planning decision 7 — so the tests carry a free port through the
-/// configuration instead.
+/// The default port of the core address (`core-protocol.md`, "Transport", the address default).
+/// NEVER bound by a test — planning decision 7 — so the tests carry a free port through the configuration instead.
 pub const DEFAULT_PORT: i64 = 47623;
 
 /// The name of the lock file inside `<data dir>/state/`
@@ -142,11 +104,8 @@ pub const IDLE_KEY: &str = "core.idle_timeout";
 /// dotted key above.
 pub const IDLE_TABLE_KEY: &str = "idle_timeout";
 
-/// The `plugins` key of the configuration (plan item 4.4b, user decision G3:
-/// `data-files.md` now NAMES this key — an array of executable path strings;
-/// relative paths resolve against the data directory). It is read by
-/// [`plugins_from_config`] and consumed by
-/// `crate::technical::importer_host::exec_importers`.
+/// The `plugins` key of the configuration (plan item 4.4b, user decision G3: `data-files.md` now NAMES this key — an array of executable path strings; relative paths resolve against the data directory).
+/// It is read by [`plugins_from_config`] and consumed by `crate::technical::importer_host::exec_importers`.
 pub const PLUGINS_KEY: &str = "plugins";
 
 /// The `analysis_plugins` key of the configuration (plan item 5.5, user
@@ -156,11 +115,8 @@ pub const PLUGINS_KEY: &str = "plugins";
 /// consumed by `crate::technical::analysis_host::analysis_plugins_from_config`.
 pub const ANALYSIS_PLUGINS_KEY: &str = "analysis_plugins";
 
-/// The `classifier.model` key of the configuration (`data-files.md`,
-/// "Configuration (TOML)", fixed there by issue #16): a STRING naming one
-/// entry of the built-in model registry — the decision model consulted when
-/// neither an override nor any rule matched. D17: ABSENT ⇒ NO decision model,
-/// classification stays rules plus overrides, exactly as before.
+/// The `classifier.model` key of the configuration (`data-files.md`, "Configuration (TOML)", fixed there by issue #16): a STRING naming one entry of the built-in model registry — the decision model consulted when neither an override nor any rule matched.
+/// D17: ABSENT ⇒ NO decision model, classification stays rules plus overrides, exactly as before.
 pub const CLASSIFIER_KEY: &str = "classifier.model";
 
 /// The `model` key inside the `classifier` table the parser builds for the
@@ -172,10 +128,8 @@ pub const CLASSIFIER_TABLE_KEY: &str = "model";
 /// `core` section of [`endpoint_from_config`].
 pub const CLASSIFIER_SECTION: &str = "classifier";
 
-/// The `classifier.threshold` key of the configuration (`data-files.md`,
-/// "Configuration (TOML)", fixed there by issue #16): the score gate of the
-/// decision model, a FLOAT in `(0,1]`. D18 fixes the default:
-/// [`DEFAULT_THRESHOLD`].
+/// The `classifier.threshold` key of the configuration (`data-files.md`, "Configuration (TOML)", fixed there by issue #16): the score gate of the decision model, a FLOAT in `(0,1]`.
+/// D18 fixes the default: [`DEFAULT_THRESHOLD`].
 pub const THRESHOLD_KEY: &str = "classifier.threshold";
 
 /// The `threshold` key inside the `classifier` table the parser builds for
@@ -187,10 +141,7 @@ pub const THRESHOLD_TABLE_KEY: &str = "threshold";
 pub const DEFAULT_THRESHOLD: f64 = 0.4;
 
 /// The length of the nonce of a daemon instance, in lowercase hex characters.
-/// The SHAPE rule itself lives in `proto::handshake::is_wellformed_nonce` (it
-/// is pinned there to the doc's example); this constant is the SAME LENGTH
-/// used when the daemon MINTS one, and the test
-/// `the_minted_nonce_has_the_shape_proto_validates` pins the two together.
+/// The SHAPE rule itself lives in `proto::handshake::is_wellformed_nonce` (it is pinned there to the doc's example); this constant is the SAME LENGTH used when the daemon MINTS one, and the test `the_minted_nonce_has_the_shape_proto_validates` pins the two together.
 pub const NONCE_HEX_CHARS: usize = 16;
 
 /// The `state/core.lock` text of `core-protocol.md` ("Lock file and discovery") as one
@@ -208,9 +159,8 @@ pub struct Endpoint {
     pub port: i64,
 }
 
-/// Why a host/port pair is not a usable endpoint. The port is read as an
-/// [`i64`] from TOML and validated rather than narrowed by a cast, which the
-/// style of this repository forbids entirely.
+/// Why a host/port pair is not a usable endpoint.
+/// The port is read as an [`i64`] from TOML and validated rather than narrowed by a cast, which the style of this repository forbids entirely.
 #[derive(Debug, Eq, PartialEq)]
 pub enum EndpointIssue {
     /// The host text is empty.
@@ -244,12 +194,8 @@ pub fn parse_endpoint(host: String, port: i64) -> (Option<Endpoint>, Vec<Endpoin
 
 /// Read the `host:port` text of a configured `core.address`.
 ///
-/// `core-protocol.md` ("Transport", the address row) names ONE address while
-/// the key list of `data-files.md` ("Configuration (TOML)") names TWO
-/// keys, and the lock file of `core-protocol.md` ("Lock file and discovery") writes the
-/// address as
-/// `host:port`; so the address text may carry the port, and an explicit
-/// `core.port` overrides it. RECORDED precedence decision.
+/// `core-protocol.md` ("Transport", the address row) names ONE address while the key list of `data-files.md` ("Configuration (TOML)") names TWO keys, and the lock file of `core-protocol.md` ("Lock file and discovery") writes the address as `host:port`; so the address text may carry the port, and an explicit `core.port` overrides it.
+/// RECORDED precedence decision.
 pub fn read_address(text: &str) -> (String, Option<i64>, Vec<EndpointIssue>) {
     let mut issues = Vec::<EndpointIssue>::new();
     match text.find(":") {
@@ -293,13 +239,8 @@ pub fn read_address(text: &str) -> (String, Option<i64>, Vec<EndpointIssue>) {
 // they hand back, and the executable checks a plugin entry gets
 // ----------------------------------------------------------------------------
 
-/// Why the CONFIGURATION could not be taken as written: the typed complaint a
-/// resolver of `<data dir>/phin.toml` hands back when what the file says
-/// cannot be used. NOT endpoint-only: the SAME type carries the complaints of
-/// [`idle_timeout_or_default`], [`plugins_from_config`] and
-/// [`analysis_plugins_from_config`] as well as [`endpoint_from_config`]'s, and
-/// the two plugin ENTRY variants come from [`plugin_program_issue`], which
-/// checks a configured entry ON THE FILE SYSTEM instead of reading the file.
+/// Why the CONFIGURATION could not be taken as written: the typed complaint a resolver of `<data dir>/phin.toml` hands back when what the file says cannot be used.
+/// NOT endpoint-only: the SAME type carries the complaints of [`idle_timeout_or_default`], [`plugins_from_config`] and [`analysis_plugins_from_config`] as well as [`endpoint_from_config`]'s, and the two plugin ENTRY variants come from [`plugin_program_issue`], which checks a configured entry ON THE FILE SYSTEM instead of reading the file.
 //
 // `Eq` is NOT derived for the reason [`ConfigIssue::ThresholdOutOfRange`] gives:
 // its payload is an `f64`, and an `f64` is NOT `Eq`; the SAME narrowing reaches
@@ -310,12 +251,8 @@ pub enum ConfigIssue {
     /// The configuration file exists but could not be read; the text is the
     /// OS's own message.
     NotReadable(String),
-    /// The configuration file is not TOML; the text is `basic_toml`'s own
-    /// message, WHOLE, with NOTHING appended to it. That message already names
-    /// its OWN line and column, 1-BASED, in the parser's own wording; the
-    /// `line_col()` accessor answers a 0-BASED pair, so appending it would show
-    /// the SAME defect at TWO contradicting locations — which is why these
-    /// producers destructure NOTHING from that accessor.
+    /// The configuration file is not TOML; the text is `basic_toml`'s own message, WHOLE, with NOTHING appended to it.
+    /// That message already names its OWN line and column, 1-BASED, in the parser's own wording; the `line_col()` accessor answers a 0-BASED pair, so appending it would show the SAME defect at TWO contradicting locations — which is why these producers destructure NOTHING from that accessor.
     NotTOML(String),
     /// What is PRESENT in the configuration but REFUSED — the ENDPOINT keys
     /// are only ONE producer of this variant:
@@ -329,10 +266,8 @@ pub enum ConfigIssue {
     /// * a `core.address` TEXT whose `host:port` CONTENT is refused (an empty
     ///   host, or a port that is not a number): the key's TYPE is fine there,
     ///   and the text is [`endpoint_complaint`]'s own wording;
-    /// * `core.idle_timeout` of the wrong type, AND `core.idle_timeout` that
-    ///   IS an INTEGER but ZERO or NEGATIVE — there the TYPE is fine and the
-    ///   RANGE is not, and the text says so ("must be a POSITIVE number of
-    ///   seconds"). Pushed by [`idle_timeout_or_default`].
+    /// * `core.idle_timeout` of the wrong type, AND `core.idle_timeout` that IS an INTEGER but ZERO or NEGATIVE — there the TYPE is fine and the RANGE is not, and the text says so ("must be a POSITIVE number of seconds").
+    ///   Pushed by [`idle_timeout_or_default`].
     /// * `classifier.model` (not TEXT) and `classifier.threshold` (not a
     ///   NUMBER) of the wrong type, EACH NAMING ITS OWN DOTTED KEY, and a
     ///   `classifier` SECTION that is not a table, naming the SECTION —
@@ -346,44 +281,27 @@ pub enum ConfigIssue {
     /// `transport::daemon_settings` then hands back NO settings at all, so the
     /// default it paired with the complaint is never used.
     WrongType(String),
-    /// An unbindable port the configuration NAMED — TWO producers, both reached
-    /// only through [`endpoint_from_config`]: the `core.port` KEY, where an
-    /// unbindable value makes the private integer reader it calls push THIS
-    /// variant, and the port parsed out of a `core.address` TEXT —
-    /// [`read_address`] hands that one over as
-    /// [`EndpointIssue::PortOutOfRange`] and the matching arm of
-    /// [`endpoint_from_config`] routes it into THIS variant rather than into
-    /// [`ConfigIssue::WrongType`]. The carried [`i64`] is THE PORT ITSELF —
-    /// the offending value — not a range boundary.
+    /// An unbindable port the configuration NAMED — TWO producers, both reached only through [`endpoint_from_config`]: the `core.port` KEY, where an unbindable value makes the private integer reader it calls push THIS variant, and the port parsed out of a `core.address` TEXT — [`read_address`] hands that one over as [`EndpointIssue::PortOutOfRange`] and the matching arm of [`endpoint_from_config`] routes it into THIS variant rather than into [`ConfigIssue::WrongType`].
+    /// The carried [`i64`] is THE PORT ITSELF — the offending value — not a range boundary.
     PortOutOfRange(i64),
     /// The `plugins` key is not an ARRAY, or one of its ENTRIES is not a
     /// string (`data-files.md`, plan item 4.4b): the same rule as
-    /// [`ConfigIssue::WrongType`] — a key PRESENT with the wrong shape must
-    /// not read as absent — but it NAMES the `plugins` key's own contract
-    /// ("an array of executable path strings"). Added by plan item 4.4b,
-    /// which is why the enum carries it rather than reusing `WrongType`.
-    /// From plan item 5.5 (decision D-C) the SAME variant carries the
-    /// `analysis_plugins` key's malformed list too; the text names which key
-    /// it is about.
+    /// [`ConfigIssue::WrongType`] — a key PRESENT with the wrong shape must not read as absent — but it NAMES the `plugins` key's own contract ("an array of executable path strings").
+    /// Added by plan item 4.4b, which is why the enum carries it rather than reusing `WrongType`.
+    /// From plan item 5.5 (decision D-C) the SAME variant carries the `analysis_plugins` key's malformed list too; the text names which key it is about.
     PluginsNotStrings(String),
-    /// A `plugins` ENTRY names an executable that is NOT THERE (plan item
-    /// 4.4b, `plugin-protocol.md`: "a plugin must be executable"). The string
-    /// is the CONFIGURED path. Reported at DISCOVERY because the `Importer`
-    /// probe contract lets an unspawnable plugin decline every file it is
-    /// handed — without this complaint a typo in `plugins` would be invisible
-    /// forever. Distinct from [`ConfigIssue::WrongType`]: the SHAPE is fine
-    /// here, the TARGET is missing.
+    /// A `plugins` ENTRY names an executable that is NOT THERE (plan item 4.4b, `plugin-protocol.md`: "a plugin must be executable").
+    /// The string is the CONFIGURED path.
+    /// Reported at DISCOVERY because the `Importer` probe contract lets an unspawnable plugin decline every file it is handed — without this complaint a typo in `plugins` would be invisible forever.
+    /// Distinct from [`ConfigIssue::WrongType`]: the SHAPE is fine here, the TARGET is missing.
     PluginNotFound(String),
     /// A `plugins` ENTRY names a program that IS THERE but CANNOT BE STARTED:
     /// the file exists, but its mode carries NO executable bit (upstream issue
     /// #2, fixed by plan item T9; `plugin-protocol.md`: "a plugin must be
-    /// executable"). The string is the CONFIGURED path, verbatim, exactly as
-    /// [`ConfigIssue::PluginNotFound`] carries it. Reported at DISCOVERY for
-    /// the SAME reason — an unspawnable plugin would decline every file it is
-    /// handed, so a `plugins` entry without the executable bit would be
-    /// INVISIBLE forever. The bit check is UNIX-ONLY (planning decision 29):
-    /// on a NON-UNIX target the discovery check stays existence-only and this
-    /// variant is NEVER produced — documented, not silently skipped.
+    /// executable").
+    /// The string is the CONFIGURED path, verbatim, exactly as [`ConfigIssue::PluginNotFound`] carries it.
+    /// Reported at DISCOVERY for the SAME reason — an unspawnable plugin would decline every file it is handed, so a `plugins` entry without the executable bit would be INVISIBLE forever.
+    /// The bit check is UNIX-ONLY (planning decision 29): on a NON-UNIX target the discovery check stays existence-only and this variant is NEVER produced — documented, not silently skipped.
     PluginNotExecutable(String),
     /// A `classifier.threshold` PRESENT OUTSIDE the documented range — the
     /// TYPE is fine and the RANGE is not (`data-files.md`, "Configuration
@@ -586,10 +504,8 @@ fn real_of(
     }
 }
 
-/// The CLASSIFIER keys the configuration fixes (issue #16, D16/D17/D18):
-/// the OPTIONAL decision model and the score gate its best score must
-/// reach to classify a transaction. `model` of [`None`] means NO decision
-/// model: classification is rules plus overrides only (D17).
+/// The CLASSIFIER keys the configuration fixes (issue #16, D16/D17/D18): the OPTIONAL decision model and the score gate its best score must reach to classify a transaction.
+/// `model` of [`None`] means NO decision model: classification is rules plus overrides only (D17).
 #[derive(Debug, PartialEq, Clone)]
 pub struct ClassifierConfig {
     /// The registry id of the configured decision model, or [`None`] for
@@ -612,13 +528,8 @@ pub struct ClassifierConfig {
 ///   `classifier.model`/`classifier.threshold` spellings of `data-files.md`
 ///   (`basic_toml` folds BOTH into the SAME nested table — the very
 ///   property the `core`-table pin of this module pins for the endpoint).
-/// * Unlike the endpoint and the idle window, a MALFORMED classifier key
-///   NEVER refuses anything: the DEFAULT comes back WITH the typed complaint,
-///   and the caller WARNS and CONTINUES — the safe reading of a broken
-///   classifier key is the rules-and-overrides-only mode every store had
-///   before the keys existed (D17: absent ⇒ off). An unknown registry id is
-///   NOT a complaint of THIS resolver (D24): it reports only what the
-///   configuration's SHAPE says.
+/// * Unlike the endpoint and the idle window, a MALFORMED classifier key NEVER refuses anything: the DEFAULT comes back WITH the typed complaint, and the caller WARNS and CONTINUES — the safe reading of a broken classifier key is the rules-and-overrides-only mode every store had before the keys existed (D17: absent ⇒ off).
+///   An unknown registry id is NOT a complaint of THIS resolver (D24): it reports only what the configuration's SHAPE says.
 /// * A `classifier` value PRESENT but NOT a table is [`ConfigIssue::WrongType`]
 ///   naming the SECTION, the `core` section's rule from [`endpoint_from_config`].
 /// * A `model` PRESENT, TEXT, but EMPTY reads as ABSENT: an EMPTY model id
@@ -736,27 +647,12 @@ pub fn classifier_or_default(data_dir: &std::path::Path) -> (ClassifierConfig, V
 
 /// Read `core.address`/`core.port` out of `<data dir>/phin.toml`.
 ///
-/// * A file that is ABSENT is not a complaint: the endpoint is the documented
-///   default of `core-protocol.md` ("Transport", the address default). Every test of
-///   this module WRITES a
-///   configuration naming a free port, so "the endpoint comes from the
-///   configuration" is exercised rather than defaulted (planning decision 7:
-///   the documented default port is never bound by a test).
-/// * `basic_toml` read into a `serde_json::Map` of `serde_json::Value`s reads
-///   the DOTTED spelling of
-///   `core.address` of `data-files.md` ("Configuration (TOML)") into a
-///   `core` TABLE, so ONE lookup
-///   path serves both spellings, and `serde_json::Value` is already a dependency
-///   of this package — which keeps the values in the same typed JSON the codec
-///   of plan 3.1 reads, and the ROOT table of the file is a map of them with no
-///   further CHECK. THIS is the production use of the `basic-toml`
-///   dependency, which cycle 1's reviewer found unused and warned about.
-/// * A file that EXISTS but CANNOT BE READ is [`ConfigIssue::NotReadable`]
-///   ("the configuration file exists but could not be read; the text is the
-///   OS's own message" — that variant's own doc, WHICH this reading now
-///   produces); only `NotFound` defaults. An unreadable configuration is
-///   NEVER guessed back into a default endpoint — the caller gets the typed
-///   complaint list and no endpoint.
+/// * A file that is ABSENT is not a complaint: the endpoint is the documented default of `core-protocol.md` ("Transport", the address default).
+///   Every test of this module WRITES a configuration naming a free port, so "the endpoint comes from the configuration" is exercised rather than defaulted (planning decision 7: the documented default port is never bound by a test).
+/// * `basic_toml` read into a `serde_json::Map` of `serde_json::Value`s reads the DOTTED spelling of `core.address` of `data-files.md` ("Configuration (TOML)") into a `core` TABLE, so ONE lookup path serves both spellings, and `serde_json::Value` is already a dependency of this package — which keeps the values in the same typed JSON the codec of plan 3.1 reads, and the ROOT table of the file is a map of them with no further CHECK.
+///   THIS is the production use of the `basic-toml` dependency, which cycle 1's reviewer found unused and warned about.
+/// * A file that EXISTS but CANNOT BE READ is [`ConfigIssue::NotReadable`] ("the configuration file exists but could not be read; the text is the OS's own message" — that variant's own doc, WHICH this reading now produces); only `NotFound` defaults.
+///   An unreadable configuration is NEVER guessed back into a default endpoint — the caller gets the typed complaint list and no endpoint.
 pub fn endpoint_from_config(data_dir: &std::path::Path) -> (Option<Endpoint>, Vec<ConfigIssue>) {
     let path = data_dir.join(CONFIG_FILE_NAME.to_string());
     match std::fs::read_to_string(path) {
@@ -998,18 +894,8 @@ pub fn plugins_from_config(data_dir: &std::path::Path) -> (Vec<String>, Vec<Conf
 /// Read the `analysis_plugins` key out of `<data dir>/phin.toml` (plan item
 /// 5.5, user decision D-C).
 ///
-/// MIRRORED from [`plugins_from_config`] in shape: the SAME typed route (no
-/// file and no key means "no analysis plugins configured" with NO complaint,
-/// an unreadable file is [`ConfigIssue::NotReadable`], unparseable text is
-/// [`ConfigIssue::NotTOML`], and the SHAPE rule of
-/// [`ConfigIssue::PluginsNotStrings`] names WHICH key is at fault), because
-/// `data-files.md` fixes ONE rule for BOTH plugin keys: an array of executable
-/// path STRINGS, relative paths resolving against the data directory,
-/// absolute paths kept as given. The paths come back EXACTLY as configured;
-/// resolving them is the CONSUMER's job
-/// (`crate::technical::analysis_host::analysis_plugins_from_config`, through
-/// the shared [`plugin_program_path`] and [`plugin_program_issue`] checks of
-/// planning decision 29).
+/// MIRRORED from [`plugins_from_config`] in shape: the SAME typed route (no file and no key means "no analysis plugins configured" with NO complaint, an unreadable file is [`ConfigIssue::NotReadable`], unparseable text is [`ConfigIssue::NotTOML`], and the SHAPE rule of [`ConfigIssue::PluginsNotStrings`] names WHICH key is at fault), because `data-files.md` fixes ONE rule for BOTH plugin keys: an array of executable path STRINGS, relative paths resolving against the data directory, absolute paths kept as given.
+/// The paths come back EXACTLY as configured; resolving them is the CONSUMER's job (`crate::technical::analysis_host::analysis_plugins_from_config`, through the shared [`plugin_program_path`] and [`plugin_program_issue`] checks of planning decision 29).
 pub fn analysis_plugins_from_config(data_dir: &std::path::Path) -> (Vec<String>, Vec<ConfigIssue>) {
     let path = data_dir.join(CONFIG_FILE_NAME.to_string());
     match std::fs::read_to_string(path) {
@@ -1068,13 +954,9 @@ pub fn analysis_plugins_from_config(data_dir: &std::path::Path) -> (Vec<String>,
     }
 }
 
-/// The executable path a `plugins` entry names: a RELATIVE entry resolves
-/// against the DATA DIRECTORY (`data-files.md`, the anchor of every data-set
-/// file), an absolute one is kept as given. This is `argv[0]` of the plugin
-/// child and the path [`plugin_program_issue`] checks. The fix of upstream
-/// issue #2 MOVED it here from `importer_host` (behaviour IDENTICAL) so that
-/// ONE path rule serves BOTH plugin kinds — the `plugins` key of Phase 4 and
-/// the `analysis_plugins` key Phase 5 introduces.
+/// The executable path a `plugins` entry names: a RELATIVE entry resolves against the DATA DIRECTORY (`data-files.md`, the anchor of every data-set file), an absolute one is kept as given.
+/// This is `argv[0]` of the plugin child and the path [`plugin_program_issue`] checks.
+/// The fix of upstream issue #2 MOVED it here from `importer_host` (behaviour IDENTICAL) so that ONE path rule serves BOTH plugin kinds — the `plugins` key of Phase 4 and the `analysis_plugins` key Phase 5 introduces.
 pub fn plugin_program_path(configured: &str, data_dir: &std::path::Path) -> String {
     return if std::path::Path::new(configured).is_absolute() {
         configured.to_string()
@@ -1083,10 +965,8 @@ pub fn plugin_program_path(configured: &str, data_dir: &std::path::Path) -> Stri
     };
 }
 
-/// Why one configured plugin program CANNOT BE STARTED — `None` means "fine
-/// to start, spawn it". ONE check shared by BOTH plugin kinds (upstream
-/// issue #2, planning decision 29), so `plugins` and `analysis_plugins`
-/// cannot disagree:
+/// Why one configured plugin program CANNOT BE STARTED — `None` means "fine to start, spawn it".
+/// ONE check shared by BOTH plugin kinds (upstream issue #2, planning decision 29), so `plugins` and `analysis_plugins` cannot disagree:
 ///
 /// * The resolved path ([`plugin_program_path`]) cannot be METADATA'd at all
 ///   → [`ConfigIssue::PluginNotFound`]: the behaviour of plan item 4.4b,
@@ -1095,11 +975,8 @@ pub fn plugin_program_path(configured: &str, data_dir: &std::path::Path) -> Stri
 ///   → ALSO [`ConfigIssue::PluginNotFound`]: pinned here, a directory is not
 ///   an executable program; the metadata SUCCEEDS and the bit test below
 ///   would PASS on one, hence the explicit `is_file` condition.
-/// * On UNIX (`#[cfg(unix)]`, planning decision 29): the file is there but
-///   its mode carries no bit of `0o111` — readable, never runnable — →
-///   [`ConfigIssue::PluginNotExecutable`], naming the CONFIGURED path. That
-///   is upstream issue #2: `exec_importers` checked EXISTENCE ONLY, so such
-///   an entry stayed invisible because the probe contract cannot fail.
+/// * On UNIX (`#[cfg(unix)]`, planning decision 29): the file is there but its mode carries no bit of `0o111` — readable, never runnable — → [`ConfigIssue::PluginNotExecutable`], naming the CONFIGURED path.
+///   That is upstream issue #2: `exec_importers` checked EXISTENCE ONLY, so such an entry stayed invisible because the probe contract cannot fail.
 /// * On a NON-UNIX target the check stays EXISTENCE-ONLY — there is no
 ///   executable bit to read, so this is DOCUMENTED behaviour of the
 ///   `#[cfg(not(unix))]` path, not a silent skip.
@@ -1146,21 +1023,9 @@ pub fn lock_path(data_dir: &std::path::Path) -> std::path::PathBuf {
         .to_path_buf();
 }
 
-/// What reading the lock file came down to — THREE DISTINCT readings the
-/// OLD tuple return merged into one `(None, [])`, which contradicted this
-/// function's own doc and made an EXISTING-but-UNREADABLE lock read as
-/// ABSENT, i.e. "start a SECOND daemon". `architecture.md`, "Interface
-/// start-up (connect or spawn)", has the rule for both halves: "If a lock
-/// file exists, the interface connects and sends the handshake", and "A lock
-/// file that exists but cannot be read is neither an absent one nor a failed
-/// handshake: the interface reports an error naming the configured address
-/// and starts no daemon, because the daemon that wrote the lock is not known
-/// to be gone." The
-/// CALLER (`transport.rs`'s `connect_or_spawn`) decides from the difference:
-/// ABSENT may spawn, UNREADABLE must NOT (the refusal is typed there and
-/// names the CONFIGURED address), and MALFORMED is a text that was READ but
-/// refused by `proto`'s parser: what the CALLER does depends on the partial
-/// record it still carries, which the `Malformed` variant itself describes.
+/// What reading the lock file came down to — THREE DISTINCT readings the OLD tuple return merged into one `(None, [])`, which contradicted this function's own doc and made an EXISTING-but-UNREADABLE lock read as ABSENT, i.e. "start a SECOND daemon".
+/// `architecture.md`, "Interface start-up (connect or spawn)", has the rule for both halves: "If a lock file exists, the interface connects and sends the handshake", and "A lock file that exists but cannot be read is neither an absent one nor a failed handshake: the interface reports an error naming the configured address and starts no daemon, because the daemon that wrote the lock is not known to be gone."
+/// The CALLER (`transport.rs`'s `connect_or_spawn`) decides from the difference: ABSENT may spawn, UNREADABLE must NOT (the refusal is typed there and names the CONFIGURED address), and MALFORMED is a text that was READ but refused by `proto`'s parser: what the CALLER does depends on the partial record it still carries, which the `Malformed` variant itself describes.
 #[derive(Debug, Eq, PartialEq)]
 pub enum LockReading {
     /// The file was read and `proto`'s parser accepted it WHOLE: the record
@@ -1174,13 +1039,8 @@ pub enum LockReading {
     /// daemon on a FAILED handshake — this is the ONE case that reads as
     /// absent).
     Absent,
-    /// The file EXISTS but this build could not READ it (permissions, the
-    /// path going through a NON-DIRECTORY, the file being a DIRECTORY);
-    /// the texts are the `std::io` kind and the OS's OWN message. The
-    /// daemon that wrote it is NOT known to be gone — process-id liveness
-    /// is never the test (`architecture.md`, "Daemon transport and
-    /// discovery") and this module never
-    /// inspects a pid — so NOTHING here may start a SECOND daemon.
+    /// The file EXISTS but this build could not READ it (permissions, the path going through a NON-DIRECTORY, the file being a DIRECTORY); the texts are the `std::io` kind and the OS's OWN message.
+    /// The daemon that wrote it is NOT known to be gone — process-id liveness is never the test (`architecture.md`, "Daemon transport and discovery") and this module never inspects a pid — so NOTHING here may start a SECOND daemon.
     Unreadable(std::io::ErrorKind, String),
     /// The text was READ but `proto`'s parser refused it (a missing or
     /// malformed VALUE, an unknown key, a repeated key): the issues are the
@@ -1225,12 +1085,8 @@ pub fn write_lock(
 
 /// What removing the lock file came down to.
 ///
-/// The DAEMON takes this path on exit (`core-protocol.md`, "Shutdown", and
-/// `data-files.md` ("`state/`")); an interface that REUSED a running daemon
-/// never does (`architecture.md`, "Interface start-up (connect or spawn)"),
-/// which is why nothing on the interface side of this
-/// module removes a lock. `std::fs::remove_file` is used directly because
-/// plan 2.5's `fs_atomic.rs` has no removal helper.
+/// The DAEMON takes this path on exit (`core-protocol.md`, "Shutdown", and `data-files.md` ("`state/`")); an interface that REUSED a running daemon never does (`architecture.md`, "Interface start-up (connect or spawn)"), which is why nothing on the interface side of this module removes a lock.
+/// `std::fs::remove_file` is used directly because plan 2.5's `fs_atomic.rs` has no removal helper.
 #[derive(Debug, Eq, PartialEq)]
 pub enum Removal {
     Removed,
@@ -1287,31 +1143,16 @@ pub fn mint_nonce(seed: &str) -> String {
 /// of the process, which is what `--data-dir=` or the current directory of
 /// `data-files.md` means for both the daemon and the interface).
 ///
-/// This is the ONE home of the token rule: the DAEMON includes it in every
-/// handshake `hello` (via `main.rs` -> `transport::serve_daemon`), and the
-/// INTERFACE compares its OWN reading of the SAME rule over its own data
-/// directory against the token on the answer line
-/// (`transport::connect_or_spawn`/`open_session`). A SHAPE mismatch is never
-/// this function's question: the token's 64-lowercase-hex shape rule lives in
-/// `proto::handshake::is_wellformed_store_token`, which the tests below apply
-/// to every token this function mints — and `proto` mints NO digests, so the
-/// digest lives HERE (`sha2`, the same dependency `technical/id.rs` uses for
-/// transaction ids), never in `proto`.
+/// This is the ONE home of the token rule: the DAEMON includes it in every handshake `hello` (via `main.rs` -> `transport::serve_daemon`), and the INTERFACE compares its OWN reading of the SAME rule over its own data directory against the token on the answer line (`transport::connect_or_spawn`/`open_session`).
+/// A SHAPE mismatch is never this function's question: the token's 64-lowercase-hex shape rule lives in `proto::handshake::is_wellformed_store_token`, which the tests below apply to every token this function mints — and `proto` mints NO digests, so the digest lives HERE (`sha2`, the same dependency `technical/id.rs` uses for transaction ids), never in `proto`.
 ///
-/// WHY it exists (the stale-lock cross-store hijack of decision I5): a
-/// `state/core.lock` left by a DEAD daemon can point at an address a daemon of
-/// ANOTHER STORE later takes; the nonce echo then PROVES the listener is *a*
-/// phin daemon, not THIS store's, and commands would silently analyze the wrong
-/// store. The token is what tells the two apart on the wire, so an interface
-/// can REFUSE — never spawn — when the address holds the wrong store's daemon.
+/// WHY it exists (the stale-lock cross-store hijack of decision I5): a `state/core.lock` left by a DEAD daemon can point at an address a daemon of ANOTHER STORE later takes; the nonce echo then PROVES the listener is *a* phin daemon, not THIS store's, and commands would silently analyze the wrong store.
+/// The token is what tells the two apart on the wire, so an interface can REFUSE — never spawn — when the address holds the wrong store's daemon.
 pub fn store_token(data_dir: &std::path::Path) -> String {
     use sha2::Digest;
     use sha2::Sha256;
-    // The path whose BYTES are hashed. `canonicalize` folds a relative path and
-    // any `.`/`..`/symlink spelling into the ONE identity of an existing
-    // directory; for a path that does not exist the absolute spelling is the
-    // identity, made absolute against the current directory when the hand-off
-    // was relative (the same directory `data-files.md`'s default means).
+    // The path whose BYTES are hashed.
+    // `canonicalize` folds a relative path and any `.`/`..`/symlink spelling into the ONE identity of an existing directory; for a path that does not exist the absolute spelling is the identity, made absolute against the current directory when the hand-off was relative (the same directory `data-files.md`'s default means).
     let resolved: std::path::PathBuf = match std::fs::canonicalize(data_dir) {
         Ok(canonical) => canonical,
         Err(_reason) => {
@@ -1344,27 +1185,11 @@ pub fn store_token(data_dir: &std::path::Path) -> String {
 // Tests
 // ============================================================================
 
-/// A CWD-relative scratch directory under
-/// `test-scratch-transport-cfg/<process id>/<name>`, REMOVED FIRST if left
-/// behind by a FAILED run, CREATED for this run WITH A
-/// BOUNDED RETRY (the race documented by the review of plan item 3.6b: a
-/// SIBLING test's cleanup removes the shared scratch PARENT while this test is
-/// INSIDE `create_dir_all`; AT MOST FIVE creation attempts bound the loop), and
-/// REMOVED again at the end by [`cleanup_scratch`] — which also drops the
-/// scratch parent of THIS MODULE ONLY (`test-scratch-transport-cfg`, NEVER the
-/// the `test-scratch-fs-atomic`/`test-scratch-view` parents: this module owns its
-/// OWN scratch parent), so after a test run `find . -name 'test-scratch*'`
-/// reads EMPTY. Every test of this module uses a name of its OWN — `cargo test`
-/// runs the tests of one binary on PARALLEL threads, so DISTINCT directories
-/// (and DISTINCT FREE PORTS, see [`free_port`]) make the tests unable to collide.
+/// A CWD-relative scratch directory under `test-scratch-transport-cfg/<process id>/<name>`, REMOVED FIRST if left behind by a FAILED run, CREATED for this run WITH A BOUNDED RETRY (the race documented by the review of plan item 3.6b: a SIBLING test's cleanup removes the shared scratch PARENT while this test is INSIDE `create_dir_all`; AT MOST FIVE creation attempts bound the loop), and REMOVED again at the end by [`cleanup_scratch`] — which also drops the scratch parent of THIS MODULE ONLY (`test-scratch-transport-cfg`, NEVER the the `test-scratch-fs-atomic`/`test-scratch-view` parents: this module owns its OWN scratch parent), so after a test run `find . -name 'test-scratch*'` reads EMPTY.
+/// Every test of this module uses a name of its OWN — `cargo test` runs the tests of one binary on PARALLEL threads, so DISTINCT directories (and DISTINCT FREE PORTS, see [`free_port`]) make the tests unable to collide.
 ///
-/// THE PROCESS SEGMENT (GitHub issue #11): `cargo test` runs a test binary with
-/// the PACKAGE directory as its working directory, so TWO concurrent
-/// `cargo test` runs of this workspace land on the SAME
-/// `test-scratch-transport-cfg/<test name>` — one run's cleanup deletes files
-/// the other is still reading back. The PROCESS ID segment is what no other
-/// run can name, and it sits BELOW the module's own parent, exactly as
-/// `transport.rs` and `fs_atomic.rs` now do.
+/// THE PROCESS SEGMENT (GitHub issue #11): `cargo test` runs a test binary with the PACKAGE directory as its working directory, so TWO concurrent `cargo test` runs of this workspace land on the SAME `test-scratch-transport-cfg/<test name>` — one run's cleanup deletes files the other is still reading back.
+/// The PROCESS ID segment is what no other run can name, and it sits BELOW the module's own parent, exactly as `transport.rs` and `fs_atomic.rs` now do.
 #[cfg(test)]
 fn scratch_dir(name: String) -> std::path::PathBuf {
     let dir = scratch_root().join(name).to_path_buf();
@@ -1399,14 +1224,9 @@ fn scratch_root() -> std::path::PathBuf {
 /// the cycle-2 review reproduced under genuinely concurrent
 /// `cargo test --workspace` runs of GitHub issue #11.
 
-/// How many times [`create_scratch_dir`] tries to build its directory, and
-/// how many milliseconds it waits between two attempts. The retry SHAPE is
-/// the one `transport_cfg.rs`'s `scratch_dir` proved against the
-/// parent-level race of the review of plan item 3.6b; the VERIFICATION of
-/// the leaf after every attempt and the fail-loud at the end are what the
-/// cycle-2 review of GitHub issue #11 added. FIVE attempts BOUND the loop
-/// so a genuine failure cannot spin, and the sleep sits ONLY between two
-/// attempts.
+/// How many times [`create_scratch_dir`] tries to build its directory, and how many milliseconds it waits between two attempts.
+/// The retry SHAPE is the one `transport_cfg.rs`'s `scratch_dir` proved against the parent-level race of the review of plan item 3.6b; the VERIFICATION of the leaf after every attempt and the fail-loud at the end are what the cycle-2 review of GitHub issue #11 added.
+/// FIVE attempts BOUND the loop so a genuine failure cannot spin, and the sleep sits ONLY between two attempts.
 #[cfg(test)]
 const SCRATCH_CREATE_ATTEMPTS: u64 = 5;
 
@@ -1414,18 +1234,11 @@ const SCRATCH_CREATE_ATTEMPTS: u64 = 5;
 #[cfg(test)]
 const SCRATCH_CREATE_SLEEP_MS: u64 = 20;
 
-/// Sweep this module's scratch PARENT down to the `p<pid>` segments of
-/// processes that are GONE (GitHub issue #11, cycle-2 review). A run that
-/// crashed or was killed never runs its own cleanup, so its whole segment
-/// stays below the parent forever and the hygiene gate (`find . -name
-/// 'test-scratch*'` reads EMPTY) remains broken until someone deletes the
-/// residue by hand. The sweep therefore runs at the entry of EVERY creation
-/// of this module. It removes NOTHING but an entry whose WHOLE name is
-/// `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before
-/// the removal, so the segment of a LIVE process (another concurrent
-/// `cargo test` run of this workspace, or this very process's own segment)
-/// is never reachable. If `/proc` cannot be read at all, liveness cannot be
-/// told and the sweep does NOTHING rather than guess.
+/// Sweep this module's scratch PARENT down to the `p<pid>` segments of processes that are GONE (GitHub issue #11, cycle-2 review).
+/// A run that crashed or was killed never runs its own cleanup, so its whole segment stays below the parent forever and the hygiene gate (`find . -name 'test-scratch*'` reads EMPTY) remains broken until someone deletes the residue by hand.
+/// The sweep therefore runs at the entry of EVERY creation of this module.
+/// It removes NOTHING but an entry whose WHOLE name is `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before the removal, so the segment of a LIVE process (another concurrent `cargo test` run of this workspace, or this very process's own segment) is never reachable.
+/// If `/proc` cannot be read at all, liveness cannot be told and the sweep does NOTHING rather than guess.
 #[cfg(test)]
 fn sweep_dead_scratch_segments() {
     match std::fs::metadata("/proc") {
@@ -1468,14 +1281,8 @@ fn sweep_dead_scratch_segments() {
         if pid == std::process::id() {
             continue;
         }
-        // `/proc/<pid>` read again IMMEDIATELY before the removal: only a
-        // pid with NO entry ANY MORE counts as dead. The window in
-        // which the kernel hands that exact pid NUMBER to a new process
-        // between this check and the removal cannot be closed from user
-        // space and is inherited by any pid-based sweep on Linux — which
-        // is exactly why this sweep is a HYGIENE mechanism (reclaiming
-        // crash residue) and NEVER something a test's correctness
-        // depends on.
+        // `/proc/<pid>` read again IMMEDIATELY before the removal: only a pid with NO entry ANY MORE counts as dead.
+        // The window in which the kernel hands that exact pid NUMBER to a new process between this check and the removal cannot be closed from user space and is inherited by any pid-based sweep on Linux — which is exactly why this sweep is a HYGIENE mechanism (reclaiming crash residue) and NEVER something a test's correctness depends on.
         match std::fs::metadata(format!("/proc/{pid}")) {
             Ok(_) => continue,
             Err(_) => {}
@@ -1544,12 +1351,8 @@ fn cleanup_scratch(dir: &std::path::PathBuf) {
     }
 }
 
-/// A port NO listener holds — the SAME probe route as `free_port` of
-/// `transport.rs` (see its module for the toolchain facts: no port
-/// accessor on a bound listener). The BASES of THIS module (401xx) never
-/// touch the documented default 47623 (planning decision 7) NOR the bases
-/// of `transport.rs` (402xx and up), so the two modules' parallel test
-/// threads cannot collide on ONE port.
+/// A port NO listener holds — the SAME probe route as `free_port` of `transport.rs` (see its module for the toolchain facts: no port accessor on a bound listener).
+/// The BASES of THIS module (401xx) never touch the documented default 47623 (planning decision 7) NOR the bases of `transport.rs` (402xx and up), so the two modules' parallel test threads cannot collide on ONE port.
 #[cfg(test)]
 fn free_port(base: i64) -> i64 {
     let mut candidate = base;
@@ -1591,14 +1394,8 @@ fn the_minted_nonce_has_the_shape_proto_validates() {
 
 #[test]
 fn the_minted_nonce_is_stable_for_a_seed_and_different_across_seeds() {
-    // The mint is a function of the seed ONLY: the daemon identity
-    // `transport.rs`'s `daemon_nonce_seed` builds (pid, endpoint, lock path)
-    // mints ONE nonce — stable — and DISTINCT identities mint DISTINCT
-    // ones, which is what `core-protocol.md` ("Lock file and discovery": the
-    // nonce identifies the daemon instance; "Handshake": a nonce that does not
-    // echo means the listener is not our daemon) needs across two daemon
-    // generations. BOTH keep
-    // `proto`'s shape.
+    // The mint is a function of the seed ONLY: the daemon identity `transport.rs`'s `daemon_nonce_seed` builds (pid, endpoint, lock path) mints ONE nonce — stable — and DISTINCT identities mint DISTINCT ones, which is what `core-protocol.md` ("Lock file and discovery": the nonce identifies the daemon instance; "Handshake": a nonce that does not echo means the listener is not our daemon) needs across two daemon generations.
+    // BOTH keep `proto`'s shape.
     let a = mint_nonce(&"1234:127.0.0.1:40101:/tmp/x/state/core.lock".to_string());
     let b = mint_nonce(&"1234:127.0.0.1:40101:/tmp/x/state/core.lock".to_string());
     let c = mint_nonce(&"1235:127.0.0.1:40101:/tmp/x/state/core.lock".to_string());
@@ -1662,12 +1459,8 @@ fn the_store_token_is_the_full_lowercase_hex_sha256_of_the_store_path_bytes() {
 
 #[test]
 fn the_store_token_of_a_fresh_store_is_the_absolute_path_as_handed() {
-    // The `canonicalize` FALLBACK half of the rule: a store that does NOT
-    // exist yet (the fresh-spawn case of `connect_or_spawn`) has no canonical
-    // spelling, so the identity is the ABSOLUTE path as handed to the core —
-    // a CWD-relative hand-off made absolute against the current directory.
-    // Both spellings of the SAME not-yet-existing path hash to ONE token, and
-    // the token still passes `proto`'s shape rule.
+    // The `canonicalize` FALLBACK half of the rule: a store that does NOT exist yet (the fresh-spawn case of `connect_or_spawn`) has no canonical spelling, so the identity is the ABSOLUTE path as handed to the core — a CWD-relative hand-off made absolute against the current directory.
+    // Both spellings of the SAME not-yet-existing path hash to ONE token, and the token still passes `proto`'s shape rule.
     let relative = std::path::PathBuf::from("test-scratch-transport-cfg")
         .join(format!("p{}", std::process::id()))
         .join("store_token_fresh_never_exists")
@@ -1795,15 +1588,9 @@ fn a_configuration_that_is_not_toml_refuses_the_endpoint_rather_than_defaulting(
 
 #[test]
 fn the_not_toml_text_carries_the_parser_message_alone() {
-    // The PRODUCER's OWN text, pinned here (the renderer-side pins of the four
-    // refusal sites repeat the SAME string): a `phin.toml` of `bareword` yields
-    // exactly [`ConfigIssue::NotTOML`] carrying `basic_toml`'s own message —
-    // ONE location, the parser's own 1-based one, and NOTHING appended. The
-    // 0-based `line_col()` pair the producers used to destructure would add a
-    // SECOND, contradicting location (`... at line 1 column 9 at line 0 column
-    // 8`) and fail this pin, which is the whole point: the user must not be
-    // shown the same defect at two disagreeing places. ALL FOUR resolvers are
-    // asked, because all FOUR build this complaint.
+    // The PRODUCER's OWN text, pinned here (the renderer-side pins of the four refusal sites repeat the SAME string): a `phin.toml` of `bareword` yields exactly [`ConfigIssue::NotTOML`] carrying `basic_toml`'s own message — ONE location, the parser's own 1-based one, and NOTHING appended.
+    // The 0-based `line_col()` pair the producers used to destructure would add a SECOND, contradicting location (`... at line 1 column 9 at line 0 column 8`) and fail this pin, which is the whole point: the user must not be shown the same defect at two disagreeing places.
+    // ALL FOUR resolvers are asked, because all FOUR build this complaint.
     let expected = "expected an equals, found a newline at line 1 column 9".to_string();
     let dir = scratch_dir("the_not_toml_text_carries_the_parser_message_alone".to_string());
     match std::fs::write(
@@ -1842,13 +1629,8 @@ fn the_not_toml_text_carries_the_parser_message_alone() {
 
 #[test]
 fn only_an_absent_configuration_defaults_and_an_unreadable_one_is_a_typed_complaint() {
-    // The two READINGS of a missing/unreadable file: ABSENT -> the
-    // documented default of `core-protocol.md` ("Transport") with NO complaint;
-    // PRESENT but NOT READABLE -> [`ConfigIssue::NotReadable`] carrying the
-    // OS's OWN message (that variant's doc, which this build now PRODUCES)
-    // and NEVER a guessed endpoint. The unreadable form used here is a
-    // `phin.toml` that is a DIRECTORY: `read_to_string` then fails with an
-    // OS error that is not `NotFound`.
+    // The two READINGS of a missing/unreadable file: ABSENT -> the documented default of `core-protocol.md` ("Transport") with NO complaint; PRESENT but NOT READABLE -> [`ConfigIssue::NotReadable`] carrying the OS's OWN message (that variant's doc, which this build now PRODUCES) and NEVER a guessed endpoint.
+    // The unreadable form used here is a `phin.toml` that is a DIRECTORY: `read_to_string` then fails with an OS error that is not `NotFound`.
     let dir = scratch_dir(
         "only_an_absent_configuration_defaults_and_an_unreadable_one_is_a_typed_complaint"
             .to_string(),
@@ -2033,14 +1815,10 @@ fn the_lock_file_lands_at_state_core_lock_in_the_data_dir_and_round_trips_throug
 
 #[test]
 fn lock_removal_reports_absent_then_present_then_failed() {
-    // [`Removal`]'s three readings IN ONE test. ABSENT -> [`WasAbsent`]
-    // (`NotFound` IS how absent reads, and an interface REUSING a daemon
-    // never removes anything — see the enum's doc). PRESENT ->
-    // [`Removed`] and the file is GONE. FAILED -> the OS's kind AND text:
-    // here `<data dir>/state` is a FILE, so `state/core.lock` is a path
-    // through a NON-DIRECTORY and the OS refuses with
-    // `NotADirectory` — NOT `NotFound`, which is exactly why the reading
-    // is `Failed` and never a false "was absent".
+    // [`Removal`]'s three readings IN ONE test.
+    // ABSENT -> [`WasAbsent`] (`NotFound` IS how absent reads, and an interface REUSING a daemon never removes anything — see the enum's doc).
+    // PRESENT -> [`Removed`] and the file is GONE.
+    // FAILED -> the OS's kind AND text: here `<data dir>/state` is a FILE, so `state/core.lock` is a path through a NON-DIRECTORY and the OS refuses with `NotADirectory` — NOT `NotFound`, which is exactly why the reading is `Failed` and never a false "was absent".
     let dir = scratch_dir("lock_removal_reports_absent_then_present_then_failed".to_string());
     match remove_lock(&dir) {
         Removal::WasAbsent => {}
@@ -2107,14 +1885,8 @@ fn a_core_table_configuration_names_the_same_endpoint_as_the_dotted_key_and_a_no
     //   `address`/`port`
     //   INTO the SAME nested table, and this pins ONE lookup path serves
     //   BOTH spellings, TABLE + `port` override included;
-    // * the configured HOST was UNPINNED: every config test of 3.6b wrote
-    //   `127.0.0.1`, EQUAL to the DEFAULT, so the mutant "discard the
-    //   parsed host, ALWAYS DEFAULT_ADDRESS" SURVIVED all 166 tests. The
-    //   HOST here is `localhost` (which resolves to the loopback address
-    //   the CARRIER rule of `core-protocol.md` ("Transport") demands WHEN this
-    //   endpoint is later bound, but NOTHING binds it in this test — the endpoint's
-    //   host text IS the assertion), and the DOTTED spelling asserts the
-    //   host too, so a dropped host now fails HERE.
+    // * the configured HOST was UNPINNED: every config test of 3.6b wrote `127.0.0.1`, EQUAL to the DEFAULT, so the mutant "discard the parsed host, ALWAYS DEFAULT_ADDRESS" SURVIVED all 166 tests.
+    //   The HOST here is `localhost` (which resolves to the loopback address the CARRIER rule of `core-protocol.md` ("Transport") demands WHEN this endpoint is later bound, but NOTHING binds it in this test — the endpoint's host text IS the assertion), and the DOTTED spelling asserts the host too, so a dropped host now fails HERE.
     let dir = scratch_dir("a_core_table_configuration_names_the_same_endpoint_as_the_dotted_key_and_a_non_default_host_is_APPLIED".to_string());
     let port = free_port(40121);
     match std::fs::write(
@@ -2198,12 +1970,8 @@ fn a_core_table_configuration_names_the_same_endpoint_as_the_dotted_key_and_a_no
 
 #[test]
 fn no_classifier_section_yields_model_none_and_default_threshold() {
-    // D17 AND D18'S ABSENT EDGE TOGETHER: NO `classifier` key at all means the
-    // decision model is OFF and the gate is the DEFAULT `0.4`. BOTH spellings
-    // of "absent" sit here: the configuration file ENTIRELY absent (the ONLY io
-    // error that defaults — `NotFound`, the mirror of [`idle_timeout_or_default`]
-    // that an UNREADABLE file is a complaint, NEVER a silent default) and a file
-    // that carries NO classifier section.
+    // D17 AND D18'S ABSENT EDGE TOGETHER: NO `classifier` key at all means the decision model is OFF and the gate is the DEFAULT `0.4`.
+    // BOTH spellings of "absent" sit here: the configuration file ENTIRELY absent (the ONLY io error that defaults — `NotFound`, the mirror of [`idle_timeout_or_default`] that an UNREADABLE file is a complaint, NEVER a silent default) and a file that carries NO classifier section.
     let dir =
         scratch_dir("no_classifier_section_yields_model_none_and_default_threshold".to_string());
     match classifier_or_default(&dir) {
@@ -2282,13 +2050,9 @@ fn the_classifier_table_spelling_resolves_exactly_like_the_dotted_spelling() {
 
 #[test]
 fn a_non_string_model_is_refused() {
-    // A `model` key PRESENT with the wrong JSON type must NEVER read as absent:
-    // the complaint is the `WrongType` naming the KEY, the DOTTED name
-    // (`classifier.model`) like every other key complaint, and the model reads
-    // OFF (D17). The EMPTY-STRING edge sits with it: an empty model id names NO
-    // model, reads as ABSENT — off — with NO complaint of its own. And the
-    // `classifier` SECTION that is not a table keeps the `core` section's rule:
-    // `WrongType` naming the SECTION.
+    // A `model` key PRESENT with the wrong JSON type must NEVER read as absent: the complaint is the `WrongType` naming the KEY, the DOTTED name (`classifier.model`) like every other key complaint, and the model reads OFF (D17).
+    // The EMPTY-STRING edge sits with it: an empty model id names NO model, reads as ABSENT — off — with NO complaint of its own.
+    // And the `classifier` SECTION that is not a table keeps the `core` section's rule: `WrongType` naming the SECTION.
     let dir = scratch_dir("a_non_string_model_is_refused".to_string());
     match std::fs::write(
         &dir.join(CONFIG_FILE_NAME.to_string()),
@@ -2349,14 +2113,9 @@ fn a_non_string_model_is_refused() {
 
 #[test]
 fn threshold_out_of_range_is_refused_and_default_applies() {
-    // D18'S RANGE RULE `(0.0, 1.0]` PINNED AT ITS EDGES: `0.0`, `1.5` and a
-    // NEGATIVE threshold are refused as [`ConfigIssue::ThresholdOutOfRange`]
-    // carrying THE REFUSED VALUE ITSELF, and the threshold stays at the
-    // DEFAULT `0.4` (the complaint WARNS, it never refuses the run — the
-    // rules-only mode stays). `1.0` IS VALID — perfect scores only — in BOTH
-    // the FLOAT spelling and the INTEGER spelling that [`real_of`] reads as
-    // `1.0`. A TEXT threshold is a TYPE refusal, `WrongType` naming the KEY,
-    // NEVER this range variant.
+    // D18'S RANGE RULE `(0.0, 1.0]` PINNED AT ITS EDGES: `0.0`, `1.5` and a NEGATIVE threshold are refused as [`ConfigIssue::ThresholdOutOfRange`] carrying THE REFUSED VALUE ITSELF, and the threshold stays at the DEFAULT `0.4` (the complaint WARNS, it never refuses the run — the rules-only mode stays).
+    // `1.0` IS VALID — perfect scores only — in BOTH the FLOAT spelling and the INTEGER spelling that [`real_of`] reads as `1.0`.
+    // A TEXT threshold is a TYPE refusal, `WrongType` naming the KEY, NEVER this range variant.
     let dir = scratch_dir("threshold_out_of_range_is_refused_and_default_applies".to_string());
     for refused in [0.0, 1.5, -0.25] {
         match std::fs::write(
@@ -2428,14 +2187,8 @@ fn threshold_out_of_range_is_refused_and_default_applies() {
 
 #[test]
 fn an_unbindable_configuration_port_is_the_typed_port_issue_carrying_the_port_not_a_wrong_type() {
-    // THE FINDING OF THE REVIEW OF PLAN ITEM 3.6b: port-RANGE refusals were
-    // mapped to `ConfigIssue::WrongType`, BYPASSING the purpose-built
-    // `ConfigIssue::PortOutOfRange(i64)` variant that `core/src/main.rs`
-    // ALREADY renders ("the configured port {value} cannot be bound").
-    // BOTH spellings of an unbindable port — the port INSIDE `core.address`
-    // and the KEY `core.port` — come back as `PortOutOfRange` carrying
-    // THE PORT ITSELF; the wrong-TYPE reading keeps naming the KEY
-    // (asserted below on the OTHER edge, a non-numeric port text).
+    // THE FINDING OF THE REVIEW OF PLAN ITEM 3.6b: port-RANGE refusals were mapped to `ConfigIssue::WrongType`, BYPASSING the purpose-built `ConfigIssue::PortOutOfRange(i64)` variant that `core/src/main.rs` ALREADY renders ("the configured port {value} cannot be bound").
+    // BOTH spellings of an unbindable port — the port INSIDE `core.address` and the KEY `core.port` — come back as `PortOutOfRange` carrying THE PORT ITSELF; the wrong-TYPE reading keeps naming the KEY (asserted below on the OTHER edge, a non-numeric port text).
     let dir = scratch_dir("an_unbindable_configuration_port_is_the_typed_port_issue_carrying_the_port_not_a_wrong_type".to_string());
     match std::fs::write(
         &dir.join(CONFIG_FILE_NAME.to_string()),
@@ -2492,22 +2245,8 @@ fn an_unbindable_configuration_port_is_the_typed_port_issue_carrying_the_port_no
 
 #[test]
 fn the_lock_reading_is_typed_absent_unreadable_or_malformed_and_never_a_bare_none() {
-    // THE FINDING OF THE REVIEW OF PLAN ITEM 3.6b: `read_lock` SWALLOWED
-    // EVERY read failure into `(None, [])`, so an EXISTING-but-UNREADABLE
-    // lock read as ABSENT — and per `architecture.md` ("Interface start-up
-    // (connect or spawn)") ABSENT means
-    // "start a daemon", while the same section says "If a lock file exists,
-    // the interface connects and sends the handshake" and names the
-    // UNREADABLE case outright: an unreadable lock is neither an absent one
-    // nor a failed handshake, and it starts no daemon.
-    // The THREE readings are DISTINCT here: a FRESH dir is [`LockReading::Absent`]
-    // (ONLY `NotFound` reads that way); a `core.lock` that is a DIRECTORY
-    // (`std::io`'s `IsADirectory`, the file EXISTS) is
-    // [`LockReading::Unreadable`] carrying the kind AND the OS's OWN message
-    // — NEVER Absent; readable-but-REFUSED text is
-    // [`LockReading::Malformed`], and a refusal that still carried the
-    // NONCE keeps the PARTIAL record (the sibling gate handshakes through
-    // it), while a missing value holds NO record at all.
+    // THE FINDING OF THE REVIEW OF PLAN ITEM 3.6b: `read_lock` SWALLOWED EVERY read failure into `(None, [])`, so an EXISTING-but-UNREADABLE lock read as ABSENT — and per `architecture.md` ("Interface start-up (connect or spawn)") ABSENT means "start a daemon", while the same section says "If a lock file exists, the interface connects and sends the handshake" and names the UNREADABLE case outright: an unreadable lock is neither an absent one nor a failed handshake, and it starts no daemon.
+    // The THREE readings are DISTINCT here: a FRESH dir is [`LockReading::Absent`] (ONLY `NotFound` reads that way); a `core.lock` that is a DIRECTORY (`std::io`'s `IsADirectory`, the file EXISTS) is [`LockReading::Unreadable`] carrying the kind AND the OS's OWN message — NEVER Absent; readable-but-REFUSED text is [`LockReading::Malformed`], and a refusal that still carried the NONCE keeps the PARTIAL record (the sibling gate handshakes through it), while a missing value holds NO record at all.
     let dir = scratch_dir(
         "the_lock_reading_is_typed_absent_unreadable_or_malformed_and_never_a_bare_none"
             .to_string(),
@@ -2624,10 +2363,8 @@ fn the_lock_reading_is_typed_absent_unreadable_or_malformed_and_never_a_bare_non
 
 #[test]
 fn plugins_from_config_missing_file() {
-    // Plan item 4.4b (user decision G3): NO `phin.toml` at all is NOT a
-    // complaint — the plugin-less run of `plugin-protocol.md`'s "Process
-    // lifecycle" is the default, exactly like the absent endpoint defaults to
-    // the documented address. Empty list, empty issue list.
+    // Plan item 4.4b (user decision G3): NO `phin.toml` at all is NOT a complaint — the plugin-less run of `plugin-protocol.md`'s "Process lifecycle" is the default, exactly like the absent endpoint defaults to the documented address.
+    // Empty list, empty issue list.
     let dir = scratch_dir("plugins_from_config_missing_file".to_string());
     let held = plugins_from_config(&dir);
     assert!(held.0.len() == 0, "no file means no plugins: {:?}", held.0);
@@ -2785,13 +2522,8 @@ fn plugin_program_issue_reports_a_directory_as_missing() {
 
 #[test]
 fn plugin_program_path_rule_is_shared() {
-    // The ONE path rule BOTH plugin kinds share — moved here from
-    // `importer_host` by the fix of issue #2 with behaviour IDENTICAL: a
-    // RELATIVE entry resolves against the DATA DIRECTORY
-    // (`data-files.md`, "Configuration (TOML)"), an ABSOLUTE one is kept as
-    // given. And [`plugin_program_issue`] checks EXACTLY this path — it never
-    // re-joins
-    // an absolute entry under the data directory.
+    // The ONE path rule BOTH plugin kinds share — moved here from `importer_host` by the fix of issue #2 with behaviour IDENTICAL: a RELATIVE entry resolves against the DATA DIRECTORY (`data-files.md`, "Configuration (TOML)"), an ABSOLUTE one is kept as given.
+    // And [`plugin_program_issue`] checks EXACTLY this path — it never re-joins an absolute entry under the data directory.
     let dir = scratch_dir("plugin_program_path_rule_is_shared".to_string());
     assert!(
         plugin_program_path("./x", &dir) == dir.join("./x").to_string_lossy().to_string(),
@@ -2832,14 +2564,8 @@ fn plugin_program_path_rule_is_shared() {
 
 #[test]
 fn a_core_section_that_is_not_a_table_carries_the_section_name_in_both_endpoint_resolvers() {
-    // The PRODUCER-side pin no rendered sentence can cover: the `core` SECTION of
-    // `phin.toml` that is NOT A TABLE pushes `ConfigIssue::WrongType` whose
-    // carried text IS THE SECTION NAME `core` — the NAME of the item refused, not
-    // the name of a key. BOTH resolvers that read the `core` table push it
-    // (`endpoint_from_config` refuses the endpoint entirely,
-    // `idle_timeout_or_default` PAIRS its default with the complaint so that
-    // `transport::daemon_settings` refuses the whole setting and that paired
-    // default is NEVER used).
+    // The PRODUCER-side pin no rendered sentence can cover: the `core` SECTION of `phin.toml` that is NOT A TABLE pushes `ConfigIssue::WrongType` whose carried text IS THE SECTION NAME `core` — the NAME of the item refused, not the name of a key.
+    // BOTH resolvers that read the `core` table push it (`endpoint_from_config` refuses the endpoint entirely, `idle_timeout_or_default` PAIRS its default with the complaint so that `transport::daemon_settings` refuses the whole setting and that paired default is NEVER used).
     let dir = scratch_dir(
         "a_core_section_that_is_not_a_table_carries_the_section_name_in_both_endpoint_resolvers"
             .to_string(),
@@ -2903,12 +2629,8 @@ fn a_core_section_that_is_not_a_table_carries_the_section_name_in_both_endpoint_
 
 #[test]
 fn a_malformed_plugin_list_complaint_names_the_key_that_faulted_in_both_plugin_resolvers() {
-    // The PRODUCER-side pin of the two plugin resolvers: `PluginsNotStrings` is
-    // the variant, and the text it CARRIES names WHICH of the two plugin keys of
-    // `data-files.md` ("Configuration (TOML)") faulted and WHICH shape rule it
-    // broke — the SHAPE rule of the LIST (not an ARRAY of path strings at all) or
-    // of one ENTRY (not a STRING, index counted from ZERO). The existing tests of
-    // the route pin the variant and that a text exists; this one pins the text.
+    // The PRODUCER-side pin of the two plugin resolvers: `PluginsNotStrings` is the variant, and the text it CARRIES names WHICH of the two plugin keys of `data-files.md` ("Configuration (TOML)") faulted and WHICH shape rule it broke — the SHAPE rule of the LIST (not an ARRAY of path strings at all) or of one ENTRY (not a STRING, index counted from ZERO).
+    // The existing tests of the route pin the variant and that a text exists; this one pins the text.
     let dir = scratch_dir(
         "a_malformed_plugin_list_complaint_names_the_key_that_faulted_in_both_plugin_resolvers"
             .to_string(),

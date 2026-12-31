@@ -1,21 +1,11 @@
 //! The classifier layer of the decision model (issue #16, D30): one scored
 //! category for every text the rules and overrides left `Unknown`.
 //!
-//! A [`Classifier`] holds the sentence embeddings of EVERY node of the
-//! category tree — one text per node, the node's colon-path segments joined
-//! by single spaces (`"food:supermarket"` → `"food supermarket"`, a root
-//! simply its own name) — encoded ONCE at load time through the
-//! [`SentenceEncoder`] of [`super::sentence_encoder`], the one and only
-//! candle call site (D26). [`CategoryScorer::score`] encodes one text and
-//! answers the best-matching node path with its cosine similarity: the two
-//! sides are L2-normalized embeddings, so the DOT PRODUCT is the cosine, and
-//! a NaN score collapses to `0.0` rather than poisoning the comparison.
+//! A [`Classifier`] holds the sentence embeddings of EVERY node of the category tree — one text per node, the node's colon-path segments joined by single spaces (`"food:supermarket"` → `"food supermarket"`, a root simply its own name) — encoded ONCE at load time through the [`SentenceEncoder`] of [`super::sentence_encoder`], the one and only candle call site (D26).
+//! [`CategoryScorer::score`] encodes one text and answers the best-matching node path with its cosine similarity: the two sides are L2-normalized embeddings, so the DOT PRODUCT is the cosine, and a NaN score collapses to `0.0` rather than poisoning the comparison.
 //!
-//! The [`EncoderLike`] seam carries a batched `encode_batch` besides
-//! `encode_text` (issue #20): a DEFAULTED method, one text at a time unless
-//! the implementor offers a real batch. The scoring side of the seam —
-//! [`CategoryScorer::score_batch`] below — reaches it through
-//! [`Classifier::score_batch`]'s chunking.
+//! The [`EncoderLike`] seam carries a batched `encode_batch` besides `encode_text` (issue #20): a DEFAULTED method, one text at a time unless the implementor offers a real batch.
+//! The scoring side of the seam — [`CategoryScorer::score_batch`] below — reaches it through [`Classifier::score_batch`]'s chunking.
 //!
 //! BATCHED SCORING (issue #20): [`CategoryScorer::score_batch`] answers a
 //! WHOLE list of texts at once — the [`Classifier`] override cuts them into
@@ -34,11 +24,8 @@
 //! through the batch path above and lands in the cache. The sidecar's
 //! `# identity:` stamp covers the model id and EVERY digest of its registry
 //! entry (decision 4), so a model swap invalidates wholesale, and the
-//! category itself stays derived on every read (decision 1, R003/R004
-//! untouched): the cache holds no answer, no path, no threshold. The write
-//! is the full atomic rewrite of decision 10 —
-//! [`CategoryScorer::persist_cache`] — and it happens only after a command
-//! that actually encoded something.
+//! category itself stays derived on every read (decision 1, R003/R004 untouched): the cache holds no answer, no path, no threshold.
+//! The write is the full atomic rewrite of decision 10 — [`CategoryScorer::persist_cache`] — and it happens only after a command that actually encoded something.
 //!
 //! THE PRECEDENCE (D30, spelled out where it is enforced): the classifier
 //! runs LAST, after override and rule, and only for [`crate::domain::
@@ -47,19 +34,11 @@
 //! and NEVER STORED (R003/R004 survive: the model never writes a rule, an
 //! override or any other byte; [`super::learn`] is untouched).
 //!
-//! THE GATE: the score travels UNGATED up to the view, which compares it
-//! against the `classifier.threshold` of the configuration with `>=`
-//! (D18's default 0.4). Below the threshold the row simply stays `Unknown`
-//! — `unknown` IS the model's "none" option (D30).
+//! THE GATE: the score travels UNGATED up to the view, which compares it against the `classifier.threshold` of the configuration with `>=` (D18's default 0.4).
+//! Below the threshold the row simply stays `Unknown` — `unknown` IS the model's "none" option (D30).
 //!
-//! NO CONFIG, NO MODEL (D17): [`enabled`] answers the configured registry id
-//! or [`None`], and a `None` classifier means the view is rules-and-overrides
-//! only, exactly as before this module existed. A model that CANNOT be loaded
-//! (missing cache, corrupt files) is the plain-text error the caller warns
-//! and continues with — the classifier never downloads (the session's FIRST
-//! classifier use does, T11's lazy fetch in
-//! [`crate::protocol::analysis_work::AnalysisWork::classifier_for`], never
-//! at core start-up), never panics, and never blocks the rules.
+//! NO CONFIG, NO MODEL (D17): [`enabled`] answers the configured registry id or [`None`], and a `None` classifier means the view is rules-and-overrides only, exactly as before this module existed.
+//! A model that CANNOT be loaded (missing cache, corrupt files) is the plain-text error the caller warns and continues with — the classifier never downloads (the session's FIRST classifier use does, T11's lazy fetch in [`crate::protocol::analysis_work::AnalysisWork::classifier_for`], never at core start-up), never panics, and never blocks the rules.
 
 use std::path::Path;
 use std::path::PathBuf;
@@ -83,16 +62,11 @@ pub trait CategoryScorer: Send + Sync {
     /// caller leaves the row `Unknown` in every `None` case.
     fn score(&self, text: &str) -> Option<(String, f64)>;
 
-    /// The batch fast path (issue #20): the answers for `texts`, the order
-    /// of results mirroring the order of `texts` — position `i` of the
-    /// answer is exactly what `score(&texts[i])` answers. The DEFAULT is
-    /// one text at a time, so a scorer owes an implementor of the seam
-    /// nothing; [`Self::score_batch`] of [`Classifier`] is the real batch.
+    /// The batch fast path (issue #20): the answers for `texts`, the order of results mirroring the order of `texts` — position `i` of the answer is exactly what `score(&texts[i])` answers.
+    /// The DEFAULT is one text at a time, so a scorer owes an implementor of the seam nothing; [`Self::score_batch`] of [`Classifier`] is the real batch.
     ///
-    /// `report` (issue #21, D1-A) hears `(done, total)` once per text as it
-    /// RESOLVES — resolution, not success: a text answering `None` still
-    /// advances `done`, and `total` is the same `texts.len()` on every
-    /// report. The DEFAULT reports per position.
+    /// `report` (issue #21, D1-A) hears `(done, total)` once per text as it RESOLVES — resolution, not success: a text answering `None` still advances `done`, and `total` is the same `texts.len()` on every report.
+    /// The DEFAULT reports per position.
     fn score_batch(
         &self,
         texts: &[String],
@@ -107,14 +81,8 @@ pub trait CategoryScorer: Send + Sync {
         return answers;
     }
 
-    /// Persist what the scorer regenerates (issue #20, decision 10): the
-    /// DEFAULT is "the scorer regenerates nothing", so a scorer that caches
-    /// nothing owes its caller nothing. The write of a cache that MUST be
-    /// rewritten is the full atomic rewrite of decision 10 — never
-    /// incremental, never twice in one command — and the returned text is
-    /// the complaint the caller warns and continues with: a cache that
-    /// cannot be written costs the NEXT run its encoding time, never a
-    /// command.
+    /// Persist what the scorer regenerates (issue #20, decision 10): the DEFAULT is "the scorer regenerates nothing", so a scorer that caches nothing owes its caller nothing.
+    /// The write of a cache that MUST be rewritten is the full atomic rewrite of decision 10 — never incremental, never twice in one command — and the returned text is the complaint the caller warns and continues with: a cache that cannot be written costs the NEXT run its encoding time, never a command.
     fn persist_cache(&self) -> Result<(), String> {
         return Ok(());
     }
@@ -138,10 +106,8 @@ pub trait EncoderLike: Send + Sync {
 
     /// The embeddings of MANY texts at once, in the order of `texts` (issue
     /// #20): the batched fast path an encoder offers when one forward can
-    /// carry a whole batch. The DEFAULT is one text at a time, so an
-    /// implementor owes it nothing; the vectors it returns are the very
-    /// vectors `encode_text` returns per text, and an empty slice is the
-    /// empty answer, never an error.
+    /// carry a whole batch.
+    /// The DEFAULT is one text at a time, so an implementor owes it nothing; the vectors it returns are the very vectors `encode_text` returns per text, and an empty slice is the empty answer, never an error.
     fn encode_batch(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, String> {
         return texts
             .iter()
@@ -217,11 +183,8 @@ impl Classifier {
 
     /// The load on the ENCODER SEAM: every tree node encoded exactly once,
     /// in the walk order of [`every_path`], with NO cache at all — the cache-
-    /// free shape every classifier test of this module drives. An encoder
-    /// that refuses a node fails the whole load — a classifier scoring
-    /// against a PARTIAL tree is a silent mis-scoring, and the caller's
-    /// warn-and-continue handles one error text just as it handles the
-    /// encoder's own.
+    /// free shape every classifier test of this module drives.
+    /// An encoder that refuses a node fails the whole load — a classifier scoring against a PARTIAL tree is a silent mis-scoring, and the caller's warn-and-continue handles one error text just as it handles the encoder's own.
     pub fn with_encoder(
         encoder: Arc<dyn EncoderLike>,
         tree: &category::Tree,
@@ -236,12 +199,8 @@ impl Classifier {
         );
     }
 
-    /// The load on the ENCODER SEAM WITH the sidecar: [`Self::with_encoder`]
-    /// plus the persisted embedding cache of the store below `data_dir`
-    /// stamped by the registry identity of `model_id` (decision 4). The
-    /// sidecar is READ, missing file or mismatched stamp ⇒ empty cache
-    /// (decisions 4/5), and an id the registry does not list ⇒ NO cache path
-    /// at all, scoring exactly as it always scored.
+    /// The load on the ENCODER SEAM WITH the sidecar: [`Self::with_encoder`] plus the persisted embedding cache of the store below `data_dir` stamped by the registry identity of `model_id` (decision 4).
+    /// The sidecar is READ, missing file or mismatched stamp ⇒ empty cache (decisions 4/5), and an id the registry does not list ⇒ NO cache path at all, scoring exactly as it always scored.
     pub fn with_encoder_cached(
         encoder: Arc<dyn EncoderLike>,
         tree: &category::Tree,
@@ -273,11 +232,8 @@ impl Classifier {
         return Classifier::assemble(encoder, tree, cache, cache_path, on_node);
     }
 
-    /// The shared body of both constructors: the tree embeddings, and the
-    /// width the FIRST of them fixes. `on_node` (issue #21, D10-B) hears
-    /// `(done, total)` after each SUCCESSFUL node encode, `total` fixed at
-    /// [`every_path`]'s length BEFORE the first encode; a refusing encode
-    /// aborts the load as ever, the reported events staying partial.
+    /// The shared body of both constructors: the tree embeddings, and the width the FIRST of them fixes.
+    /// `on_node` (issue #21, D10-B) hears `(done, total)` after each SUCCESSFUL node encode, `total` fixed at [`every_path`]'s length BEFORE the first encode; a refusing encode aborts the load as ever, the reported events staying partial.
     fn assemble(
         encoder: Arc<dyn EncoderLike>,
         tree: &category::Tree,
@@ -342,13 +298,8 @@ impl CategoryScorer for Classifier {
 
     /// The batched fast path of issue #20: the non-empty texts are encoded
     /// in chunks of [`SCORE_BATCH_CHUNK`] through [`EncoderLike::encode_batch`]
-    /// (NEVER one at a time — 100 texts are TWO encoder calls, 64 + 36), and
-    /// every vector runs the very same [`Self::best`] scan `score` uses, so
-    /// the answer at index `i` is exactly `score(&texts[i])`. An empty text
-    /// answers [`None`] at its position WITHOUT reaching the encoder, and a
-    /// chunk the encoder refuses answers [`None`] for EVERY text of that
-    /// chunk — the same voice as `score`'s encoder-error [`None`], and the
-    /// positions never shift.
+    /// (NEVER one at a time — 100 texts are TWO encoder calls, 64 + 36), and every vector runs the very same [`Self::best`] scan `score` uses, so the answer at index `i` is exactly `score(&texts[i])`.
+    /// An empty text answers [`None`] at its position WITHOUT reaching the encoder, and a chunk the encoder refuses answers [`None`] for EVERY text of that chunk — the same voice as `score`'s encoder-error [`None`], and the positions never shift.
     ///
     /// The persisted sidecar of issue #20 (decision 1) runs in FRONT of the
     /// batch: a text the sidecar already encoded is dotted from its stored
@@ -357,11 +308,8 @@ impl CategoryScorer for Classifier {
     /// sidecar — while a chunk the encoder refuses enters NOTHING, so a
     /// failing text stays the re-encodable miss it always was.
     ///
-    /// `report` (issue #21, D1-A) fires once per RESOLVED position — cache
-    /// hits and deduped duplicates alike, and the positions of a chunk the
-    /// encoder refused too (resolution, not success) — `total` being
-    /// `texts.len()` on every call. The early return on an empty tree reports
-    /// nothing.
+    /// `report` (issue #21, D1-A) fires once per RESOLVED position — cache hits and deduped duplicates alike, and the positions of a chunk the encoder refused too (resolution, not success) — `total` being `texts.len()` on every call.
+    /// The early return on an empty tree reports nothing.
     fn score_batch(
         &self,
         texts: &[String],
@@ -384,12 +332,8 @@ impl CategoryScorer for Classifier {
                 wanted.push((position, text.as_str()));
             }
         }
-        // THE CACHE SPLIT (issue #20, decision 1): a text the sidecar
-        // already encoded is dotted from the STORED vector — zero encoder
-        // calls — and only the misses below reach the batched encoder.
-        // Without a sidecar (the cache-free classifier of `with_encoder`, or
-        // an unlistable model id) NOTHING is deduped and NOTHING is stored:
-        // the T2 shape, text for text.
+        // THE CACHE SPLIT (issue #20, decision 1): a text the sidecar already encoded is dotted from the STORED vector — zero encoder calls — and only the misses below reach the batched encoder.
+        // Without a sidecar (the cache-free classifier of `with_encoder`, or an unlistable model id) NOTHING is deduped and NOTHING is stored: the T2 shape, text for text.
         let cached = self.cache_path.is_some();
         // `(key, text, positions)` of the texts that DO reach the encoder:
         // one entry per distinct key, every position of that key answered by
@@ -466,11 +410,8 @@ impl CategoryScorer for Classifier {
         return answers;
     }
 
-    /// The full atomic rewrite of decision 10: the WHOLE sidecar, through
-    /// [`super::fs_atomic`] (the single owner of atomicity), and ONLY when
-    /// this command encoded something. A cache-free classifier (no path) or
-    /// a clean one (no miss) writes not one byte; the failure of a write is
-    /// the plain text the caller warns and continues with.
+    /// The full atomic rewrite of decision 10: the WHOLE sidecar, through [`super::fs_atomic`] (the single owner of atomicity), and ONLY when this command encoded something.
+    /// A cache-free classifier (no path) or a clean one (no miss) writes not one byte; the failure of a write is the plain text the caller warns and continues with.
     fn persist_cache(&self) -> Result<(), String> {
         let path = match &self.cache_path {
             None => {
@@ -606,8 +547,8 @@ fn every_path(tree: &category::Tree) -> Vec<String> {
 }
 
 // ============================================================================
-// Tests: a stub encoder and a stub scorer — no model file, no candle. The
-// REAL model is pinned by the ignored test at the END of this module.
+// Tests: a stub encoder and a stub scorer — no model file, no candle.
+// The REAL model is pinned by the ignored test at the END of this module.
 // ============================================================================
 
 #[cfg(test)]
@@ -786,12 +727,9 @@ fn fixture_tree() -> category::Tree {
     }
 }
 
-/// The stub encoder: a fixed table `text → vector`, RECORDING every text it
-/// was asked for. A text off the table embeds as the all-zero vector. The
-/// batch side (T2's tests) RECORDS every chunk it is asked for and mimics
-/// the trait's DEFAULT body exactly — one `encode_text` per text — so the
-/// chunk CALLS and the per-text CALLS are both countable; [`StubEncoder::new_failing`]
-/// hands the refusal of a whole batch.
+/// The stub encoder: a fixed table `text → vector`, RECORDING every text it was asked for.
+/// A text off the table embeds as the all-zero vector.
+/// The batch side (T2's tests) RECORDS every chunk it is asked for and mimics the trait's DEFAULT body exactly — one `encode_text` per text — so the chunk CALLS and the per-text CALLS are both countable; [`StubEncoder::new_failing`] hands the refusal of a whole batch.
 #[cfg(test)]
 struct StubEncoder {
     table: Vec<(String, Vec<f32>)>,
@@ -860,10 +798,8 @@ impl EncoderLike for StubEncoder {
         return Ok(vec![0.0f32; 1]);
     }
 
-    /// The counting batch of T2's tests: every chunk is RECORDED, then the
-    /// very body the trait's DEFAULT answers runs on — one `encode_text`
-    /// call per text, in the order asked — so the per-text asks of the
-    /// default path stay visible. A `new_failing` stub refuses every batch.
+    /// The counting batch of T2's tests: every chunk is RECORDED, then the very body the trait's DEFAULT answers runs on — one `encode_text` call per text, in the order asked — so the per-text asks of the default path stay visible.
+    /// A `new_failing` stub refuses every batch.
     fn encode_batch(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, String> {
         let chunk: Vec<String> = texts.iter().map(|one| one.to_string()).collect();
         match self.batches.lock() {
@@ -1094,7 +1030,8 @@ fn score_batch_reports_every_resolved_position_honour_by_honour() {
     // RESOLVED position — resolution, not success. CACHE HITS resolve without
     // reaching the encoder and still report; a REFUSED chunk's positions are
     // resolved (`None` answers) and still report; a DUPLICATE text shares one
-    // encode but reports per position. `total` is `texts.len()` throughout.
+    // encode but reports per position.
+    // `total` is `texts.len()` throughout.
     let tree = fixture_tree();
     let scratch = scratch_dir("score_batch_reports_positions");
     // (a) The CACHE-HIT-ONLY case: the sidecar answers every text, ZERO
@@ -1450,11 +1387,8 @@ fn score_batch_of_a_hundred_texts_asks_two_chunks() {
 
 #[test]
 fn score_batch_keeps_empty_positions_and_refused_chunks_at_none() {
-    // T2's edge cases at the batch fast path: an EMPTY (or blank) text
-    // inside a batch answers `None` at ITS position and never reaches the
-    // encoder, and a chunk the encoder refuses answers `None` for EVERY
-    // text of that chunk — the same voice as `score`'s encoder-error
-    // `None`. Neither shifts any other position.
+    // T2's edge cases at the batch fast path: an EMPTY (or blank) text inside a batch answers `None` at ITS position and never reaches the encoder, and a chunk the encoder refuses answers `None` for EVERY text of that chunk — the same voice as `score`'s encoder-error `None`.
+    // Neither shifts any other position.
     let tree = fixture_tree();
     let mut table: Vec<(String, Vec<f32>)> = fixture_category_texts()
         .into_iter()
@@ -1539,10 +1473,8 @@ fn enabled_names_the_configured_model_or_nothing() {
 
 /// The stub encoder that offers NO batch of its own: every ask lands in the
 /// trait's DEFAULT [`EncoderLike::encode_batch`] body, which the counting
-/// [`StubEncoder::encode_batch`] override otherwise shadows (the T2 review's
-/// carry-over). The delegation keeps the per-text asks of the DEFAULT body
-/// countable — and the batch recorder stays EMPTY, which is the proof that
-/// the default body ran.
+/// [`StubEncoder::encode_batch`] override otherwise shadows (the T2 review's carry-over).
+/// The delegation keeps the per-text asks of the DEFAULT body countable — and the batch recorder stays EMPTY, which is the proof that the default body ran.
 #[cfg(test)]
 struct DefaultBatchEncoder {
     inner: std::sync::Arc<StubEncoder>,
@@ -1663,10 +1595,8 @@ fn the_default_batch_body_still_encodes_one_text_at_a_time() {
 
 #[test]
 fn a_second_load_encodes_nothing_the_store_already_encoded() {
-    // THE point of issue #20 (decision 1): the 32-minute encoding pass
-    // happens ONCE per (store, model). The first classifier encodes its
-    // queries and persists the sidecar; the SECOND load into the SAME store
-    // answers the very same texts with ZERO encoder asks.
+    // THE point of issue #20 (decision 1): the 32-minute encoding pass happens ONCE per (store, model).
+    // The first classifier encodes its queries and persists the sidecar; the SECOND load into the SAME store answers the very same texts with ZERO encoder asks.
     let tree = fixture_tree();
     let scratch = scratch_dir("second_load_encodes_nothing");
     let first = std::sync::Arc::new(StubEncoder::new(aimed_table()));
@@ -1742,12 +1672,8 @@ fn a_second_load_encodes_nothing_the_store_already_encoded() {
 
 #[test]
 fn a_changed_threshold_needs_not_one_encoding() {
-    // Decision 1's WHOLE point: the threshold gates the DOT PRODUCT, and the
-    // dot product runs on the cached vectors — the gate itself lives in
-    // [`super::view::read_view_with`], so a threshold the user tunes re-dots
-    // the SAME sidecar and costs ZERO encodes. Pinned here as the classifier
-    // half: a second load answers the identical scores for the identical
-    // texts, without ever asking the encoder.
+    // Decision 1's WHOLE point: the threshold gates the DOT PRODUCT, and the dot product runs on the cached vectors — the gate itself lives in [`super::view::read_view_with`], so a threshold the user tunes re-dots the SAME sidecar and costs ZERO encodes.
+    // Pinned here as the classifier half: a second load answers the identical scores for the identical texts, without ever asking the encoder.
     let tree = fixture_tree();
     let scratch = scratch_dir("changed_threshold_needs_no_encoding");
     let first = std::sync::Arc::new(StubEncoder::new(aimed_table()));
@@ -2485,14 +2411,9 @@ fn fixture_texts() -> Vec<String> {
     ];
 }
 
-/// This module's production route against the REAL default model: the
-/// ignored run of T5's brief (D26's verification hook). IGNORED on purpose
-/// (the workspace gate never loads a model); run it manually with
-/// `cargo test --workspace -- --ignored`. It fetches the pinned cache
-/// through [`super::model_store::ensure_model```] (the T4 route, warm cache
-/// after the FIRST run), loads the encoder, embeds the fixture tree, then
-/// scores ~20 German and English bank-description texts, printing the
-/// per-text latency and the top match.
+/// This module's production route against the REAL default model: the ignored run of T5's brief (D26's verification hook).
+/// IGNORED on purpose (the workspace gate never loads a model); run it manually with `cargo test --workspace -- --ignored`.
+/// It fetches the pinned cache through [`super::model_store::ensure_model```] (the T4 route, warm cache after the FIRST run), loads the encoder, embeds the fixture tree, then scores ~20 German and English bank-description texts, printing the per-text latency and the top match.
 #[test]
 #[ignore]
 fn measures_multilingual_model_on_fixture_text() {
@@ -2560,19 +2481,10 @@ fn measures_multilingual_model_on_fixture_text() {
     );
 }
 
-/// The cache's OWN production route against the REAL default model: the
-/// ignored run the issue-#20 plan names as the manual-observable ("the
-/// second `Classifier::load` prints zero encoding latency for cached
-/// texts"). IGNORED on purpose (the workspace gate never loads a model);
-/// run it manually with
-/// `cargo test -p core -- --ignored the_persisted_sidecar_answers_the_second_real_model_load`.
-/// It ensures the pinned cache, loads the REAL classifier, encodes the
-/// fixture texts in ONE batch (the 32-minute pass of issue #20, printed),
-/// persists the sidecar, and loads AGAIN: the second load dots the STORED
-/// vectors and prints a latency that is not a number a human confuses with
-/// an encoding pass. The equality pin is decision 16's safe half: the
-/// `Display`/`FromStr` round trip restores the VERY vectors the first batch
-/// produced, so the scores agree exactly.
+/// The cache's OWN production route against the REAL default model: the ignored run the issue-#20 plan names as the manual-observable ("the second `Classifier::load` prints zero encoding latency for cached texts").
+/// IGNORED on purpose (the workspace gate never loads a model); run it manually with `cargo test -p core -- --ignored the_persisted_sidecar_answers_the_second_real_model_load`.
+/// It ensures the pinned cache, loads the REAL classifier, encodes the fixture texts in ONE batch (the 32-minute pass of issue #20, printed), persists the sidecar, and loads AGAIN: the second load dots the STORED vectors and prints a latency that is not a number a human confuses with an encoding pass.
+/// The equality pin is decision 16's safe half: the `Display`/`FromStr` round trip restores the VERY vectors the first batch produced, so the scores agree exactly.
 #[test]
 #[ignore]
 fn the_persisted_sidecar_answers_the_second_real_model_load() {

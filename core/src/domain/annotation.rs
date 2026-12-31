@@ -1,55 +1,43 @@
 //! The annotation record: a note attached to a transaction, with provenance
 //! and a confidence value.
 //!
-//! An annotation is what the mail side knows about a payment before the link
-//! to a transaction is decided: the extracted text, the purchased items, the
-//! mbox it came from, and how sure the automatic link is. Mail data never
-//! creates a transaction (rule R002); it only ever produces annotations that
-//! point at one.
+//! An annotation is what the mail side knows about a payment before the link to a transaction is decided: the extracted text, the purchased items, the mbox it came from, and how sure the automatic link is.
+//! Mail data never creates a transaction (rule R002); it only ever produces annotations that point at one.
 //!
-//! The CSV rendering (annotations.csv columns `id;ref;text;items;source;confidence`)
-//! keeps `items` as one `|`-separated string, while the domain — and the JSON
-//! plugin protocol — keep it as a list. [`crate::domain::annotation::from_parts`] reads
-//! the CSV form, [`crate::domain::annotation::items_to_text`] writes it back.
+//! The CSV rendering (annotations.csv columns `id;ref;text;items;source;confidence`) keeps `items` as one `|`-separated string, while the domain — and the JSON plugin protocol — keep it as a list.
+//! [`crate::domain::annotation::from_parts`] reads the CSV form, [`crate::domain::annotation::items_to_text`] writes it back.
 //!
-//! Inside `items` only, `\` is an escape character: `\|` denotes a literal `|`
-//! and `\\` a literal `\`; every other sequence denotes itself (see
-//! [`crate::domain::annotation::items_to_text`] and
-//! [`crate::domain::annotation::from_parts`] — GitHub issue #6). No other column is
-//! escaped: the outer CSV codec quotes `;` and `"`, and a `|` inside `text` or
-//! `source` is harmless there because those columns never split on `|`.
+//! Inside `items` only, `\` is an escape character: `\|` denotes a literal `|` and `\\` a literal `\`; every other sequence denotes itself (see [`crate::domain::annotation::items_to_text`] and [`crate::domain::annotation::from_parts`] — GitHub issue #6).
+//! No other column is escaped: the outer CSV codec quotes `;` and `"`, and a `|` inside `text` or `source` is harmless there because those columns never split on `|`.
 //!
 //! Confidence is stored as a plain `f64`. That is deliberate: confidence is a
 //! bounded heuristic measure between 0 and 1, not money, so it never takes part
 //! in an exact sum and never needs the `i64` minor-unit representation that
-//! [`crate::domain::money`] uses. The plugin protocol already carries it as a JSON
-//! decimal. A fixed-point integer representation was the alternative and was
-//! not chosen; [`crate::domain::annotation::clamp_confidence`] keeps the value inside
-//! `0…1` on construction, so out-of-range input cannot leak into the model.
+//! [`crate::domain::money`] uses.
+//! The plugin protocol already carries it as a JSON decimal.
+//! A fixed-point integer representation was the alternative and was not chosen; [`crate::domain::annotation::clamp_confidence`] keeps the value inside `0…1` on construction, so out-of-range input cannot leak into the model.
 
 /// An annotation record: its own id, the transaction it refers to (possibly
 /// none), the extracted text, the purchased items, its provenance and its
 /// confidence.
 #[derive(Debug)]
 pub struct Annotation {
-    /// The annotation's own content hash (hex, optionally `#N`). Computed by a
-    /// later plan item; here it is an opaque string.
+    /// The annotation's own content hash (hex, optionally `#N`).
+    /// Computed by a later plan item; here it is an opaque string.
     pub id: String,
-    /// The transaction id this annotation refers to. EMPTY means the annotation
-    /// is orphan/pending and is not linked. A NON-empty ref may equally name a
-    /// transaction id that does not exist: the domain has no transaction table
-    /// to check against, so both orphan forms are representable and linking is
-    /// decided elsewhere.
+    /// The transaction id this annotation refers to.
+    /// EMPTY means the annotation is orphan/pending and is not linked.
+    /// A NON-empty ref may equally name a transaction id that does not exist: the domain has no transaction table to check against, so both orphan forms are representable and linking is decided elsewhere.
     pub r#ref: String,
     /// The annotation text as extracted from the mail.
     pub text: String,
-    /// Purchased items, one per entry; may be empty. The CSV form joins them
-    /// with `|`, escaping a literal `|` as `\|` and a literal `\` as `\\`.
+    /// Purchased items, one per entry; may be empty.
+    /// The CSV form joins them with `|`, escaping a literal `|` as `\|` and a literal `\` as `\\`.
     pub items: Vec<String>,
     /// Provenance: the mbox file and folder the annotation came from.
     pub source: String,
-    /// Link confidence, clamped to `0…1`. Low confidence means the link stays
-    /// pending for the user to confirm or reject.
+    /// Link confidence, clamped to `0…1`.
+    /// Low confidence means the link stays pending for the user to confirm or reject.
     pub confidence: f64,
 }
 
@@ -73,16 +61,12 @@ pub fn clamp_confidence(value: f64) -> f64 {
 
 /// Build an annotation from the annotations.csv column values.
 ///
-/// `items_joined` is the `|`-separated CSV text: an empty string yields an
-/// EMPTY item list (not one empty item), a trailing `|` yields no phantom item,
-/// and whitespace around each item is trimmed. `confidence` is passed through
-/// [`crate::domain::annotation::clamp_confidence`].
+/// `items_joined` is the `|`-separated CSV text: an empty string yields an EMPTY item list (not one empty item), a trailing `|` yields no phantom item, and whitespace around each item is trimmed.
+/// `confidence` is passed through [`crate::domain::annotation::clamp_confidence`].
 ///
-/// The split happens on UNESCAPED `|` only. Inside `items_joined`, `\` is an
-/// escape character: `\|` decodes to a literal `|`, `\\` to a literal `\`; a
-/// `\` before any other character decodes as a literal `\` and that character
-/// keeps its meaning (so `\x` reads as `\x`, and a lone trailing `\` reads as
-/// `\`). No error is ever produced for a malformed escape.
+/// The split happens on UNESCAPED `|` only.
+/// Inside `items_joined`, `\` is an escape character: `\|` decodes to a literal `|`, `\\` to a literal `\`; a `\` before any other character decodes as a literal `\` and that character keeps its meaning (so `\x` reads as `\x`, and a lone trailing `\` reads as `\`).
+/// No error is ever produced for a malformed escape.
 pub fn from_parts(
     id: String,
     ref_id: String,
@@ -112,15 +96,11 @@ pub fn from_parts(
 
 /// Render an item list as the `|`-separated CSV text.
 ///
-/// An empty list renders as an empty string. For the lists this codec produces,
-/// [`crate::domain::annotation::from_parts`] splitting the result returns the original
-/// list.
+/// An empty list renders as an empty string.
+/// For the lists this codec produces, [`crate::domain::annotation::from_parts`] splitting the result returns the original list.
 ///
-/// Each item is escaped before joining: every `\` becomes `\\` and every `|`
-/// becomes `\|` (the only characters that gain an escape). An item list that
-/// contains no `\` and no `|` renders EXACTLY as a plain `"|"` join would —
-/// byte for byte — which keeps every existing `annotations.csv` row and every
-/// annotation id unchanged (GitHub issue #6).
+/// Each item is escaped before joining: every `\` becomes `\\` and every `|` becomes `\|` (the only characters that gain an escape).
+/// An item list that contains no `\` and no `|` renders EXACTLY as a plain `"|"` join would — byte for byte — which keeps every existing `annotations.csv` row and every annotation id unchanged (GitHub issue #6).
 pub fn items_to_text(items: Vec<String>) -> String {
     let mut text = "".to_string();
     for item in items.iter() {
@@ -146,9 +126,8 @@ fn escape_item(item: &str) -> String {
 
 /// Split the `items` column on unescaped `|` and decode the escapes.
 ///
-/// The segments are returned decoded, untrimmed and unfiltered;
-/// [`crate::domain::annotation::from_parts`] does the trimming and drops the empty
-/// ones. A `\` before anything other than `|` or `\` stays a literal `\`.
+/// The segments are returned decoded, untrimmed and unfiltered; [`crate::domain::annotation::from_parts`] does the trimming and drops the empty ones.
+/// A `\` before anything other than `|` or `\` stays a literal `\`.
 fn split_items(items_joined: &str) -> Vec<String> {
     let mut segments = Vec::<String>::new();
     let mut current = String::new();

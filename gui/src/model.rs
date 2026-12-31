@@ -19,12 +19,8 @@
 //! [`Inputs`]), and a `list-analyses` result's `analyses` entries name the
 //! drop-down choices the analyze row picks from.
 //!
-//! [`Inputs`] is the raw widget state of one frame — the text fields and the
-//! buttons the user touched — and [`UiModel::dispatch_requests`] is the ONLY
-//! reading of it: it turns a frame's state into the D1 verbs to run, each with the
-//! reason `doc/architecture/core-protocol.md` fixes for a UI command
-//! ([`REASON_USER`]). A requested button whose fields are empty is no command
-//! at all: nothing partial is ever sent.
+//! [`Inputs`] is the raw widget state of one frame — the text fields and the buttons the user touched — and [`UiModel::dispatch_requests`] is the ONLY reading of it: it turns a frame's state into the D1 verbs to run, each with the reason `doc/architecture/core-protocol.md` fixes for a UI command ([`REASON_USER`]).
+//! A requested button whose fields are empty is no command at all: nothing partial is ever sent.
 //!
 //! The rules this module cannot break, and the reviewer should look for them:
 //!
@@ -66,8 +62,8 @@ pub struct AnalysisChoice {
 
 /// One entry of the `browse` popup's listing: the name of a directory entry
 /// as the `browse` module named it, the full path to show on picking it, and
-/// whether it is a directory (a symlink counts as a file). Built by
-/// `crate::browser`, never by anything in this module.
+/// whether it is a directory (a symlink counts as a file).
+/// Built by `crate::browser`, never by anything in this module.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BrowseEntry {
     /// The entry's name, the last component of its path.
@@ -79,12 +75,8 @@ pub struct BrowseEntry {
     pub is_dir: bool,
 }
 
-/// One entry of the `assign` window's entry list: a row of the daemon's
-/// `unclassified` table (the doc section of `core-protocol` for
-/// `list-unclassified`), its cells exactly as the wire delivered them — the
-/// `date` as the canonical string, the `amount` as the integer the `money`
-/// column carries (`analysis_host::json_of_table` emits integers, never
-/// re-scaled). Built by [`UiModel::apply_event`], never by anything else.
+/// One entry of the `assign` window's entry list: a row of the daemon's `unclassified` table (the doc section of `core-protocol` for `list-unclassified`), its cells exactly as the wire delivered them — the `date` as the canonical string, the `amount` as the integer the `money` column carries (`analysis_host::json_of_table` emits integers, never re-scaled).
+/// Built by [`UiModel::apply_event`], never by anything else.
 #[derive(Debug, Clone, PartialEq)]
 pub struct UnclassifiedRow {
     /// The transaction id, the key the `set-category` command needs.
@@ -124,13 +116,8 @@ impl CategoryRow {
     }
 }
 
-/// The frame state of the `assign categories` window (D20): whether it is
-/// open, the entries the last two refreshes listed, the categories likewise,
-/// and the picked entry (`None` when none is picked, dropped by every
-/// refresh whose new list no longer holds the picked entry — the stale-rule
-/// of the plan's edge cases). The window's data is filled by
-/// [`UiModel::apply_event`] (the `tables` payloads of the two listings) and
-/// its markers by [`Inputs`]; nothing here is toolkit state.
+/// The frame state of the `assign categories` window (D20): whether it is open, the entries the last two refreshes listed, the categories likewise, and the picked entry (`None` when none is picked, dropped by every refresh whose new list no longer holds the picked entry — the stale-rule of the plan's edge cases).
+/// The window's data is filled by [`UiModel::apply_event`] (the `tables` payloads of the two listings) and its markers by [`Inputs`]; nothing here is toolkit state.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct AssignState {
     /// Whether the window is showing (the X button and the model's close
@@ -144,12 +131,8 @@ pub struct AssignState {
     pub picked: Option<usize>,
 }
 
-/// The rows of an `unclassified` table object: every row of six cells with
-/// the pinned types (`text`, `date` string, integer `money`, three `text`)
-/// becomes one [`UnclassifiedRow`]; a row of any other shape is skipped, not
-/// guessed at (the forward-compatibility rule of the other payload folds).
-/// A header-only table (no rows at all — the year that holds none) yields an
-/// empty list, the window's "nothing unclassified" line.
+/// The rows of an `unclassified` table object: every row of six cells with the pinned types (`text`, `date` string, integer `money`, three `text`) becomes one [`UnclassifiedRow`]; a row of any other shape is skipped, not guessed at (the forward-compatibility rule of the other payload folds).
+/// A header-only table (no rows at all — the year that holds none) yields an empty list, the window's "nothing unclassified" line.
 fn unclassified_rows(table: &Value) -> Vec<UnclassifiedRow> {
     let mut rows = Vec::<UnclassifiedRow>::new();
     match table.get("rows") {
@@ -252,13 +235,8 @@ fn cell_int(cells: &[Value], at: usize) -> Option<i64> {
     }
 }
 
-/// The frame state of the `browse` popup of the `import` row: whether it is
-/// open, the directory it is browsing, the directory its current `listing`
-/// came from (the refresh guard — a listing is computed by
-/// `crate::browser::list_dir` ONLY when `dir` differs from this, never per
-/// frame), the listing itself, and whether the last listing attempt failed
-/// (the popup's error row). The view owns every field; `dispatch_requests`
-/// never reads any of them.
+/// The frame state of the `browse` popup of the `import` row: whether it is open, the directory it is browsing, the directory its current `listing` came from (the refresh guard — a listing is computed by `crate::browser::list_dir` ONLY when `dir` differs from this, never per frame), the listing itself, and whether the last listing attempt failed (the popup's error row).
+/// The view owns every field; `dispatch_requests` never reads any of them.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct BrowseState {
     /// Whether the popup is showing (`false` after a pick or the X button).
@@ -305,26 +283,14 @@ pub struct ProgressSnapshot {
 /// last `analyze` exactly as the wire delivered them.
 #[derive(Debug)]
 pub struct UiModel {
-    /// What happened around the last command, one line (`done`,
-    /// `lost: <text>`, or the startup failure of the session open): the
-    /// events log carries the events themselves, the status says where the
-    /// session stands. While a command is live (T5) the line is the live
-    /// one: the `working: <verb>…` start and every `progress` line after it
-    /// (see [`UiModel::apply_event`] and [`UiModel::apply_outcome`]).
+    /// What happened around the last command, one line (`done`, `lost: <text>`, or the startup failure of the session open): the events log carries the events themselves, the status says where the session stands.
+    /// While a command is live (T5) the line is the live one: the `working: <verb>…` start and every `progress` line after it (see [`UiModel::apply_event`] and [`UiModel::apply_outcome`]).
     pub status: String,
-    /// A command forwarded to the session worker is live (T5, D5-A): set
-    /// together WITH the working status line when the Gui forwards a
-    /// frame's commands, and cleared by [`UiModel::apply_outcome`] on the
-    /// outcome of the forwarded batch. While set,
-    /// [`UiModel::dispatch_requests`] IGNORES the frame's buttons (the
-    /// pinned T5 rule: commands while busy are ignored — no cancel
-    /// plumbing exists).
+    /// A command forwarded to the session worker is live (T5, D5-A): set together WITH the working status line when the Gui forwards a frame's commands, and cleared by [`UiModel::apply_outcome`] on the outcome of the forwarded batch.
+    /// While set, [`UiModel::dispatch_requests`] IGNORES the frame's buttons (the pinned T5 rule: commands while busy are ignored — no cancel plumbing exists).
     pub busy: bool,
-    /// The latest wire `progress` frame, retained raw (T1): `None` means no
-    /// fraction is available — the command never started, the last frame
-    /// carried `total <= 0` (indeterminate), or a terminal outcome was
-    /// reached. The snapshot's fields are raw wire values; NO percentage is
-    /// computed in the model.
+    /// The latest wire `progress` frame, retained raw (T1): `None` means no fraction is available — the command never started, the last frame carried `total <= 0` (indeterminate), or a terminal outcome was reached.
+    /// The snapshot's fields are raw wire values; NO percentage is computed in the model.
     pub progress: Option<ProgressSnapshot>,
     /// Every event rendered by [`cli::render::render_event`], oldest first
     /// (D4: the same renderer the CLI and the TUI use) — a `progress` frame
@@ -339,10 +305,8 @@ pub struct UiModel {
     /// The `tables` payload of the LAST `analyze` result, as the
     /// [`serde_json::Value`] the wire carried (the view shows plain rows).
     pub last_tables: Option<Value>,
-    /// The `analyses` of the LAST `list-analyses` result: every analysis
-    /// name the daemon accepts, built-ins first and plugin-declared names
-    /// after — the drop-down the view shows. Empty until the daemon has
-    /// answered one.
+    /// The `analyses` of the LAST `list-analyses` result: every analysis name the daemon accepts, built-ins first and plugin-declared names after — the drop-down the view shows.
+    /// Empty until the daemon has answered one.
     pub analyses: Vec<AnalysisChoice>,
     /// The state of the `assign categories` window (D20): open flag, the
     /// two listings of the last refresh, and the picked entry.
@@ -367,29 +331,20 @@ impl UiModel {
 
     /// Fold ONE daemon event into the model: the rendered line goes to the
     /// log (a `progress` line is the exception — the D2-A trim, T1: the
-    /// structured snapshot carries it instead), and a `result` payload
-    /// additionally grows the structured fields. The terminal event of a
-    /// command arrives here too — the caller's `cli::session::Client::run`
-    /// hands it to the closure like every other one — and needs nothing
-    /// special: the rendered line IS what the user sees.
+    /// structured snapshot carries it instead), and a `result` payload additionally grows the structured fields.
+    /// The terminal event of a command arrives here too — the caller's `cli::session::Client::run` hands it to the closure like every other one — and needs nothing special: the rendered line IS what the user sees.
     pub fn apply_event(&mut self, event: &Event) {
         let line = cli::render::render_event(event);
-        // The live status rule of T5 (pinned): every `progress` event
-        // REWRITES the status line with its own rendered line — the shared
-        // renderer is the line's ONE rendering, and the rules of issue #21
-        // mean the line says nothing a phase could wait for: a phase may
-        // end with done < total and a `progress` frame may arrive before an
-        // `error` terminal. A `log` event (and every other event) leaves
-        // the status alone and only appends to the log.
+        // The live status rule of T5 (pinned): every `progress` event REWRITES the status line with its own rendered line — the shared renderer is the line's ONE rendering, and the rules of issue #21 mean the line says nothing a phase could wait for: a phase may end with done < total and a `progress` frame may arrive before an `error` terminal.
+        // A `log` event (and every other event) leaves the status alone and only appends to the log.
         match event {
             Event::Progress(cmd, done, total, file, unit) => {
                 self.status = line.to_string();
                 // The structured snapshot (T1): the latest frame ALWAYS
                 // replaces — even across a cmd/phase change and a `done`
                 // reset (no monotonicity check in the model: honesty over
-                // smoothness). A `total <= 0` frame is indeterminate and
-                // clears the snapshot — defensive: the wire normally emits
-                // NOTHING for an indeterminate phase.
+                // smoothness).
+                // A `total <= 0` frame is indeterminate and clears the snapshot — defensive: the wire normally emits NOTHING for an indeterminate phase.
                 if *total > 0 {
                     self.progress = Some(ProgressSnapshot {
                         cmd: cmd.clone(),
@@ -404,9 +359,8 @@ impl UiModel {
             }
             _other => {}
         }
-        // The D2-A trim (T1): a `progress` line is NOT pushed to the log —
-        // the view has the structured snapshot, the log does not repeat the
-        // fraction. Every other variant pushes exactly as before.
+        // The D2-A trim (T1): a `progress` line is NOT pushed to the log — the view has the structured snapshot, the log does not repeat the fraction.
+        // Every other variant pushes exactly as before.
         if !matches!(event, Event::Progress(..)) {
             self.events.push(line);
         }
@@ -423,12 +377,9 @@ impl UiModel {
                     },
                     _other => {}
                 }
-                // The `pending` list of a `list-pending` result, by its
-                // `annotation` ids (the doc example
-                // `core-event-result-pending`). A listed empty list clears
-                // the model — the confirmation of a pending link removes it,
-                // and the plan's re-listing shows it gone. A result without
-                // the key at all leaves the LAST listing standing.
+                // The `pending` list of a `list-pending` result, by its `annotation` ids (the doc example `core-event-result-pending`).
+                // A listed empty list clears the model — the confirmation of a pending link removes it, and the plan's re-listing shows it gone.
+                // A result without the key at all leaves the LAST listing standing.
                 match payload.get("pending") {
                     Some(Value::Array(entries)) => {
                         let mut ids = Vec::<String>::new();
@@ -462,13 +413,8 @@ impl UiModel {
                         None => {}
                     }
                 }
-                // The `analyses` of a `list-analyses` result (the doc
-                // example `core-event-result-list-analyses`): an entry's
-                // `name` and `source` keys, both strings; a `source` of an
-                // unknown kind skips the entry (forward compatibility), and
-                // so does an entry missing either key. A listed NON-array
-                // clears the list; a result without the key at all leaves
-                // the LAST listing standing.
+                // The `analyses` of a `list-analyses` result (the doc example `core-event-result-list-analyses`): an entry's `name` and `source` keys, both strings; a `source` of an unknown kind skips the entry (forward compatibility), and so does an entry missing either key.
+                // A listed NON-array clears the list; a result without the key at all leaves the LAST listing standing.
                 match payload.get("analyses") {
                     Some(Value::Array(entries)) => {
                         let mut choices = Vec::<AnalysisChoice>::new();
@@ -527,11 +473,8 @@ impl UiModel {
 
     /// Fold the terminal outcome of a forwarded command into the live
     /// state (T5): the command is over, `busy` clears, and the status line
-    /// says where the session stands — the SAME mapping the pre-T5 blocking
-    /// runner set at command end (`done`, `error`, the `ended:` line, the
-    /// `lost:` line). The drop-the-lost-session-and-re-open consequence of
-    /// `Lost`/`Ended` belongs to the session worker, never to the model
-    /// (the headless gate).
+    /// says where the session stands — the SAME mapping the pre-T5 blocking runner set at command end (`done`, `error`, the `ended:` line, the `lost:` line).
+    /// The drop-the-lost-session-and-re-open consequence of `Lost`/`Ended` belongs to the session worker, never to the model (the headless gate).
     pub fn apply_outcome(&mut self, outcome: &cli::session::Outcome) {
         self.busy = false;
         // EVERY outcome kind clears the snapshot (Done incl. a folded
@@ -602,10 +545,8 @@ impl UiModel {
     }
 }
 
-/// One frame of raw widget state: what the text fields hold and which
-/// buttons were clicked THIS frame. The view writes it,
-/// [`UiModel::dispatch_requests`] reads it (and CONSUMES the window
-/// markers), and nothing else does.
+/// One frame of raw widget state: what the text fields hold and which buttons were clicked THIS frame.
+/// The view writes it, [`UiModel::dispatch_requests`] reads it (and CONSUMES the window markers), and nothing else does.
 #[derive(Debug, Default)]
 pub struct Inputs {
     /// The file path of the `import` field.
@@ -627,17 +568,13 @@ pub struct Inputs {
     pub list_requested: bool,
     /// `import` was clicked this frame.
     pub import_requested: bool,
-    /// The frame state of the `browse` popup of the `import` row. Only the
-    /// view writes it; no command is ever asked for by it.
+    /// The frame state of the `browse` popup of the `import` row.
+    /// Only the view writes it; no command is ever asked for by it.
     pub import_browse: BrowseState,
     /// `analyze` was clicked this frame.
     pub analyze_requested: bool,
-    /// The per-table-position graph mode toggle of the analyze tables: one
-    /// entry per table of the last analyze result — `false` keeps that
-    /// table's graph in its default mode, `true` switches it to its
-    /// alternate mode. Session-only UI state: the view resizes it to the
-    /// table count and flips an entry on a toggle click; no command is ever
-    /// asked for by it.
+    /// The per-table-position graph mode toggle of the analyze tables: one entry per table of the last analyze result — `false` keeps that table's graph in its default mode, `true` switches it to its alternate mode.
+    /// Session-only UI state: the view resizes it to the table count and flips an entry on a toggle click; no command is ever asked for by it.
     pub graph_toggles: Vec<bool>,
     /// `report` (markdown) was clicked this frame.
     pub report_markdown_requested: bool,
@@ -658,11 +595,8 @@ pub struct Inputs {
     pub assign_new_name: String,
     /// The window's `add category` button was clicked this frame.
     pub assign_new_submit: bool,
-    /// The window's X closed its header this frame: the marker closes
-    /// `assign.open` WITHOUT clearing the listed data. The view owns the
-    /// toolkit-side close (the popup mechanism keeps its open flag in the
-    /// frame state, and the model is the only writer of `assign.open`), so
-    /// this marker is the one bridge from the X to the model.
+    /// The window's X closed its header this frame: the marker closes `assign.open` WITHOUT clearing the listed data.
+    /// The view owns the toolkit-side close (the popup mechanism keeps its open flag in the frame state, and the model is the only writer of `assign.open`), so this marker is the one bridge from the X to the model.
     pub assign_close: bool,
 }
 
@@ -670,34 +604,20 @@ pub struct Inputs {
 // `assign` window's markers mutate the model's own assign state, which a
 // free function reading `&Inputs` alone could never do.
 impl UiModel {
-    /// The D1 verbs this frame's inputs ask for, in the order of the fields
-    /// above. A requested verb whose required fields are EMPTY is skipped —
-    /// the user clicked a button but named nothing, and a command missing
-    /// its one text field would only be the daemon's complaint.
+    /// The D1 verbs this frame's inputs ask for, in the order of the fields above.
+    /// A requested verb whose required fields are EMPTY is skipped — the user clicked a button but named nothing, and a command missing its one text field would only be the daemon's complaint.
     ///
     /// The commands are the exact typed values the protocol table fixes:
     /// `analyze` and `report` carry no `year` (the current year is the
     /// daemon's default), and every `set-category` carries [`REASON_USER`].
     ///
-    /// The `assign` window's markers are read and CONSUMED here, the model
-    /// mutating its own `assign` state through them: the open marker opens
-    /// the window and asks for its two refreshes, the pick marker moves
-    /// `picked`, a category click asks for `set-category` (reason
-    /// [`REASON_USER`], the id taken from the picked entry) and a refresh,
-    /// and a new-name submit asks for `add-category` FIRST (the node must
-    /// exist before `set-category` names it), then `set-category` of the
-    /// same entry, then the refresh — and resets the text field. An empty
-    /// name is no command at all (the same empty-field rule), and the
-    /// close marker closes the window without clearing the data.
+    /// The `assign` window's markers are read and CONSUMED here, the model mutating its own `assign` state through them: the open marker opens the window and asks for its two refreshes, the pick marker moves `picked`, a category click asks for `set-category` (reason [`REASON_USER`], the id taken from the picked entry) and a refresh, and a new-name submit asks for `add-category` FIRST (the node must exist before `set-category` names it), then `set-category` of the same entry, then the refresh — and resets the text field.
+    /// An empty name is no command at all (the same empty-field rule), and the close marker closes the window without clearing the data.
     pub fn dispatch_requests(&mut self, inputs: &mut Inputs) -> Vec<Command> {
         if self.busy {
-            // T5 (pinned): commands while busy are IGNORED (no cancel
-            // plumbing exists). The frame's `assign` window markers are
-            // consumed EVEN while busy — the consumed-the-frame-it-was-
-            // clicked rule of the markers below means a click during a live
-            // command lands NOWHERE, it is never queued for a later frame.
-            // (The plain `*_requested` flags are re-assigned by the view
-            // every frame, so nothing else can stand over.)
+            // T5 (pinned): commands while busy are IGNORED (no cancel plumbing exists).
+            // The frame's `assign` window markers are consumed EVEN while busy — the consumed-the-frame-it-was- clicked rule of the markers below means a click during a live command lands NOWHERE, it is never queued for a later frame.
+            // (The plain `*_requested` flags are re-assigned by the view every frame, so nothing else can stand over.)
             inputs.assign_open = false;
             inputs.assign_close = false;
             inputs.assign_pick = None;
@@ -742,9 +662,8 @@ impl UiModel {
             }
         }
         // ---- the `assign categories` window (D20) ----
-        // The open button: the window opens and its two lists refresh, the
-        // daemon's answers folding through `apply_event`. The marker is
-        // consumed the frame it was clicked (the toggle-cleared rule).
+        // The open button: the window opens and its two lists refresh, the daemon's answers folding through `apply_event`.
+        // The marker is consumed the frame it was clicked (the toggle-cleared rule).
         if inputs.assign_open {
             self.assign.open = true;
             inputs.assign_open = false;
@@ -778,11 +697,8 @@ impl UiModel {
                 None => {}
             },
         }
-        // The `add category` button: the NEW name is appended FIRST (the
-        // `set-category` after it needs the node to exist), then the same
-        // entry takes it, then the entry list refreshes. The empty name is
-        // the model's no-command rule; whenever commands fire, the text
-        // field resets so the same name is never submitted twice.
+        // The `add category` button: the NEW name is appended FIRST (the `set-category` after it needs the node to exist), then the same entry takes it, then the entry list refreshes.
+        // The empty name is the model's no-command rule; whenever commands fire, the text field resets so the same name is never submitted twice.
         if inputs.assign_new_submit {
             inputs.assign_new_submit = false;
             if inputs.assign_new_name.len() > 0 {

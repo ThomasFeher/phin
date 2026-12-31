@@ -1,48 +1,21 @@
-//! Mail annotation extraction of plan item 4.6: a mailbox yields ANNOTATIONS,
-//! never transactions (rule R002, `doc/architecture/architecture.md` "Mail as
-//! annotation"). Nothing in this module's public return type can name a
-//! [`crate::domain::transaction::Transaction`]; the bank rows of an attached
-//! invoice are parsed only to be FLATTENED into annotation item strings
-//! (decision 19 and the compile-level proof test
-//! `never_produces_transactions`).
+//! Mail annotation extraction of plan item 4.6: a mailbox yields ANNOTATIONS, never transactions (rule R002, `doc/architecture/architecture.md` "Mail as annotation").
+//! Nothing in this module's public return type can name a [`crate::domain::transaction::Transaction`]; the bank rows of an attached invoice are parsed only to be FLATTENED into annotation item strings (decision 19 and the compile-level proof test `never_produces_transactions`).
 //!
 //! Two extraction paths read the messages [`crate::technical::mbox`] delivers:
 //!
-//! * **PayPal receipts** (`Subject:` exactly `Your PayPal payment receipt`):
-//!   the `Betrag:` line of the body carries the fact amount and the `Grund:`
-//!   line the counterparty hint. The amount keeps the PRINTED sign
-//!   (amendment A5, which supersedes planning decision 9): `Betrag: 25,99` is
-//!   stored `+2599`, `Betrag: -19,99` is stored `-1999` — the fixture's own
-//!   `transactions.csv` rows copy that sign verbatim, and forcing every value
-//!   negative would turn a client payment into an expense.
-//! * **Invoice attachments**: a message with a file attachment gets an
-//!   annotation carrying the attachment's statement rows as items. The bytes
-//!   are written to a TEMP file named by their content hash plus the
-//!   PROCESS ID (decision 20: a unique, collision-free name under
-//!   `std::env::temp_dir()`; `pdftotext` needs a file path; the process id
-//!   is what GitHub issue #11 added — two processes hashing the SAME
-//!   attachment bytes still name DIFFERENT files), run through
-//!   [`crate::technical::pdf_text`] and
-//!   [`crate::technical::parse_bank_b`], and the temp file is deleted again on
-//!   every path — including the failing ones. An attachment whose extraction
-//!   fails still yields the annotation, just with EMPTY items.
+//! * **PayPal receipts** (`Subject:` exactly `Your PayPal payment receipt`): the `Betrag:` line of the body carries the fact amount and the `Grund:` line the counterparty hint.
+//!   The amount keeps the PRINTED sign (amendment A5, which supersedes planning decision 9): `Betrag: 25,99` is stored `+2599`, `Betrag: -19,99` is stored `-1999` — the fixture's own `transactions.csv` rows copy that sign verbatim, and forcing every value negative would turn a client payment into an expense.
+//! * **Invoice attachments**: a message with a file attachment gets an annotation carrying the attachment's statement rows as items.
+//!   The bytes are written to a TEMP file named by their content hash plus the PROCESS ID (decision 20: a unique, collision-free name under `std::env::temp_dir()`; `pdftotext` needs a file path; the process id is what GitHub issue #11 added — two processes hashing the SAME attachment bytes still name DIFFERENT files), run through [`crate::technical::pdf_text`] and [`crate::technical::parse_bank_b`], and the temp file is deleted again on every path — including the failing ones.
+//!   An attachment whose extraction fails still yields the annotation, just with EMPTY items.
 //!
-//! The annotation itself carries no date/amount (`data-files.md` fixes the
-//! `annotations.csv` columns), so [`AnnotatedMail`] pairs it with the FACTS
-//! plan item 4.7 matches on (decision 19). The final confidence of linking is
-//! NOT decided here: every extraction stamps [`CONF_EXTRACT`]. The annotation
-//! id is `sha256(source|text|items)`-trimmed (decision 8) so relinking — which
-//! changes `ref` and `confidence` — keeps the same id. Like the transaction
-//! source, the provenance is normalized to the file BASENAME
-//! ([`crate::technical::id::source_basename`]), so the same mailbox read
-//! through a different path yields the same id.
+//! The annotation itself carries no date/amount (`data-files.md` fixes the `annotations.csv` columns), so [`AnnotatedMail`] pairs it with the FACTS plan item 4.7 matches on (decision 19).
+//! The final confidence of linking is NOT decided here: every extraction stamps [`CONF_EXTRACT`].
+//! The annotation id is `sha256(source|text|items)`-trimmed (decision 8) so relinking — which changes `ref` and `confidence` — keeps the same id.
+//! Like the transaction source, the provenance is normalized to the file BASENAME ([`crate::technical::id::source_basename`]), so the same mailbox read through a different path yields the same id.
 //!
-//! Reading the file, recording the `state/markers.csv` resume offset, and
-//! linking are plan item 4.8's job; [`annotate_mbox`] only takes the offset a
-//! marker would have stored and hands it to
-//! [`crate::technical::mbox::messages_from`]. This is a technical module: the
-//! temp-file and mailbox reads here are the only I/O, and both are required by
-//! the task.
+//! Reading the file, recording the `state/markers.csv` resume offset, and linking are plan item 4.8's job; [`annotate_mbox`] only takes the offset a marker would have stored and hands it to [`crate::technical::mbox::messages_from`].
+//! This is a technical module: the temp-file and mailbox reads here are the only I/O, and both are required by the task.
 
 use std::path::Path;
 
@@ -96,10 +69,9 @@ pub struct AnnotatedMail {
     /// `Date:` header; EMPTY when the message has no usable Date header, in
     /// which case plan item 4.7 cannot match it.
     pub date: String,
-    /// The fact amount in minor units. A PayPal receipt keeps the PRINTED sign
-    /// of its `Betrag:` line (amendment A5): positive is income, negative is
-    /// expense. An invoice fact is the SUM of the attachment rows' amounts —
-    /// the statement's own sums.
+    /// The fact amount in minor units.
+    /// A PayPal receipt keeps the PRINTED sign of its `Betrag:` line (amendment A5): positive is income, negative is expense.
+    /// An invoice fact is the SUM of the attachment rows' amounts — the statement's own sums.
     pub amount: i64,
     /// The counterparty the linker may compare case-insensitively: the
     /// message's `Grund:` line verbatim (a `;` inside such as
@@ -113,18 +85,11 @@ pub struct AnnotatedMail {
 /// `offset` a `state/markers.csv` marker recorded (see
 /// [`crate::technical::mbox::messages_from`]).
 ///
-/// `source` is the provenance stored in the annotation; it is normalized to
-/// the file BASENAME exactly like the transaction source is, so the same
-/// mailbox read through a different path yields the same annotation id. An
-/// unreadable file yields an EMPTY result here — reporting it (the `io` error
-/// code) is the caller's job, and no annotation is a partial annotation.
+/// `source` is the provenance stored in the annotation; it is normalized to the file BASENAME exactly like the transaction source is, so the same mailbox read through a different path yields the same annotation id.
+/// An unreadable file yields an EMPTY result here — reporting it (the `io` error code) is the caller's job, and no annotation is a partial annotation.
 ///
-/// The file is read LOSSILY: a real Thunderbird profile can hold a few
-/// legacy 8-bit bytes inside a mostly UTF-8 mailbox (observed: lone Latin-1
-/// umlauts), and the mbox STRUCTURE is ASCII, so the lossy decode keeps every
-/// message and separator while the corrupt display bytes become U+FFFD. The
-/// decode is deterministic, so the byte offsets a marker records stay
-/// comparable across runs.
+/// The file is read LOSSILY: a real Thunderbird profile can hold a few legacy 8-bit bytes inside a mostly UTF-8 mailbox (observed: lone Latin-1 umlauts), and the mbox STRUCTURE is ASCII, so the lossy decode keeps every message and separator while the corrupt display bytes become U+FFFD.
+/// The decode is deterministic, so the byte offsets a marker records stay comparable across runs.
 pub fn annotate_mbox(path: &Path, source: &str, from_offset: usize) -> Vec<AnnotatedMail> {
     let bytes = match std::fs::read(path) {
         Err(_) => {
@@ -153,20 +118,9 @@ pub fn annotate_mbox_text(text: &str, source: &str) -> Vec<AnnotatedMail> {
 /// form of [`crate::domain::money::print_with_currency`], never a minor-unit
 /// integer).
 ///
-/// The bytes are written to
-/// `std::env::temp_dir()/phin-invoice-<hash>-p<process id>.pdf` named by the
-/// SHA-256 of the bytes themselves plus the process id (decision 20 extended
-/// by GitHub issue #11: the hash names the CONTENT, the process id keeps two
-/// processes reading the same attachment from naming ONE shared file),
-/// extracted with
-/// [`crate::technical::pdf_text`] and parsed with
-/// [`crate::technical::parse_bank_b`]; the temp file is removed on EVERY path.
-/// Any failure — not a PDF, not a bank B statement, an unreadable temp file —
-/// yields EMPTY items rather than an error: the annotation is still worth its
-/// text, and a broken attachment must not cost the caller the message (the
-/// same policy [`crate::technical::mbox`] applies to a malformed part).
-/// `source_note` is the provenance string the parse level records (the
-/// attachment's file name in production); it never reaches the item strings.
+/// The bytes are written to `std::env::temp_dir()/phin-invoice-<hash>-p<process id>.pdf` named by the SHA-256 of the bytes themselves plus the process id (decision 20 extended by GitHub issue #11: the hash names the CONTENT, the process id keeps two processes reading the same attachment from naming ONE shared file), extracted with [`crate::technical::pdf_text`] and parsed with [`crate::technical::parse_bank_b`]; the temp file is removed on EVERY path.
+/// Any failure — not a PDF, not a bank B statement, an unreadable temp file — yields EMPTY items rather than an error: the annotation is still worth its text, and a broken attachment must not cost the caller the message (the same policy [`crate::technical::mbox`] applies to a malformed part).
+/// `source_note` is the provenance string the parse level records (the attachment's file name in production); it never reaches the item strings.
 pub fn items_from_invoice_bytes(bytes: &[u8], source_note: &str) -> Vec<String> {
     let rows = match invoice_rows(bytes, source_note) {
         None => {
@@ -254,13 +208,8 @@ fn paypal_fact(message: &Message, source: &str) -> Option<AnnotatedMail> {
     });
 }
 
-/// The invoice fact of `message` carrying attachment `attachment`: the rows
-/// of its PDF as item strings, the FACT amount the SUM of those rows' amounts
-/// (documented: invoice totals are the statement's own sums), the FACT date
-/// the message's `Date:` header, and the `From:` display name as the
-/// counterparty hint. An attachment whose bytes are not a readable statement
-/// yields an EMPTY item list and an amount of 0, but still the annotation
-/// (the task pins that).
+/// The invoice fact of `message` carrying attachment `attachment`: the rows of its PDF as item strings, the FACT amount the SUM of those rows' amounts (documented: invoice totals are the statement's own sums), the FACT date the message's `Date:` header, and the `From:` display name as the counterparty hint.
+/// An attachment whose bytes are not a readable statement yields an EMPTY item list and an amount of 0, but still the annotation (the task pins that).
 fn invoice_fact(message: &Message, attachment: &Attachment, source: &str) -> AnnotatedMail {
     let rows = match invoice_rows(&attachment.bytes, &attachment.file_name) {
         None => Vec::new(),
@@ -309,15 +258,8 @@ fn item_text(row: &InvoiceRow) -> String {
     );
 }
 
-/// The statement rows behind `bytes`: write them to the content-hash temp
-/// file, extract with `pdftotext -layout`, parse as a bank B statement, and
-/// flatten the rows (the transactions themselves are DISCARDED). [`None`] is
-/// any failure — the temp file could not be written, the converter failed or
-/// the text is no statement (an empty Some would be a statement with no
-/// rows) — and the temp file is removed before returning on EVERY path that
-/// created it, including the one where [`std::fs::write`] fails AFTER the
-/// create: it is `File::create` followed by `write_all`, so a failing
-/// `write_all` leaves a file on disk that this function still removes.
+/// The statement rows behind `bytes`: write them to the content-hash temp file, extract with `pdftotext -layout`, parse as a bank B statement, and flatten the rows (the transactions themselves are DISCARDED).
+/// [`None`] is any failure — the temp file could not be written, the converter failed or the text is no statement (an empty Some would be a statement with no rows) — and the temp file is removed before returning on EVERY path that created it, including the one where [`std::fs::write`] fails AFTER the create: it is `File::create` followed by `write_all`, so a failing `write_all` leaves a file on disk that this function still removes.
 fn invoice_rows(bytes: &[u8], source_note: &str) -> Option<Vec<InvoiceRow>> {
     let path = std::env::temp_dir().join(temp_invoice_name(bytes));
     match std::fs::write(&path, bytes) {
@@ -370,9 +312,8 @@ fn temp_invoice_name(bytes: &[u8]) -> String {
     );
 }
 
-/// The lowercase hex SHA-256 of these BYTES — `id::sha256_hex` takes a `&str`
-/// and an attachment is arbitrary binary. The same helper shape
-/// `crate::technical::mbox` uses in its tests (see its `sha256_hex_of`).
+/// The lowercase hex SHA-256 of these BYTES — `id::sha256_hex` takes a `&str` and an attachment is arbitrary binary.
+/// The same helper shape `crate::technical::mbox` uses in its tests (see its `sha256_hex_of`).
 fn sha256_hex_of(bytes: &[u8]) -> String {
     use sha2::Digest;
     let digest = sha2::Sha256::digest(bytes);
@@ -383,11 +324,8 @@ fn sha256_hex_of(bytes: &[u8]) -> String {
     return hex;
 }
 
-/// Remove the invoice temp file, ignoring the one error that could mean it is
-/// already gone: within one PROCESS the name is content-hash-unique, so a
-/// concurrent reader of the SAME bytes may have deleted it first; across
-/// PROCESSES the name carries this process's id, so no other run's file can
-/// ever be reached here. Either way this is not a failure worth a complaint.
+/// Remove the invoice temp file, ignoring the one error that could mean it is already gone: within one PROCESS the name is content-hash-unique, so a concurrent reader of the SAME bytes may have deleted it first; across PROCESSES the name carries this process's id, so no other run's file can ever be reached here.
+/// Either way this is not a failure worth a complaint.
 fn remove_temp(path: &Path) {
     match std::fs::remove_file(path) {
         Ok(()) => {}
@@ -428,8 +366,8 @@ fn fact_date(message: &Message) -> String {
 
 /// The display name of the `From:` header: the text BEFORE the `<` of an
 /// address (`Tobias <tobias@example.com>` -> `Tobias`), or the whole value
-/// when it carries no `<` (a bare address then names the counterparty
-/// itself). No `From:` header means no hint, not a guess.
+/// when it carries no `<` (a bare address then names the counterparty itself).
+/// No `From:` header means no hint, not a guess.
 fn from_display_name(message: &Message) -> String {
     return match mbox::header(message, "From") {
         None => String::new(),
@@ -448,11 +386,8 @@ fn from_display_name(message: &Message) -> String {
 /// to `ANNOTATION_ID_CHARS` (10) lowercase hex characters (decision 8,
 /// `doc/architecture/data-files.md`).
 ///
-/// `ref` and `confidence` are deliberately NOT part of the hash: relinking an
-/// annotation — `confirm-annotation`, or a rejection — changes both, and the id
-/// must survive that unchanged. `items` enter as the very text the
-/// `annotations.csv` column shows ([`items_to_text`]), so the same item list
-/// read back from the store hashes to the same id.
+/// `ref` and `confidence` are deliberately NOT part of the hash: relinking an annotation — `confirm-annotation`, or a rejection — changes both, and the id must survive that unchanged.
+/// `items` enter as the very text the `annotations.csv` column shows ([`items_to_text`]), so the same item list read back from the store hashes to the same id.
 ///
 /// Both annotation paths use this ONE function: the mail annotation of
 /// `build_annotation` and a plugin's `annotation` event of
@@ -463,11 +398,8 @@ pub fn annotation_id(source: &str, text: &str, items: &[String]) -> String {
     return id::first_chars(&id::sha256_hex(&payload), ANNOTATION_ID_CHARS);
 }
 
-/// Build the annotation record: the id of decision 8 is
-/// `sha256(source|text|items)[0..10]` — see [`annotation_id`], the ONE home of
-/// that formula. The `ref` stays EMPTY: linking is plan item 4.7; the
-/// confidence is [`CONF_EXTRACT`] clamped through
-/// [`crate::domain::annotation::clamp_confidence`].
+/// Build the annotation record: the id of decision 8 is `sha256(source|text|items)[0..10]` — see [`annotation_id`], the ONE home of that formula.
+/// The `ref` stays EMPTY: linking is plan item 4.7; the confidence is [`CONF_EXTRACT`] clamped through [`crate::domain::annotation::clamp_confidence`].
 fn build_annotation(source: &str, text: &str, items: Vec<String>) -> Annotation {
     let id = annotation_id(source, text, &items);
     return Annotation {
@@ -501,13 +433,8 @@ mod tests {
     use crate::technical::id;
     use crate::technical::mbox::split_messages;
 
-    /// Serializes every test that runs an invoice extraction through the
-    /// content-hash temp file: decision 20 names that file by the ATTACHMENT
-    /// CONTENT, so tests annotating the same fixture (or reading the same
-    /// PDF) share one path while `cargo test` runs them on parallel threads —
-    /// an unserialized cleanup assertion could watch another thread's file
-    /// appear mid-test. No test may hold the lock while asserting absence, so
-    /// each locks for its whole body.
+    /// Serializes every test that runs an invoice extraction through the content-hash temp file: decision 20 names that file by the ATTACHMENT CONTENT, so tests annotating the same fixture (or reading the same PDF) share one path while `cargo test` runs them on parallel threads — an unserialized cleanup assertion could watch another thread's file appear mid-test.
+    /// No test may hold the lock while asserting absence, so each locks for its whole body.
     static TEMP_FILE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::<()>::new(());
 
     /// Lock the extraction sequence for this test; a poisoned lock only ever
@@ -839,8 +766,7 @@ just a note, no money involved
     fn never_produces_transactions() {
         let _locked = lock_invoice_extraction();
         // R002 compile-level proof: these coercions PIN the public signatures.
-        // If any return type ever gained a Transaction, this line stops
-        // compiling — the return types simply cannot name one.
+        // If any return type ever gained a Transaction, this line stops compiling — the return types simply cannot name one.
         let _: fn(&str, &str) -> Vec<AnnotatedMail> = annotate_mbox_text;
         let _: fn(&std::path::Path, &str, usize) -> Vec<AnnotatedMail> = annotate_mbox;
         let _: fn(&[u8], &str) -> Vec<String> = items_from_invoice_bytes;
@@ -951,10 +877,8 @@ just a note, no money involved
 
     #[test]
     fn broken_paypal_amount_yields_nothing() {
-        // A receipt whose `Betrag:` cannot be read has NO usable fact: the
-        // amount the linker needs does not exist, so annotating it would
-        // invent a payment of 0. Empty bodies and attachment-less messages
-        // produce nothing as well.
+        // A receipt whose `Betrag:` cannot be read has NO usable fact: the amount the linker needs does not exist, so annotating it would invent a payment of 0.
+        // Empty bodies and attachment-less messages produce nothing as well.
         assert!(annotate_mbox_text(PAYPAL_BROKEN_AMOUNT, "broken_paypal.mbox").is_empty());
         assert!(annotate_mbox_text(PLAIN_MESSAGE, "plain.mbox").is_empty());
     }
@@ -1113,12 +1037,8 @@ just a note, no money involved
 
     #[test]
     fn a_latin1_byte_inside_a_receipt_does_not_lose_the_mailbox() {
-        // The real-world case behind the lossy read of `annotate_mbox`: a
-        // Thunderbird profile held lone Latin-1 umlaut bytes inside a mostly
-        // UTF-8 mailbox, and the strict read failed the WHOLE file. The mbox
-        // structure is ASCII, so the corrupt byte must cost only itself: the
-        // receipt still annotates, the ASCII amount still parses, and the
-        // umlaut position carries the replacement character.
+        // The real-world case behind the lossy read of `annotate_mbox`: a Thunderbird profile held lone Latin-1 umlaut bytes inside a mostly UTF-8 mailbox, and the strict read failed the WHOLE file.
+        // The mbox structure is ASCII, so the corrupt byte must cost only itself: the receipt still annotates, the ASCII amount still parses, and the umlaut position carries the replacement character.
         let receipt = b"From payments@example.com Fri Mar 01 12:00:00 2024\n\
 From: payments@example.com\n\
 To: tobias@example.com\n\

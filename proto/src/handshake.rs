@@ -30,17 +30,8 @@
 //! Three things are RECORDED as not being in the doc, plus one hazard of the
 //! format that this module RECORDS instead of papering over (see below):
 //!
-//! * the SHAPE of the nonce — the doc asks only for "a nonce" and its example
-//!   carries 16 lowercase hex characters, so [`NONCE_HEX_CHARS`] fixes that
-//!   length and [`is_wellformed_nonce`] fixes lowercase hex. The value itself is
-//!   minted in the core, not here: the daemon mints it with `core`'s own
-//!   `technical/id.rs` hash helpers (decision 33), so `proto` holds the
-//!   VALIDATION only and no second hex encoder and no digest-to-nonce route
-//!   (an earlier draft had one, and it implied an undocumented channel from an
-//!   interface to the daemon it spawns, which `core-protocol.md` ("Lock file
-//!   and discovery") and `architecture.md` ("Interface start-up (connect or
-//!   spawn)") do not have: the DAEMON writes the lock
-//!   and the interface READS it);
+//! * the SHAPE of the nonce — the doc asks only for "a nonce" and its example carries 16 lowercase hex characters, so [`NONCE_HEX_CHARS`] fixes that length and [`is_wellformed_nonce`] fixes lowercase hex.
+//!   The value itself is minted in the core, not here: the daemon mints it with `core`'s own `technical/id.rs` hash helpers (decision 33), so `proto` holds the VALIDATION only and no second hex encoder and no digest-to-nonce route (an earlier draft had one, and it implied an undocumented channel from an interface to the daemon it spawns, which `core-protocol.md` ("Lock file and discovery") and `architecture.md` ("Interface start-up (connect or spawn)") do not have: the DAEMON writes the lock and the interface READS it);
 //! * the session id of [`session_id_of`] — `core-<nonce>` carries the lock nonce
 //!   where the "Handshake" example shows the informational value `core-1`
 //!   while the same section fixes the wire value as `core-<nonce>`, which is
@@ -70,11 +61,8 @@
 //! `a_lock_record_round_trips_and_comments_and_blank_lines_are_allowed`: this
 //! build REFUSES NOTHING at render time, so the round-trip promise holds ONLY
 //! for the values it actually writes — a `host:port` address and a lowercase-hex
-//! nonce, both newline-free — and the hazard itself (an `address` carrying a
-//! `\n` becomes an accepted-but-unusable record, its value SPLIT across two
-//! lines) is handed to plan items 3.6b/3.6c, which MUST keep a `\n` out of the
-//! address they put into `state/core.lock`. An escaping scheme is NOT invented
-//! silently: adding one would change the pinned non-survival assertion.
+//! nonce, both newline-free — and the hazard itself (an `address` carrying a `\n` becomes an accepted-but-unusable record, its value SPLIT across two lines) is handed to plan items 3.6b/3.6c, which MUST keep a `\n` out of the address they put into `state/core.lock`.
+//! An escaping scheme is NOT invented silently: adding one would change the pinned non-survival assertion.
 
 use crate::codec::CodecError;
 use crate::codec::Message;
@@ -88,8 +76,7 @@ use crate::event::Event;
 use crate::event::event_kind;
 use serde_json::Value;
 
-/// The nonce of a daemon instance: exactly [`NONCE_HEX_CHARS`] lowercase hex
-/// characters, the shape of the doc's lock-file example (`nonce=6f2c1a48e0b7d9c3`).
+/// The nonce of a daemon instance: exactly [`NONCE_HEX_CHARS`] lowercase hex characters, the shape of the doc's lock-file example (`nonce=6f2c1a48e0b7d9c3`).
 /// The length is a RECORDED INVENTION, kept equal to the doc example's length.
 const NONCE_HEX_CHARS: usize = 16;
 
@@ -118,46 +105,27 @@ pub struct LockRecord {
     pub nonce: String,
 }
 
-/// Why a lock file's text could not be taken as one record. These variants
-/// CLASSIFY the text `parse_lock` was given and NOTHING more. This module never
-/// OPENS a file, so no variant here says whether a lock file COULD be read at
-/// all — a text reaches these variants only AFTER something read it — and no
-/// variant promises what an interface does about a refusal. What the CALLER does
-/// is NOT this module's decision and is deliberately NOT spelled out here:
-/// `core`'s `connect_or_spawn` states it, and `architecture.md` ("Interface
-/// start-up (connect or spawn)") fixes it.
+/// Why a lock file's text could not be taken as one record.
+/// These variants CLASSIFY the text `parse_lock` was given and NOTHING more.
+/// This module never OPENS a file, so no variant here says whether a lock file COULD be read at all — a text reaches these variants only AFTER something read it — and no variant promises what an interface does about a refusal.
+/// What the CALLER does is NOT this module's decision and is deliberately NOT spelled out here: `core`'s `connect_or_spawn` states it, and `architecture.md` ("Interface start-up (connect or spawn)") fixes it.
 #[derive(Debug, Eq, PartialEq, Clone)]
 pub enum LockIssue {
     /// A line that is neither a comment, nor empty, nor `key=value`; the text
     /// is what was seen.
     MalformedLine(String),
-    /// A `key=` line whose key is neither [`LOCK_ADDRESS_KEY`] nor
-    /// [`LOCK_NONCE_KEY`]; the key is what was seen. Reported, not fatal: a
-    /// newer core may write keys this build does not know, and they must not
-    /// hide our daemon.
+    /// A `key=` line whose key is neither [`LOCK_ADDRESS_KEY`] nor [`LOCK_NONCE_KEY`]; the key is what was seen.
+    /// Reported, not fatal: a newer core may write keys this build does not know, and they must not hide our daemon.
     UnknownKey(String),
     /// The same key written by more than one line; the key is what was seen.
-    /// RECORDED EDGE (`core-protocol.md` ("Lock file and discovery") says
-    /// nothing about a repeated key): the LAST value wins, which is how
-    /// `state/markers.csv` reads a
-    /// repeated path (`core/src/technical/state.rs`).
+    /// RECORDED EDGE (`core-protocol.md` ("Lock file and discovery") says nothing about a repeated key): the LAST value wins, which is how `state/markers.csv` reads a repeated path (`core/src/technical/state.rs`).
     DuplicateKey(String),
-    /// The text holds no `address=` line. Per `core-protocol.md` ("Lock file
-    /// and discovery") the file contains BOTH values, so a text holding one of them
-    /// holds no record at
-    /// all, whatever the other value is.
+    /// The text holds no `address=` line.
+    /// Per `core-protocol.md` ("Lock file and discovery") the file contains BOTH values, so a text holding one of them holds no record at all, whatever the other value is.
     NoAddress,
-    /// An `address=` line carrying NO VALUE AT ALL — empty, or nothing but
-    /// whitespace, which the trimming of [`parse_lock`] reduces to empty. The
-    /// empty text is what was seen. RECORDED EDGE (`core-protocol.md` ("Lock
-    /// file and discovery") fixes neither an empty `address=` nor an empty
-    /// `nonce=`): this build
-    /// refuses it, SYMMETRIC with [`LockIssue::BadNonce`] — reviewer finding 2
-    /// on plan item 3.6a asked for ONE way, and the way chosen is that an
-    /// empty value on EITHER key is a typed issue and no record, never a
-    /// record holding an empty field while the other empty value is refused;
-    /// the refusal of both is stated in the doc of [`parse_lock`] below and
-    /// pinned by its test.
+    /// An `address=` line carrying NO VALUE AT ALL — empty, or nothing but whitespace, which the trimming of [`parse_lock`] reduces to empty.
+    /// The empty text is what was seen.
+    /// RECORDED EDGE (`core-protocol.md` ("Lock file and discovery") fixes neither an empty `address=` nor an empty `nonce=`): this build refuses it, SYMMETRIC with [`LockIssue::BadNonce`] — reviewer finding 2 on plan item 3.6a asked for ONE way, and the way chosen is that an empty value on EITHER key is a typed issue and no record, never a record holding an empty field while the other empty value is refused; the refusal of both is stated in the doc of [`parse_lock`] below and pinned by its test.
     BadAddress(String),
     /// The text holds no `nonce=` line.
     NoNonce,
@@ -168,23 +136,12 @@ pub enum LockIssue {
 
 /// Parse the text of a `state/core.lock` file into the record it holds.
 ///
-/// Whitespace around a key, around the `=` and around a value is TRIMMED
-/// (RECORDED EDGE: the doc fixes neither). A repeated key reports
-/// [`LockIssue::DuplicateKey`] and the last value wins. A record is returned ONLY
-/// when the text carries BOTH keys with usable values, because the doc's
-/// format section writes both lines into the one file.
+/// Whitespace around a key, around the `=` and around a value is TRIMMED (RECORDED EDGE: the doc fixes neither).
+/// A repeated key reports [`LockIssue::DuplicateKey`] and the last value wins.
+/// A record is returned ONLY when the text carries BOTH keys with usable values, because the doc's format section writes both lines into the one file.
 ///
-/// A RECORDED EDGE of its own (the doc fixes neither side): an EMPTY VALUE is
-/// refused the SAME WAY on BOTH keys — an empty `address=` is
-/// [`LockIssue::BadAddress`] and an empty `nonce=` is
-/// [`LockIssue::BadNonce`] — and in either case NO record is handed out next to
-/// the complaint, because a lock file naming an empty address identifies no
-/// daemon instance any more than a lock file naming a non-nonce does. This is
-/// a CHOICE of this build, not a rule of the doc; `core-protocol.md` ("Lock
-/// file and discovery") fixes neither side, the doc is NOT edited here (the doc
-/// amendment is owed
-/// to the orchestrator), and the test of this module pins the refusal in both
-/// directions.
+/// A RECORDED EDGE of its own (the doc fixes neither side): an EMPTY VALUE is refused the SAME WAY on BOTH keys — an empty `address=` is [`LockIssue::BadAddress`] and an empty `nonce=` is [`LockIssue::BadNonce`] — and in either case NO record is handed out next to the complaint, because a lock file naming an empty address identifies no daemon instance any more than a lock file naming a non-nonce does.
+/// This is a CHOICE of this build, not a rule of the doc; `core-protocol.md` ("Lock file and discovery") fixes neither side, the doc is NOT edited here (the doc amendment is owed to the orchestrator), and the test of this module pins the refusal in both directions.
 pub fn parse_lock(text: &str) -> (Option<LockRecord>, Vec<LockIssue>) {
     let mut address: Option<String> = None;
     let mut nonce: Option<String> = None;
@@ -275,17 +232,8 @@ pub fn parse_lock(text: &str) -> (Option<LockRecord>, Vec<LockIssue>) {
 /// reader, and this writer adds none (pinned line by line against the doc's
 /// block by the tests below).
 ///
-/// THE VALUES ARE WRITTEN VERBATIM, VALIDATED BY NOTHING HERE (RECORDED HAZARD,
-/// PRODUCTION UNCHANGED): `\n` is the format's only line separator and no
-/// escaping exists in `core-protocol.md` ("Lock file and discovery"), so a
-/// value carrying a `\n` is NOT a value this protocol can put in `state/core.lock` — it
-/// comes back from
-/// [`parse_lock`] as a DIFFERENT record with an extra line, never as the record
-/// written. The obligation is on the CALLER (plan items 3.6b/3.6c): the transport
-/// writes a `host:port` endpoint and a nonce validated by
-/// [`is_wellformed_nonce`], and MUST keep a `\n` out of the address; the round
-/// trip is pinned for those values and the non-survival of a newline-bearing
-/// address is pinned too, so neither promise can drift silently.
+/// THE VALUES ARE WRITTEN VERBATIM, VALIDATED BY NOTHING HERE (RECORDED HAZARD, PRODUCTION UNCHANGED): `\n` is the format's only line separator and no escaping exists in `core-protocol.md` ("Lock file and discovery"), so a value carrying a `\n` is NOT a value this protocol can put in `state/core.lock` — it comes back from [`parse_lock`] as a DIFFERENT record with an extra line, never as the record written.
+/// The obligation is on the CALLER (plan items 3.6b/3.6c): the transport writes a `host:port` endpoint and a nonce validated by [`is_wellformed_nonce`], and MUST keep a `\n` out of the address; the round trip is pinned for those values and the non-survival of a newline-bearing address is pinned too, so neither promise can drift silently.
 pub fn render_lock(record: &LockRecord) -> String {
     let mut text = String::new();
     text.push_str(&LOCK_ADDRESS_KEY);
@@ -320,13 +268,8 @@ pub fn is_wellformed_nonce(nonce: &str) -> bool {
     return true;
 }
 
-/// Whether `token` is a wellformed store identity token: exactly
-/// [`STORE_TOKEN_HEX_CHARS`] characters of lowercase hex, the shape the
-/// "Handshake" section of `doc/architecture/core-protocol.md` fixes for the
-/// `store=` token of the handshake ANSWER line (decision I5). The token itself
-/// is the SHA-256 digest of the store path BYTES, which only the CORE computes
-/// (`transport_cfg::store_token`); this function is the SHAPE gate a token must
-/// pass to be a token at all.
+/// Whether `token` is a wellformed store identity token: exactly [`STORE_TOKEN_HEX_CHARS`] characters of lowercase hex, the shape the "Handshake" section of `doc/architecture/core-protocol.md` fixes for the `store=` token of the handshake ANSWER line (decision I5).
+/// The token itself is the SHA-256 digest of the store path BYTES, which only the CORE computes (`transport_cfg::store_token`); this function is the SHAPE gate a token must pass to be a token at all.
 pub fn is_wellformed_store_token(token: &str) -> bool {
     if token.len() != STORE_TOKEN_HEX_CHARS {
         return false;
@@ -346,12 +289,8 @@ pub fn is_wellformed_store_token(token: &str) -> bool {
     return true;
 }
 
-/// The session id the handshake of one daemon instance answers with, derived from
-/// the nonce of its lock file: the value plan item 3.5 handed as
-/// `interpret::DEFAULT_SESSION` because it had no lock file, which plan item 3.6
-/// replaces with this per-instance id ("Handshake": the `session` field is
-/// informational, so any value identifying THIS instance works). The deviation
-/// from the doc example's `core-1` is recorded in this module's doc above.
+/// The session id the handshake of one daemon instance answers with, derived from the nonce of its lock file: the value plan item 3.5 handed as `interpret::DEFAULT_SESSION` because it had no lock file, which plan item 3.6 replaces with this per-instance id ("Handshake": the `session` field is informational, so any value identifying THIS instance works).
+/// The deviation from the doc example's `core-1` is recorded in this module's doc above.
 pub fn session_id_of(nonce: &str) -> String {
     let mut id = String::new();
     id.push_str("core-");
@@ -390,39 +329,21 @@ pub enum HandshakeCheck {
     /// The listener answered `hello` echoing the nonce sent at the version this
     /// build speaks: this is our daemon, and the connection may carry commands.
     Echoed,
-    /// The line carried, or the `hello` payload claimed, a protocol version
-    /// this build does not speak; both versions are kept (the one read, and
-    /// [`PROTOCOL_VERSION`]) so the transport can name them. THIS is how "the
-    /// handshake compares versions before any command is sent"
-    /// (`core-protocol.md`, "Versioning") is observable: without it a genuine daemon of
-    /// another protocol version, which the interpreter's handshake of plan
-    /// item 3.5 (`core/src/protocol/interpret`, the `version` answer it gives
-    /// before any command) answers with an `error` event, could only be
-    /// reported as a foreign listener, i.e. as an occupied address.
+    /// The line carried, or the `hello` payload claimed, a protocol version this build does not speak; both versions are kept (the one read, and [`PROTOCOL_VERSION`]) so the transport can name them.
+    /// THIS is how "the handshake compares versions before any command is sent" (`core-protocol.md`, "Versioning") is observable: without it a genuine daemon of another protocol version, which the interpreter's handshake of plan item 3.5 (`core/src/protocol/interpret`, the `version` answer it gives before any command) answers with an `error` event, could only be reported as a foreign listener, i.e. as an occupied address.
     VersionMismatch(i64, i64),
     /// The answer carried a different nonce: "the listener is not our daemon";
     /// both nonces are kept so the transport can name them in its error.
     NotEchoed(String, String),
-    /// The answer echoed the nonce and passed the version gates but its `store`
-    /// IDENTITY token is not the token the interface EXPECTED (the third
-    /// argument of [`check_handshake_answer`], the interface's own store token,
-    /// decision I5): the listener IS a phin daemon, but of ANOTHER store — the
-    /// stale-lock cross-store hijack `doc/architecture/core-protocol.md`
-    /// ("Handshake") now refuses. BOTH tokens are kept (the expected one and
-    /// the one reported) so the transport can NAME both in its typed refusal.
-    /// A MALFORMED reported token (not [`STORE_TOKEN_HEX_CHARS`] lowercase hex)
-    /// is this same reading: whatever it is, it is not OUR store.
+    /// The answer echoed the nonce and passed the version gates but its `store` IDENTITY token is not the token the interface EXPECTED (the third argument of [`check_handshake_answer`], the interface's own store token, decision I5): the listener IS a phin daemon, but of ANOTHER store — the stale-lock cross-store hijack `doc/architecture/core-protocol.md` ("Handshake") now refuses.
+    /// BOTH tokens are kept (the expected one and the one reported) so the transport can NAME both in its typed refusal.
+    /// A MALFORMED reported token (not [`STORE_TOKEN_HEX_CHARS`] lowercase hex) is this same reading: whatever it is, it is not OUR store.
     WrongStore(String, String),
-    /// The answer line carries NO `store` identity token at all: an OLDER
-    /// daemon whose build predates decision I5. The interface refuses exactly
-    /// like [`HandshakeCheck::WrongStore`] — the wording is "reports no store
-    /// identity" — because an unidentified daemon must not be told apart from
-    /// a foreign store's one by guessing.
+    /// The answer line carries NO `store` identity token at all: an OLDER daemon whose build predates decision I5.
+    /// The interface refuses exactly like [`HandshakeCheck::WrongStore`] — the wording is "reports no store identity" — because an unidentified daemon must not be told apart from a foreign store's one by guessing.
     NoStoreIdentity,
-    /// The answer line decoded, but is not a `hello` event at all; the name is
-    /// what was seen. An unrelated process on the configured address answers
-    /// something else — the transport reports it and does NOT start a daemon,
-    /// because the configured address is taken.
+    /// The answer line decoded, but is not a `hello` event at all; the name is what was seen.
+    /// An unrelated process on the configured address answers something else — the transport reports it and does NOT start a daemon, because the configured address is taken.
     NotHello(String),
     /// The answer line is not decodable by the codec of plan item 3.1: also
     /// "not our daemon".
@@ -494,23 +415,9 @@ fn read_answer_line(line: &str) -> AnswerLine {
 /// directory, decision I5; the interface computes it with the CORE's
 /// `transport_cfg::store_token`, since `proto` mints no digests).
 ///
-/// The version is compared FIRST and EXACTLY: `core-protocol.md` ("Versioning")
-/// says the handshake compares versions before any command is sent, and the
-/// interpreter's handshake of plan item 3.5
-/// (`core/src/protocol/interpret`) already answers a `version` line
-/// whose version is not this build's with an `error` event rather than a `hello`,
-/// so a peer of another protocol version reaches this build as a line carrying
-/// either a `v` [`read_version`] refuses or a `hello` claiming another `version`
-/// — both are a [`HandshakeCheck::VersionMismatch`], which is NEITHER "our
-/// daemon" NOR "the address is taken by an unrelated process", and an interface
-/// may send no commands in either case. The STORE check runs LAST, after the
-/// echo passed, so an echo mismatch keeps its existing reading (a listener that
-/// is not OUR daemon at all) before the question of WHICH of our daemons it is.
-/// A MISSING `store` token (an older daemon) is [`HandshakeCheck::NoStoreIdentity`],
-/// and a token that is not the expected one is [`HandshakeCheck::WrongStore`]
-/// naming BOTH tokens: an interface refusing to send commands to either is
-/// `core`'s decision, stated by `connect_or_spawn` and fixed by
-/// `architecture.md` ("Interface start-up (connect or spawn)").
+/// The version is compared FIRST and EXACTLY: `core-protocol.md` ("Versioning") says the handshake compares versions before any command is sent, and the interpreter's handshake of plan item 3.5 (`core/src/protocol/interpret`) already answers a `version` line whose version is not this build's with an `error` event rather than a `hello`, so a peer of another protocol version reaches this build as a line carrying either a `v` [`read_version`] refuses or a `hello` claiming another `version` — both are a [`HandshakeCheck::VersionMismatch`], which is NEITHER "our daemon" NOR "the address is taken by an unrelated process", and an interface may send no commands in either case.
+/// The STORE check runs LAST, after the echo passed, so an echo mismatch keeps its existing reading (a listener that is not OUR daemon at all) before the question of WHICH of our daemons it is.
+/// A MISSING `store` token (an older daemon) is [`HandshakeCheck::NoStoreIdentity`], and a token that is not the expected one is [`HandshakeCheck::WrongStore`] naming BOTH tokens: an interface refusing to send commands to either is `core`'s decision, stated by `connect_or_spawn` and fixed by `architecture.md` ("Interface start-up (connect or spawn)").
 pub fn check_handshake_answer(
     nonce_sent: &str,
     line: &str,
@@ -539,13 +446,8 @@ pub fn check_handshake_answer(
                         if claimed != PROTOCOL_VERSION {
                             return HandshakeCheck::VersionMismatch(claimed, PROTOCOL_VERSION);
                         }
-                        // The STORE identity check (decision I5), run ONLY
-                        // after the echo and the versions passed: the listener
-                        // is a phin daemon; the token says whether it is THIS
-                        // store's daemon. A line with no `store` key reported
-                        // NO identity; a token that is not the expected one —
-                        // whatever its shape — names a DIFFERENT store, and the
-                        // refusal keeps both tokens.
+                        // The STORE identity check (decision I5), run ONLY after the echo and the versions passed: the listener is a phin daemon; the token says whether it is THIS store's daemon.
+                        // A line with no `store` key reported NO identity; a token that is not the expected one — whatever its shape — names a DIFFERENT store, and the refusal keeps both tokens.
                         match store {
                             None => {
                                 return HandshakeCheck::NoStoreIdentity;
@@ -579,11 +481,8 @@ pub fn check_handshake_answer(
 // Tests
 // ============================================================================
 
-/// The fenced block of the doc's lock-format section (core-protocol.md, "Lock
-/// file and discovery") as the lines it holds, read through `proto`'s ONE
-/// doc-reading helper (`proto/src/codec.rs`, where the doc scans of the package
-/// live — reviewer finding 5 on plan item 3.6 forbade a second copy of that
-/// body). This block is the contract [`render_lock`] is measured against.
+/// The fenced block of the doc's lock-format section (core-protocol.md, "Lock file and discovery") as the lines it holds, read through `proto`'s ONE doc-reading helper (`proto/src/codec.rs`, where the doc scans of the package live — reviewer finding 5 on plan item 3.6 forbade a second copy of that body).
+/// This block is the contract [`render_lock`] is measured against.
 #[cfg(test)]
 fn doc_lock_block() -> Vec<String> {
     return crate::codec::fenced_block_after(
@@ -594,30 +493,16 @@ fn doc_lock_block() -> Vec<String> {
 
 #[test]
 fn the_lock_text_is_rendered_exactly_as_the_doc_lock_block_line_by_line() {
-    // Findings 6 and 13: the FORMAT of `state/core.lock`, the KEY ORDER of
-    // `render_lock` and the rule that this writer adds no `#` header are pinned
-    // to the doc's own fenced block LINE BY LINE. The record is the doc's
-    // example record, read back through parse_lock first, so renaming a key in
-    // the doc (`address=` -> `host=`), swapping the two lines, lengthening the
-    // example or adding a comment header all fail HERE.
+    // Findings 6 and 13: the FORMAT of `state/core.lock`, the KEY ORDER of `render_lock` and the rule that this writer adds no `#` header are pinned to the doc's own fenced block LINE BY LINE.
+    // The record is the doc's example record, read back through parse_lock first, so renaming a key in the doc (`address=` -> `host=`), swapping the two lines, lengthening the example or adding a comment header all fail HERE.
     let block = doc_lock_block();
     assert!(block.len() == 2);
     // FINDING 3 of the review of plan item 3.6a cycle 2 adds the cross-pin
     // below (the FORMAT of the block itself is pinned by the comment above):
-    // the doc's LOCK block and its handshake examples describe the SAME daemon
-    // instance, so the nonce the LOCK block writes must be the nonce the
-    // handshake request carries. Without such an assertion, editing the doc's
-    // lock nonce to ANOTHER VALID 16-hex value (`6f2c1a48e0b7d9c3` ->
-    // `0011223344556677`) left every test of this module green: the shape,
-    // key names and order were pinned, the AGREEMENT of the two sections
-    // was not. Both values are read out of the doc AT TEST TIME through
-    // `proto`'s ONE doc reader (`codec::read_core_protocol_doc`,
-    // `codec::doc_examples`, `codec::decode_line`), so the two doc sections
-    // cannot drift silently. The pin deliberately does NOT hard-code either
-    // value, so it constrains the doc only as far as "one daemon instance, one
-    // nonce in both sections"; if a future doc wants the two sections to carry
-    // DIFFERENT example values, that is a doc decision for the orchestrator,
-    // and this assertion is where it would have to be stated, not worked around.
+    // the doc's LOCK block and its handshake examples describe the SAME daemon instance, so the nonce the LOCK block writes must be the nonce the handshake request carries.
+    // Without such an assertion, editing the doc's lock nonce to ANOTHER VALID 16-hex value (`6f2c1a48e0b7d9c3` -> `0011223344556677`) left every test of this module green: the shape, key names and order were pinned, the AGREEMENT of the two sections was not.
+    // Both values are read out of the doc AT TEST TIME through `proto`'s ONE doc reader (`codec::read_core_protocol_doc`, `codec::doc_examples`, `codec::decode_line`), so the two doc sections cannot drift silently.
+    // The pin deliberately does NOT hard-code either value, so it constrains the doc only as far as "one daemon instance, one nonce in both sections"; if a future doc wants the two sections to carry DIFFERENT example values, that is a doc decision for the orchestrator, and this assertion is where it would have to be stated, not worked around.
     let (cross_ids, cross_examples) =
         crate::codec::doc_examples(&crate::codec::read_core_protocol_doc());
     assert!(cross_ids.len() == cross_examples.len());
@@ -681,11 +566,8 @@ fn the_lock_text_is_rendered_exactly_as_the_doc_lock_block_line_by_line() {
                 }
             }
             assert!(mismatches.len() == 0);
-            // THE CROSS-PIN OF FINDING 3: the nonce `parse_lock` reads back
-            // out of the doc's OWN LOCK block is the nonce the doc's
-            // handshake request carries. A LOCK block naming another nonce
-            // than the handshake examples is an inconsistent doc, and this
-            // assertion is what makes that visible at test time.
+            // THE CROSS-PIN OF FINDING 3: the nonce `parse_lock` reads back out of the doc's OWN LOCK block is the nonce the doc's handshake request carries.
+            // A LOCK block naming another nonce than the handshake examples is an inconsistent doc, and this assertion is what makes that visible at test time.
             assert!(record.nonce == cross_nonce);
         }
     }
@@ -777,25 +659,10 @@ fn a_lock_record_round_trips_and_comments_and_blank_lines_are_allowed() {
         }
     }
     assert!(issues2.len() == 0);
-    // FINDING 3 of the review of plan item 3.6a cycle 3: `render_lock` writes
-    // BOTH fields VERBATIM and validates NOTHING,
-    // so the round trip above holds ONLY for values this build actually puts in
-    // `state/core.lock`. THE ONE ASSERTION below pins the OTHER half of that
-    // claim: a record whose `address` contains a `\n` CANNOT survive a
-    // `render_lock` -> `parse_lock` round trip, because `\n` is the format's ONLY
-    // line separator and the newline SPLITS the value into two lines before
-    // `parse_lock` sees it — here the written text holds TWO `address=` lines,
-    // so what comes back is the last-wins record `127.0.0.1:2` WITH
-    // `LockIssue.DuplicateKey("address")`, NOT the record written. THE WAY THIS
-    // BUILD GOES (stated in this module's doc and in `render_lock`'s own doc
-    // comment, PRODUCTION UNTOUCHED) is to REFUSE NOTHING at render time and
-    // to HAND THE HAZARD TO plan items 3.6b/3.6c, which must keep a `\n` out of
-    // the address they write (`transport_cfg.rs` supplies a `host:port` endpoint
-    // and the nonce is validated lowercase hex, so neither can carry a newline
-    // there). No escaping is invented here — `core-protocol.md` ("Lock file
-    // and discovery") fixes none — and if a future item DID add one, this pinned
-    // non-survival is where
-    // that protocol change would have to be stated, not worked around.
+    // FINDING 3 of the review of plan item 3.6a cycle 3: `render_lock` writes BOTH fields VERBATIM and validates NOTHING, so the round trip above holds ONLY for values this build actually puts in `state/core.lock`.
+    // THE ONE ASSERTION below pins the OTHER half of that claim: a record whose `address` contains a `\n` CANNOT survive a `render_lock` -> `parse_lock` round trip, because `\n` is the format's ONLY line separator and the newline SPLITS the value into two lines before `parse_lock` sees it — here the written text holds TWO `address=` lines, so what comes back is the last-wins record `127.0.0.1:2` WITH `LockIssue.DuplicateKey("address")`, NOT the record written.
+    // THE WAY THIS BUILD GOES (stated in this module's doc and in `render_lock`'s own doc comment, PRODUCTION UNTOUCHED) is to REFUSE NOTHING at render time and to HAND THE HAZARD TO plan items 3.6b/3.6c, which must keep a `\n` out of the address they write (`transport_cfg.rs` supplies a `host:port` endpoint and the nonce is validated lowercase hex, so neither can carry a newline there).
+    // No escaping is invented here — `core-protocol.md` ("Lock file and discovery") fixes none — and if a future item DID add one, this pinned non-survival is where that protocol change would have to be stated, not worked around.
     let written = LockRecord {
         address: "127.0.0.1:47623\naddress=127.0.0.1:2".to_string(),
         nonce: "6f2c1a48e0b7d9c3".to_string(),
@@ -806,11 +673,8 @@ fn a_lock_record_round_trips_and_comments_and_blank_lines_are_allowed() {
             // THE ONE ASSERTION OF THE FINDING: the round trip does NOT return
             // the record that was written.
             assert!(held != written);
-            // Non-vacuity of that assertion: the value was SPLIT AT the newline,
-            // so the text names the address twice and the last-wins rule of the
-            // test above leaves `127.0.0.1:2` behind. A renderer that ESCAPED
-            // or REFUSED the newline would change what is read back, and this
-            // is exactly where that change would have to be decided.
+            // Non-vacuity of that assertion: the value was SPLIT AT the newline, so the text names the address twice and the last-wins rule of the test above leaves `127.0.0.1:2` behind.
+            // A renderer that ESCAPED or REFUSED the newline would change what is read back, and this is exactly where that change would have to be decided.
             assert!(held.address == "127.0.0.1:2".to_string());
             assert!(held.nonce == "6f2c1a48e0b7d9c3".to_string());
         }
@@ -851,10 +715,8 @@ fn a_lock_file_the_protocol_cannot_read_is_reported_not_guessed() {
     let (junk, issues_c) = parse_lock("nonsense line\n");
     assert!(junk == None);
     assert!(issues_c.contains(&LockIssue::MalformedLine("nonsense line".to_string())));
-    // The EMPTY text is READABLE, so it is never the reader's UNREADABLE case,
-    // and it is REFUSED as a parse complaint, not excused: `NoAddress` and
-    // `NoNonce` ARE raised for it. With no usable pair it reaches the caller's
-    // SPAWN path.
+    // The EMPTY text is READABLE, so it is never the reader's UNREADABLE case, and it is REFUSED as a parse complaint, not excused: `NoAddress` and `NoNonce` ARE raised for it.
+    // With no usable pair it reaches the caller's SPAWN path.
     let (empty, issues_d) = parse_lock("");
     assert!(empty == None);
     assert!(issues_d.contains(&LockIssue::NoAddress));
@@ -890,14 +752,9 @@ fn an_empty_value_of_either_lock_key_is_a_typed_issue_and_no_record() {
     // [`LockIssue::BadAddress`] for `address=`, [`LockIssue::BadNonce`] for
     // `nonce=` — and NO record is handed out next to the complaint, exactly
     // as the one-of-two-values rule above refuses a record naming half a
-    // daemon instance. What the CALLER does about a refused text is `core`'s
-    // decision, stated in `core`'s `connect_or_spawn` and fixed by `architecture.md`
-    // ("Interface start-up (connect or spawn)") — NOT something this module
-    // claims, and this test does not need the claim: the point here is that an
-    // EMPTY value and an UNREADABLE file are different states. An unreadable file
-    // is the READER's failure and this module never sees its text at all; the
-    // empty `address=` WAS read, and a record carrying it would name an address
-    // no daemon ever listens on.
+    // daemon instance.
+    // What the CALLER does about a refused text is `core`'s decision, stated in `core`'s `connect_or_spawn` and fixed by `architecture.md` ("Interface start-up (connect or spawn)") — NOT something this module claims, and this test does not need the claim: the point here is that an EMPTY value and an UNREADABLE file are different states.
+    // An unreadable file is the READER's failure and this module never sees its text at all; the empty `address=` WAS read, and a record carrying it would name an address no daemon ever listens on.
     let (address_empty, issues_a) = parse_lock("address=\nnonce=6f2c1a48e0b7d9c3\n");
     assert!(address_empty == None);
     assert!(issues_a.contains(&LockIssue::BadAddress("".to_string())));
@@ -935,9 +792,8 @@ fn an_empty_value_of_either_lock_key_is_a_typed_issue_and_no_record() {
 
 #[test]
 fn whitespace_around_a_key_and_a_repeated_key_are_pinned_lock_edges() {
-    // The doc fixes neither; they are PINNED rather than left free (precedent:
-    // 3.3's amendment row). Whitespace around the key, around `=` and around
-    // the value is trimmed, so an indented lock file still reads.
+    // The doc fixes neither; they are PINNED rather than left free (precedent: 3.3's amendment row).
+    // Whitespace around the key, around `=` and around the value is trimmed, so an indented lock file still reads.
     let (spaced, issues_a) =
         parse_lock("  address = 127.0.0.1:47623  \n\tnonce=  6f2c1a48e0b7d9c3  \n");
     assert!(issues_a.len() == 0);
@@ -967,17 +823,8 @@ fn whitespace_around_a_key_and_a_repeated_key_are_pinned_lock_edges() {
             assert!(false);
         }
     }
-    // FINDING 1 of the review of plan item 3.6a cycle 3 (THE BLOCKER): the
-    // SAME edge on the OTHER key was UNPINNED — the reviewer's mutants
-    // `m_dup_nonce_unreported` (suppressing the `DuplicateKey` REPORT) and
-    // `m_dup_first_wins_nonce` (FIRST `nonce=` value winning) both SURVIVED all
-    // 33 tests, while the two identical mutants on `address=` are CAUGHT by the
-    // four lines above. The two assertions below MIRROR those for `address=`
-    // against `parse_lock`, the code site that already treats the two keys
-    // ALIKE (production UNTOUCHED by this cycle): a repeated
-    // `nonce=` REPORTS `LockIssue.DuplicateKey("nonce")` AND the LAST value
-    // wins, the same last-wins rule `state/markers.csv` reads a repeated path
-    // with, and the complaint does NOT swallow the record the good lines wrote.
+    // FINDING 1 of the review of plan item 3.6a cycle 3 (THE BLOCKER): the SAME edge on the OTHER key was UNPINNED — the reviewer's mutants `m_dup_nonce_unreported` (suppressing the `DuplicateKey` REPORT) and `m_dup_first_wins_nonce` (FIRST `nonce=` value winning) both SURVIVED all 33 tests, while the two identical mutants on `address=` are CAUGHT by the four lines above.
+    // The two assertions below MIRROR those for `address=` against `parse_lock`, the code site that already treats the two keys ALIKE (production UNTOUCHED by this cycle): a repeated `nonce=` REPORTS `LockIssue.DuplicateKey("nonce")` AND the LAST value wins, the same last-wins rule `state/markers.csv` reads a repeated path with, and the complaint does NOT swallow the record the good lines wrote.
     let (twice_nonce, issues_e) =
         parse_lock("address=127.0.0.1:47623\nnonce=6f2c1a48e0b7d9c3\nnonce=6f2c1a48e0b7d9c4\n");
     assert!(issues_e.contains(&LockIssue::DuplicateKey("nonce".to_string())));
@@ -1097,11 +944,8 @@ fn the_handshake_pair_of_this_module_is_the_docs_test_example_as_a_value() {
 
 #[test]
 fn a_hello_answer_at_another_protocol_version_is_a_version_mismatch() {
-    // Findings 4 and 8: "the handshake compares versions before any command is
-    // sent" (core-protocol.md, "Versioning") needs an outcome of its own. A daemon of
-    // another protocol version is NOT a foreign process, and it is NOT our
-    // daemon: an interface may send no commands to either, but only a
-    // version-shaped answer may be reported as a version at all.
+    // Findings 4 and 8: "the handshake compares versions before any command is sent" (core-protocol.md, "Versioning") needs an outcome of its own.
+    // A daemon of another protocol version is NOT a foreign process, and it is NOT our daemon: an interface may send no commands to either, but only a version-shaped answer may be reported as a version at all.
     let sent = "6f2c1a48e0b7d9c3".to_string();
     let session = session_id_of(&sent);
     // A store token matching this build's expectation; the version outcomes
@@ -1263,10 +1107,8 @@ fn a_hello_answer_at_another_protocol_version_is_a_version_mismatch() {
                 .to_string()
             )
     );
-    // A hello echoing another nonce says so with both nonces. The NONCE echo
-    // still speaks FIRST, whatever the store token says (the token sits in the
-    // SAME answer line, and `wrong-store` is only asked of a listener that
-    // already proved it echoes this daemon's nonce).
+    // A hello echoing another nonce says so with both nonces.
+    // The NONCE echo still speaks FIRST, whatever the store token says (the token sits in the SAME answer line, and `wrong-store` is only asked of a listener that already proved it echoes this daemon's nonce).
     let other_nonce = crate::codec::encode_frame(&crate::codec::Message::Outbound(
         crate::event::Event::Hello(
             "0000000000000000".to_string(),
@@ -1357,11 +1199,8 @@ fn the_store_identity_of_the_answer_line_is_its_own_outcome() {
             );
         }
     }
-    // A MALFORMED reported token (not 64 lowercase hex chars) is a token that
-    // is not OUR store's: the SAME `WrongStore` outcome, naming the malformed
-    // text as the reported token. The store gate compares VALUES; a malformed
-    // token cannot be the expected one, since the expected one is always a
-    // full SHA-256 reading validated by [`is_wellformed_store_token`].
+    // A MALFORMED reported token (not 64 lowercase hex chars) is a token that is not OUR store's: the SAME `WrongStore` outcome, naming the malformed text as the reported token.
+    // The store gate compares VALUES; a malformed token cannot be the expected one, since the expected one is always a full SHA-256 reading validated by [`is_wellformed_store_token`].
     for malformed in [
         "zz".to_string(),
         expected[..40].to_string(),
@@ -1388,11 +1227,8 @@ fn the_store_identity_of_the_answer_line_is_its_own_outcome() {
             }
         }
     }
-    // AN UNKNOWN KEY on the answer line is TOLERATED, NOT fatal: the same rule
-    // `parse_lock` fixes for an unknown lock-key (a NEWER build's extra field
-    // must not hide its own handshake), and the codec of plan 3.1 already
-    // ignores unknown event fields. The store check still runs on the `store`
-    // the line carries.
+    // AN UNKNOWN KEY on the answer line is TOLERATED, NOT fatal: the same rule `parse_lock` fixes for an unknown lock-key (a NEWER build's extra field must not hide its own handshake), and the codec of plan 3.1 already ignores unknown event fields.
+    // The store check still runs on the `store` the line carries.
     let mut fields = serde_json::Map::<String, Value>::new();
     crate::codec::put_number(
         &mut fields,
@@ -1496,13 +1332,8 @@ fn the_store_gate_runs_only_after_the_echo_and_the_versions_passed() {
 
 #[test]
 fn the_session_id_of_a_daemon_carries_its_lock_nonce() {
-    // Decision 28: plan item 3.6 hands `interpret::run_session` a per-instance
-    // id derived from the nonce of `state/core.lock` instead of DEFAULT_SESSION,
-    // so several daemons of one data directory are told apart by the `session`
-    // field of their handshake. The "Handshake" section shows the informational
-    // value `core-1` in its example and fixes `core-<nonce>` on the wire: this
-    // build writes that, the check ignores the field, and the doc's own answer
-    // example still echoes (that example value is literal text, kept short).
+    // Decision 28: plan item 3.6 hands `interpret::run_session` a per-instance id derived from the nonce of `state/core.lock` instead of DEFAULT_SESSION, so several daemons of one data directory are told apart by the `session` field of their handshake.
+    // The "Handshake" section shows the informational value `core-1` in its example and fixes `core-<nonce>` on the wire: this build writes that, the check ignores the field, and the doc's own answer example still echoes (that example value is literal text, kept short).
     let first = session_id_of("6f2c1a48e0b7d9c3");
     let second = session_id_of("6f2c1a48e0b7d9c4");
     assert!(first != second);

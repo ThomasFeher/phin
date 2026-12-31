@@ -1,44 +1,16 @@
 //! The core daemon of plan item 3.4: the command interpreter of the core protocol,
 //! run on a pipe.
 //!
-//! What the interface process sends to stdin is read as the abstract command
-//! stream of `core/src/protocol/interpret.rs` (plan item 3.4), which keeps the
-//! JSON-Lines framing of `proto`, checks every line against the command table, and
-//! writes the event lines `doc/architecture/core-protocol.md` ("Events") defines to
-//! the sink of `core/src/protocol/writer.rs` (plan item 3.3) — here, stdout, flushed
-//! after every line, which is what lets the interface watch `progress` and `log`
-//! WHILE a command runs. Which verbs do any work at all is the injected
-//! [`interpret::Work`] seam: the chain of decision D5 —
-//! `core::protocol::refine_work::RefineWork` (plan item 6.2, `set-category`)
-//! over `core::protocol::annotation_work::AnnotationWork` (plan item 6.3,
-//! `list-pending` and `confirm-annotation`) over
-//! [`core::protocol::analysis_work::AnalysisWork`] (plan item 4.8, `analyze`
-//! and `report`), which hands `import` to
-//! [`core::protocol::import_work::ImportWork`] — delegates EVERY other verb of
-//! the table to [`interpret::WiredNowhere`] unchanged, so those commands still
-//! answer the `error` event of the documented code naming the plan item that
-//! wires them.
+//! What the interface process sends to stdin is read as the abstract command stream of `core/src/protocol/interpret.rs` (plan item 3.4), which keeps the JSON-Lines framing of `proto`, checks every line against the command table, and writes the event lines `doc/architecture/core-protocol.md` ("Events") defines to the sink of `core/src/protocol/writer.rs` (plan item 3.3) — here, stdout, flushed after every line, which is what lets the interface watch `progress` and `log` WHILE a command runs.
+//! Which verbs do any work at all is the injected [`interpret::Work`] seam: the chain of decision D5 — `core::protocol::refine_work::RefineWork` (plan item 6.2, `set-category`) over `core::protocol::annotation_work::AnnotationWork` (plan item 6.3, `list-pending` and `confirm-annotation`) over [`core::protocol::analysis_work::AnalysisWork`] (plan item 4.8, `analyze` and `report`), which hands `import` to [`core::protocol::import_work::ImportWork`] — delegates EVERY other verb of the table to [`interpret::WiredNowhere`] unchanged, so those commands still answer the `error` event of the documented code naming the plan item that wires them.
 //!
-//! THIS binary does exactly two pieces of I/O, and only because writing the
-//! events to stdout and reading the commands from stdin is what the row of plan
-//! item 3.4 asks of it: it reads stdin and writes stdout. No socket, no listening
-//! port, no `state/core.lock`, no handshake, no idle timeout — the transport of
-//! plan item 3.6 (`core/src/technical/transport.rs`) hands the same
-//! [`interpret::TextInput`] and the same sink to the same
-//! [`interpret::run`] loop for the connection it opens, and plan item 3.5 owns the
-//! `version`/`hello` handshake and the nonce of the lock file.
+//! THIS binary does exactly two pieces of I/O, and only because writing the events to stdout and reading the commands from stdin is what the row of plan item 3.4 asks of it: it reads stdin and writes stdout.
+//! No socket, no listening port, no `state/core.lock`, no handshake, no idle timeout — the transport of plan item 3.6 (`core/src/technical/transport.rs`) hands the same [`interpret::TextInput`] and the same sink to the same [`interpret::run`] loop for the connection it opens, and plan item 3.5 owns the `version`/`hello` handshake and the nonce of the lock file.
 //!
-//! A session ends, and BOTH halves of that I/O report their own failure instead
-//! of pretending the session ended cleanly: a read of stdin that fails arrives as
-//! [`interpret::TextRead::Unreadable`] and stops the loop with
-//! [`interpret::Stop::StreamBroken`], and a write of stdout that fails is latched
-//! inside the sink. [`exit_code`] turns that pair into the process status — and
-//! because the decision is a pure function of those two values, the table is
-//! unit-tested here without starting the process, as is the sink, which is
-//! generic over the stream it writes to. EOF, a half line left at EOF and
-//! `shutdown` exit 0; an input-side read failure or a failed write of stdout
-//! exit 1. The exit code is the ONLY place a broken stream is reported, because
-//! the stream it is failing to write is the only channel it could be told in.
+//! A session ends, and BOTH halves of that I/O report their own failure instead of pretending the session ended cleanly: a read of stdin that fails arrives as [`interpret::TextRead::Unreadable`] and stops the loop with [`interpret::Stop::StreamBroken`], and a write of stdout that fails is latched inside the sink.
+//! [`exit_code`] turns that pair into the process status — and because the decision is a pure function of those two values, the table is unit-tested here without starting the process, as is the sink, which is generic over the stream it writes to.
+//! EOF, a half line left at EOF and `shutdown` exit 0; an input-side read failure or a failed write of stdout exit 1.
+//! The exit code is the ONLY place a broken stream is reported, because the stream it is failing to write is the only channel it could be told in.
 
 use core::protocol::analysis_work::AnalysisWork;
 use core::protocol::annotation_work::AnnotationWork;
@@ -92,13 +64,8 @@ impl interpret::TextInput for StdinText {
     }
 }
 
-/// stdout as the event sink of plan 3.3's writer — generic over the stream the
-/// frames go to, which is what makes the latch contract observable in a unit
-/// test without starting the process: the daemon's sink is
-/// `LatchLines<std::io::Stdout>`, the sink of the test of the latch at the end
-/// of this file is `LatchLines<Refusing>`. Plan item 3.6's transport hands its
-/// own sink to the same [`interpret::run`] loop, and the same obligation applies
-/// to it.
+/// stdout as the event sink of plan 3.3's writer — generic over the stream the frames go to, which is what makes the latch contract observable in a unit test without starting the process: the daemon's sink is `LatchLines<std::io::Stdout>`, the sink of the test of the latch at the end of this file is `LatchLines<Refusing>`.
+/// Plan item 3.6's transport hands its own sink to the same [`interpret::run`] loop, and the same obligation applies to it.
 struct LatchLines<W: Write> {
     /// Where the frames go: `std::io::stdout()` for the daemon, the refusing
     /// target `Refusing` of the test of the latch.
@@ -115,17 +82,9 @@ struct LatchLines<W: Write> {
 impl<W: Write> EventSink for LatchLines<W> {
     /// Write one frame to the stream and flush it.
     ///
-    /// `proto`'s [`proto::codec::encode_frame`] already wrote the frame as one
-    /// `\n`-terminated line, so the frame goes out as it is and the flush per
-    /// line is what makes the stream readable WHILE a command runs. The frame is
-    /// written THROUGH the [`std::io::Write`] handle rather than by the standard
-    /// `print` macro, BECAUSE THAT macro RAISES when the write ITSELF fails: an
-    /// EPIPE would then surface inside it instead of at the flush, and the latch
-    /// below assumes a failure shows up where this method can see it. So a
-    /// failure of EITHER the write or the flush latches the sink, and from
-    /// there every later line of the session is DROPPED, because a line written
-    /// under a line the interface never received would be read out of order, and
-    /// plan 3.3's writer would not stop it.
+    /// `proto`'s [`proto::codec::encode_frame`] already wrote the frame as one `\n`-terminated line, so the frame goes out as it is and the flush per line is what makes the stream readable WHILE a command runs.
+    /// The frame is written THROUGH the [`std::io::Write`] handle rather than by the standard `print` macro, BECAUSE THAT macro RAISES when the write ITSELF fails: an EPIPE would then surface inside it instead of at the flush, and the latch below assumes a failure shows up where this method can see it.
+    /// So a failure of EITHER the write or the flush latches the sink, and from there every later line of the session is DROPPED, because a line written under a line the interface never received would be read out of order, and plan 3.3's writer would not stop it.
     fn write_line(&mut self, line: String) {
         if self.broken {
             // Dropped on purpose: this is the line after the stream broke, and
@@ -150,19 +109,11 @@ impl<W: Write> EventSink for LatchLines<W> {
 /// session that just ended: `stop` is why [`interpret::run`] stopped reading the
 /// input, `sink_broken` whether the sink ever failed to write a frame.
 ///
-/// The table is exactly the two clean ends and the two failures. `shutdown` and
-/// both ends of the input are CLEAN: `shutdown` because the doc's draft says the
-/// daemon answers it with no event and the CLOSED stream is the signal (plan
-/// items 3.5/3.6 add the lock file and the idle timeout around that), and a
-/// half line left at the end of the input because "Unknown input" forbids
-/// resynchronizing on it and nothing can ever complete it. A failure is NOT
-/// clean: [`interpret::Stop::StreamBroken`] means a line of the input could not be
-/// read — which is what `StdinText` reports for a failing read of stdin — and
-/// `sink_broken` means a line of the OUTPUT could not be written. Stdout is the
-/// only thing this daemon may write, so both are told with the exit code and
-/// not with another line of the stream they are failing to write. Extracted as a
-/// function of two values precisely so that the table is a unit test rather than
-/// a process that has to be started; [`main`] passes it the values it observed.
+/// The table is exactly the two clean ends and the two failures.
+/// `shutdown` and both ends of the input are CLEAN: `shutdown` because the doc's draft says the daemon answers it with no event and the CLOSED stream is the signal (plan items 3.5/3.6 add the lock file and the idle timeout around that), and a half line left at the end of the input because "Unknown input" forbids resynchronizing on it and nothing can ever complete it.
+/// A failure is NOT clean: [`interpret::Stop::StreamBroken`] means a line of the input could not be read — which is what `StdinText` reports for a failing read of stdin — and `sink_broken` means a line of the OUTPUT could not be written.
+/// Stdout is the only thing this daemon may write, so both are told with the exit code and not with another line of the stream they are failing to write.
+/// Extracted as a function of two values precisely so that the table is a unit test rather than a process that has to be started; [`main`] passes it the values it observed.
 fn exit_code(stop: interpret::Stop, sink_broken: bool) -> i32 {
     match stop {
         interpret::Stop::EndOfInput => {}
@@ -243,13 +194,9 @@ fn config_refusal_text(issue: &transport_cfg::ConfigIssue) -> String {
     }
 }
 
-/// One line of DAEMON diagnostics on stderr. The event stream itself stays
-/// free of non-protocol output (decision 20): a daemon STARTUP or LOCK failure
-/// is not an event — the doc gives the daemon no event for it — and
-/// `transport` carries every reason as typed data, which this is the one
-/// place allowed to render ("A daemon error is reported on stderr by
-/// `main.rs`", the transport module doc). A FAILURE OF THE DIAGNOSTIC ITSELF
-/// IS NOT REPORTED: stderr is the channel being complained about.
+/// One line of DAEMON diagnostics on stderr.
+/// The event stream itself stays free of non-protocol output (decision 20): a daemon STARTUP or LOCK failure is not an event — the doc gives the daemon no event for it — and `transport` carries every reason as typed data, which this is the one place allowed to render ("A daemon error is reported on stderr by `main.rs`", the transport module doc).
+/// A FAILURE OF THE DIAGNOSTIC ITSELF IS NOT REPORTED: stderr is the channel being complained about.
 fn report_stderr(text: String) {
     match std::io::stderr().write_all(text.as_bytes()) {
         Err(_) => {}
@@ -284,16 +231,8 @@ fn report_removal(removal: transport_cfg::Removal) -> bool {
     }
 }
 
-/// The daemon branch of `--serve`: bind the CONFIGURED address (flags first,
-/// then the configuration of `core-protocol.md` ("Transport", the address
-/// row) —
-/// [`transport::daemon_settings`] IS that precedence), write `state/core.lock`
-/// ([`transport::daemon_start`]), serve through [`transport::serve_daemon`]
-/// until the idle timeout or `shutdown`, and REMOVE the lock on EVERY exit
-/// path. Status: 0 for the two documented clean exits, 1 for a refused
-/// start-up (an occupied address is NAMED by the CONFIGURED ADDRESS,
-/// `architecture.md` ("Interface start-up (connect or spawn)")), a broken
-/// listener, or a lock that stays behind.
+/// The daemon branch of `--serve`: bind the CONFIGURED address (flags first, then the configuration of `core-protocol.md` ("Transport", the address row) — [`transport::daemon_settings`] IS that precedence), write `state/core.lock` ([`transport::daemon_start`]), serve through [`transport::serve_daemon`] until the idle timeout or `shutdown`, and REMOVE the lock on EVERY exit path.
+/// Status: 0 for the two documented clean exits, 1 for a refused start-up (an occupied address is NAMED by the CONFIGURED ADDRESS, `architecture.md` ("Interface start-up (connect or spawn)")), a broken listener, or a lock that stays behind.
 fn daemon_status(args: Vec<String>) -> i32 {
     match transport::daemon_settings(args) {
         (None, issues) => {
@@ -355,20 +294,10 @@ fn daemon_status(args: Vec<String>) -> i32 {
                     // (`--data-dir=` or the current directory, the precedence
                     // `transport::daemon_settings` already applied), which is
                     // where `transactions.csv`, `annotations.csv`,
-                    // `overrides.csv`, `rules/90-learned.txt` and
-                    // `state/markers.csv` of `data-files.md` are read and
-                    // written and where the generated `report/` documents land.
-                    // Decision D5: the outermost layer is the refine work of
-                    // plan item 6.2; under it sits the annotation work of plan
-                    // item 6.3, wrapping the analysis work exactly as the
-                    // analysis work wraps the import work.
-                    // D15/D28 (plan 2026-12-15, T2): a store that has NO
-                    // `categories.csv` at all gets the pinned starter tree
-                    // BEFORE any command is served; a present file (empty or
-                    // not) is left exactly as it is. A seed that cannot be
-                    // written is warned to stderr and CONTINUED on: the read
-                    // path of `category_tree_at` then warns about the missing
-                    // file as today, and the command flow never aborts.
+                    // `overrides.csv`, `rules/90-learned.txt` and `state/markers.csv` of `data-files.md` are read and written and where the generated `report/` documents land.
+                    // Decision D5: the outermost layer is the refine work of plan item 6.2; under it sits the annotation work of plan item 6.3, wrapping the analysis work exactly as the analysis work wraps the import work.
+                    // D15/D28 (plan 2026-12-15, T2): a store that has NO `categories.csv` at all gets the pinned starter tree BEFORE any command is served; a present file (empty or not) is left exactly as it is.
+                    // A seed that cannot be written is warned to stderr and CONTINUED on: the read path of `category_tree_at` then warns about the missing file as today, and the command flow never aborts.
                     match analyse_categories::ensure_categories_csv(&settings.data_dir) {
                         Err(reason) => {
                             report_stderr(format!("categories.csv could not be seeded: {reason}"));
@@ -380,15 +309,9 @@ fn daemon_status(args: Vec<String>) -> i32 {
                     // configuration readers have — a malformed `[classifier]`
                     // section (or an unreadable, or non-TOML, file) comes back
                     // as the typed complaint list `classifier_or_default`
-                    // pairs with its DEFAULTS, rendered to stderr HERE, and
-                    // the daemon starts anyway: the resolver's default IS the
-                    // rules-and-overrides-only mode every store had before the
-                    // keys existed. T11 (amendment C7): the configured model
-                    // is NOT fetched here — the start-up notice is the config
-                    // lookup and the unknown-id warning ONLY; a cold `models/`
-                    // cache must not put a ~458 MB download in front of the
-                    // handshake. The fetch lives at the session's FIRST
-                    // classifier use (`AnalysisWork::classifier_for`).
+                    // pairs with its DEFAULTS, rendered to stderr HERE, and the daemon starts anyway: the resolver's default IS the rules-and-overrides-only mode every store had before the keys existed.
+                    // T11 (amendment C7): the configured model is NOT fetched here — the start-up notice is the config lookup and the unknown-id warning ONLY; a cold `models/` cache must not put a ~458 MB download in front of the handshake.
+                    // The fetch lives at the session's FIRST classifier use (`AnalysisWork::classifier_for`).
                     let (classifier, classifier_issues) =
                         transport_cfg::classifier_or_default(&settings.data_dir);
                     for held in classifier_issues {
@@ -540,17 +463,10 @@ fn main() {
         out: std::io::stdout(),
         broken: false,
     };
-    // Plan items 4.8, 5.8b and 6.2 inject the refine work HERE too, and this
-    // time the `--serve` branch above is not the only production call site:
-    // this pipe session of plan item 3.4 is the other one. Every verb but
-    // `import`, `analyze`, `report` and `set-category` is still refused by the
-    // untouched `interpret::wired_nowhere()` fallback. Decision D5 applies here
-    // identically: one new outermost layer, the rest of the chain untouched —
-    // the annotation work of plan item 6.3 under the refine work here too.
-    // D15/D28 (plan 2026-12-15, T2): the pipe session seeds the starter
-    // `categories.csv` of a store that has none BEFORE serving a command,
-    // exactly like the daemon branch; failure warns on stderr and the
-    // session goes on, `category_tree_at` warning about the file as today.
+    // Plan items 4.8, 5.8b and 6.2 inject the refine work HERE too, and this time the `--serve` branch above is not the only production call site: this pipe session of plan item 3.4 is the other one.
+    // Every verb but `import`, `analyze`, `report` and `set-category` is still refused by the untouched `interpret::wired_nowhere()` fallback.
+    // Decision D5 applies here identically: one new outermost layer, the rest of the chain untouched — the annotation work of plan item 6.3 under the refine work here too.
+    // D15/D28 (plan 2026-12-15, T2): the pipe session seeds the starter `categories.csv` of a store that has none BEFORE serving a command, exactly like the daemon branch; failure warns on stderr and the session goes on, `category_tree_at` warning about the file as today.
     let pipe_dir = pipe_data_dir(&args);
     match analyse_categories::ensure_categories_csv(&pipe_dir) {
         Err(reason) => {
@@ -558,13 +474,8 @@ fn main() {
         }
         Ok(_) => {}
     }
-    // Issue #16 (D17/D18/D24), plan item T4 as amended by T11 (C7): the pipe
-    // session reads the CLASSIFIER keys exactly like the daemon branch — the
-    // keys warn on stderr (never stdout, the protocol stream) and CONTINUE,
-    // and an unknown registry id warns and stays off. The configured model is
-    // NOT fetched here (T11): the FIRST CLASSIFIER USE of the session fetches
-    // it, and a download that cannot happen warns there and leaves the
-    // session to rules and overrides.
+    // Issue #16 (D17/D18/D24), plan item T4 as amended by T11 (C7): the pipe session reads the CLASSIFIER keys exactly like the daemon branch — the keys warn on stderr (never stdout, the protocol stream) and CONTINUE, and an unknown registry id warns and stays off.
+    // The configured model is NOT fetched here (T11): the FIRST CLASSIFIER USE of the session fetches it, and a download that cannot happen warns there and leaves the session to rules and overrides.
     let (classifier, classifier_issues) = transport_cfg::classifier_or_default(&pipe_dir);
     for held in classifier_issues {
         report_stderr(config_refusal_text(&held));
@@ -583,11 +494,8 @@ fn core_daemon_compiles() {}
 
 #[test]
 fn a_broken_stream_exits_one_and_a_clean_end_exits_zero() {
-    // The exit-code table of [`exit_code`], unit-tested WITHOUT starting the
-    // process: the three clean ends of the loop, and the two failures that
-    // must not read as one of them. That "a closed stream is the signal" of
-    // `shutdown` stays clean while an I/O failure is not is what plan items
-    // 3.5 and 3.6 build the handshake and the transport on.
+    // The exit-code table of [`exit_code`], unit-tested WITHOUT starting the process: the three clean ends of the loop, and the two failures that must not read as one of them.
+    // That "a closed stream is the signal" of `shutdown` stays clean while an I/O failure is not is what plan items 3.5 and 3.6 build the handshake and the transport on.
     assert!(exit_code(interpret::Stop::EndOfInput, false) == 0);
     assert!(
         exit_code(
@@ -608,18 +516,12 @@ fn a_broken_stream_exits_one_and_a_clean_end_exits_zero() {
     assert!(exit_code(interpret::Stop::StreamBroken("nope".to_string()), true) == 1);
 }
 
-/// A stream that refuses EVERY write, recording the length of each write it was
-/// asked to take, so that the test of the latch below sees the behaviour of
-/// [`LatchLines`] without a process: exactly one line reaches a broken stream,
-/// and it is the first. `std::io::Write` hands the bytes of a write as a slice, which is why
-/// THIS signature spells `&[u8]` where the rest of the core passes `Vec::<u8>`
-/// and `String::as_bytes()`.
+/// A stream that refuses EVERY write, recording the length of each write it was asked to take, so that the test of the latch below sees the behaviour of [`LatchLines`] without a process: exactly one line reaches a broken stream, and it is the first.
+/// `std::io::Write` hands the bytes of a write as a slice, which is why THIS signature spells `&[u8]` where the rest of the core passes `Vec::<u8>` and `String::as_bytes()`.
 #[cfg(test)]
 struct Refusing {
-    /// The byte length of each write this stream was asked to take, in the order
-    /// it was asked. A refused write is RECORDED too — that is the point — and
-    /// the three lines of the test differ in length, so the recorded length says
-    /// WHICH line got through.
+    /// The byte length of each write this stream was asked to take, in the order it was asked.
+    /// A refused write is RECORDED too — that is the point — and the three lines of the test differ in length, so the recorded length says WHICH line got through.
     pub refused: Vec<usize>,
 }
 
@@ -643,12 +545,8 @@ impl Write for Refusing {
 
 #[test]
 fn the_sink_latches_at_the_first_line_it_cannot_write() {
-    // The obligation plan 3.3's doc puts on the sink of plan 3.4 (see the
-    // `broken` field of [`LatchLines`]): a frame that failed to reach the
-    // interface must stop every later frame of the same session, because
-    // plan 3.3's writer has already counted that command as finished. Dropping
-    // the latch therefore HAS to fail this test, which is what makes the
-    // contract of the PRODUCTION sink observable.
+    // The obligation plan 3.3's doc puts on the sink of plan 3.4 (see the `broken` field of [`LatchLines`]): a frame that failed to reach the interface must stop every later frame of the same session, because plan 3.3's writer has already counted that command as finished.
+    // Dropping the latch therefore HAS to fail this test, which is what makes the contract of the PRODUCTION sink observable.
     let mut sink: LatchLines<Refusing> = LatchLines {
         out: Refusing {
             refused: Vec::<usize>::new(),
@@ -664,20 +562,13 @@ fn the_sink_latches_at_the_first_line_it_cannot_write() {
     assert!(sink.broken);
 }
 
-/// A stream that ACCEPTS every write and REFUSES every flush, recording the
-/// length of each write it accepted, in the order it accepted them. This is the
-/// shape the real failure of the daemon has: stdout is a pipe the interface has
-/// closed, the bytes of the line go into the buffer in front of the pipe
-/// WITHOUT complaint, and the EPIPE arrives at the flush AFTER the line — which
-/// is exactly the arm of [`LatchLines`] the `Refusing` stream above cannot
-/// reach, because it fails at the write and the flush of that sink is never
-/// called. What the test below asserts on the recorded lengths is that no
-/// line AFTER the failed flush was ever handed out.
+/// A stream that ACCEPTS every write and REFUSES every flush, recording the length of each write it accepted, in the order it accepted them.
+/// This is the shape the real failure of the daemon has: stdout is a pipe the interface has closed, the bytes of the line go into the buffer in front of the pipe WITHOUT complaint, and the EPIPE arrives at the flush AFTER the line — which is exactly the arm of [`LatchLines`] the `Refusing` stream above cannot reach, because it fails at the write and the flush of that sink is never called.
+/// What the test below asserts on the recorded lengths is that no line AFTER the failed flush was ever handed out.
 #[cfg(test)]
 struct FlushRefusing {
-    /// The byte length of each write this stream was asked to take and took, in
-    /// the order it was asked. A line DROPPED by the latch of [`LatchLines`] is
-    /// NOT recorded, so the recorded lengths say how far the session got.
+    /// The byte length of each write this stream was asked to take and took, in the order it was asked.
+    /// A line DROPPED by the latch of [`LatchLines`] is NOT recorded, so the recorded lengths say how far the session got.
     pub accepted: Vec<usize>,
 }
 
@@ -703,12 +594,8 @@ impl Write for FlushRefusing {
 
 #[test]
 fn the_sink_latches_at_a_flush_that_fails_on_an_already_written_line() {
-    // The other half of the obligation of the `broken` field of [`LatchLines`],
-    // and the half the test of the latch above leaves unproven: a line whose
-    // BYTES were accepted and whose FLUSH failed latches the sink too, so that
-    // the doc of [`LatchLines`] holding that "a failure of EITHER the write or
-    // the flush latches" is checked at both ends rather than at one. Dropping
-    // the latch from the flush arm therefore HAS to fail this test.
+    // The other half of the obligation of the `broken` field of [`LatchLines`], and the half the test of the latch above leaves unproven: a line whose BYTES were accepted and whose FLUSH failed latches the sink too, so that the doc of [`LatchLines`] holding that "a failure of EITHER the write or the flush latches" is checked at both ends rather than at one.
+    // Dropping the latch from the flush arm therefore HAS to fail this test.
     let mut sink: LatchLines<FlushRefusing> = LatchLines {
         out: FlushRefusing {
             accepted: Vec::<usize>::new(),
@@ -727,13 +614,8 @@ fn the_sink_latches_at_a_flush_that_fails_on_an_already_written_line() {
 
 #[test]
 fn a_configured_model_never_makes_the_start_up_fetch() {
-    // T11 (amendment C7): with `classifier.model` set to a KNOWN registry id
-    // and a cold — indeed absent — cache, the start-up notice produces NO
-    // text of any kind: no warning, no complaint, no download progress. The
-    // hook cannot have fetched, because it holds no fetch at all any more —
-    // the ~458 MB download of a cold cache once blocked the daemon handshake
-    // (the product-test failure of C7), and this test is the pin that the
-    // start-up path never grows network code back.
+    // T11 (amendment C7): with `classifier.model` set to a KNOWN registry id and a cold — indeed absent — cache, the start-up notice produces NO text of any kind: no warning, no complaint, no download progress.
+    // The hook cannot have fetched, because it holds no fetch at all any more — the ~458 MB download of a cold cache once blocked the daemon handshake (the product-test failure of C7), and this test is the pin that the start-up path never grows network code back.
     let configured = transport_cfg::ClassifierConfig {
         model: Some(model_registry::DEFAULT_MODEL_ID.to_string()),
         threshold: transport_cfg::DEFAULT_THRESHOLD,
@@ -789,11 +671,8 @@ fn the_wrong_type_refusal_text_is_pinned_in_full() {
     // JSON type: a refused RANGE, refused CONTENT inside a TEXT key, and the
     // NAME of a SECTION all ride in the same variant, and a sentence claiming a
     // type would lie about three of those four. The `range` and `content` texts
-    // below are verbatim out of the producers of `transport_cfg`; the bare
-    // `root` text is NOT: no producer emits a bare file name, and it is kept
-    // exactly to pin the renderer over a name with nothing around it (the
-    // variant accepts any string). Mutating
-    // this renderer's sentence fails this test.
+    // below are verbatim out of the producers of `transport_cfg`; the bare `root` text is NOT: no producer emits a bare file name, and it is kept exactly to pin the renderer over a name with nothing around it (the variant accepts any string).
+    // Mutating this renderer's sentence fails this test.
     let range = "core.idle_timeout must be a POSITIVE number of seconds, saw -5".to_string();
     let content = "core.address has an empty host".to_string();
     let root = "phin.toml".to_string();
@@ -817,12 +696,8 @@ fn the_wrong_type_refusal_text_is_pinned_in_full() {
 
 #[test]
 fn the_not_readable_refusal_text_is_pinned_in_full() {
-    // The sentence below is what a user sees on stderr for one
-    // `transport_cfg::ConfigIssue::NotReadable`, so the WHOLE text is pinned
-    // here. `NotReadable` carries the OS's OWN message for a configuration file
-    // that EXISTS but cannot be READ (that variant's doc); the text below is the
-    // SHAPE of that message (`read_to_string` of a `phin.toml` that is a
-    // DIRECTORY answers `Is a directory`), not a literal any producer contains.
+    // The sentence below is what a user sees on stderr for one `transport_cfg::ConfigIssue::NotReadable`, so the WHOLE text is pinned here.
+    // `NotReadable` carries the OS's OWN message for a configuration file that EXISTS but cannot be READ (that variant's doc); the text below is the SHAPE of that message (`read_to_string` of a `phin.toml` that is a DIRECTORY answers `Is a directory`), not a literal any producer contains.
     // Mutating this renderer's `NotReadable` sentence fails this test.
     let shown = config_refusal_text(&transport_cfg::ConfigIssue::NotReadable(
         "Is a directory (os error 21)".to_string(),
@@ -835,13 +710,8 @@ fn the_not_readable_refusal_text_is_pinned_in_full() {
 
 #[test]
 fn the_not_toml_refusal_text_is_pinned_in_full() {
-    // One `transport_cfg::ConfigIssue::NotTOML` carries `basic_toml`'s OWN
-    // message, which names its line and column in the PARSER'S OWN, 1-based
-    // wording and carries NO second location (that variant's doc: the producers
-    // append nothing). The text below is VERBATIM out of the producer for a
-    // `phin.toml` reading `bareword`; the PRODUCER's own text is pinned in
-    // `transport_cfg::the_not_toml_text_carries_the_parser_message_alone`, and
-    // what THIS test pins is the renderer's sentence: mutating it fails here.
+    // One `transport_cfg::ConfigIssue::NotTOML` carries `basic_toml`'s OWN message, which names its line and column in the PARSER'S OWN, 1-based wording and carries NO second location (that variant's doc: the producers append nothing).
+    // The text below is VERBATIM out of the producer for a `phin.toml` reading `bareword`; the PRODUCER's own text is pinned in `transport_cfg::the_not_toml_text_carries_the_parser_message_alone`, and what THIS test pins is the renderer's sentence: mutating it fails here.
     let shown = config_refusal_text(&transport_cfg::ConfigIssue::NotTOML(
         "expected an equals, found a newline at line 1 column 9".to_string(),
     ));
@@ -858,8 +728,8 @@ fn the_port_out_of_range_refusal_text_is_pinned_in_full() {
     // `i64`, not a complaint text) and exists exactly because this rendering must
     // not be bypassed by a `WrongType` mapping. BOTH refused edges of the range
     // rule (`int_of`: below ZERO, above 65_535) are pinned, since the value is
-    // the whole payload and the sentence must show it. Mutating this renderer's
-    // port sentence fails this test.
+    // the whole payload and the sentence must show it.
+    // Mutating this renderer's port sentence fails this test.
     let shown_high = config_refusal_text(&transport_cfg::ConfigIssue::PortOutOfRange(70_000));
     let shown_low = config_refusal_text(&transport_cfg::ConfigIssue::PortOutOfRange(-1));
     assert!(
@@ -874,13 +744,8 @@ fn the_port_out_of_range_refusal_text_is_pinned_in_full() {
 
 #[test]
 fn the_plugins_not_strings_refusal_text_is_pinned_in_full() {
-    // One `transport_cfg::ConfigIssue::PluginsNotStrings` names WHICH plugin key
-    // is at fault and WHICH shape rule it broke — BOTH plugin keys of
-    // `data-files.md` ("Configuration (TOML)") and BOTH shape refusals (not an
-    // ARRAY at all, an ENTRY that is not a STRING) ride in this one variant, and
-    // the carried texts below are verbatim out of the producers of
-    // `transport_cfg`. Mutating this renderer's plugin-list sentence fails this
-    // test.
+    // One `transport_cfg::ConfigIssue::PluginsNotStrings` names WHICH plugin key is at fault and WHICH shape rule it broke — BOTH plugin keys of `data-files.md` ("Configuration (TOML)") and BOTH shape refusals (not an ARRAY at all, an ENTRY that is not a STRING) ride in this one variant, and the carried texts below are verbatim out of the producers of `transport_cfg`.
+    // Mutating this renderer's plugin-list sentence fails this test.
     let shown_shape = config_refusal_text(&transport_cfg::ConfigIssue::PluginsNotStrings(
         "plugins is not an array of executable path strings".to_string(),
     ));
@@ -901,12 +766,9 @@ fn the_plugins_not_strings_refusal_text_is_pinned_in_full() {
 
 #[test]
 fn the_plugin_not_found_refusal_text_is_pinned_in_full() {
-    // One `transport_cfg::ConfigIssue::PluginNotFound` carries the CONFIGURED
-    // path exactly as `data-files.md` spelled it (`plugin_program_issue`: the
-    // resolved path cannot be METADATA'd, or exists but is not a FILE). The
-    // sentence puts that path in BRACKETS, so the brackets are part of the
-    // user-facing text and are pinned with it. Mutating this renderer's
-    // missing-plugin sentence fails this test.
+    // One `transport_cfg::ConfigIssue::PluginNotFound` carries the CONFIGURED path exactly as `data-files.md` spelled it (`plugin_program_issue`: the resolved path cannot be METADATA'd, or exists but is not a FILE).
+    // The sentence puts that path in BRACKETS, so the brackets are part of the user-facing text and are pinned with it.
+    // Mutating this renderer's missing-plugin sentence fails this test.
     let shown = config_refusal_text(&transport_cfg::ConfigIssue::PluginNotFound(
         "./importers/bank-x".to_string(),
     ));
@@ -918,12 +780,9 @@ fn the_plugin_not_found_refusal_text_is_pinned_in_full() {
 
 #[test]
 fn the_plugin_not_executable_refusal_text_is_pinned_in_full() {
-    // One `transport_cfg::ConfigIssue::PluginNotExecutable` carries the
-    // CONFIGURED path of a file that EXISTS but whose mode carries no bit of
-    // `0o111` (upstream issue #2, planning decision 29). Distinct from
-    // `PluginNotFound` above: the file is THERE, it cannot be RUN, and the
-    // sentence says so. Mutating this renderer's unrunnable-plugin sentence fails
-    // this test.
+    // One `transport_cfg::ConfigIssue::PluginNotExecutable` carries the CONFIGURED path of a file that EXISTS but whose mode carries no bit of `0o111` (upstream issue #2, planning decision 29).
+    // Distinct from `PluginNotFound` above: the file is THERE, it cannot be RUN, and the sentence says so.
+    // Mutating this renderer's unrunnable-plugin sentence fails this test.
     let shown = config_refusal_text(&transport_cfg::ConfigIssue::PluginNotExecutable(
         "./importers/unrunnable".to_string(),
     ));

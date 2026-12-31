@@ -1,12 +1,8 @@
 //! The event renderer of the interfaces — plan item 6.1a, the display half of
 //! `doc/architecture/core-protocol.md` ("Events").
 //!
-//! [`render_event`] turns one typed [`proto::event::Event`] into the text a
-//! human reads, and NOTHING else: no socket, no file, no clock, no terminal
-//! control codes. That is what lets the CLI (6.1b), the plain-terminal TUI
-//! (6.4) and the GUI's model (6.5) share it — planning decision D4 and
-//! `doc/implementation/plan.md:297` ("the TUI reuses the CLI event renderer") —
-//! and it is why the function returns a [`String`] instead of printing.
+//! [`render_event`] turns one typed [`proto::event::Event`] into the text a human reads, and NOTHING else: no socket, no file, no clock, no terminal control codes.
+//! That is what lets the CLI (6.1b), the plain-terminal TUI (6.4) and the GUI's model (6.5) share it — planning decision D4 and `doc/implementation/plan.md:297` ("the TUI reuses the CLI event renderer") — and it is why the function returns a [`String`] instead of printing.
 //!
 //! The shapes are pinned to the wire fields of the doc's own examples, one line
 //! per event:
@@ -30,15 +26,8 @@
 //!   `; ` in the order the wire map keeps them (lexicographic without
 //!   `preserve_order`, exactly as [`proto`] writes them).
 //!
-//! The one payload that is not a flat list of pairs is `analyze`'s: its
-//! `tables` array is decoded back into typed tables by
-//! [`core::technical::analysis_host::table_of_json`] and rendered by
-//! [`core::technical::render::markdown`], so money is formatted exactly once by
-//! [`core::domain::money::print_with_currency`] and never re-read from text
-//! (planning decision 11). Every table is one indented block separated from the next by a blank
-//! line; an `analyze` result with NO tables is the header line only, and a
-//! payload that does not decode as a table is handed through as JSON text
-//! instead of being guessed at — an unknown payload shape never panics.
+//! The one payload that is not a flat list of pairs is `analyze`'s: its `tables` array is decoded back into typed tables by [`core::technical::analysis_host::table_of_json`] and rendered by [`core::technical::render::markdown`], so money is formatted exactly once by [`core::domain::money::print_with_currency`] and never re-read from text (planning decision 11).
+//! Every table is one indented block separated from the next by a blank line; an `analyze` result with NO tables is the header line only, and a payload that does not decode as a table is handed through as JSON text instead of being guessed at — an unknown payload shape never panics.
 
 use serde_json::Map;
 use serde_json::Value;
@@ -51,10 +40,8 @@ use proto::event::Event;
 
 /// The one text form of one event: what an interface prints for it.
 ///
-/// The line is complete as it stands — NO trailing newline, which the caller
-/// adds — except for the `analyze` result, whose tables are the blocks the
-/// pinned spec draws below. Nothing here fails: an event whose payload is not
-/// shaped as the doc says is still rendered, as text.
+/// The line is complete as it stands — NO trailing newline, which the caller adds — except for the `analyze` result, whose tables are the blocks the pinned spec draws below.
+/// Nothing here fails: an event whose payload is not shaped as the doc says is still rendered, as text.
 pub fn render_event(event: &Event) -> String {
     match event {
         // The nonce of a `hello` is not shown: it is the proof the listener is
@@ -90,10 +77,8 @@ pub fn render_event(event: &Event) -> String {
 ///
 /// The one unit the doc names (issue #21, D3-A) changes the counters, nothing
 /// else: `unit == Some("bytes")` renders the byte pairs as INTEGER MiB (the
-/// division by 1,048,576 rounds DOWN), the `MiB` once after the pair —
-/// `progress analyze 211/470 MiB model.safetensors`. Any other `unit` — or no
-/// unit at all — renders exactly as the item-counted shape always did, because
-/// an unknown unit must still reach the user as numbers, never as a guess.
+/// division by 1,048,576 rounds DOWN), the `MiB` once after the pair — `progress analyze 211/470 MiB model.safetensors`.
+/// Any other `unit` — or no unit at all — renders exactly as the item-counted shape always did, because an unknown unit must still reach the user as numbers, never as a guess.
 ///
 /// `pub` (T2) because the GUI's progress bar labels its fill with this exact
 /// line — the second caller of the pinned shape, never a re-implementation.
@@ -159,11 +144,8 @@ fn render_cancelled(cmd: &Option<String>) -> String {
 
 /// `<cmd>: ` plus the payload of a `result` event.
 ///
-/// The payload keys are written in the map's own order, which without the
-/// `preserve_order` feature of `serde_json` is lexicographic; the `tables` of an
-/// `analyze` result are the exception, decoded and rendered as markdown blocks.
-/// A payload key that is not a scalar (a nested object or array) is written as
-/// its JSON text rather than being flattened or dropped.
+/// The payload keys are written in the map's own order, which without the `preserve_order` feature of `serde_json` is lexicographic; the `tables` of an `analyze` result are the exception, decoded and rendered as markdown blocks.
+/// A payload key that is not a scalar (a nested object or array) is written as its JSON text rather than being flattened or dropped.
 fn render_result(cmd: &str, payload: &Map<String, Value>) -> String {
     // The nested `tables` array is decoded for `analyze` ONLY, as the plan
     // pins it: under another command the same key is an unknown payload key and
@@ -272,9 +254,8 @@ fn value_text(value: &Value) -> String {
 mod tests {
     use super::*;
 
-    /// Read the core protocol doc, the source of truth the pinned renderings
-    /// come from. The test binary runs from the `cli` package directory or from
-    /// the workspace root, whichever of the two it is started from.
+    /// Read the core protocol doc, the source of truth the pinned renderings come from.
+    /// The test binary runs from the `cli` package directory or from the workspace root, whichever of the two it is started from.
     fn read_doc() -> String {
         match std::fs::read_to_string("doc/architecture/core-protocol.md") {
             Ok(text) => {
@@ -293,9 +274,8 @@ mod tests {
         }
     }
 
-    /// The JSON line of the fenced `test-example` block that the marker `id`
-    /// introduces. This mirrors the doc reading of `proto::codec` (whose helpers
-    /// are package-private to that package), so the doc keeps being the source.
+    /// The JSON line of the fenced `test-example` block that the marker `id` introduces.
+    /// This mirrors the doc reading of `proto::codec` (whose helpers are package-private to that package), so the doc keeps being the source.
     fn doc_example(id: &str) -> String {
         let text = read_doc();
         let marker = format!("<!-- test-example id={id} -->");
@@ -523,10 +503,8 @@ mod tests {
 
     #[test]
     fn t1_render_tables_of_a_non_analyze_command_never_become_a_table_block() {
-        // Cycle-2 review finding 1: the plan pins that the nested `tables` array
-        // is handled for `analyze` ONLY. A `tables` key under another command is
-        // an unknown payload key, so it is written as a pair and NOTHING else —
-        // it must not be rendered twice, once as a pair and once as a block.
+        // Cycle-2 review finding 1: the plan pins that the nested `tables` array is handled for `analyze` ONLY.
+        // A `tables` key under another command is an unknown payload key, so it is written as a pair and NOTHING else — it must not be rendered twice, once as a pair and once as a block.
         let payload = match serde_json::from_str::<Map<String, Value>>(
             "{\"added\":12,\"tables\":[{\"name\":\"one\",\"columns\":[\"count\"],\"column_types\":[\"count\"],\"rows\":[[1]]}]}",
         ) {

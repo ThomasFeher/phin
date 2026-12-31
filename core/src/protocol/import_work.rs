@@ -1,16 +1,7 @@
 //! The `import` command wired into the interpreter — plan item 4.8.
 //!
-//! [`interpret::WiredNowhere`] refused `import` with the `plugin-failed` code
-//! naming this plan item; this module is what it deferred: [`ImportWork`] is
-//! the [`interpret::Work`] the production daemon is handed (see
-//! `core/src/main.rs`), and its `import` arm drives the whole command itself
-//! through plan 3.3's [`writer`] primitives — exactly the precedent the test
-//! work of `interpret.rs` pins for a WIRED phase (`writer::start`,
-//! [`writer::progress`], [`writer::log`], [`writer::succeed`] and the cancel
-//! flag, returning [`interpret::Answered::EndedWith`] so the interpreter
-//! writes nothing more). Every OTHER verb delegates to
-//! [`interpret::wired_nowhere()`] unchanged (decision 26): the refusal table
-//! and its pinned test stay the fallback contract.
+//! [`interpret::WiredNowhere`] refused `import` with the `plugin-failed` code naming this plan item; this module is what it deferred: [`ImportWork`] is the [`interpret::Work`] the production daemon is handed (see `core/src/main.rs`), and its `import` arm drives the whole command itself through plan 3.3's [`writer`] primitives — exactly the precedent the test work of `interpret.rs` pins for a WIRED phase (`writer::start`, [`writer::progress`], [`writer::log`], [`writer::succeed`] and the cancel flag, returning [`interpret::Answered::EndedWith`] so the interpreter writes nothing more).
+//! Every OTHER verb delegates to [`interpret::wired_nowhere()`] unchanged (decision 26): the refusal table and its pinned test stay the fallback contract.
 //!
 //! The command contract is `doc/architecture/core-protocol.md` ("Commands",
 //! "Events", "Cancellation") plus the amendments this task fixes:
@@ -26,26 +17,11 @@
 //! * a missing path answers the ONE `error` event with the documented `io`
 //!   code naming the path, and the command still ends through the stream
 //!   (`EndedWith`), so the interpreter adds nothing;
-//! * the file loop checks [`writer::cancel_requested`] BEFORE each file
-//!   (amendment A6 — the seam is NOT widened; a wired phase queries its own
-//!   stream, because the daemon reads one line, runs the whole command, then
-//!   reads the next, so a `cancel` line can never land mid-command anyway; the
-//!   per-file branch is pinned by an inline test that pre-cancels the stream).
-//!   Nothing is half written because each file's results are written only
-//!   after that WHOLE file, through [`crate::technical::fs_atomic::write_atomic`]
-//!   (decision 25 for the mbox marker);
-//! * an importer failure — including the typed
-//!   [`importer_host::ImportError::ConverterMissing`] (amendment A4, mapped by
-//!   VARIANT, never by message text) — becomes a `log` event naming the
-//!   importer and the run continues ("a failing importer must not break the
-//!   whole run"). Which choice this build makes when the converter is missing
-//!   FOR THE WHOLE RUN is stated where the counters are inspected
-//!   ([`converter_missing_terminates_the_run`]): the `converter-missing` code
-//!   ends ONLY a run that appended NOTHING at all — no transaction and no
-//!   annotation — because a `result` is the one terminal event that reports
-//!   counters, and an `error` would throw away work the store already holds. A complaint
-//!   about the `plugins` key of `phin.toml` is likewise a `warn` `log` event,
-//!   never a hard failure (hand-off 4): the built-ins still import.
+//! * the file loop checks [`writer::cancel_requested`] BEFORE each file (amendment A6 — the seam is NOT widened; a wired phase queries its own stream, because the daemon reads one line, runs the whole command, then reads the next, so a `cancel` line can never land mid-command anyway; the per-file branch is pinned by an inline test that pre-cancels the stream).
+//!   Nothing is half written because each file's results are written only after that WHOLE file, through [`crate::technical::fs_atomic::write_atomic`] (decision 25 for the mbox marker);
+//! * an importer failure — including the typed [`importer_host::ImportError::ConverterMissing`] (amendment A4, mapped by VARIANT, never by message text) — becomes a `log` event naming the importer and the run continues ("a failing importer must not break the whole run").
+//!   Which choice this build makes when the converter is missing FOR THE WHOLE RUN is stated where the counters are inspected ([`converter_missing_terminates_the_run`]): the `converter-missing` code ends ONLY a run that appended NOTHING at all — no transaction and no annotation — because a `result` is the one terminal event that reports counters, and an `error` would throw away work the store already holds.
+//!   A complaint about the `plugins` key of `phin.toml` is likewise a `warn` `log` event, never a hard failure (hand-off 4): the built-ins still import.
 //!
 //! The store rules are the ones `doc/architecture/data-files.md` fixes:
 //! transactions are appended only when their computed occurrence id is not
@@ -190,11 +166,8 @@ struct RunCounters {
     /// is counted TWICE (each of those failures is one `log` event and the run
     /// continues).
     failed_files: i64,
-    /// Of those (importer, file) pairs, the ones whose failure carried the
-    /// typed [`importer_host::ImportError::ConverterMissing`] variant — the
-    /// A4 signal, mapped by VARIANT, never by message text. Comparing it with
-    /// [`RunCounters::failed_files`] asks "was EVERY failure of this run a
-    /// missing converter?", which counts pairs on both sides.
+    /// Of those (importer, file) pairs, the ones whose failure carried the typed [`importer_host::ImportError::ConverterMissing`] variant — the A4 signal, mapped by VARIANT, never by message text.
+    /// Comparing it with [`RunCounters::failed_files`] asks "was EVERY failure of this run a missing converter?", which counts pairs on both sides.
     converter_missing_files: i64,
 }
 
@@ -219,15 +192,9 @@ impl RunCounters {
 ///   with a failure of another kind is a run with something to report, not a
 ///   converter complaint), AND the run appended NOTHING at all — neither a
 ///   transaction nor an annotation;
-/// * `false` in every other case. THE pinned case: a run that appended mail
-///   annotations while every statement importer failed with the missing
-///   converter ends with its `result`, NOT with an `error` — those annotations
-///   already landed in the store, and the `result` is the ONE terminal event
-///   that reports them, so an `error` here would lose counters the interface
-///   is entitled to see. The per-file `warn` `log` events named every failing
-///   importer either way, and the run never dies on one importer failure
-///   (`plugin-protocol.md`, "a failing importer must not break the whole
-///   run").
+/// * `false` in every other case.
+///   THE pinned case: a run that appended mail annotations while every statement importer failed with the missing converter ends with its `result`, NOT with an `error` — those annotations already landed in the store, and the `result` is the ONE terminal event that reports them, so an `error` here would lose counters the interface is entitled to see.
+///   The per-file `warn` `log` events named every failing importer either way, and the run never dies on one importer failure (`plugin-protocol.md`, "a failing importer must not break the whole run").
 fn converter_missing_terminates_the_run(counters: &RunCounters) -> bool {
     return counters.converter_missing_files > 0
         && counters.failed_files == counters.converter_missing_files
@@ -312,11 +279,8 @@ fn read_store_file(path: &Path, store: &mut StoreTexts) -> String {
     }
 }
 
-/// Write back every store text that changed (per file, atomically — see
-/// [`StoreTexts`]); a failure is remembered as the store complaint and a
-/// `log` event of the running command, the run continuing with the files it
-/// can still touch. Each text is COPIED out of the store before its write, so
-/// no write ever borrows the store while the store's complaint is recorded.
+/// Write back every store text that changed (per file, atomically — see [`StoreTexts`]); a failure is remembered as the store complaint and a `log` event of the running command, the run continuing with the files it can still touch.
+/// Each text is COPIED out of the store before its write, so no write ever borrows the store while the store's complaint is recorded.
 fn flush_changed(
     data_dir: &Path,
     store: &mut StoreTexts,
@@ -359,12 +323,9 @@ fn flush_changed(
     }
 }
 
-/// One [`fs_atomic::write_atomic`] of one changed store text. The target path
-/// is rebuilt from `file` (and the `state/` directory for the marker file):
-/// the SAME path the text was loaded through. A failure is reported twice, the
-/// way every failure of this command is: once as the `log` event the interface
-/// sees right away, and once as the [`Err`] text the caller keeps as the
-/// store's complaint.
+/// One [`fs_atomic::write_atomic`] of one changed store text.
+/// The target path is rebuilt from `file` (and the `state/` directory for the marker file): the SAME path the text was loaded through.
+/// A failure is reported twice, the way every failure of this command is: once as the `log` event the interface sees right away, and once as the [`Err`] text the caller keeps as the store's complaint.
 fn write_store_text(
     dir: &Path,
     file: &str,
@@ -542,9 +503,8 @@ impl ImportWork {
         }
         // Amendment A4, the run-level half, decided by the counters of this
         // run (the rule, including why landed annotations rule the `error`
-        // OUT, is [`converter_missing_terminates_the_run`]). The mapping keeps
-        // it self-evident: the code is chosen by VARIANT-driven counters, never
-        // by a message lookup
+        // OUT, is [`converter_missing_terminates_the_run`]).
+        // The mapping keeps it self-evident: the code is chosen by VARIANT-driven counters, never by a message lookup
         if converter_missing_terminates_the_run(&counters) {
             match writer::fail(
                 &mut stream,
@@ -636,14 +596,8 @@ fn enumerate_items(given: &Path) -> Result<Vec<PathBuf>, ()> {
 /// NOTHING of the loop runs then (no progress line, no store change, one
 /// `cancelled`).
 ///
-/// Returns `true` when the loop ran out of items (the caller may then end the
-/// command with its `result`), `false` when the stream ended by itself: the
-/// one `cancelled` event of "Cancellation" after a cancel was seen BEFORE a
-/// file — the partial result of the never-started file is discarded, the files
-/// already written stay valid because every write happens after a whole file
-/// (decision 25, `fs_atomic::write_atomic`). The import of one run is
-/// SEQUENTIAL on purpose (hand-off 1: [`mail_annotate`] shares one content-hash
-/// temp path for byte-identical attachments).
+/// Returns `true` when the loop ran out of items (the caller may then end the command with its `result`), `false` when the stream ended by itself: the one `cancelled` event of "Cancellation" after a cancel was seen BEFORE a file — the partial result of the never-started file is discarded, the files already written stay valid because every write happens after a whole file (decision 25, `fs_atomic::write_atomic`).
+/// The import of one run is SEQUENTIAL on purpose (hand-off 1: [`mail_annotate`] shares one content-hash temp path for byte-identical attachments).
 fn process_files(
     data_dir: &Path,
     host: &importer_host::Host,
@@ -682,13 +636,8 @@ fn process_files(
     return true;
 }
 
-/// Process ONE file of the run: probe (and log) the host acceptances, then
-/// either append the extracted transactions idempotently (any non-mail file)
-/// or run the marker/annotation/link path (a file the mbox importer claimed).
-/// Every failure of the importer host is a `log` event and the run continues;
-/// the store texts change only through the helpers, so one whole file's
-/// results either all landed or none (decision 25's guarantee for the marker
-/// and its `progress`/`log` companions).
+/// Process ONE file of the run: probe (and log) the host acceptances, then either append the extracted transactions idempotently (any non-mail file) or run the marker/annotation/link path (a file the mbox importer claimed).
+/// Every failure of the importer host is a `log` event and the run continues; the store texts change only through the helpers, so one whole file's results either all landed or none (decision 25's guarantee for the marker and its `progress`/`log` companions).
 fn process_one_file(
     host: &importer_host::Host,
     path: &Path,
@@ -793,11 +742,8 @@ fn process_one_file(
     }
 }
 
-/// True when one row already on file IS the given annotation: same id (the
-/// store's own last-wins fold of the rows read from the text) AND the same
-/// `ref`, `text`, `items`, `source` and `confidence`. `Annotation` carries no
-/// `PartialEq` (`domain/annotation.rs`), so the fields are compared one by one
-/// here.
+/// True when one row already on file IS the given annotation: same id (the store's own last-wins fold of the rows read from the text) AND the same `ref`, `text`, `items`, `source` and `confidence`.
+/// `Annotation` carries no `PartialEq` (`domain/annotation.rs`), so the fields are compared one by one here.
 fn annotation_is_on_file(on_file: &[Annotation], candidate: &Annotation) -> bool {
     for row in on_file.iter() {
         if row.id != candidate.id {
@@ -830,13 +776,8 @@ fn annotation_is_on_file(on_file: &[Annotation], candidate: &Annotation) -> bool
 /// amount or counterparty to link on, so the row lands pending at
 /// [`link::CONF_PENDING`] and the user decides through `confirm-annotation`.
 ///
-/// The guard making a re-import a no-op: an annotation IDENTICAL to a last-wins
-/// row already on file is skipped outright, so `annotations.csv` stays
-/// byte-identical across a second import of the same file. The idempotence of
-/// [`store_sidefiles::append_annotation`] (skip a base id it knows) stays the
-/// safety net under that guard, never the mechanism of it: a CONFIRMED
-/// annotation carries the same id with another `ref` and confidence, and must
-/// not be re-appended either.
+/// The guard making a re-import a no-op: an annotation IDENTICAL to a last-wins row already on file is skipped outright, so `annotations.csv` stays byte-identical across a second import of the same file.
+/// The idempotence of [`store_sidefiles::append_annotation`] (skip a base id it knows) stays the safety net under that guard, never the mechanism of it: a CONFIRMED annotation carries the same id with another `ref` and confidence, and must not be re-appended either.
 ///
 /// `counters.annotations` rises ONLY for an
 /// [`crate::technical::store_sidefiles::AppendOutcome::Appended`] row —
@@ -903,26 +844,11 @@ fn append_plugin_annotations(
     }
 }
 
-/// The annotation path of one mailbox: the `state/markers.csv` marker decides
-/// skip-or-reprocess, the reprocess reads the mbox TEXT HERE (hand-off 2:
-/// [`mail_annotate::annotate_mbox`] swallows a read failure into an empty set,
-/// which would report an unreadable file as a clean no-op), annotates the
-/// messages from the marker's recorded `offset` ON (plan 4.8's step (e): the
-/// RESUME of `mbox::messages_from`, never a re-annotation of the whole file
-/// saved by the append dedup), links the facts against the transactions of the
-/// run's store text, and appends the annotations with the `ref`/`confidence`
-/// the link outcome carries (linked -> the candidate's id; pending and orphan
-/// -> an EMPTY `ref`, `data-files.md`). Pending candidate ids become a `log`
-/// event so the interface can see them.
+/// The annotation path of one mailbox: the `state/markers.csv` marker decides skip-or-reprocess, the reprocess reads the mbox TEXT HERE (hand-off 2: [`mail_annotate::annotate_mbox`] swallows a read failure into an empty set, which would report an unreadable file as a clean no-op), annotates the messages from the marker's recorded `offset` ON (plan 4.8's step (e): the RESUME of `mbox::messages_from`, never a re-annotation of the whole file saved by the append dedup), links the facts against the transactions of the run's store text, and appends the annotations with the `ref`/`confidence` the link outcome carries (linked -> the candidate's id; pending and orphan -> an EMPTY `ref`, `data-files.md`).
+/// Pending candidate ids become a `log` event so the interface can see them.
 ///
-/// The marker records what THIS pass read of the file, and only after the pass
-/// is done (decision 25): `offset` is the `end` of the LAST message processed,
-/// and the marker, the annotations and the store are written per file,
-/// atomically — a cancel or a crash between two files never leaves a
-/// half-processed marker behind. A file whose `mtime`/`size` stamp could not be
-/// read gets NO marker at all: a `0`/`0` stamp would make [`state::decide`]
-/// never skip the path again, and a marker stamped 0 would be a lie about what
-/// was seen.
+/// The marker records what THIS pass read of the file, and only after the pass is done (decision 25): `offset` is the `end` of the LAST message processed, and the marker, the annotations and the store are written per file, atomically — a cancel or a crash between two files never leaves a half-processed marker behind.
+/// A file whose `mtime`/`size` stamp could not be read gets NO marker at all: a `0`/`0` stamp would make [`state::decide`] never skip the path again, and a marker stamped 0 would be a lie about what was seen.
 fn process_mbox_file(
     path: &Path,
     shown: &String,
@@ -1016,11 +942,8 @@ fn process_mbox_file(
             },
         },
     }
-    // A LOSSY read, mirroring [`mail_annotate::annotate_mbox`]: a real
-    // profile can hold a few legacy 8-bit bytes inside a mostly UTF-8
-    // mailbox, and a strict read would lose the WHOLE mailbox over a handful
-    // of corrupt display bytes. The mbox structure is ASCII; the decode is
-    // deterministic, so the resume offset below stays comparable across runs.
+    // A LOSSY read, mirroring [`mail_annotate::annotate_mbox`]: a real profile can hold a few legacy 8-bit bytes inside a mostly UTF-8 mailbox, and a strict read would lose the WHOLE mailbox over a handful of corrupt display bytes.
+    // The mbox structure is ASCII; the decode is deterministic, so the resume offset below stays comparable across runs.
     let text = match std::fs::read(path) {
         Err(reason) => {
             log_line(
@@ -1033,29 +956,17 @@ fn process_mbox_file(
         }
         Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
     };
-    // THE RESUME of plan item 4.8's step (e): only the messages that start AT
-    // OR AFTER the `offset` the marker recorded are annotated. That is
-    // [`mbox::messages_from`]'s contract, which [`mail_annotate::annotate_mbox`]
-    // implements through the byte offset a marker stores (its own module doc
-    // names plan item 4.8 as the caller handing it that offset): an offset in
-    // the middle of a message means "this message is already known". An
-    // unmarked file resumes at 0, i.e. from its first message; an offset past
-    // the text of a SHORTENED file can resume nowhere, so it is clamped.
-    // The dedup of [`store_sidefiles::append_annotation`] by annotation id
-    // stays the safety net under the resume, never the mechanism of it.
+    // THE RESUME of plan item 4.8's step (e): only the messages that start AT OR AFTER the `offset` the marker recorded are annotated.
+    // That is [`mbox::messages_from`]'s contract, which [`mail_annotate::annotate_mbox`] implements through the byte offset a marker stores (its own module doc names plan item 4.8 as the caller handing it that offset): an offset in the middle of a message means "this message is already known".
+    // An unmarked file resumes at 0, i.e. from its first message; an offset past the text of a SHORTENED file can resume nowhere, so it is clamped.
+    // The dedup of [`store_sidefiles::append_annotation`] by annotation id stays the safety net under the resume, never the mechanism of it.
     let recorded_offset = match &recorded {
         None => 0,
         Some(held) => usize::try_from(held.offset).unwrap_or(0),
     };
     let resume = recorded_offset.min(text.len());
-    // [`mail_annotate::annotate_mbox`] is the committed entry point that takes
-    // the marker offset and hands it to `mbox::messages_from` (its module doc
-    // names plan item 4.8 as that caller); it reads the file text ITSELF again,
-    // which the read above already proved readable — the text read here stays
-    // the authority for the offset below, and the annotation append's idempotence
-    // covers a message that arrived in between the two reads. (The text-reading
-    // variant [`mail_annotate::annotate_mbox_text`] cannot resume: it always
-    // starts at the first message.)
+    // [`mail_annotate::annotate_mbox`] is the committed entry point that takes the marker offset and hands it to `mbox::messages_from` (its module doc names plan item 4.8 as that caller); it reads the file text ITSELF again, which the read above already proved readable — the text read here stays the authority for the offset below, and the annotation append's idempotence covers a message that arrived in between the two reads.
+    // (The text-reading variant [`mail_annotate::annotate_mbox_text`] cannot resume: it always starts at the first message.)
     let annotated = mail_annotate::annotate_mbox(path, &path_text, resume);
     // Link against the transactions of the store as this run holds it now —
     // statements imported EARLIER in the same run are candidates too (the
@@ -1091,10 +1002,8 @@ fn process_mbox_file(
                         annotation_text = new_text;
                         appended_here = appended_here + 1;
                         counters.annotations = counters.annotations + 1;
-                        // Decision 23's THIRD counter: annotations ending
-                        // `Linked`. It is raised only for a row this run
-                        // actually appended, so a re-import of an already
-                        // annotated mailbox counts nothing a second time.
+                        // Decision 23's THIRD counter: annotations ending `Linked`.
+                        // It is raised only for a row this run actually appended, so a re-import of an already annotated mailbox counts nothing a second time.
                         match &entry.status {
                             link::LinkStatus::Linked => {
                                 counters.linked = counters.linked + 1;
@@ -1127,10 +1036,8 @@ fn process_mbox_file(
         store.annotations = annotation_text;
         store.annotations_dirty = true;
     }
-    // The marker covers what this pass READ of the file: the `end` of the LAST
-    // message the resume handed to the annotation path — for the whole file
-    // that is its end, and for a resumed mailbox the end of the newest message
-    // read. A pass that read no new message keeps the offset already covered.
+    // The marker covers what this pass READ of the file: the `end` of the LAST message the resume handed to the annotation path — for the whole file that is its end, and for a resumed mailbox the end of the newest message read.
+    // A pass that read no new message keeps the offset already covered.
     // Written only now, after the file is done (decision 25).
     let mut covered = resume;
     for message in mbox::messages_from(&text, resume) {
@@ -1140,10 +1047,7 @@ fn process_mbox_file(
     match stamp {
         None => {
             // The `warn` event above said WHY: no stamp, no version to record.
-            // The path keeps its LAST KNOWN marker (or stays unmarked) and is
-            // reprocessed from there on the next run, which is the honest
-            // answer; a stamped 0/0 marker would be a version no file has and
-            // would make `state::decide` refuse to skip it forever.
+            // The path keeps its LAST KNOWN marker (or stays unmarked) and is reprocessed from there on the next run, which is the honest answer; a stamped 0/0 marker would be a version no file has and would make `state::decide` refuse to skip it forever.
         }
         Some((mtime_now, size_now)) => {
             let marker = state::Marker {
@@ -1226,10 +1130,8 @@ fn file_name_of(path: &Path) -> String {
     }
 }
 
-/// The message of a [`writer::WriteError`] refusal, kept rather than swallowed
-/// (the same treatment `interpret::refusal_text` gives the type). The naming
-/// note in `writer.rs` is about THIS pair: the event-writer's `WriteError` and
-/// `fs_atomic`'s carry the same name, and this module touches both.
+/// The message of a [`writer::WriteError`] refusal, kept rather than swallowed (the same treatment `interpret::refusal_text` gives the type).
+/// The naming note in `writer.rs` is about THIS pair: the event-writer's `WriteError` and `fs_atomic`'s carry the same name, and this module touches both.
 fn write_refusal_text(reason: writer::WriteError) -> String {
     match reason {
         writer::WriteError::CancelRequested => {
@@ -1310,13 +1212,8 @@ fn number_of(value: i64) -> Value {
 /// Append every candidate transaction whose EXACT occurrence id is not known
 /// yet, returning the new file text and how many rows were appended.
 ///
-/// The rule (decision 24, `architecture.md` "appends only unknown ids" and
-/// `data-files.md` "idempotence"): the full id of a candidate is
-/// [`id::occurrence_id`] of its base against the ids THIS CALL appended so far
-/// (the bare base first, then `base#2`, `base#3`, …), and the candidate is
-/// skipped when that exact full id already exists in the ids on file OR in
-/// this run's appended ids. That is what makes the two pinned expectations
-/// hold together:
+/// The rule (decision 24, `architecture.md` "appends only unknown ids" and `data-files.md` "idempotence"): the full id of a candidate is [`id::occurrence_id`] of its base against the ids THIS CALL appended so far (the bare base first, then `base#2`, `base#3`, …), and the candidate is skipped when that exact full id already exists in the ids on file OR in this run's appended ids.
+/// That is what makes the two pinned expectations hold together:
 ///
 /// * one run appends a byte-identical PAIR (`bank_b2` prints the same row
 ///   twice) as `base` and `base#2`, because the ids on file do not hold
@@ -1338,14 +1235,8 @@ fn number_of(value: i64) -> Value {
 /// `store_transactions::append` does; the id column is just the occurrence id
 /// this rule computed.
 ///
-/// KNOWN LIMITATION handed on from plan item 4.7 (hand-off 3, NOT silently
-/// invented away here): nothing in this render path escapes a `|` INSIDE a
-/// field, and the store's annotation `items` column joins with `|` (the
-/// transaction columns are `;`-separated by the codec, so a description
-/// containing `|` is safe as a transaction field, but an annotation ITEM
-/// containing `|` would split on read-back). The fixture descriptions
-/// contain `;` but no `|`; an escaping rule is NOT invented here — it needs
-/// a doc change first.
+/// KNOWN LIMITATION handed on from plan item 4.7 (hand-off 3, NOT silently invented away here): nothing in this render path escapes a `|` INSIDE a field, and the store's annotation `items` column joins with `|` (the transaction columns are `;`-separated by the codec, so a description containing `|` is safe as a transaction field, but an annotation ITEM containing `|` would split on read-back).
+/// The fixture descriptions contain `;` but no `|`; an escaping rule is NOT invented here — it needs a doc change first.
 fn append_transaction_rows(
     text: &str,
     candidates: &[Transaction],
@@ -1411,18 +1302,13 @@ fn holds_id(ids: &Vec<String>, wanted: &String) -> bool {
 #[cfg(test)]
 use super::interpret::Work;
 
-/// The SCRATCH PARENT of this module: MODULE-PRIVATE, following the pattern
-/// of the other store and transport modules, so no test's cleanup can delete
-/// another module's scratch tree. Never the shared `test-scratch` parent.
+/// The SCRATCH PARENT of this module: MODULE-PRIVATE, following the pattern of the other store and transport modules, so no test's cleanup can delete another module's scratch tree.
+/// Never the shared `test-scratch` parent.
 #[cfg(test)]
 const SCRATCH_PARENT: &str = "test-scratch-import-work";
 
-/// The scratch ROOT of one test PROCESS: `test-scratch-import-work/p<process
-/// id>`. The module-private parent alone is NOT collision-proof: two
-/// concurrent `cargo test` runs of this workspace (GitHub issue #11) share
-/// even the parent, so the per-process segment below it — the pattern of
-/// `fs_atomic.rs` — is what keeps two runs from colliding on one test's
-/// directory.
+/// The scratch ROOT of one test PROCESS: `test-scratch-import-work/p<process id>`.
+/// The module-private parent alone is NOT collision-proof: two concurrent `cargo test` runs of this workspace (GitHub issue #11) share even the parent, so the per-process segment below it — the pattern of `fs_atomic.rs` — is what keeps two runs from colliding on one test's directory.
 #[cfg(test)]
 fn scratch_root() -> std::path::PathBuf {
     return std::path::PathBuf::from(SCRATCH_PARENT).join(format!("p{}", std::process::id()));
@@ -1435,14 +1321,9 @@ fn scratch_root() -> std::path::PathBuf {
 /// the cycle-2 review reproduced under genuinely concurrent
 /// `cargo test --workspace` runs of GitHub issue #11.
 
-/// How many times [`create_scratch_dir`] tries to build its directory, and
-/// how many milliseconds it waits between two attempts. The retry SHAPE is
-/// the one `transport_cfg.rs`'s `scratch_dir` proved against the
-/// parent-level race of the review of plan item 3.6b; the VERIFICATION of
-/// the leaf after every attempt and the fail-loud at the end are what the
-/// cycle-2 review of GitHub issue #11 added. FIVE attempts BOUND the loop
-/// so a genuine failure cannot spin, and the sleep sits ONLY between two
-/// attempts.
+/// How many times [`create_scratch_dir`] tries to build its directory, and how many milliseconds it waits between two attempts.
+/// The retry SHAPE is the one `transport_cfg.rs`'s `scratch_dir` proved against the parent-level race of the review of plan item 3.6b; the VERIFICATION of the leaf after every attempt and the fail-loud at the end are what the cycle-2 review of GitHub issue #11 added.
+/// FIVE attempts BOUND the loop so a genuine failure cannot spin, and the sleep sits ONLY between two attempts.
 #[cfg(test)]
 const SCRATCH_CREATE_ATTEMPTS: u64 = 5;
 
@@ -1450,18 +1331,11 @@ const SCRATCH_CREATE_ATTEMPTS: u64 = 5;
 #[cfg(test)]
 const SCRATCH_CREATE_SLEEP_MS: u64 = 20;
 
-/// Sweep this module's scratch PARENT down to the `p<pid>` segments of
-/// processes that are GONE (GitHub issue #11, cycle-2 review). A run that
-/// crashed or was killed never runs its own cleanup, so its whole segment
-/// stays below the parent forever and the hygiene gate (`find . -name
-/// 'test-scratch*'` reads EMPTY) remains broken until someone deletes the
-/// residue by hand. The sweep therefore runs at the entry of EVERY creation
-/// of this module. It removes NOTHING but an entry whose WHOLE name is
-/// `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before
-/// the removal, so the segment of a LIVE process (another concurrent
-/// `cargo test` run of this workspace, or this very process's own segment)
-/// is never reachable. If `/proc` cannot be read at all, liveness cannot be
-/// told and the sweep does NOTHING rather than guess.
+/// Sweep this module's scratch PARENT down to the `p<pid>` segments of processes that are GONE (GitHub issue #11, cycle-2 review).
+/// A run that crashed or was killed never runs its own cleanup, so its whole segment stays below the parent forever and the hygiene gate (`find . -name 'test-scratch*'` reads EMPTY) remains broken until someone deletes the residue by hand.
+/// The sweep therefore runs at the entry of EVERY creation of this module.
+/// It removes NOTHING but an entry whose WHOLE name is `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before the removal, so the segment of a LIVE process (another concurrent `cargo test` run of this workspace, or this very process's own segment) is never reachable.
+/// If `/proc` cannot be read at all, liveness cannot be told and the sweep does NOTHING rather than guess.
 #[cfg(test)]
 fn sweep_dead_scratch_segments() {
     match std::fs::metadata("/proc") {
@@ -1504,14 +1378,8 @@ fn sweep_dead_scratch_segments() {
         if pid == std::process::id() {
             continue;
         }
-        // `/proc/<pid>` read again IMMEDIATELY before the removal: only a
-        // pid with NO entry ANY MORE counts as dead. The window in
-        // which the kernel hands that exact pid NUMBER to a new process
-        // between this check and the removal cannot be closed from user
-        // space and is inherited by any pid-based sweep on Linux — which
-        // is exactly why this sweep is a HYGIENE mechanism (reclaiming
-        // crash residue) and NEVER something a test's correctness
-        // depends on.
+        // `/proc/<pid>` read again IMMEDIATELY before the removal: only a pid with NO entry ANY MORE counts as dead.
+        // The window in which the kernel hands that exact pid NUMBER to a new process between this check and the removal cannot be closed from user space and is inherited by any pid-based sweep on Linux — which is exactly why this sweep is a HYGIENE mechanism (reclaiming crash residue) and NEVER something a test's correctness depends on.
         match std::fs::metadata(format!("/proc/{pid}")) {
             Ok(_) => continue,
             Err(_) => {}
@@ -1886,12 +1754,8 @@ fn holds_text(texts: &Vec<String>, wanted: &str) -> bool {
     return false;
 }
 
-/// The mbox TEXT of a mailbox carrying one PayPal-receipt message per given
-/// `Grund:` value: the fixture's shape (the exact `Subject:` of a receipt, the
-/// `Betrag:`/`Grund:` lines of the body, an RFC 822 `Date:` header) so
-/// [`crate::technical::mail_annotate`] has a fact per message to extract. One
-/// `Grund:` per message keeps the annotation ids apart, which is what makes a
-/// resume pin tell the messages apart.
+/// The mbox TEXT of a mailbox carrying one PayPal-receipt message per given `Grund:` value: the fixture's shape (the exact `Subject:` of a receipt, the `Betrag:`/`Grund:` lines of the body, an RFC 822 `Date:` header) so [`crate::technical::mail_annotate`] has a fact per message to extract.
+/// One `Grund:` per message keeps the annotation ids apart, which is what makes a resume pin tell the messages apart.
 #[cfg(test)]
 fn mbox_of(shops: &Vec<String>) -> String {
     let mut text = String::new();
@@ -1908,11 +1772,8 @@ fn mbox_of(shops: &Vec<String>) -> String {
     return text;
 }
 
-/// Give `path` an `mtime` from BEFORE the Unix epoch, the stamp [`file_stamp`]
-/// refuses to turn into a whole number of seconds (a marker of 0/0 is the
-/// failure this module must not write, and no test may contrive it by hand).
-/// `false` when the filesystem refuses such an mtime, which the caller meets
-/// with the mode-`0o000` fallback — never a silent return out of the test.
+/// Give `path` an `mtime` from BEFORE the Unix epoch, the stamp [`file_stamp`] refuses to turn into a whole number of seconds (a marker of 0/0 is the failure this module must not write, and no test may contrive it by hand).
+/// `false` when the filesystem refuses such an mtime, which the caller meets with the mode-`0o000` fallback — never a silent return out of the test.
 #[cfg(test)]
 fn set_pre_epoch_mtime(path: &std::path::Path) -> bool {
     let file = match std::fs::OpenOptions::new().write(true).open(path) {
@@ -1982,20 +1843,13 @@ fn the_converter_missing_code_ends_only_a_run_that_appended_nothing() {
     );
 }
 
-// `#[cfg(unix)]`, NOT a skip: the second branch below is the explicit mode-
-// `0o000` fallback of issue #12, and `PermissionsExt` is a unix-only item. On
-// any system this project builds and ships on (Linux, the unix family) the
-// test runs with BOTH branches asserting; it never prints its way past a
-// case it did not pin.
+// `#[cfg(unix)]`, NOT a skip: the second branch below is the explicit mode- `0o000` fallback of issue #12, and `PermissionsExt` is a unix-only item.
+// On any system this project builds and ships on (Linux, the unix family) the test runs with BOTH branches asserting; it never prints its way past a case it did not pin.
 #[cfg(unix)]
 #[test]
 fn a_mailbox_of_an_unreadable_stamp_annotates_and_writes_no_marker_row() {
-    // The finding at the caller of [`file_stamp`']: an unreadable stamp used
-    // to be answered with (0,0), which appended a `0`/`0` marker — a version
-    // no file matches, so `state::decide` would never skip the path again and
-    // the mailbox would be re-read on every run. The annotations still land
-    // (the idempotence of the annotation append is the mbox path's safety
-    // net), the `warn` event says why, and NO marker row does.
+    // The finding at the caller of [`file_stamp`']: an unreadable stamp used to be answered with (0,0), which appended a `0`/`0` marker — a version no file matches, so `state::decide` would never skip the path again and the mailbox would be re-read on every run.
+    // The annotations still land (the idempotence of the annotation append is the mbox path's safety net), the `warn` event says why, and NO marker row does.
     //
     // ISSUE #12 PIN (hygiene of plan 5): an EARLIER form of this test printed
     // a note and RETURNED on a filesystem that refuses a pre-epoch mtime, so
@@ -2111,13 +1965,8 @@ fn a_mailbox_of_an_unreadable_stamp_annotates_and_writes_no_marker_row() {
 
 #[test]
 fn a_grown_mailbox_annotates_only_the_messages_after_its_marker_offset() {
-    // Plan item 4.8's step (e), the RESUME: the mbox path annotates the
-    // messages that start AT OR AFTER the `offset` the marker recorded, through
-    // `mbox::messages_from` — which [`mail_annotate::annotate_mbox`] runs at
-    // that offset — it does NOT re-annotate the whole file and lean on the
-    // append dedup. THE pin: `annotations.csv` starts EMPTY, so the message
-    // BEHIND the marker's offset would leave a row of its own for a whole-file
-    // re-read; dedup could not tell the two behaviours apart.
+    // Plan item 4.8's step (e), the RESUME: the mbox path annotates the messages that start AT OR AFTER the `offset` the marker recorded, through `mbox::messages_from` — which [`mail_annotate::annotate_mbox`] runs at that offset — it does NOT re-annotate the whole file and lean on the append dedup.
+    // THE pin: `annotations.csv` starts EMPTY, so the message BEHIND the marker's offset would leave a row of its own for a whole-file re-read; dedup could not tell the two behaviours apart.
     let dir =
         scratch("a_grown_mailbox_annotates_only_the_messages_after_its_marker_offset".to_string());
     let file = dir.join("mail_grown.mbox");
@@ -2251,14 +2100,10 @@ fn the_wrong_type_refusal_text_is_pinned_in_full() {
     // is this renderer's sentence PLUS the complaint the variant carries, so the
     // whole text is pinned here. `WrongType` carries more than a wrong JSON
     // type — a refused RANGE, refused CONTENT inside a TEXT key, and the NAME of
-    // a SECTION — so the sentence may name nothing but the refusal itself; a
-    // sentence claiming a type lies about three of the four. This is one of the
-    // FOUR renderers that must agree word-for-word. The `range` and `content`
-    // texts below are verbatim out of the producers of `transport_cfg`; the bare
-    // `root` text is NOT: no producer emits a bare file name, and it is kept
-    // exactly to pin the renderer over a name with nothing around it (the
-    // variant accepts any string). Mutating this renderer's sentence fails this
-    // test.
+    // a SECTION — so the sentence may name nothing but the refusal itself; a sentence claiming a type lies about three of the four.
+    // This is one of the FOUR renderers that must agree word-for-word.
+    // The `range` and `content` texts below are verbatim out of the producers of `transport_cfg`; the bare `root` text is NOT: no producer emits a bare file name, and it is kept exactly to pin the renderer over a name with nothing around it (the variant accepts any string).
+    // Mutating this renderer's sentence fails this test.
     let range = "core.idle_timeout must be a POSITIVE number of seconds, saw -5".to_string();
     let content = "core.address has an empty host".to_string();
     let root = "phin.toml".to_string();
@@ -2282,12 +2127,8 @@ fn the_wrong_type_refusal_text_is_pinned_in_full() {
 
 #[test]
 fn the_not_readable_refusal_text_is_pinned_in_full() {
-    // The sentence below is what the `log` event of an import run shows for one
-    // `transport_cfg::ConfigIssue::NotReadable`, so the WHOLE text is pinned
-    // here. `NotReadable` carries the OS's OWN message for a configuration file
-    // that EXISTS but cannot be READ (that variant's doc); the text below is the
-    // SHAPE of that message (`read_to_string` of a `phin.toml` that is a
-    // DIRECTORY answers `Is a directory`), not a literal any producer contains.
+    // The sentence below is what the `log` event of an import run shows for one `transport_cfg::ConfigIssue::NotReadable`, so the WHOLE text is pinned here.
+    // `NotReadable` carries the OS's OWN message for a configuration file that EXISTS but cannot be READ (that variant's doc); the text below is the SHAPE of that message (`read_to_string` of a `phin.toml` that is a DIRECTORY answers `Is a directory`), not a literal any producer contains.
     // Mutating this renderer's `NotReadable` sentence fails this test.
     let shown = config_issue_text(&transport_cfg::ConfigIssue::NotReadable(
         "Is a directory (os error 21)".to_string(),
@@ -2300,13 +2141,8 @@ fn the_not_readable_refusal_text_is_pinned_in_full() {
 
 #[test]
 fn the_not_toml_refusal_text_is_pinned_in_full() {
-    // One `transport_cfg::ConfigIssue::NotTOML` carries `basic_toml`'s OWN
-    // message, which names its line and column in the PARSER'S OWN, 1-based
-    // wording and carries NO second location (that variant's doc: the producers
-    // append nothing). The text below is VERBATIM out of the producer for a
-    // `phin.toml` reading `bareword`; the PRODUCER's own text is pinned in
-    // `transport_cfg::the_not_toml_text_carries_the_parser_message_alone`, and
-    // what THIS test pins is the renderer's sentence: mutating it fails here.
+    // One `transport_cfg::ConfigIssue::NotTOML` carries `basic_toml`'s OWN message, which names its line and column in the PARSER'S OWN, 1-based wording and carries NO second location (that variant's doc: the producers append nothing).
+    // The text below is VERBATIM out of the producer for a `phin.toml` reading `bareword`; the PRODUCER's own text is pinned in `transport_cfg::the_not_toml_text_carries_the_parser_message_alone`, and what THIS test pins is the renderer's sentence: mutating it fails here.
     let shown = config_issue_text(&transport_cfg::ConfigIssue::NotTOML(
         "expected an equals, found a newline at line 1 column 9".to_string(),
     ));
@@ -2323,8 +2159,8 @@ fn the_port_out_of_range_refusal_text_is_pinned_in_full() {
     // `i64`, not a complaint text) and exists exactly because this rendering must
     // not be bypassed by a `WrongType` mapping. BOTH refused edges of the range
     // rule (`int_of`: below ZERO, above 65_535) are pinned, since the value is
-    // the whole payload and the sentence must show it. Mutating this renderer's
-    // port sentence fails this test.
+    // the whole payload and the sentence must show it.
+    // Mutating this renderer's port sentence fails this test.
     let shown_high = config_issue_text(&transport_cfg::ConfigIssue::PortOutOfRange(70_000));
     let shown_low = config_issue_text(&transport_cfg::ConfigIssue::PortOutOfRange(-1));
     assert!(
@@ -2339,13 +2175,8 @@ fn the_port_out_of_range_refusal_text_is_pinned_in_full() {
 
 #[test]
 fn the_plugins_not_strings_refusal_text_is_pinned_in_full() {
-    // One `transport_cfg::ConfigIssue::PluginsNotStrings` names WHICH plugin key
-    // is at fault and WHICH shape rule it broke — BOTH plugin keys of
-    // `data-files.md` ("Configuration (TOML)") and BOTH shape refusals (not an
-    // ARRAY at all, an ENTRY that is not a STRING) ride in this one variant, and
-    // the carried texts below are verbatim out of the producers of
-    // `transport_cfg` (the `plugins` key is the one THIS command reads). Mutating
-    // this renderer's plugin-list sentence fails this test.
+    // One `transport_cfg::ConfigIssue::PluginsNotStrings` names WHICH plugin key is at fault and WHICH shape rule it broke — BOTH plugin keys of `data-files.md` ("Configuration (TOML)") and BOTH shape refusals (not an ARRAY at all, an ENTRY that is not a STRING) ride in this one variant, and the carried texts below are verbatim out of the producers of `transport_cfg` (the `plugins` key is the one THIS command reads).
+    // Mutating this renderer's plugin-list sentence fails this test.
     let shown_shape = config_issue_text(&transport_cfg::ConfigIssue::PluginsNotStrings(
         "plugins is not an array of executable path strings".to_string(),
     ));
@@ -2365,12 +2196,9 @@ fn the_plugins_not_strings_refusal_text_is_pinned_in_full() {
 
 #[test]
 fn the_plugin_not_found_refusal_text_is_pinned_in_full() {
-    // One `transport_cfg::ConfigIssue::PluginNotFound` carries the CONFIGURED
-    // path exactly as `data-files.md` spelled it (`plugin_program_issue`: the
-    // resolved path cannot be METADATA'd, or exists but is not a FILE). The
-    // sentence puts that path in BRACKETS, so the brackets are part of the
-    // user-facing text and are pinned with it. Mutating this renderer's
-    // missing-plugin sentence fails this test.
+    // One `transport_cfg::ConfigIssue::PluginNotFound` carries the CONFIGURED path exactly as `data-files.md` spelled it (`plugin_program_issue`: the resolved path cannot be METADATA'd, or exists but is not a FILE).
+    // The sentence puts that path in BRACKETS, so the brackets are part of the user-facing text and are pinned with it.
+    // Mutating this renderer's missing-plugin sentence fails this test.
     let shown = config_issue_text(&transport_cfg::ConfigIssue::PluginNotFound(
         "./importers/bank-x".to_string(),
     ));
@@ -2382,12 +2210,9 @@ fn the_plugin_not_found_refusal_text_is_pinned_in_full() {
 
 #[test]
 fn the_plugin_not_executable_refusal_text_is_pinned_in_full() {
-    // One `transport_cfg::ConfigIssue::PluginNotExecutable` carries the
-    // CONFIGURED path of a file that EXISTS but whose mode carries no bit of
-    // `0o111` (upstream issue #2, planning decision 29). Distinct from
-    // `PluginNotFound` above: the file is THERE, it cannot be RUN, and the
-    // sentence says so. Mutating this renderer's unrunnable-plugin sentence fails
-    // this test.
+    // One `transport_cfg::ConfigIssue::PluginNotExecutable` carries the CONFIGURED path of a file that EXISTS but whose mode carries no bit of `0o111` (upstream issue #2, planning decision 29).
+    // Distinct from `PluginNotFound` above: the file is THERE, it cannot be RUN, and the sentence says so.
+    // Mutating this renderer's unrunnable-plugin sentence fails this test.
     let shown = config_issue_text(&transport_cfg::ConfigIssue::PluginNotExecutable(
         "./importers/unrunnable".to_string(),
     ));

@@ -9,20 +9,14 @@
 //! ("Unknown input"): the daemon answers with an `error` event and stays alive,
 //! and a partial line is kept pending rather than decoded or dropped.
 //!
-//! [`decode_line`] turns one received line into a typed [`Message`];
-//! [`encode_frame`] turns a [`crate::command::Command`] or
-//! [`crate::event::Event`] back into exactly one `\n`-terminated frame.
-//! [`split_lines`] and [`Framing`] are the `\n` framing on the byte/text side,
-//! so a chunk that ends mid-line never loses the first half of the line.
+//! [`decode_line`] turns one received line into a typed [`Message`]; [`encode_frame`] turns a [`crate::command::Command`] or [`crate::event::Event`] back into exactly one `\n`-terminated frame.
+//! [`split_lines`] and [`Framing`] are the `\n` framing on the byte/text side, so a chunk that ends mid-line never loses the first half of the line.
 //!
-//! The module is pure: no socket, no file, no daemon, so encode and decode are
-//! unit-testable without starting the core (plan rule 4). Opening the stream is
-//! the transport of plan item 3.6 (`core/src/technical/transport.rs`) and writing
-//! the events is the writer of plan item 3.3.
+//! The module is pure: no socket, no file, no daemon, so encode and decode are unit-testable without starting the core (plan rule 4).
+//! Opening the stream is the transport of plan item 3.6 (`core/src/technical/transport.rs`) and writing the events is the writer of plan item 3.3.
 //!
-//! Every failure is a typed [`CodecError`], never a panic. The message of an
-//! error becomes the `text` of the `error` event the daemon writes, which is
-//! why [`error_text`] exists here rather than in the core.
+//! Every failure is a typed [`CodecError`], never a panic.
+//! The message of an error becomes the `text` of the `error` event the daemon writes, which is why [`error_text`] exists here rather than in the core.
 
 use serde_json::Map;
 use serde_json::Value;
@@ -40,20 +34,15 @@ use crate::event::event_fields;
 use crate::event::event_from_fields;
 use crate::event::event_kind;
 
-/// The protocol version this build writes and the highest version it accepts
-/// on the wire ("Versioning"). The constant is owned by the command vocabulary
-/// (see [`crate::commands::PROTOCOL_VERSION`], where plan item 3.5 expects it);
-/// this is a re-export so the name `proto::codec::PROTOCOL_VERSION` keeps
-/// working and both modules read one value.
+/// The protocol version this build writes and the highest version it accepts on the wire ("Versioning").
+/// The constant is owned by the command vocabulary (see [`crate::commands::PROTOCOL_VERSION`], where plan item 3.5 expects it); this is a re-export so the name `proto::codec::PROTOCOL_VERSION` keeps working and both modules read one value.
 pub const PROTOCOL_VERSION: i64 = crate::commands::PROTOCOL_VERSION;
 
 /// What can be wrong with one line of the stream.
 #[derive(Debug, Eq, PartialEq)]
 pub enum CodecError {
-    /// The line is not exactly one JSON object: it does not parse, or it parses
-    /// to an array, a bare value or a truncated object. A line the core cannot
-    /// read is answered with an `error` event, the daemon stays alive and the
-    /// stream is not resynchronized ("Unknown input").
+    /// The line is not exactly one JSON object: it does not parse, or it parses to an array, a bare value or a truncated object.
+    /// A line the core cannot read is answered with an `error` event, the daemon stays alive and the stream is not resynchronized ("Unknown input").
     UnparseableLine,
     /// The line parsed to a JSON object that carries neither `cmd` nor `event`,
     /// so it is neither a command nor an event and cannot be dispatched.
@@ -137,14 +126,9 @@ pub enum Message {
 
 /// Read one complete line of the stream as a message.
 ///
-/// The line may end with `\n` or hold nothing but the JSON object; either way
-/// exactly one object is expected. `v` is checked first (see [`read_version`]),
-/// then the `event` field makes the line an event and the `cmd` field a command
-/// (see [`decode_fields`] for why `event` is checked first); a line with neither
-/// is [`CodecError::MissingDiscriminator`]. Fields the interface or the doc does
-/// not know are ignored, so a newer peer is still readable; nothing is defaulted,
-/// so a missing required parameter is [`CodecError::MissingField`] rather than a
-/// silent empty value.
+/// The line may end with `\n` or hold nothing but the JSON object; either way exactly one object is expected.
+/// `v` is checked first (see [`read_version`]), then the `event` field makes the line an event and the `cmd` field a command (see [`decode_fields`] for why `event` is checked first); a line with neither is [`CodecError::MissingDiscriminator`].
+/// Fields the interface or the doc does not know are ignored, so a newer peer is still readable; nothing is defaulted, so a missing required parameter is [`CodecError::MissingField`] rather than a silent empty value.
 pub fn decode_line(line: &str) -> Result<Message, CodecError> {
     let mut parsed =
         serde_json::from_str::<Value>(line).map_err(|_| CodecError::UnparseableLine)?;
@@ -157,8 +141,8 @@ pub fn decode_line(line: &str) -> Result<Message, CodecError> {
 /// This is what [`decode_line`] does with the object it parsed, and it is public
 /// because the interpreter of plan item 3.4 may already hold a parsed object.
 ///
-/// The `event` field decides first, because no command parameter of the command
-/// table is named `event`, while `cmd` is NOT a safe discriminator on its own: `doc/architecture/core-protocol.md` writes `cmd` inside `progress`, `result`, `error` and `cancelled` events to name the command the event is about. A line with `cmd` only is a command; a line with neither is [`CodecError::MissingDiscriminator`], and fields neither knows are ignored.
+/// The `event` field decides first, because no command parameter of the command table is named `event`, while `cmd` is NOT a safe discriminator on its own: `doc/architecture/core-protocol.md` writes `cmd` inside `progress`, `result`, `error` and `cancelled` events to name the command the event is about.
+/// A line with `cmd` only is a command; a line with neither is [`CodecError::MissingDiscriminator`], and fields neither knows are ignored.
 pub fn decode_fields(fields: &mut Map<String, Value>) -> Result<Message, CodecError> {
     read_version(fields)?;
     if let Some(held) = fields.remove(EVENT_FIELD) {
@@ -237,11 +221,9 @@ fn reserved_payload_field(event: &Event) -> Option<String> {
     }
 }
 
-/// The complete frame of one line: the `v` field, the `discriminator` field
-/// holding `name`, and the parameter fields of `fields`. Private to this module
-/// because only a command or an event can be the source of a frame. `fields`
-/// is taken by value, so the fields of the message are moved into the object
-/// that is written out instead of being copied.
+/// The complete frame of one line: the `v` field, the `discriminator` field holding `name`, and the parameter fields of `fields`.
+/// Private to this module because only a command or an event can be the source of a frame.
+/// `fields` is taken by value, so the fields of the message are moved into the object that is written out instead of being copied.
 ///
 /// A field of `fields` already named `v` or `discriminator` would be
 /// overwritten by the framing, so the frame is refused with
@@ -265,12 +247,9 @@ fn frame_of(
 
 /// The version field of one line, checked and removed.
 ///
-/// Absent `v` means [`PROTOCOL_VERSION`] ("Versioning", draft: an absent `v`
-/// means 1). A `v` that is not an integer is [`CodecError::WrongType`], and one
-/// higher than this build supports is
-/// [`CodecError::UnsupportedVersion`], which is what the daemon turns into an
-/// `error` event naming the version. A lower `v` is accepted: this build reads
-/// what older peers wrote.
+/// Absent `v` means [`PROTOCOL_VERSION`] ("Versioning", draft: an absent `v` means 1).
+/// A `v` that is not an integer is [`CodecError::WrongType`], and one higher than this build supports is [`CodecError::UnsupportedVersion`], which is what the daemon turns into an `error` event naming the version.
+/// A lower `v` is accepted: this build reads what older peers wrote.
 pub fn read_version(fields: &mut Map<String, Value>) -> Result<i64, CodecError> {
     if let Some(held) = fields.remove(PROTOCOL_FIELD) {
         let read = held
@@ -362,10 +341,8 @@ pub fn take_optional_int(
 /// The framing state of one stream: the text received after the last complete
 /// line, which has not been decoded because it is not a line yet.
 ///
-/// It is empty at the start of a stream and after a chunk that ended with
-/// `\n`. The pending text is never dropped and never resynchronized
-/// ("Unknown input"): the stream never recovers by skipping the rest of a
-/// partial line, it waits for the rest of that line.
+/// It is empty at the start of a stream and after a chunk that ended with `\n`.
+/// The pending text is never dropped and never resynchronized ("Unknown input"): the stream never recovers by skipping the rest of a partial line, it waits for the rest of that line.
 #[derive(Debug, Eq, PartialEq)]
 pub struct Framing {
     /// The text of the line currently being received.
@@ -374,10 +351,8 @@ pub struct Framing {
 
 /// Split stream text into the lines it holds and the text left over.
 ///
-/// The first value is the complete, `\n`-terminated lines without their
-/// terminator; the second is the text after the last `\n`, which is not a line
-/// yet. A text ending in `\n` therefore leaves nothing pending, which is how
-/// the "`\n` terminated, one object per line" framing of the doc is read.
+/// The first value is the complete, `\n`-terminated lines without their terminator; the second is the text after the last `\n`, which is not a line yet.
+/// A text ending in `\n` therefore leaves nothing pending, which is how the "`\n` terminated, one object per line" framing of the doc is read.
 pub fn split_lines(text: &str) -> (Vec<String>, String) {
     let parts: Vec<String> = text.split('\n').map(|part| part.to_string()).collect();
     return (
@@ -407,13 +382,9 @@ pub fn feed(framing: &mut Framing, chunk: &str) -> Vec<String> {
 /// ONE such reader in `proto` (reviewer finding 5 on plan item 3.6 forbade a
 /// third copy of this body).
 ///
-/// The interface doc is the source of truth, so a codec test that hard-coded
-/// an example could stay green while the doc and the code disagree. The path
-/// is resolved from the `proto` package directory (where `cargo test` runs
-/// the test binary, hence `../doc/…`) and from the workspace root
-/// (`doc/…`), whichever of the two the binary happens to be started from.
-/// PUBLIC within the package (test builds only): `proto/src/commands.rs` and
-/// `proto/src/handshake.rs` call this instead of keeping their own copy.
+/// The interface doc is the source of truth, so a codec test that hard-coded an example could stay green while the doc and the code disagree.
+/// The path is resolved from the `proto` package directory (where `cargo test` runs the test binary, hence `../doc/…`) and from the workspace root (`doc/…`), whichever of the two the binary happens to be started from.
+/// PUBLIC within the package (test builds only): `proto/src/commands.rs` and `proto/src/handshake.rs` call this instead of keeping their own copy.
 #[cfg(test)]
 pub fn read_core_protocol_doc() -> String {
     match std::fs::read_to_string("doc/architecture/core-protocol.md") {
@@ -576,12 +547,8 @@ fn unknown_command_is_a_typed_error_not_a_panic() {
 
 #[test]
 fn unparseable_line_is_a_typed_error() {
-    // Not JSON at all, JSON that is not an object, two objects on one line, a
-    // truncated object (a partial line), an empty line, and a JSON object that
-    // is neither a command nor an event. None of them panics and none of them
-    // makes the codec skip ahead: a partial line stays what it is (see the
-    // framing tests), as doc/architecture/core-protocol.md ("Unknown input")
-    // requires.
+    // Not JSON at all, JSON that is not an object, two objects on one line, a truncated object (a partial line), an empty line, and a JSON object that is neither a command nor an event.
+    // None of them panics and none of them makes the codec skip ahead: a partial line stays what it is (see the framing tests), as doc/architecture/core-protocol.md ("Unknown input") requires.
     assert!(decode_line("nope").unwrap_err() == CodecError::UnparseableLine);
     assert!(decode_line("[1,2]").unwrap_err() == CodecError::UnparseableLine);
     assert!(decode_line("1").unwrap_err() == CodecError::UnparseableLine);
@@ -722,8 +689,7 @@ fn unicode_text_survives_decode_and_encode() {
 #[test]
 fn a_text_field_cannot_forge_a_second_line() {
     // A `text` / `path` field may hold anything the user or a plugin produced.
-    // `encode_frame` escapes it, so one message is always exactly one frame;
-    // a stream reader can never be handed a line that is not one object.
+    // `encode_frame` escapes it, so one message is always exactly one frame; a stream reader can never be handed a line that is not one object.
     let log = decode_line("{\"v\":1,\"event\":\"log\",\"level\":\"warn\",\"text\":\"a\\nb\"}");
     let read_log = log.unwrap();
     let frame = encode_frame(&read_log).unwrap();
@@ -851,19 +817,9 @@ fn analyze_round_trips_through_the_typed_view() {
 
 #[test]
 fn a_payload_field_the_framing_uses_is_refused_rather_than_dropped() {
-    // Plan item 3.1 review obligation, raised by the review of that item: the
-    // names the framing writes for itself -- the version field `v`, the
-    // discriminator `event` of an outbound line and the discriminator `cmd` of
-    // an inbound one -- must NOT be silently droppable as a field of the free
-    // payload of a `result` event. Writing such a frame would overwrite the
-    // value on the way out and read it back as framing rather than as data,
-    // so `encode_frame` refuses with [`CodecError::ReservedField`] naming the
-    // field. The names come from the vocabulary of `proto/src/commands.rs`
-    // ([`crate::commands::reserved_field`], whose own test is in that module),
-    // and the three names iterated below are the constants of that very module
-    // ([`PROTOCOL_FIELD`], [`EVENT_FIELD`] and [`COMMAND_FIELD`], imported at
-    // the top of this file), so the framing of a line and the vocabulary of the
-    // table cannot drift apart into two lists of strings.
+    // Plan item 3.1 review obligation, raised by the review of that item: the names the framing writes for itself -- the version field `v`, the discriminator `event` of an outbound line and the discriminator `cmd` of an inbound one -- must NOT be silently droppable as a field of the free payload of a `result` event.
+    // Writing such a frame would overwrite the value on the way out and read it back as framing rather than as data, so `encode_frame` refuses with [`CodecError::ReservedField`] naming the field.
+    // The names come from the vocabulary of `proto/src/commands.rs` ([`crate::commands::reserved_field`], whose own test is in that module), and the three names iterated below are the constants of that very module ([`PROTOCOL_FIELD`], [`EVENT_FIELD`] and [`COMMAND_FIELD`], imported at the top of this file), so the framing of a line and the vocabulary of the table cannot drift apart into two lists of strings.
     let mut payload = serde_json::Map::<String, serde_json::Value>::new();
     payload.insert(
         "state".to_string(),
@@ -997,10 +953,8 @@ fn every_event_of_the_event_vocabulary_round_trips() {
 
 #[test]
 fn every_test_example_of_the_core_protocol_doc_decodes_and_round_trips() {
-    // Definition of Done (doc/implementation/plan.md): "Every protocol and file
-    // format in doc/architecture/ matches the code (checked by the doc-reading
-    // tests of 3.1 …)". The doc is read here, at test time, so a protocol change
-    // that adds or edits a `test-example` marker is caught by this test.
+    // Definition of Done (doc/implementation/plan.md): "Every protocol and file format in doc/architecture/ matches the code (checked by the doc-reading tests of 3.1 …)".
+    // The doc is read here, at test time, so a protocol change that adds or edits a `test-example` marker is caught by this test.
     let text = read_core_protocol_doc();
     let (ids, examples) = doc_examples(&text);
     if examples.len() == 0 {

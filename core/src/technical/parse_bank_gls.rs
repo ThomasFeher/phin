@@ -1,23 +1,9 @@
 //! The built-in importer of task T14: a parser for the statement layout of
 //! the GLS Gemeinschaftsbank eG Kontokorrent (`testdata/gls.pdf`).
 //!
-//! Per `doc/architecture/architecture.md` ("Import & Extraction") phin has
-//! three built-in statement readers; this is the third one, reading the GLS
-//! Kontokorrent layout: `DD.MM.` dates WITHOUT a year, German amount spelling
-//! (`1.234,56`) followed by a trailing `S` (debit/Soll) or `H`
-//! (credit/Haben) direction letter, and the recipient/usage text wrapped over
-//! several continuation lines under every row. It is built on
-//! [`crate::technical::pdf_text`] (plan item 4.1) and nothing else: date and
-//! amount normalization are delegated to [`crate::domain::date`] and
-//! [`crate::domain::money`], the record is built with
-//! [`crate::domain::transaction::from_parts`] (the importer constructor, never
-//! a minor-unit count), and the provisional id comes from
-//! [`crate::technical::id::transaction_base_id`]. Per
-//! `doc/architecture/architecture.md` ("one importer per bank") this is a
-//! SEPARATE parser from [`crate::technical::parse_bank_a`] and
-//! [`crate::technical::parse_bank_b`], not a parameterized shared one; only
-//! the report and warning TYPES are shared, imported from
-//! [`crate::technical::parse_bank_a`] like the bank B parser does.
+//! Per `doc/architecture/architecture.md` ("Import & Extraction") phin has three built-in statement readers; this is the third one, reading the GLS Kontokorrent layout: `DD.MM.` dates WITHOUT a year, German amount spelling (`1.234,56`) followed by a trailing `S` (debit/Soll) or `H` (credit/Haben) direction letter, and the recipient/usage text wrapped over several continuation lines under every row.
+//! It is built on [`crate::technical::pdf_text`] (plan item 4.1) and nothing else: date and amount normalization are delegated to [`crate::domain::date`] and [`crate::domain::money`], the record is built with [`crate::domain::transaction::from_parts`] (the importer constructor, never a minor-unit count), and the provisional id comes from [`crate::technical::id::transaction_base_id`].
+//! Per `doc/architecture/architecture.md` ("one importer per bank") this is a SEPARATE parser from [`crate::technical::parse_bank_a`] and [`crate::technical::parse_bank_b`], not a parameterized shared one; only the report and warning TYPES are shared, imported from [`crate::technical::parse_bank_a`] like the bank B parser does.
 //!
 //! Two things are deliberately NOT done here (Phase-4 rules, same as the two
 //! sibling parsers):
@@ -26,32 +12,18 @@
 //!   suffix of duplicated content is assigned by the store when a line is
 //!   appended, because it depends on the ids already on file
 //!   (`doc/architecture/data-files.md`, `core/src/technical/id.rs::occurrence_id`).
-//! * **No counterparty recognition.** `doc/architecture/data-files.md`,
-//!   section "`transactions.csv`", documents the counterparty column as the
-//!   counterparty name "as recognized by the importer", and the `counterparty`
-//!   field of `crate::domain::transaction::Transaction` documents the slot as
-//!   "empty when unknown". The Phase-4 importers recognize nothing, so
-//!   `counterparty` is the empty string; the description (which for this
-//!   layout carries the recipient and usage text a heuristic could read) is
-//!   never copied into it (user decision I2, which supersedes planning
-//!   decision 18). A later, specified heuristic would fill the slot in this
-//!   file and nowhere else.
+//! * **No counterparty recognition.** `doc/architecture/data-files.md`, section "`transactions.csv`", documents the counterparty column as the counterparty name "as recognized by the importer", and the `counterparty` field of `crate::domain::transaction::Transaction` documents the slot as "empty when unknown".
+//!   The Phase-4 importers recognize nothing, so `counterparty` is the empty string; the description (which for this layout carries the recipient and usage text a heuristic could read) is never copied into it (user decision I2, which supersedes planning decision 18).
+//!   A later, specified heuristic would fill the slot in this file and nowhere else.
 //!
-//! The parser is permissive in one direction only: a statement whose rows do
-//! not fit the layout produces a typed [`BankRowWarning`] naming the line and
-//! keeps the rest of the file, and a text that is not a GLS statement at all
-//! is reported as such but still parsed. It never panics and never writes
-//! anything.
+//! The parser is permissive in one direction only: a statement whose rows do not fit the layout produces a typed [`BankRowWarning`] naming the line and keeps the rest of the file, and a text that is not a GLS statement at all is reported as such but still parsed.
+//! It never panics and never writes anything.
 //!
 //! # The year-inference rule (pinned by tests)
 //!
-//! The GLS layout prints `DD.MM.` dates with NO year on every row, so the
-//! year must be inferred from the statement period. The period is anchored in
-//! the header text: the FIRST occurrence of `erstellt am DD.MM.YYYY` (the
-//! statement's creation date, which is the LAST possible transaction date of
-//! the statement) and, as a fallback, the FIRST occurrence of
-//! `alter Kontostand vom DD.MM.YYYY` (the opening balance date, i.e. the first
-//! day AFTER the period start). The rule:
+//! The GLS layout prints `DD.MM.` dates with NO year on every row, so the year must be inferred from the statement period.
+//! The period is anchored in the header text: the FIRST occurrence of `erstellt am DD.MM.YYYY` (the statement's creation date, which is the LAST possible transaction date of the statement) and, as a fallback, the FIRST occurrence of `alter Kontostand vom DD.MM.YYYY` (the opening balance date, i.e. the first day AFTER the period start).
+//! The rule:
 //!
 //! * With the `erstellt am` anchor: the row's year is the anchor's year, and
 //!   it is rolled BACK by one when the row's `MM.`/`DD.` is STRICTLY after the
@@ -59,14 +31,8 @@
 //!   only be last year's. That is the December-in-January case: a January
 //!   statement (`erstellt am 31.01.2025`) carrying `15.12.` rows lands them in
 //!   the PREVIOUS year. The year is never rolled forward here.
-//! * Without the `erstellt am` anchor (fallback, the period start is the only
-//!   bound the text offers): the row's year is the `alter Kontostand`
-//!   anchor's year, and it is rolled FORWARD by one when the row's `MM.DD` is
-//!   strictly BEFORE the anchor's `MM.DD` (the period crosses the year end, so
-//!   a `02.01.` row of a period opened `30.12.` belongs to the NEXT year).
-//!   Rows MORE than a handbreadth strictly before that opening day are the
-//!   acknowledged gap of this fallback (no end anchor is on file to roll them
-//!   back against; real statements carry their `erstellt am` line).
+//! * Without the `erstellt am` anchor (fallback, the period start is the only bound the text offers): the row's year is the `alter Kontostand` anchor's year, and it is rolled FORWARD by one when the row's `MM.DD` is strictly BEFORE the anchor's `MM.DD` (the period crosses the year end, so a `02.01.` row of a period opened `30.12.` belongs to the NEXT year).
+//!   Rows MORE than a handbreadth strictly before that opening day are the acknowledged gap of this fallback (no end anchor is on file to roll them back against; real statements carry their `erstellt am` line).
 //! * With neither anchor the year cannot be told: every candidate row becomes
 //!   a warning naming its line, and no row is silently dated.
 //!
@@ -100,13 +66,8 @@
 //! structures under that spacing by matching every MARKER, ANCHOR and
 //! STRUCTURAL-LINE check against a copy of the line with ALL whitespace
 //! removed (compared against the anchor with all whitespace removed too).
-//! This normalization NEVER loosens the row grammar: the row-start pair, the
-//! amount token and the `S`/`H` letter keep being read from the ORIGINAL
-//! line's tokens, where spacing carries meaning (a spaced amount or letter
-//! would be a different token shape and stays a warning). Normalization only
-//! ever makes the marker/anchor/structural RECOGNITION more tolerant, and
-//! the marker strings are long enough that no bank A or bank B statement
-//! line normalizes to the GLS marker (pinned by tests).
+//! This normalization NEVER loosens the row grammar: the row-start pair, the amount token and the `S`/`H` letter keep being read from the ORIGINAL line's tokens, where spacing carries meaning (a spaced amount or letter would be a different token shape and stays a warning).
+//! Normalization only ever makes the marker/anchor/structural RECOGNITION more tolerant, and the marker strings are long enough that no bank A or bank B statement line normalizes to the GLS marker (pinned by tests).
 
 use std::path::Path;
 
@@ -126,20 +87,13 @@ use crate::technical::pdf_text::extract_text;
 /// statement header names it, `EUR-Konto`, and no row repeats it).
 const CURRENCY: &str = "EUR";
 
-/// Marker naming this statement producer; a text without it on its first line
-/// is reported as "not a GLS statement" (the same policy as the two sibling
-/// parsers). It is also the content marker the importer host probes with
-/// (task T14): no other built-in marker occurs in a GLS statement, and this
-/// one occurs in neither bank A nor bank B statement. Recognition is
-/// letter-spacing tolerant ([`statement_marker_matches`], task T16).
+/// Marker naming this statement producer; a text without it on its first line is reported as "not a GLS statement" (the same policy as the two sibling parsers).
+/// It is also the content marker the importer host probes with (task T14): no other built-in marker occurs in a GLS statement, and this one occurs in neither bank A nor bank B statement.
+/// Recognition is letter-spacing tolerant ([`statement_marker_matches`], task T16).
 pub const STATEMENT_MARKER: &str = "GLS Gemeinschaftsbank eG";
 
-/// True when `line` carries the GLS statement marker — verbatim, or with
-/// LETTER-SPACED glyphs (task T16: the extracted text of some real GLS
-/// statements prints every word spaced out, e.g. `G LS G e m e in s c h a f
-/// ts b a n k e G`, so the comparison also runs against the marker and the
-/// line EACH with ALL whitespace removed). Exposed to
-/// [`crate::technical::importer_host`] as the GLS built-in's probe matcher.
+/// True when `line` carries the GLS statement marker — verbatim, or with LETTER-SPACED glyphs (task T16: the extracted text of some real GLS statements prints every word spaced out, e.g. `G LS G e m e in s c h a f ts b a n k e G`, so the comparison also runs against the marker and the line EACH with ALL whitespace removed).
+/// Exposed to [`crate::technical::importer_host`] as the GLS built-in's probe matcher.
 ///
 /// This is the ONLY letter-spacing tolerance the layout gets: marker words
 /// are long enough that no foreign statement's first line (bank A, bank B)
@@ -152,11 +106,8 @@ pub fn statement_marker_matches(line: &str) -> bool {
     return strip_all_whitespace(line).contains(&wanted);
 }
 
-/// `text` with EVERY whitespace character removed (spaces, tabs, form feeds)
-/// — the normalization the marker/anchor/structural matching runs against
-/// under letter-spaced text layers (task T16). It NEVER touches the row
-/// grammar: tokens, amount and direction letter are always read from the
-/// ORIGINAL line.
+/// `text` with EVERY whitespace character removed (spaces, tabs, form feeds) — the normalization the marker/anchor/structural matching runs against under letter-spaced text layers (task T16).
+/// It NEVER touches the row grammar: tokens, amount and direction letter are always read from the ORIGINAL line.
 fn strip_all_whitespace(text: &str) -> String {
     let mut compact = String::new();
     for ch in text.chars() {
@@ -172,10 +123,8 @@ fn strip_all_whitespace(text: &str) -> String {
 /// is searched, and the byte offset into the compact match's end is mapped
 /// back to the original line by consuming as MANY NON-whitespace CHARACTERS
 /// as the compact prefix up to that byte offset counts (T16 review MEDIUM:
-/// bytes and chars were conflated there — one non-ASCII character before
-/// the match shifted the tail RIGHT by its excess bytes, silently cutting
-/// the anchor date; pinned by `a_spaced_umlaut_before_the_anchor_keeps_the_
-/// whole_date`). [`None`] when the compact copy does not carry the needle.
+/// bytes and chars were conflated there — one non-ASCII character before the match shifted the tail RIGHT by its excess bytes, silently cutting the anchor date; pinned by `a_spaced_umlaut_before_the_anchor_keeps_the_ whole_date`).
+/// [`None`] when the compact copy does not carry the needle.
 fn rest_after_compact_match<'a>(line: &'a str, wanted_compact: &str) -> Option<&'a str> {
     let compact = strip_all_whitespace(line);
     let at = match compact.find(wanted_compact) {
@@ -207,14 +156,9 @@ const OPENING_ANCHOR: &str = "alter Kontostand vom ";
 /// inference (the newest possible transaction date of the statement).
 const CREATED_ANCHOR: &str = "erstellt am ";
 
-/// Line prefixes that name page structure, not row content: the repeated page
-/// header, the balance/running-total lines, and the `Bitte beachten` note.
-/// A line starting with any of them is skipped AND ends the continuation block
-/// of the preceding row (so page debris never folds into a description). The
-/// list deliberately omits `IBAN:`/`BIC:`/`Kontonummer`/`Kontoauszug`: those
-/// words occur INSIDE wrapped continuation lines (a usage line naming the
-/// customer's IBAN is the common case), and observed statements only ever
-/// carry them on header lines, which no open continuation block reaches.
+/// Line prefixes that name page structure, not row content: the repeated page header, the balance/running-total lines, and the `Bitte beachten` note.
+/// A line starting with any of them is skipped AND ends the continuation block of the preceding row (so page debris never folds into a description).
+/// The list deliberately omits `IBAN:`/`BIC:`/`Kontonummer`/`Kontoauszug`: those words occur INSIDE wrapped continuation lines (a usage line naming the customer's IBAN is the common case), and observed statements only ever carry them on header lines, which no open continuation block reaches.
 const STRUCTURAL_PREFIXES: [&str; 12] = [
     "GLS Gemeinschaftsbank eG",
     "44774 Bochum",
@@ -262,12 +206,8 @@ struct PendingRow {
 /// Read the PDF at `path` with [`crate::technical::pdf_text::extract_text`] and
 /// parse it as a GLS Kontokorrent statement.
 ///
-/// `source` is the provenance string stored in the record (production passes the
-/// file name, e.g. `gls.pdf`); [`crate::technical::id::source_basename`]
-/// normalizes a path later, so passing a full path still hashes to the same id.
-/// A missing `pdftotext` or an unreadable file is the typed [`PdfTextError`] of
-/// plan item 4.1, which plan item 4.4/4.8 maps to the `converter-missing` or
-/// `io` error code.
+/// `source` is the provenance string stored in the record (production passes the file name, e.g. `gls.pdf`); [`crate::technical::id::source_basename`] normalizes a path later, so passing a full path still hashes to the same id.
+/// A missing `pdftotext` or an unreadable file is the typed [`PdfTextError`] of plan item 4.1, which plan item 4.4/4.8 maps to the `converter-missing` or `io` error code.
 pub fn parse_bank_gls(path: &Path, source: &str) -> Result<ParseReport, PdfTextError> {
     let text = match extract_text(path) {
         Err(reason) => {
@@ -278,15 +218,11 @@ pub fn parse_bank_gls(path: &Path, source: &str) -> Result<ParseReport, PdfTextE
     return Ok(parse_bank_gls_text(&text, source));
 }
 
-/// Parse the extracted text of a GLS Kontokorrent statement. Pure: the same
-/// text and the same `source` yield a byte-identical [`ParseReport`].
+/// Parse the extracted text of a GLS Kontokorrent statement.
+/// Pure: the same text and the same `source` yield a byte-identical [`ParseReport`].
 ///
-/// A line is a candidate row when it starts with TWO `DD.MM.` tokens (the
-/// `Bu-Tag`/`Wert` pair); every other line is either a continuation of the
-/// open row, a structural line skipped silently, or a page header/footer line
-/// skipped silently. A candidate row whose year cannot be inferred, whose
-/// amount/direction tail or record cannot be built becomes a
-/// [`BankRowWarning`] naming its row-start line, and the parse continues.
+/// A line is a candidate row when it starts with TWO `DD.MM.` tokens (the `Bu-Tag`/`Wert` pair); every other line is either a continuation of the open row, a structural line skipped silently, or a page header/footer line skipped silently.
+/// A candidate row whose year cannot be inferred, whose amount/direction tail or record cannot be built becomes a [`BankRowWarning`] naming its row-start line, and the parse continues.
 pub fn parse_bank_gls_text(text: &str, source: &str) -> ParseReport {
     let mut report = ParseReport {
         transactions: Vec::new(),
@@ -389,13 +325,8 @@ pub fn parse_bank_gls_text(text: &str, source: &str) -> ParseReport {
     return report;
 }
 
-/// True when `line` (already trimmed) is page structure and never row content:
-/// a blank or form-feed-only line, one of the structural prefixes, one of the
-/// bare printer marks, or the `Bitte beachten` note. Each check also runs
-/// against the WHITESPACE-STRIPPED copy of the line (task T16: letter-spaced
-/// text layers print the header/footer words with spaces between glyphs, e.g.
-/// `B u - Ta g` or `B itte bea c hten`); the stripped forms of the structural
-/// names are what those copies match.
+/// True when `line` (already trimmed) is page structure and never row content: a blank or form-feed-only line, one of the structural prefixes, one of the bare printer marks, or the `Bitte beachten` note.
+/// Each check also runs against the WHITESPACE-STRIPPED copy of the line (task T16: letter-spaced text layers print the header/footer words with spaces between glyphs, e.g. `B u - Ta g` or `B itte bea c hten`); the stripped forms of the structural names are what those copies match.
 fn is_structural(line: &str) -> bool {
     if line.is_empty() {
         return true;
@@ -419,14 +350,9 @@ fn is_structural(line: &str) -> bool {
     return false;
 }
 
-/// Locate the year-inference anchor `anchor` in the text: the FIRST line that
-/// carries it (verbatim, or letter-spaced through [`strip_all_whitespace`],
-/// task T16), and within that line the first token that reads as a
-/// `DD.MM.YYYY` date after the anchor's first occurrence. `None` when no line
-/// carries the anchor or its date token cannot be read; the date stays
-/// normalized here so the comparison runs on the canonical form. The DATE
-/// itself is read from the ORIGINAL line's tokens — the row-grammar stance
-/// holds: a date split apart by spaces is not an anchor date.
+/// Locate the year-inference anchor `anchor` in the text: the FIRST line that carries it (verbatim, or letter-spaced through [`strip_all_whitespace`], task T16), and within that line the first token that reads as a `DD.MM.YYYY` date after the anchor's first occurrence.
+/// `None` when no line carries the anchor or its date token cannot be read; the date stays normalized here so the comparison runs on the canonical form.
+/// The DATE itself is read from the ORIGINAL line's tokens — the row-grammar stance holds: a date split apart by spaces is not an anchor date.
 fn find_anchor(text: &str, anchor: &str) -> Option<String> {
     let compact_anchor = strip_all_whitespace(anchor);
     for raw_line in text.lines() {
@@ -452,10 +378,8 @@ fn find_anchor(text: &str, anchor: &str) -> Option<String> {
     return None;
 }
 
-/// True when `tokens` open with TWO `DD.MM.` tokens — the `Bu-Tag`/`Wert` pair
-/// that marks a GLS row-start line and nothing else in this layout. Page
-/// headers, balance lines and continuation lines cannot satisfy it (their
-/// first token is never `DD.MM.`), which is why they are handled elsewhere.
+/// True when `tokens` open with TWO `DD.MM.` tokens — the `Bu-Tag`/`Wert` pair that marks a GLS row-start line and nothing else in this layout.
+/// Page headers, balance lines and continuation lines cannot satisfy it (their first token is never `DD.MM.`), which is why they are handled elsewhere.
 fn starts_with_row_pair(tokens: &[&str]) -> bool {
     if tokens.len() < 2 {
         return false;
@@ -528,9 +452,8 @@ fn infer_year(
     // the month the second (swapping them would break the whole rule).
     let row_day: u32 = bu_tag[0..2].parse::<u32>().unwrap_or(0);
     let row_month: u32 = bu_tag[3..5].parse::<u32>().unwrap_or(0);
-    // The primary anchor: the creation date is the period's LAST date, so any
-    // row AFTER it belongs to the PREVIOUS year (the December-in-January
-    // case). The year is never rolled forward here.
+    // The primary anchor: the creation date is the period's LAST date, so any row AFTER it belongs to the PREVIOUS year (the December-in-January case).
+    // The year is never rolled forward here.
     match created {
         Some(end) => {
             let (end_month, end_day) = month_day(end);
@@ -542,9 +465,8 @@ fn infer_year(
         }
         None => {}
     }
-    // The fallback anchor: the opening date is the period's FIRST date, so any
-    // row BEFORE it belongs to the NEXT year (the period crosses the year
-    // end). Documented, and only reached when no `erstellt am` line exists.
+    // The fallback anchor: the opening date is the period's FIRST date, so any row BEFORE it belongs to the NEXT year (the period crosses the year end).
+    // Documented, and only reached when no `erstellt am` line exists.
     match opening {
         Some(start) => {
             let (start_month, start_day) = month_day(start);
@@ -565,12 +487,8 @@ fn infer_year(
 /// Turn one candidate row (both date tokens already shape-checked) into a
 /// transaction, or a human readable reason it is not one.
 ///
-/// The row-start line's parts (after the two dates) end with the amount token
-/// and the `S`/`H` direction letter; `S` (debit/Soll) makes the amount
-/// negative, `H` (credit/Haben) positive, and a sign printed on the amount
-/// token itself is redundant and loses to the letter. The tokens before the
-/// amount, plus every folded continuation line, are the description, joined
-/// the way the A/B readers join padded columns: single spaces.
+/// The row-start line's parts (after the two dates) end with the amount token and the `S`/`H` direction letter; `S` (debit/Soll) makes the amount negative, `H` (credit/Haben) positive, and a sign printed on the amount token itself is redundant and loses to the letter.
+/// The tokens before the amount, plus every folded continuation line, are the description, joined the way the A/B readers join padded columns: single spaces.
 fn build_row(
     row: &PendingRow,
     created: &Option<String>,
@@ -633,12 +551,8 @@ fn build_row(
     // value from being re-scaled (see the INVARIANT of `domain::transaction`).
     let canonical_amount = money_print(amount);
 
-    // The counterparty slot stays empty: `doc/architecture/data-files.md`,
-    // section "`transactions.csv`", documents the counterparty column as the
-    // name "as recognized by the importer", and the `counterparty` field of
-    // `crate::domain::transaction::Transaction` documents it as "empty when
-    // unknown". This importer recognizes no counterparty, so nothing goes in;
-    // the description is not copied here (user decision I2).
+    // The counterparty slot stays empty: `doc/architecture/data-files.md`, section "`transactions.csv`", documents the counterparty column as the name "as recognized by the importer", and the `counterparty` field of `crate::domain::transaction::Transaction` documents it as "empty when unknown".
+    // This importer recognizes no counterparty, so nothing goes in; the description is not copied here (user decision I2).
     let counterparty = String::new();
     let built = match transaction_from_parts(
         "",
@@ -725,11 +639,8 @@ fn fixture_gls_text() -> String {
 
 #[test]
 fn fixture_gls_exact() {
-    // Every transaction of `testdata/gls.pdf` with exact amounts, dates,
-    // descriptions and provisional ids (the ids verified by sha256 over
-    // `date|amount-minor-units|EUR|description||gls.pdf` with an EMPTY
-    // counterparty slot, user decision I2). The one row of the fixture whose
-    // amount is corrupt is a warning, asserted separately below.
+    // Every transaction of `testdata/gls.pdf` with exact amounts, dates, descriptions and provisional ids (the ids verified by sha256 over `date|amount-minor-units|EUR|description||gls.pdf` with an EMPTY counterparty slot, user decision I2).
+    // The one row of the fixture whose amount is corrupt is a warning, asserted separately below.
     let text = fixture_gls_text();
     let report = parse_bank_gls_text(&text, "gls.pdf");
     // The fixture carries exactly ONE warning-inducing row (the `FOO,BAR`
@@ -825,9 +736,8 @@ fn fixture_gls_exact() {
         assert!(row.source == "gls.pdf");
     }
 
-    // The provisional ids: the base id of the fields THIS parser produced
-    // (verified by sha256 with an empty counterparty slot). No occurrence
-    // suffix is ever invented here.
+    // The provisional ids: the base id of the fields THIS parser produced (verified by sha256 with an empty counterparty slot).
+    // No occurrence suffix is ever invented here.
     let ids: Vec<&str> = report
         .transactions
         .iter()
@@ -931,11 +841,8 @@ K00082341\n\
 
 #[test]
 fn year_rolls_back_for_december_rows_of_a_january_statement() {
-    // The pinned rule: the statement's `erstellt am 31.01.2025` anchor is the
-    // period END, so a `15.12.` row (after that end by month/day) belongs to
-    // the PREVIOUS year, while a `02.01.` row belongs to the anchor's year.
-    // The `15.12. 15.12.` pairing and the `Wert`-column drop mean the stored
-    // date is the `Bu-Tag` only.
+    // The pinned rule: the statement's `erstellt am 31.01.2025` anchor is the period END, so a `15.12.` row (after that end by month/day) belongs to the PREVIOUS year, while a `02.01.` row belongs to the anchor's year.
+    // The `15.12. 15.12.` pairing and the `Wert`-column drop mean the stored date is the `Bu-Tag` only.
     let report = parse_bank_gls_text(SAMPLE_STATEMENT, "sample_gls.pdf");
     assert!(
         report.warnings.is_empty(),
@@ -959,13 +866,8 @@ fn year_rolls_back_for_december_rows_of_a_january_statement() {
 
 #[test]
 fn year_fallback_rolls_forward_from_the_opening_anchor() {
-    // Without an `erstellt am` line the `alter Kontostand vom 30.12.2024`
-    // anchor alone decides: a `02.01.` row BEFORE the period's first day by
-    // month/day belongs to the NEXT year (the period crosses the year end), a
-    // `31.12.` row at or after it stays in the anchor's own year. Rows more
-    // than a handbreadth BEFORE the opening date are the acknowledged gap of
-    // the fallback (no end anchor is on file to roll them back against); the
-    // primary `erstellt am` anchor is what real statements carry.
+    // Without an `erstellt am` line the `alter Kontostand vom 30.12.2024` anchor alone decides: a `02.01.` row BEFORE the period's first day by month/day belongs to the NEXT year (the period crosses the year end), a `31.12.` row at or after it stays in the anchor's own year.
+    // Rows more than a handbreadth BEFORE the opening date are the acknowledged gap of the fallback (no end anchor is on file to roll them back against); the primary `erstellt am` anchor is what real statements carry.
     let text = "GLS Gemeinschaftsbank eG\n\
                  alter Kontostand vom 30.12.2024   100,00 H\n\
                  02.01. 02.01. Lohn/Gehalt/Rente   2.400,00 H\n\
@@ -1159,11 +1061,8 @@ fn letter_spaced_marker_is_recognized_and_the_rows_parse() {
 
 #[test]
 fn a_spaced_umlaut_before_the_anchor_keeps_the_whole_date() {
-    // T16 review MEDIUM pinned: the compact remap conflated BYTES with
-    // CHARS — with one non-ASCII character (`ö`, two bytes) before the
-    // compact-matched anchor, the old code returned the tail TWO
-    // CHARACTERS too early and the strict `domain::date::parse` silently
-    // missed the anchor. The umlaut sits BEFORE the spaced anchor here.
+    // T16 review MEDIUM pinned: the compact remap conflated BYTES with CHARS — with one non-ASCII character (`ö`, two bytes) before the compact-matched anchor, the old code returned the tail TWO CHARACTERS too early and the strict `domain::date::parse` silently missed the anchor.
+    // The umlaut sits BEFORE the spaced anchor here.
     let line = "Kö nö e rst ellt am 31.03.2025";
     assert!(
         find_anchor(line, CREATED_ANCHOR) == Some("2025-03-31".to_string()),
@@ -1220,12 +1119,8 @@ fn letter_spaced_structural_lines_close_rows_and_never_fold() {
 
 #[test]
 fn letter_spaced_text_never_joins_a_split_row_tail() {
-    // The row grammar stays EXACTLY as strict as before: the amount token
-    // and the direction letter are the row line's LAST TWO tokens, and a
-    // split amount is NOT re-joined by any normalization. `500,0 0 S` lands
-    // on the value of the token pair that IS the tail (0,00 here — the
-    // `500,0` fragment simply belongs to the description), proving the
-    // amount was never read across the space.
+    // The row grammar stays EXACTLY as strict as before: the amount token and the direction letter are the row line's LAST TWO tokens, and a split amount is NOT re-joined by any normalization.
+    // `500,0 0 S` lands on the value of the token pair that IS the tail (0,00 here — the `500,0` fragment simply belongs to the description), proving the amount was never read across the space.
     let text = "GLS Gemeinschaftsbank eG\n\
                 erstellt am 31.01.2025\n\
                 05.01. 05.01. Kartenzahlung girocard 500,0 0 S\n";

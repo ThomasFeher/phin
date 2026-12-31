@@ -12,13 +12,8 @@
 // `plugin_bin`, `sample_copy`, `host_argv`, `expected_statements`: the later
 // tasks call THESE.
 //
-// WHY THE HOST CODE AND NOT A SPAWNED SESSION: the plugin framing is plain
-// JSON-Lines over the child's three pipes (`plugin-protocol.md`), and the
-// core already owns the bounded pump, the timeout, the stderr capture and the
-// id computation. Asserting through `import_file` pins all of that at once:
-// the plugin's `source` basename is what the core's content-hash id is built
-// from, `accepted_by` carries the `kind` the plugin reported, and a plugin
-// that answers an `error` line surfaces as the typed `ImportError::Failed`.
+// WHY THE HOST CODE AND NOT A SPAWNED SESSION: the plugin framing is plain JSON-Lines over the child's three pipes (`plugin-protocol.md`), and the core already owns the bounded pump, the timeout, the stderr capture and the id computation.
+// Asserting through `import_file` pins all of that at once: the plugin's `source` basename is what the core's content-hash id is built from, `accepted_by` carries the `kind` the plugin reported, and a plugin that answers an `error` line surfaces as the typed `ImportError::Failed`.
 //
 // THE SAMPLE IS COPIED, NEVER EDITED IN PLACE: `testdata/` is read-only
 // (`plan.md:20-21`) and the example's own `plugins/importer-rust/sample/`
@@ -26,16 +21,8 @@
 // dir is what a plugin is asked to read — and the copy keeps the file's NAME,
 // because `source` (and therefore every expected id) is the basename.
 //
-// Scratch dirs live under the MODULE-PRIVATE parent
-// `test-scratch-plugin-contract` (no shared parent, so no test's cleanup can
-// delete another module's tree), AND below the PER-PROCESS segment `p<pid>`
-// under that parent (GitHub issue #11, the pattern of
-// `core/src/technical/fs_atomic.rs`): two concurrent `cargo test --workspace`
-// runs share even the module-private parent, so the process id is what no
-// other run can name or remove. EVERY wait is BOUNDED — the plugin
-// conversation carries its own window, and the legs finish every child they
-// start — and `cleanup` runs on EVERY path, so no plugin child outlives its
-// test and no scratch dir is left behind.
+// Scratch dirs live under the MODULE-PRIVATE parent `test-scratch-plugin-contract` (no shared parent, so no test's cleanup can delete another module's tree), AND below the PER-PROCESS segment `p<pid>` under that parent (GitHub issue #11, the pattern of `core/src/technical/fs_atomic.rs`): two concurrent `cargo test --workspace` runs share even the module-private parent, so the process id is what no other run can name or remove.
+// EVERY wait is BOUNDED — the plugin conversation carries its own window, and the legs finish every child they start — and `cleanup` runs on EVERY path, so no plugin child outlives its test and no scratch dir is left behind.
 // ============================================================================
 
 use std::path::Path;
@@ -89,13 +76,8 @@ const RUST_EXAMPLE_DIR: &str = "plugins/importer-rust";
 /// [`repo_file`], never through [`plugin_bin`].
 const PYTHON_EXAMPLE_DIR: &str = "plugins/importer-python";
 
-/// The sample file name each example ships below its OWN `sample/` directory,
-/// byte-identically (decision D6 — the duplication is intentional, every
-/// example directory must stay self-contained copy-paste material, decision
-/// D3). It is the plugin's documented sample and the harness' expected-
-/// transaction set (`expected_statements`) at the same time, and the copy keeps
-/// the name because `source` — and therefore every expected id — is the
-/// BASENAME of the file the plugin read.
+/// The sample file name each example ships below its OWN `sample/` directory, byte-identically (decision D6 — the duplication is intentional, every example directory must stay self-contained copy-paste material, decision D3).
+/// It is the plugin's documented sample and the harness' expected- transaction set (`expected_statements`) at the same time, and the copy keeps the name because `source` — and therefore every expected id — is the BASENAME of the file the plugin read.
 const SAMPLE_NAME: &str = "statement.csv";
 
 /// The scratch MACHINERY of this module — its OWN copy, like every other
@@ -105,13 +87,9 @@ const SAMPLE_NAME: &str = "statement.csv";
 /// the cycle-2 review reproduced under genuinely concurrent
 /// `cargo test --workspace` runs of GitHub issue #11.
 
-/// How many times [`create_scratch_dir`] tries to build its directory, and
-/// how many milliseconds it waits between two attempts. The retry SHAPE is
-/// the one `transport_cfg.rs`'s `scratch_dir` proved against the parent-level
-/// race of the review of plan item 3.6b; the VERIFICATION of the leaf after
-/// every attempt and the fail-loud at the end are what the cycle-2 review of
-/// GitHub issue #11 added. FIVE attempts BOUND the loop so a genuine failure
-/// cannot spin, and the sleep sits ONLY between two attempts.
+/// How many times [`create_scratch_dir`] tries to build its directory, and how many milliseconds it waits between two attempts.
+/// The retry SHAPE is the one `transport_cfg.rs`'s `scratch_dir` proved against the parent-level race of the review of plan item 3.6b; the VERIFICATION of the leaf after every attempt and the fail-loud at the end are what the cycle-2 review of GitHub issue #11 added.
+/// FIVE attempts BOUND the loop so a genuine failure cannot spin, and the sleep sits ONLY between two attempts.
 const SCRATCH_CREATE_ATTEMPTS: u64 = 5;
 
 /// Milliseconds [`create_scratch_dir`] waits before it retries.
@@ -122,18 +100,11 @@ fn scratch_root() -> PathBuf {
     return PathBuf::from(SCRATCH_PARENT).join(format!("p{}", std::process::id()));
 }
 
-/// Sweep this module's scratch PARENT down to the `p<pid>` segments of
-/// processes that are GONE (GitHub issue #11, cycle-2 review). A run that
-/// crashed or was killed never runs its own cleanup, so its whole segment
-/// stays below the parent forever and the hygiene gate (`find . -name
-/// 'test-scratch*'` reads EMPTY) remains broken until someone deletes the
-/// residue by hand. The sweep therefore runs at the entry of EVERY creation
-/// of this module. It removes NOTHING but an entry whose WHOLE name is
-/// `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before
-/// the removal, so the segment of a LIVE process (another concurrent
-/// `cargo test` run of this workspace, or this very process's own segment) is
-/// never reachable. If `/proc` cannot be read at all, liveness cannot be told
-/// and the sweep does NOTHING rather than guess.
+/// Sweep this module's scratch PARENT down to the `p<pid>` segments of processes that are GONE (GitHub issue #11, cycle-2 review).
+/// A run that crashed or was killed never runs its own cleanup, so its whole segment stays below the parent forever and the hygiene gate (`find . -name 'test-scratch*'` reads EMPTY) remains broken until someone deletes the residue by hand.
+/// The sweep therefore runs at the entry of EVERY creation of this module.
+/// It removes NOTHING but an entry whose WHOLE name is `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before the removal, so the segment of a LIVE process (another concurrent `cargo test` run of this workspace, or this very process's own segment) is never reachable.
+/// If `/proc` cannot be read at all, liveness cannot be told and the sweep does NOTHING rather than guess.
 fn sweep_dead_scratch_segments() {
     match std::fs::metadata("/proc") {
         Err(_) => return,
@@ -173,13 +144,8 @@ fn sweep_dead_scratch_segments() {
         if pid == std::process::id() {
             continue;
         }
-        // `/proc/<pid>` read again IMMEDIATELY before the removal: only a pid
-        // with NO entry ANY MORE counts as dead. The window in which the
-        // kernel hands that exact pid NUMBER to a new process between this
-        // check and the removal cannot be closed from user space and is
-        // inherited by any pid-based sweep on Linux — which is exactly why
-        // this sweep is a HYGIENE mechanism (reclaiming crash residue) and
-        // NEVER something a test's correctness depends on.
+        // `/proc/<pid>` read again IMMEDIATELY before the removal: only a pid with NO entry ANY MORE counts as dead.
+        // The window in which the kernel hands that exact pid NUMBER to a new process between this check and the removal cannot be closed from user space and is inherited by any pid-based sweep on Linux — which is exactly why this sweep is a HYGIENE mechanism (reclaiming crash residue) and NEVER something a test's correctness depends on.
         match std::fs::metadata(format!("/proc/{pid}")) {
             Ok(_) => continue,
             Err(_) => {}
@@ -196,15 +162,9 @@ fn sweep_dead_scratch_segments() {
 /// fix of the reproduced cycle-2 flake of GitHub issue #11. A SIBLING test's
 /// cleanup does an EMPTY-CHECK-then-remove of the TRANSIENTLY EMPTY `p<pid>`
 /// root (and then of the parent) while this test sits INSIDE `create_dir_all`,
-/// so the segment under our feet vanishes mid-call and the child creation dies
-/// with ENOENT. The swallowed `Err(_) => {}` of the creation helper turned that
-/// into the failure the reviewer saw: the test RAN WITH NO DIRECTORY AT ALL and
-/// failed its own read-back. `create_dir_all` RECREATES the missing segments,
-/// so ONE MORE ATTEMPT succeeds; at most [`SCRATCH_CREATE_ATTEMPTS`] attempts
-/// BOUND the loop, [`SCRATCH_CREATE_SLEEP_MS`] milliseconds separate them, the
-/// leaf is CHECKED after every attempt, and a leaf still missing at the end
-/// PANICS naming the directory — so no test of this module can run against a
-/// scratch directory that is not there.
+/// so the segment under our feet vanishes mid-call and the child creation dies with ENOENT.
+/// The swallowed `Err(_) => {}` of the creation helper turned that into the failure the reviewer saw: the test RAN WITH NO DIRECTORY AT ALL and failed its own read-back.
+/// `create_dir_all` RECREATES the missing segments, so ONE MORE ATTEMPT succeeds; at most [`SCRATCH_CREATE_ATTEMPTS`] attempts BOUND the loop, [`SCRATCH_CREATE_SLEEP_MS`] milliseconds separate them, the leaf is CHECKED after every attempt, and a leaf still missing at the end PANICS naming the directory — so no test of this module can run against a scratch directory that is not there.
 fn create_scratch_dir(dir: &Path) {
     sweep_dead_scratch_segments();
     let mut tries: u64 = 0;
@@ -313,16 +273,11 @@ fn repo_file(subpath: &str) -> PathBuf {
     }
 }
 
-/// The example plugin's EXECUTABLE of this build (decision D5):
-/// `CARGO_BIN_EXE_<name>` when this package's build set it, else the SIBLING of
-/// the directory of this test's own executable — `<dir of current_exe>/../name`,
-/// the location a workspace-wide `cargo test`/`cargo build` builds the binary
-/// at. A missing file names its absolute path and the sentence that fixes it.
+/// The example plugin's EXECUTABLE of this build (decision D5): `CARGO_BIN_EXE_<name>` when this package's build set it, else the SIBLING of the directory of this test's own executable — `<dir of current_exe>/../name`, the location a workspace-wide `cargo test`/`cargo build` builds the binary at.
+/// A missing file names its absolute path and the sentence that fixes it.
 fn plugin_bin(name: &str) -> PathBuf {
-    // The environment seam is set only for a package's OWN bin targets, and
-    // `core` builds none of the example plugins — so for this suite the
-    // sibling fallback below is the normal path. A toolchain that does set the
-    // variable is honoured through the very same rule.
+    // The environment seam is set only for a package's OWN bin targets, and `core` builds none of the example plugins — so for this suite the sibling fallback below is the normal path.
+    // A toolchain that does set the variable is honoured through the very same rule.
     let named: Option<&'static str> = match name {
         PLUGIN_NAME => option_env!("CARGO_BIN_EXE_importer-rust"),
         _ => None,
@@ -354,15 +309,8 @@ fn plugin_bin(name: &str) -> PathBuf {
         }
         Ok(parent) => parent,
     };
-    // THE sibling rule of D5, tried at EVERY ancestor of the test executable's
-    // own directory rather than only one level up: this cargo places a
-    // package's INTEGRATION-TEST executables below `build/<pkg>/<hash>/out/`
-    // (a `cargo test -p <pkg> --test <name>` runs them there, verified against
-    // the existing suites — `target/debug/build/core/<hash>/out/import_lifecycle
-    //-<hash>`), not beside the `deps/` executables the rule was written
-    // against. Walking up the executable's OWN ancestors keeps the rule exactly
-    // the sibling rule and assumes NOTHING about `target/debug`; the FIRST
-    // ancestor checked is the one D5 names.
+    // THE sibling rule of D5, tried at EVERY ancestor of the test executable's own directory rather than only one level up: this cargo places a package's INTEGRATION-TEST executables below `build/<pkg>/<hash>/out/` (a `cargo test -p <pkg> --test <name>` runs them there, verified against the existing suites — `target/debug/build/core/<hash>/out/import_lifecycle -<hash>`), not beside the `deps/` executables the rule was written against.
+    // Walking up the executable's OWN ancestors keeps the rule exactly the sibling rule and assumes NOTHING about `target/debug`; the FIRST ancestor checked is the one D5 names.
     let first = match here.parent() {
         None => {
             panic!("the test executable's directory has no parent: {here:?}");
@@ -389,12 +337,9 @@ fn plugin_bin(name: &str) -> PathBuf {
     );
 }
 
-/// The example's sample statement `<example_dir>/sample/<expected_name>`,
-/// copied into the scratch directory `sub` UNDER ITS OWN NAME and returned as
-/// an absolute path. The name is kept because the plugin's `source` — and
-/// therefore every expected transaction id — is the BASENAME of the file it
-/// read. `example_dir` is the directory of the example UNDER TEST
-/// ([`example_dir_of`]), so a leg never reads another example's sample.
+/// The example's sample statement `<example_dir>/sample/<expected_name>`, copied into the scratch directory `sub` UNDER ITS OWN NAME and returned as an absolute path.
+/// The name is kept because the plugin's `source` — and therefore every expected transaction id — is the BASENAME of the file it read.
+/// `example_dir` is the directory of the example UNDER TEST ([`example_dir_of`]), so a leg never reads another example's sample.
 fn sample_copy(sub: &str, example_dir: &str, expected_name: &str) -> PathBuf {
     let dir = scratch(sub);
     let source = repo_file(&format!("{example_dir}/sample/{expected_name}"));
@@ -535,9 +480,8 @@ fn answer_of(leg: &str, line: &str) -> serde_json::Value {
 // one plan items 7.2 and 7.3 reuse) run THE SAME assertions.
 // ---------------------------------------------------------------------------
 
-/// Leg 1: the plugin PROBES its own format and names the pinned dialect. The
-/// `tag` names the scratch directory, so a leg a single test runs and the same
-/// leg `contract_legs` runs in a SECOND test do not share one scratch dir.
+/// Leg 1: the plugin PROBES its own format and names the pinned dialect.
+/// The `tag` names the scratch directory, so a leg a single test runs and the same leg `contract_legs` runs in a SECOND test do not share one scratch dir.
 fn leg_probe_supports(argv: &[String], name: &str, tag: &str) {
     let sample = sample_copy(
         &format!("{tag}-leg-probe-supports"),
@@ -618,9 +562,8 @@ fn leg_bad_row(argv: &[String], name: &str, tag: &str) {
     );
     let host = host_argv(argv, name);
     let importers = &host.importers;
-    // The probe establishes the child the extract then speaks to (planning
-    // decision 15: ONE child per file-run). A malformed row still probes as the
-    // pinned dialect: the magic line is what the probe reads.
+    // The probe establishes the child the extract then speaks to (planning decision 15: ONE child per file-run).
+    // A malformed row still probes as the pinned dialect: the magic line is what the probe reads.
     let probed = importers[0].probe(&sample);
     assert!(
         probed == ProbeKind::Dialect(KIND.to_string()),
@@ -727,10 +670,7 @@ fn leg_unknown_command(argv: &[String], name: &str, tag: &str) {
 }
 
 /// The example directory whose `sample/` the legs of a plugin IDENTITY read.
-/// Every example ships its OWN byte-identical sample (decisions D3 and D6), so
-/// the legs of the Python example copy the PYTHON example's sample and never
-/// the Rust example's — and the harness' assertions STAY the same, because the
-/// two samples are the same bytes and produce the same expected transactions.
+/// Every example ships its OWN byte-identical sample (decisions D3 and D6), so the legs of the Python example copy the PYTHON example's sample and never the Rust example's — and the harness' assertions STAY the same, because the two samples are the same bytes and produce the same expected transactions.
 fn example_dir_of(name: &str) -> &'static str {
     match name {
         PLUGIN_NAME => RUST_EXAMPLE_DIR,
@@ -743,19 +683,13 @@ fn example_dir_of(name: &str) -> &'static str {
     }
 }
 
-/// The per-CALL sequence [`contract_legs`] numbers its scratch tags with. THE
-/// identity of the plugin is NOT enough: cargo runs the tests of one test
-/// binary in threads of ONE process below ONE `p<pid>` scratch root, and plan
-/// item 7.2 runs the SAME identity through the contract twice — the
-/// `python3 <script>` style and the shebang style — so the two runs would
-/// otherwise share every leg directory and REMOVE each other's sample copy
-/// mid-run (the scratch-tag mechanism of [`leg_probe_supports`] exists for
-/// exactly this). One fetch-add per contract run makes the tags unique.
+/// The per-CALL sequence [`contract_legs`] numbers its scratch tags with.
+/// THE identity of the plugin is NOT enough: cargo runs the tests of one test binary in threads of ONE process below ONE `p<pid>` scratch root, and plan item 7.2 runs the SAME identity through the contract twice — the `python3 <script>` style and the shebang style — so the two runs would otherwise share every leg directory and REMOVE each other's sample copy mid-run (the scratch-tag mechanism of [`leg_probe_supports`] exists for exactly this).
+/// One fetch-add per contract run makes the tags unique.
 static CONTRACT_SEQ: AtomicU32 = AtomicU32::new(0);
 
-/// THE shared entry point of the contract (decision D4): the FIVE legs of the
-/// importer contract, in order, each on the given argv and identity. Plan items
-/// 7.2 (the Python example) and 7.3 (the analysis example) run THIS function.
+/// THE shared entry point of the contract (decision D4): the FIVE legs of the importer contract, in order, each on the given argv and identity.
+/// Plan items 7.2 (the Python example) and 7.3 (the analysis example) run THIS function.
 fn contract_legs(argv: &[String], name: &str) {
     let tag = format!(
         "{name}-contract-{}",
@@ -774,11 +708,8 @@ fn example_argv() -> Vec<String> {
     return vec![plugin_bin(PLUGIN_NAME).to_string_lossy().to_string()];
 }
 
-/// The argv of the shipped PYTHON example run through the interpreter: the
-/// invocation style the example documents ALONGSIDE the shebang, and the one
-/// that works even without the executable bit. The direct-execution style —
-/// the script as the only argv element, which is what a CONFIGURED plugin gets
-/// — is leg-for-leg-tested by `the_python_importer_example_is_directly_executable`.
+/// The argv of the shipped PYTHON example run through the interpreter: the invocation style the example documents ALONGSIDE the shebang, and the one that works even without the executable bit.
+/// The direct-execution style — the script as the only argv element, which is what a CONFIGURED plugin gets — is leg-for-leg-tested by `the_python_importer_example_is_directly_executable`.
 fn python_example_argv() -> Vec<String> {
     let script = repo_file(&format!("{PYTHON_EXAMPLE_DIR}/importer.py"));
     return vec!["python3".to_string(), script.to_string_lossy().to_string()];
@@ -901,13 +832,9 @@ fn the_rust_importer_example_is_found_by_config_discovery() {
     );
 }
 
-/// 8: the example is a WORKSPACE-MEMBER binary: `cargo build --workspace`
-/// produces it and the exec-bit requirement of `plugin-protocol.md` is met.
+/// 8: the example is a WORKSPACE-MEMBER binary: `cargo build --workspace` produces it and the exec-bit requirement of `plugin-protocol.md` is met.
 /// (`PermissionsExt` is a unix-only item; the workspace gate runs on unix.)
-/// The binary comes from the sibling rule of decision D5, so this test only
-/// passes once the workspace gate — `cargo build --workspace` or
-/// `cargo test --workspace` — has actually BUILT the example; a target dir
-/// without it panics naming the absolute path and that very sentence.
+/// The binary comes from the sibling rule of decision D5, so this test only passes once the workspace gate — `cargo build --workspace` or `cargo test --workspace` — has actually BUILT the example; a target dir without it panics naming the absolute path and that very sentence.
 #[test]
 #[cfg(unix)]
 fn the_rust_importer_example_is_a_workspace_member_binary() {
@@ -1003,9 +930,8 @@ fn the_python_importer_example_is_directly_executable() {
         mode,
         script.display()
     );
-    // THE SAME FIVE LEGS, through the shebang: the script itself is argv[0] and
-    // nothing else. A missing exec bit fails the leg above and the leg below
-    // alike; nothing here ever hands the interpreter to the core.
+    // THE SAME FIVE LEGS, through the shebang: the script itself is argv[0] and nothing else.
+    // A missing exec bit fails the leg above and the leg below alike; nothing here ever hands the interpreter to the core.
     let direct: Vec<String> = vec![script.to_string_lossy().to_string()];
     contract_legs(&direct, PYTHON_PLUGIN_NAME);
 }
@@ -1016,12 +942,8 @@ fn the_python_importer_example_is_directly_executable() {
 // (`run_plugin_analyses`, `analysis_plugins_from_config`, `plugin_proc::start`)
 // exactly as a configured `analysis_plugins` entry is run.
 //
-// THE STORE IS HARNESS-OWNED, NOT `testdata/`: decision D3 keeps `testdata/`
-// read-only AND the fixture expectations of the importer suites (11 files
-// walked, 14 added) pinned, and the analysis example has no sample file to
-// copy — the plugin is HANDED the dataset by the host. So the dataset comes
-// from [`tests_store`], five rows and one category root and NOTHING else, and
-// the expected table below is the arithmetic of exactly those five rows.
+// THE STORE IS HARNESS-OWNED, NOT `testdata/`: decision D3 keeps `testdata/` read-only AND the fixture expectations of the importer suites (11 files walked, 14 added) pinned, and the analysis example has no sample file to copy — the plugin is HANDED the dataset by the host.
+// So the dataset comes from [`tests_store`], five rows and one category root and NOTHING else, and the expected table below is the arithmetic of exactly those five rows.
 // ---------------------------------------------------------------------------
 
 /// The identity of the shipped Rust EXAMPLE ANALYSIS PLUGIN of plan item 7.3:
@@ -1040,12 +962,8 @@ const ANALYSIS_NAME: &str = "expense-count";
 /// keeping them is what makes the file look like a real store to a reader),
 /// then exactly five stored rows.
 ///
-/// The five rows are the WHOLE dataset the plugin is handed, so the expected
-/// table below is their arithmetic and nothing else: three expenses in 2024-01
-/// / 2024-02 / 2025-01 plus one more expense in 2024-01, and the `+1500` row,
-/// which is INCOME and must never be counted. The ids are the harness' own, not
-/// content hashes — the analysis host sends NO `id` to a plugin at all, so no
-/// test of this section reads one.
+/// The five rows are the WHOLE dataset the plugin is handed, so the expected table below is their arithmetic and nothing else: three expenses in 2024-01 / 2024-02 / 2025-01 plus one more expense in 2024-01, and the `+1500` row, which is INCOME and must never be counted.
+/// The ids are the harness' own, not content hashes — the analysis host sends NO `id` to a plugin at all, so no test of this section reads one.
 const TEST_TRANSACTIONS: &str = "# Phin transactions -- append-only facts, never edited in place.\n\
     # columns: id;date;amount;currency;description;counterparty;source\n\
     aaaaaaaaaa;2024-01-05;-100;EUR;ALDI ONE;ALDI;fixture.csv\n\
@@ -1054,23 +972,15 @@ const TEST_TRANSACTIONS: &str = "# Phin transactions -- append-only facts, never
     dddddddddd;2024-02-11;1500;EUR;CLIENT PAYMENT;ACME;fixture.csv\n\
     eeeeeeeeee;2025-01-03;-40;EUR;CAFETARIA CUP;CANTEEN;fixture.csv\n";
 
-/// The `categories.csv` of the HARNESS-OWNED store: the two `#` preamble lines
-/// of `testdata/categories.csv` verbatim, then one root row. A root is encoded
-/// EXACTLY as `testdata/categories.csv` encodes an empty parent — the parent
-/// slot before the `;` is empty, so `;food` and never `food;` or `"food"` — and
-/// one root is the smallest tree `category::from_csv` accepts. The rules and the
-/// tree are IRRELEVANT to `expense-count` (the plugin counts dates and amounts,
-/// not categories), and every row of this store classifies as `unknown`; that is
-/// the pin of the "tolerate an unclassifiable row" rule.
+/// The `categories.csv` of the HARNESS-OWNED store: the two `#` preamble lines of `testdata/categories.csv` verbatim, then one root row.
+/// A root is encoded EXACTLY as `testdata/categories.csv` encodes an empty parent — the parent slot before the `;` is empty, so `;food` and never `food;` or `"food"` — and one root is the smallest tree `category::from_csv` accepts.
+/// The rules and the tree are IRRELEVANT to `expense-count` (the plugin counts dates and amounts, not categories), and every row of this store classifies as `unknown`; that is the pin of the "tolerate an unclassifiable row" rule.
 const TEST_CATEGORIES: &str = "# Phin categories -- tree of parent:child names, order is preserved.\n\
     # columns: parent;name\n\
     ;food\n";
 
-/// Write the HARNESS-OWNED store into the scratch directory `dir`: the five rows
-/// of [`TEST_TRANSACTIONS`] and the one root category of [`TEST_CATEGORIES`],
-/// nothing more. A store the harness OWNS (never a `testdata/` copy) so that a
-/// fixture regenerated one day cannot silently change what the expected table
-/// means.
+/// Write the HARNESS-OWNED store into the scratch directory `dir`: the five rows of [`TEST_TRANSACTIONS`] and the one root category of [`TEST_CATEGORIES`], nothing more.
+/// A store the harness OWNS (never a `testdata/` copy) so that a fixture regenerated one day cannot silently change what the expected table means.
 fn tests_store(dir: &std::path::Path) {
     for (file, text) in [
         ("transactions.csv", TEST_TRANSACTIONS),
@@ -1111,10 +1021,8 @@ fn analysis_plugin() -> analysis_host::AnalysisPlugin {
     };
 }
 
-/// The harness-owned store of [`tests_store`] as the two values the analysis
-/// host hands a plugin: the merge-on-read view and the category tree. The
-/// scratch directory is returned for [`cleanup`], which the CALLING test owes on
-/// every path.
+/// The harness-owned store of [`tests_store`] as the two values the analysis host hands a plugin: the merge-on-read view and the category tree.
+/// The scratch directory is returned for [`cleanup`], which the CALLING test owes on every path.
 fn analysis_store(tag: &str) -> (PathBuf, view::View, category::Tree) {
     let dir = scratch(tag);
     tests_store(&dir);
@@ -1154,11 +1062,8 @@ fn ask_analysis(
     );
 }
 
-/// 1: the example plugin's table IS the expected table — through the core's own
-/// host, over the harness-owned store of [`tests_store`]: one table, the pinned
-/// name, the pinned columns and typed kinds, and the pinned rows. The `+1500`
-/// income row is excluded, the counts cover the years 2024 AND 2025, and the
-/// months ascend by their `YYYY-MM` string.
+/// 1: the example plugin's table IS the expected table — through the core's own host, over the harness-owned store of [`tests_store`]: one table, the pinned name, the pinned columns and typed kinds, and the pinned rows.
+/// The `+1500` income row is excluded, the counts cover the years 2024 AND 2025, and the months ascend by their `YYYY-MM` string.
 #[test]
 fn the_rust_analysis_example_produces_the_expected_table() {
     let (dir, store, tree) = analysis_store("analysis-expected-table");
@@ -1204,9 +1109,8 @@ fn the_rust_analysis_example_produces_the_expected_table() {
     );
 }
 
-/// 2: the `year` argument narrows the dataset and names the table. `Some(2024)`
-/// drops the 2025 row entirely — and the table is named `expense count 2024`,
-/// the same shape the built-in `cash flow 2024` names its year.
+/// 2: the `year` argument narrows the dataset and names the table.
+/// `Some(2024)` drops the 2025 row entirely — and the table is named `expense count 2024`, the same shape the built-in `cash flow 2024` names its year.
 #[test]
 fn the_rust_analysis_example_honours_the_year_argument() {
     let (dir, store, tree) = analysis_store("analysis-honours-year");
@@ -1263,11 +1167,8 @@ fn the_rust_analysis_example_declines_an_unknown_analysis_name() {
     );
 }
 
-/// 4: the plugin's table renders through the 5.6 renderer EXACTLY like a
-/// built-in table does: the header, the delimiter and three data rows, five
-/// pipe-lines in all, and the document heading carries the table's OWN name.
-/// The substring assertions are the point of plan item 7.3: the plugin's output
-/// is shape-identical to the built-ins', not merely equal in a table value.
+/// 4: the plugin's table renders through the 5.6 renderer EXACTLY like a built-in table does: the header, the delimiter and three data rows, five pipe-lines in all, and the document heading carries the table's OWN name.
+/// The substring assertions are the point of plan item 7.3: the plugin's output is shape-identical to the built-ins', not merely equal in a table value.
 #[test]
 fn the_rust_analysis_example_renders_through_the_markdown_renderer() {
     let (dir, store, tree) = analysis_store("analysis-renders-markdown");
@@ -1346,11 +1247,8 @@ fn the_rust_analysis_example_is_found_by_analysis_plugin_config() {
     );
 }
 
-/// 6: an unknown `cmd` is answered with the pinned error line AND SURVIVED — the
-/// SAME child answers the `analyse` request that follows it with its table and
-/// the terminator. This is the loop proof of the analysis example: a plugin that
-/// exited after its first answer would leave this second request hanging until
-/// the 60 s window closes.
+/// 6: an unknown `cmd` is answered with the pinned error line AND SURVIVED — the SAME child answers the `analyse` request that follows it with its table and the terminator.
+/// This is the loop proof of the analysis example: a plugin that exited after its first answer would leave this second request hanging until the 60 s window closes.
 ///
 /// The binary comes from the sibling rule of decision D5, so this test only
 /// passes once the workspace gate — `cargo build --workspace` or
@@ -1449,12 +1347,8 @@ fn the_rust_analysis_example_answers_an_unknown_command_and_survives() {
     cleanup(&dir);
 }
 
-/// 7: the LISTING verb of issue #14: the example plugin answers the
-/// `analyses` request with exactly the ONE name it implements, and the
-/// core's lister hands that name back with ZERO warnings — no store is
-/// needed because listing never touches the dataset. The declaration is
-/// listing-only: the dispatch legs 1–3 above prove that the `analyse`
-/// path still routes exactly as decision 22 has it.
+/// 7: the LISTING verb of issue #14: the example plugin answers the `analyses` request with exactly the ONE name it implements, and the core's lister hands that name back with ZERO warnings — no store is needed because listing never touches the dataset.
+/// The declaration is listing-only: the dispatch legs 1–3 above prove that the `analyse` path still routes exactly as decision 22 has it.
 #[test]
 fn the_rust_analysis_example_declares_its_analysis_name() {
     let (names, warnings) = analysis_host::list_plugin_analyses(&[analysis_plugin()]);
@@ -1470,12 +1364,8 @@ fn the_rust_analysis_example_declares_its_analysis_name() {
 }
 
 // ---------------------------------------------------------------------------
-// THE TWO TESTS of plan item 7.6 (task T4): the annotation event on the plugin
-// wire, seen THROUGH THE HARNESS. The annotation-emitting plugin here is the
-// test-only `fixtures/fake_importer.py` in its `annotation` mode, reached the
-// way a CONFIGURED plugin is reached — as the one argv element of a shell
-// wrapper — because the shipped examples are transaction-only and the shipped
-// fake fixture already documents the accepted event shape.
+// THE TWO TESTS of plan item 7.6 (task T4): the annotation event on the plugin wire, seen THROUGH THE HARNESS.
+// The annotation-emitting plugin here is the test-only `fixtures/fake_importer.py` in its `annotation` mode, reached the way a CONFIGURED plugin is reached — as the one argv element of a shell wrapper — because the shipped examples are transaction-only and the shipped fake fixture already documents the accepted event shape.
 // ---------------------------------------------------------------------------
 
 /// Write the `#!/bin/sh` wrapper of the fake importer's `annotation` mode below
@@ -1517,11 +1407,8 @@ fn fake_annotation_wrapper(tag: &str) -> PathBuf {
     return wrapper;
 }
 
-/// 1: the harness reports a plugin's annotation. `import_file` on the wrapper
-/// hands back the `annotation` event of the fake importer as ONE PENDING
-/// annotation — EMPTY `ref`, the confidence FORCED to the pending 0.4 whatever
-/// the 0.9 on the wire said, `source` reduced to the file name, id the mail
-/// formula the core recomputes — and no transaction at all (R002).
+/// 1: the harness reports a plugin's annotation.
+/// `import_file` on the wrapper hands back the `annotation` event of the fake importer as ONE PENDING annotation — EMPTY `ref`, the confidence FORCED to the pending 0.4 whatever the 0.9 on the wire said, `source` reduced to the file name, id the mail formula the core recomputes — and no transaction at all (R002).
 #[test]
 fn the_contract_harness_reports_plugin_annotations() {
     let wrapper = fake_annotation_wrapper("annotation-harness");

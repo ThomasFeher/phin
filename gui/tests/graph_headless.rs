@@ -2,15 +2,8 @@
 // Plan 2026-12-26 T1 — THE GRAPH FOUNDATION, HEADLESS (no window toolkit, no
 // I/O): gui/src/graph.rs is the wire-table → graph data layer T2/T3 consume.
 //
-// The five fixtures below are the contract-pinned catalogs (01_research.md G;
-// the column names/types of core/src/technical/analyse_*.rs and
-// plugins/analysis-rust/src/main.rs), incl. the exact
-// `"average expense (truncated)"` column name and the plugin's
-// `["month","count"]`. The tests pin: exact-shape matching (and "unknown →
-// no graph"), the per-cell money-only overflow skip, count cells never
-// skipped, row-order preservation, the grouped-bar argument math, the
-// dual-axis scale round trip (D3=A), and the money-text delegation to the
-// canonical printer (D2=C).
+// The five fixtures below are the contract-pinned catalogs (01_research.md G; the column names/types of core/src/technical/analyse_*.rs and plugins/analysis-rust/src/main.rs), incl. the exact `"average expense (truncated)"` column name and the plugin's `["month","count"]`.
+// The tests pin: exact-shape matching (and "unknown → no graph"), the per-cell money-only overflow skip, count cells never skipped, row-order preservation, the grouped-bar argument math, the dual-axis scale round trip (D3=A), and the money-text delegation to the canonical printer (D2=C).
 // ============================================================================
 
 use gui::graph::AxisKind;
@@ -429,13 +422,8 @@ fn t2_guard_mode_labels_and_cashflow_spec() {
 }
 
 // ----------------------------------------------------------------------------
-// (j) T3 guard — the spec facts the four new rendering arms consume: the
-// monthly-stats 4-series + dual-axis spec (a), the dual-axis scale on THIS
-// table's fixture numbers with the exact round trip (b), the biggest-spendings
-// pinned doc-example row (c) incl. its `date_labels` (C3), and the
-// expense-count count axis (d). The `draw_graph` arms themselves stay
-// unreachable headless (they need a window) — their rendering is verified
-// visually at T5 acceptance.
+// (j) T3 guard — the spec facts the four new rendering arms consume: the monthly-stats 4-series + dual-axis spec (a), the dual-axis scale on THIS table's fixture numbers with the exact round trip (b), the biggest-spendings pinned doc-example row (c) incl. its `date_labels` (C3), and the expense-count count axis (d).
+// The `draw_graph` arms themselves stay unreachable headless (they need a window) — their rendering is verified visually at T5 acceptance.
 // ----------------------------------------------------------------------------
 
 #[test]
@@ -525,13 +513,8 @@ fn t3_guard_specs_of_the_four_new_kinds() {
 // (k) T6 guard — the plot-id construction (user item 4): the id carries BOTH
 // the table position AND the kind's Debug name, so switching to a different
 // analysis (a different kind) yields a DIFFERENT plot id — egui_plot stores
-// each plot's transform in its egui memory keyed by the plot id, so the new
-// analysis starts from the default framing instead of inheriting the previous
-// analysis's (possibly empty-looking) view. The position alone still
-// disambiguates same-kind tables at different positions; the mode toggle
-// keeps the same id (plot_id takes NO `toggled` argument — same table, same
-// kind, same id — so the view persists across line ↔ bar within a table,
-// the intended behavior).
+// each plot's transform in its egui memory keyed by the plot id, so the new analysis starts from the default framing instead of inheriting the previous analysis's (possibly empty-looking) view.
+// The position alone still disambiguates same-kind tables at different positions; the mode toggle keeps the same id (plot_id takes NO `toggled` argument — same table, same kind, same id — so the view persists across line ↔ bar within a table, the intended behavior).
 // ----------------------------------------------------------------------------
 
 #[test]
@@ -566,12 +549,8 @@ fn t6_guard_plot_id_carries_position_and_kind() {
 }
 
 // ----------------------------------------------------------------------------
-// (l) T7 guard — the truncation helper of the VERTICAL variant's x-axis tick
-// labels: UTF-8 multi-byte safety (the truncation counts and takes CHARS,
-// never bytes), the no-op for labels that already fit, and the ellipsis
-// appended ONLY when the label is actually truncated. The helper is the
-// axis-label rendering concern only — `GraphSpec.x_labels` and the bar hover
-// keep the FULL descriptions.
+// (l) T7 guard — the truncation helper of the VERTICAL variant's x-axis tick labels: UTF-8 multi-byte safety (the truncation counts and takes CHARS, never bytes), the no-op for labels that already fit, and the ellipsis appended ONLY when the label is actually truncated.
+// The helper is the axis-label rendering concern only — `GraphSpec.x_labels` and the bar hover keep the FULL descriptions.
 // ----------------------------------------------------------------------------
 
 #[test]
@@ -589,9 +568,8 @@ fn t7_guard_truncate_label_is_utf8_safe_and_ellipsis_only_when_truncated() {
     assert_eq!(truncate_label("TAXI AIRPORT; NIGHT", 4), "TAXI…");
     assert_eq!(truncate_label("MEGA MART 04", 0), "…");
 
-    // UTF-8 multi-byte safety: multi-byte chars count as ONE char each —
-    // the truncation is by CHAR count, never by bytes. (A byte-slicing
-    // implementation would cut mid-char here: "ü" is 2 bytes.)
+    // UTF-8 multi-byte safety: multi-byte chars count as ONE char each — the truncation is by CHAR count, never by bytes.
+    // (A byte-slicing implementation would cut mid-char here: "ü" is 2 bytes.)
     let multi_byte = "üüüüüü"; // 6 chars, 12 bytes
     assert_eq!(multi_byte.chars().count(), 6);
     assert_eq!(multi_byte.len(), 12);

@@ -4,20 +4,9 @@
 //! by the user is stored as an override *and* teaches a rule that is applied to
 //! existing and future transactions.").
 //!
-//! [`interpret::WiredNowhere`] refused `set-category` with the `io` code naming
-//! this plan item; this module is what it deferred. [`RefineWork`] is the
-//! [`interpret::Work`] the production daemon and pipe sessions are handed (see
-//! `core/src/main.rs`): it owns `set-category`, drives it through plan 3.3's
-//! [`writer`] primitives exactly the way [`crate::protocol::import_work::ImportWork`] drives
-//! `import` and [`crate::protocol::analysis_work::AnalysisWork`] drives `analyze`/`report` (the
-//! wired-phase precedent `interpret.rs` pins — `writer::start`, [`writer::log`],
-//! [`writer::succeed`], [`writer::fail`], returning
-//! [`interpret::Answered::EndedWith`] so the interpreter writes nothing more),
-//! and delegates EVERY other verb to the `fallback` [`interpret::Work`] (decision
-//! D5: one new layer per plan item, so the chain is
-//! `RefineWork → AnalysisWork → ImportWork → interpret::WiredNowhere` and the
-//! refusal table of that fallback stays the contract it is). The
-//! [`interpret::Work`] seam is NOT widened (phase-4 amendment A6 still holds).
+//! [`interpret::WiredNowhere`] refused `set-category` with the `io` code naming this plan item; this module is what it deferred.
+//! [`RefineWork`] is the [`interpret::Work`] the production daemon and pipe sessions are handed (see `core/src/main.rs`): it owns `set-category`, drives it through plan 3.3's [`writer`] primitives exactly the way [`crate::protocol::import_work::ImportWork`] drives `import` and [`crate::protocol::analysis_work::AnalysisWork`] drives `analyze`/`report` (the wired-phase precedent `interpret.rs` pins — `writer::start`, [`writer::log`], [`writer::succeed`], [`writer::fail`], returning [`interpret::Answered::EndedWith`] so the interpreter writes nothing more), and delegates EVERY other verb to the `fallback` [`interpret::Work`] (decision D5: one new layer per plan item, so the chain is `RefineWork → AnalysisWork → ImportWork → interpret::WiredNowhere` and the refusal table of that fallback stays the contract it is).
+//! The [`interpret::Work`] seam is NOT widened (phase-4 amendment A6 still holds).
 //!
 //! What the command does is the Runtime View of `architecture.md`
 //! ("Refinement of a classification (R004)") and
@@ -34,29 +23,13 @@
 //!   round-trips through [`crate::domain::rule::parse_rules`] for the canonical
 //!   proposals `learn` produces) is appended to `rules/90-learned.txt` — the ONE
 //!   file the core appends to (`data-files.md`, "Append-only rule");
-//! * the command answers ONE `result` whose payload is `affected`, "the number
-//!   of transactions the learned rule now covers" — the affected count
-//!   [`learn`] computed, seed included, and `0` when learning was refused, in
-//!   which case the override still worked (`architecture.md`, "Classification
-//!   is Derived, never Stored": "The category of a transaction is a pure
-//!   function of (transaction, rules, overrides). Nothing stores a category");
-//! * an id that names no stored transaction, a category the tree of
-//!   `categories.csv` does not name, and a wire parameter no store line can hold
-//!   (a `reason` carrying a line break) are answered with the ONE `error` event
-//!   whose code is `unknown-transaction` / `unknown-category` /
-//!   `invalid-parameter` (decision D6 for the first two, the cycle-2 review
-//!   decision I2 for the third — `ErrorReason::Other`, documented in the error
-//!   section of `core-protocol.md` by this same task). The first two are checked
-//!   BEFORE a store file is opened, the third while the override text is still
-//!   only in memory: every one of them touches NO data file at all.
+//! * the command answers ONE `result` whose payload is `affected`, "the number of transactions the learned rule now covers" — the affected count [`learn`] computed, seed included, and `0` when learning was refused, in which case the override still worked (`architecture.md`, "Classification is Derived, never Stored": "The category of a transaction is a pure function of (transaction, rules, overrides).
+//!   Nothing stores a category");
+//! * an id that names no stored transaction, a category the tree of `categories.csv` does not name, and a wire parameter no store line can hold (a `reason` carrying a line break) are answered with the ONE `error` event whose code is `unknown-transaction` / `unknown-category` / `invalid-parameter` (decision D6 for the first two, the cycle-2 review decision I2 for the third — `ErrorReason::Other`, documented in the error section of `core-protocol.md` by this same task).
+//!   The first two are checked BEFORE a store file is opened, the third while the override text is still only in memory: every one of them touches NO data file at all.
 //!
-//! Every write of the two files is [`fs_atomic::write_atomic`], i.e. text in /
-//! text out with the store helpers: the existing text is read, the new line is
-//! appended in memory, and the whole text is written atomically (write
-//! temporary, keep `<path>.bak`, rename) the way `import_work.rs` does. There is
-//! no append helper in `fs_atomic`, and `write_atomic` creates the target
-//! directory when missing, which is what makes the absent `rules/` directory of
-//! a fresh data directory work.
+//! Every write of the two files is [`fs_atomic::write_atomic`], i.e. text in / text out with the store helpers: the existing text is read, the new line is appended in memory, and the whole text is written atomically (write temporary, keep `<path>.bak`, rename) the way `import_work.rs` does.
+//! There is no append helper in `fs_atomic`, and `write_atomic` creates the target directory when missing, which is what makes the absent `rules/` directory of a fresh data directory work.
 
 use std::path::Path;
 use std::path::PathBuf;
@@ -81,9 +54,8 @@ use crate::technical::fs_atomic;
 use crate::technical::store_sidefiles;
 use crate::technical::store_transactions;
 
-/// The store file of `doc/architecture/data-files.md` holding the overrides
-/// (columns `id;category;reason`). No shared constant names it: `import_work.rs`
-/// holds its own four, so this module owns this one.
+/// The store file of `doc/architecture/data-files.md` holding the overrides (columns `id;category;reason`).
+/// No shared constant names it: `import_work.rs` holds its own four, so this module owns this one.
 const OVERRIDES_FILE: &str = "overrides.csv";
 
 /// The name of the ONE rule file the core appends to
@@ -103,10 +75,8 @@ const TRANSACTIONS_FILE: &str = "transactions.csv";
 /// the bytes already in it (D28).
 const CATEGORIES_FILE: &str = "categories.csv";
 
-/// The `total` this command promises its stream: one appended category, one
-/// item. NO `progress` event is written — the whole command is one atomic
-/// decision — and `writer` allows a `total` larger than the items actually
-/// reported.
+/// The `total` this command promises its stream: one appended category, one item.
+/// NO `progress` event is written — the whole command is one atomic decision — and `writer` allows a `total` larger than the items actually reported.
 const ITEMS_OF_A_CATEGORY: i64 = 1;
 
 /// The `level` of the `log` events of this command: a corrupt store line, a
@@ -116,8 +86,7 @@ const ITEMS_OF_A_CATEGORY: i64 = 1;
 const LEVEL_WARN: &str = "warn";
 
 /// The `total` this command promises its stream: one correction, one item.
-/// NO `progress` event is written — the whole command is one atomic decision —
-/// and `writer` allows a `total` larger than the items actually reported.
+/// NO `progress` event is written — the whole command is one atomic decision — and `writer` allows a `total` larger than the items actually reported.
 const ITEMS_OF_A_CORRECTION: i64 = 1;
 
 /// The work behind the `set-category` verb of the command table, plus the whole
@@ -133,13 +102,8 @@ pub struct RefineWork {
     /// reads (`transactions.csv`, `categories.csv`) and the store it writes
     /// (`overrides.csv`, `rules/90-learned.txt`).
     data_dir: PathBuf,
-    /// Every verb but `set-category` (decision D5: the wrapper keeps the
-    /// existing chain intact and changes one line at each injection site).
-    /// Typed as the [`interpret::Work`] TRAIT, not as `AnalysisWork`, because
-    /// plan item 6.3 grew the chain one layer deeper: `core/src/main.rs` now
-    /// hands `AnnotationWork::new(data_dir, AnalysisWork::new(data_dir))` as
-    /// this fallback, and any other verb's refusal table stays the contract it
-    /// is.
+    /// Every verb but `set-category` (decision D5: the wrapper keeps the existing chain intact and changes one line at each injection site).
+    /// Typed as the [`interpret::Work`] TRAIT, not as `AnalysisWork`, because plan item 6.3 grew the chain one layer deeper: `core/src/main.rs` now hands `AnnotationWork::new(data_dir, AnalysisWork::new(data_dir))` as this fallback, and any other verb's refusal table stays the contract it is.
     fallback: Box<dyn interpret::Work>,
 }
 
@@ -225,10 +189,8 @@ impl RefineWork {
                 format!("transactions.csv: {failure:?}"),
             );
         }
-        // (2) The seed: EXACT id equality, no base matching (an override names
-        // one occurrence of a duplicate pair, and `classify` matches the same
-        // way). Not found answers the `error` of decision D6 and touches
-        // NOTHING.
+        // (2) The seed: EXACT id equality, no base matching (an override names one occurrence of a duplicate pair, and `classify` matches the same way).
+        // Not found answers the `error` of decision D6 and touches NOTHING.
         let mut position = None;
         for index in 0..rows.len() {
             if rows[index].id == id {
@@ -248,11 +210,8 @@ impl RefineWork {
             }
             Some(found) => found,
         };
-        // (3) The category has to name a node of the tree of `categories.csv`
-        // (decision D6). A missing, unreadable or unparseable `categories.csv`
-        // leaves the EMPTY tree, which names no path, so the refusal is also
-        // what a store without categories gets; the complaint of reading it is
-        // logged first.
+        // (3) The category has to name a node of the tree of `categories.csv` (decision D6).
+        // A missing, unreadable or unparseable `categories.csv` leaves the EMPTY tree, which names no path, so the refusal is also what a store without categories gets; the complaint of reading it is logged first.
         let (tree, complaints) = analyse_categories::category_tree_at(&self.data_dir);
         for complaint in complaints.iter() {
             log_line(
@@ -271,15 +230,10 @@ impl RefineWork {
             );
             return interpret::Answered::EndedWith;
         }
-        // (4) THE OVERRIDE FIRST, and only then the rule (R004). The append is
-        // the store helper's: a fully identical record is skipped (the second
-        // identical `set-category` of the same correction changes no byte), a
-        // newer record for the same id is appended after it, last wins. The
-        // helper's one typed refusal IS reachable — through the wire, not through
-        // the CLI (`set-category` always sends the fixed `reason` "user", D12):
-        // a `reason` carrying a line break is what makes `csv::render_record`
-        // refuse the record. The refusal happens IN MEMORY, before any
-        // `write_store_text`, so this error path writes nothing either.
+        // (4) THE OVERRIDE FIRST, and only then the rule (R004).
+        // The append is the store helper's: a fully identical record is skipped (the second identical `set-category` of the same correction changes no byte), a newer record for the same id is appended after it, last wins.
+        // The helper's one typed refusal IS reachable — through the wire, not through the CLI (`set-category` always sends the fixed `reason` "user", D12): a `reason` carrying a line break is what makes `csv::render_record` refuse the record.
+        // The refusal happens IN MEMORY, before any `write_store_text`, so this error path writes nothing either.
         let entry = Override {
             id: id.to_string(),
             category: category.to_string(),
@@ -295,17 +249,8 @@ impl RefineWork {
         };
         let (new_text, outcome) = match store_sidefiles::append_override(&existing, &entry) {
             Err(codec) => {
-                // Cycle-2 review decision I2: a parameter the user handed that no
-                // store line can hold is a MALFORMED PARAMETER, not a store
-                // failure, so it is answered with its OWN documented code
-                // `invalid-parameter` (core-protocol.md, error section) next to
-                // `unknown-transaction` and `unknown-category` — never with the
-                // `io` of a broken disk, which is also the code that used to name
-                // the dead branch below. The text names the offending parameter:
-                // of the three values the helper renders, `id` matched a parsed
-                // row of `transactions.csv` and `category` a node of the tree of
-                // `categories.csv`, and neither store format expresses a line
-                // break, so `reason` is the only one that can get here.
+                // Cycle-2 review decision I2: a parameter the user handed that no store line can hold is a MALFORMED PARAMETER, not a store failure, so it is answered with its OWN documented code `invalid-parameter` (core-protocol.md, error section) next to `unknown-transaction` and `unknown-category` — never with the `io` of a broken disk, which is also the code that used to name the dead branch below.
+                // The text names the offending parameter: of the three values the helper renders, `id` matched a parsed row of `transactions.csv` and `category` a node of the tree of `categories.csv`, and neither store format expresses a line break, so `reason` is the only one that can get here.
                 end_with_reason(
                     &mut stream,
                     sink,
@@ -325,9 +270,8 @@ impl RefineWork {
                 Ok(_) => {}
             }
         }
-        // (5) The rule: `learn` proposes, this module writes (learn.rs: the
-        // technical layer's job). A refusal is not a failure — the override
-        // above already fixed that transaction — and reports `affected` 0.
+        // (5) The rule: `learn` proposes, this module writes (learn.rs: the technical layer's job).
+        // A refusal is not a failure — the override above already fixed that transaction — and reports `affected` 0.
         let proposal = learn::propose_rule(&rows[seed], category, &rows);
         let affected = match proposal {
             learn::Proposal::Refused(_) => 0,
@@ -372,21 +316,11 @@ impl RefineWork {
     /// `categories.csv` — never by rewriting it (D28, and `data-files.md`:
     /// "append-only").
     ///
-    /// The order of the work is the order of the checks: the text of the file,
-    /// the tree built from it, the NAME, the PARENT path, then the append. The
-    /// append is decided IN MEMORY first ([store_sidefiles::append_category])
-    /// and only a decided append reaches [`fs_atomic::write_atomic`], so every
-    /// refusal leaves `categories.csv` byte for byte as it was — the review
-    /// focus of this task.
+    /// The order of the work is the order of the checks: the text of the file, the tree built from it, the NAME, the PARENT path, then the append.
+    /// The append is decided IN MEMORY first ([store_sidefiles::append_category]) and only a decided append reaches [`fs_atomic::write_atomic`], so every refusal leaves `categories.csv` byte for byte as it was — the review focus of this task.
     ///
-    /// The refusals are the documented codes of `core-protocol.md` ("Commands",
-    /// the `add-category` paragraph): `unknown-category` for a `parent` that is
-    /// not a path of the tree, `invalid-parameter` for a name no store column or
-    /// tree path can hold (empty, `;`, `:`, the reserved `unknown`, or a name the
-    /// tree already holds anywhere — the `DuplicateName` rule of the domain), and
-    /// `io` for a store this build could not read or write. Appending the EXACT
-    /// row already in the file is NOT a refusal: nothing is written, one `log`
-    /// warning says so, and the command answers its `result`.
+    /// The refusals are the documented codes of `core-protocol.md` ("Commands", the `add-category` paragraph): `unknown-category` for a `parent` that is not a path of the tree, `invalid-parameter` for a name no store column or tree path can hold (empty, `;`, `:`, the reserved `unknown`, or a name the tree already holds anywhere — the `DuplicateName` rule of the domain), and `io` for a store this build could not read or write.
+    /// Appending the EXACT row already in the file is NOT a refusal: nothing is written, one `log` warning says so, and the command answers its `result`.
     fn run_add_category(
         &self,
         verb: &str,
@@ -406,10 +340,8 @@ impl RefineWork {
             }
             Ok(held) => held,
         };
-        // (2) The TREE the `parent` path is checked against, and the complaint
-        // of reading it. A missing or unparseable file leaves the EMPTY tree,
-        // which names no parent, so a `parent` of a store without categories is
-        // refused exactly as `set-category` refuses a category there.
+        // (2) The TREE the `parent` path is checked against, and the complaint of reading it.
+        // A missing or unparseable file leaves the EMPTY tree, which names no parent, so a `parent` of a store without categories is refused exactly as `set-category` refuses a category there.
         let (tree, complaints) = analyse_categories::category_tree_at(&self.data_dir);
         for complaint in complaints.iter() {
             log_line(
@@ -419,11 +351,8 @@ impl RefineWork {
                 complaint.to_string(),
             );
         }
-        // (3) The NAME: a name no column of `categories.csv` and no category
-        // path can hold. Every text names the OFFENDING part: the empty name,
-        // the character that cannot appear in one, and the reserved `unknown`
-        // (the label of the analysis bucket of unclassifiable entries, never a
-        // node of the tree).
+        // (3) The NAME: a name no column of `categories.csv` and no category path can hold.
+        // Every text names the OFFENDING part: the empty name, the character that cannot appear in one, and the reserved `unknown` (the label of the analysis bucket of unclassifiable entries, never a node of the tree).
         if name.len() == 0 {
             end_with_reason(
                 &mut stream,
@@ -465,10 +394,8 @@ impl RefineWork {
             );
             return interpret::Answered::EndedWith;
         }
-        // (4) The PARENT path: `category::validate` decides, and its candidate
-        // list is what the text names (the same reading `set-category`'s refusal
-        // of a category gives). The IMMEDIATE parent is the LAST segment of the
-        // path, which is what the `parent` column of one row holds.
+        // (4) The PARENT path: `category::validate` decides, and its candidate list is what the text names (the same reading `set-category`'s refusal of a category gives).
+        // The IMMEDIATE parent is the LAST segment of the path, which is what the `parent` column of one row holds.
         let mut parent_node = String::new();
         match &parent {
             None => {}
@@ -491,14 +418,8 @@ impl RefineWork {
                 }
             },
         }
-        // (5) A NAME the tree already holds ANYWHERE but that is not the exact
-        // row about to be appended (the `DuplicateName` rule of
-        // `crate::domain::category`: node names are unique across the tree,
-        // because the `parent` column addresses a node by name alone). The rows
-        // come from the file, so the check is tree-wide; the ONE row it may not
-        // refuse is the EXACT row already in the file, because re-asking for
-        // that row is the idempotence of the append helper, not a clash — the
-        // append answers it with `Skipped` and one `log` warning.
+        // (5) A NAME the tree already holds ANYWHERE but that is not the exact row about to be appended (the `DuplicateName` rule of `crate::domain::category`: node names are unique across the tree, because the `parent` column addresses a node by name alone).
+        // The rows come from the file, so the check is tree-wide; the ONE row it may not refuse is the EXACT row already in the file, because re-asking for that row is the idempotence of the append helper, not a clash — the append answers it with `Skipped` and one `log` warning.
         let (_lines, rows, read_errors) = store_sidefiles::read_categories(&text);
         for failure in read_errors.iter() {
             log_line(
@@ -584,9 +505,8 @@ impl RefineWork {
 // The two appends (text in / text out + one atomic write, as import_work.rs)
 // ---------------------------------------------------------------------------
 
-/// Append the rendered rule line to `rules/90-learned.txt` unless that exact
-/// line is already in the file (decision D10: the rule the SAME correction
-/// taught twice is one line, never two). `line` carries no line ending.
+/// Append the rendered rule line to `rules/90-learned.txt` unless that exact line is already in the file (decision D10: the rule the SAME correction taught twice is one line, never two).
+/// `line` carries no line ending.
 ///
 /// The file is read, the line appended in memory, and the whole text written
 /// atomically; the `rules/` directory is created by [`fs_atomic::write_atomic`]
@@ -611,10 +531,8 @@ fn append_learned_rule(data_dir: &Path, line: &str) -> Result<(), String> {
     return write_store_text(&path, &text);
 }
 
-/// Whether the text holds EXACTLY `line` as one of its lines — byte-identical,
-/// not trimmed, not case-insensitive (decision D10). The line ending is the
-/// separator, and a trailing `\r` of a CRLF file is dropped the way every store
-/// reader of this core drops it.
+/// Whether the text holds EXACTLY `line` as one of its lines — byte-identical, not trimmed, not case-insensitive (decision D10).
+/// The line ending is the separator, and a trailing `\r` of a CRLF file is dropped the way every store reader of this core drops it.
 fn holds_line(text: &str, line: &str) -> bool {
     for raw in text.split("\n") {
         let held = match raw.strip_suffix("\r") {
@@ -648,8 +566,8 @@ fn read_store_text(path: &Path) -> Result<String, String> {
     }
 }
 
-/// One [`fs_atomic::write_atomic`] of one store text. A failure is the complaint
-/// the caller ends its command with.
+/// One [`fs_atomic::write_atomic`] of one store text.
+/// A failure is the complaint the caller ends its command with.
 fn write_store_text(path: &Path, text: &str) -> Result<(), String> {
     match fs_atomic::write_atomic(path, text) {
         Err(reason) => {
@@ -703,21 +621,11 @@ fn write_failure_text(reason: &fs_atomic::WriteError) -> String {
     }
 }
 
-/// The text of the ONE `error` event of a `set-category` parameter that
-/// [`store_sidefiles::append_override`] cannot keep in `overrides.csv` — typed
-/// data with no `Display` again, so rendering it is this module's job (the rule
-/// `import_work.rs` documents for the same kind of error). Cycle-2 review
-/// decision I2: the CODE of that event is `invalid-parameter`, never `io`, and
-/// the text names the offending parameter (`reason`, see the call site).
+/// The text of the ONE `error` event of a `set-category` parameter that [`store_sidefiles::append_override`] cannot keep in `overrides.csv` — typed data with no `Display` again, so rendering it is this module's job (the rule `import_work.rs` documents for the same kind of error).
+/// Cycle-2 review decision I2: the CODE of that event is `invalid-parameter`, never `io`, and the text names the offending parameter (`reason`, see the call site).
 ///
-/// Only [`crate::technical::csv::CodecError::NewlineInField`] is REACHABLE from
-/// this call site: `append_override` renders exactly three fields through
-/// [`crate::technical::csv::render_record`], which hands back that error or
-/// [`crate::technical::csv::CodecError::EmptyRecord`] (impossible for three
-/// pushed fields) — and none of the errors of the READER path
-/// (`UnterminatedQuote`, `StrayQuote`, `NotARecord`). Those arms stay total, not
-/// an `unreachable!()`: they answer the same code with the text this module can
-/// honestly tell.
+/// Only [`crate::technical::csv::CodecError::NewlineInField`] is REACHABLE from this call site: `append_override` renders exactly three fields through [`crate::technical::csv::render_record`], which hands back that error or [`crate::technical::csv::CodecError::EmptyRecord`] (impossible for three pushed fields) — and none of the errors of the READER path (`UnterminatedQuote`, `StrayQuote`, `NotARecord`).
+/// Those arms stay total, not an `unreachable!()`: they answer the same code with the text this module can honestly tell.
 fn parameter_refusal_text(reason: &crate::technical::csv::CodecError, id: &str) -> String {
     match reason {
         crate::technical::csv::CodecError::NewlineInField => {
@@ -774,13 +682,8 @@ fn parent_refusal_text(given: &str, reason: &category::PathError) -> String {
     }
 }
 
-/// The text of the ONE `error` event of an `add-category` whose name
-/// [`store_sidefiles::append_category`] cannot keep in `categories.csv` — typed
-/// data with no `Display`, so rendering it is this module's job (the rule
-/// `import_work.rs` documents for the same kind of error). Cycle-2 review
-/// decision I2 of `set-category` is the reason the CODE of that case is
-/// `invalid-parameter` and never `io`: the refusal happens IN MEMORY, before one
-/// byte of the store is touched.
+/// The text of the ONE `error` event of an `add-category` whose name [`store_sidefiles::append_category`] cannot keep in `categories.csv` — typed data with no `Display`, so rendering it is this module's job (the rule `import_work.rs` documents for the same kind of error).
+/// Cycle-2 review decision I2 of `set-category` is the reason the CODE of that case is `invalid-parameter` and never `io`: the refusal happens IN MEMORY, before one byte of the store is touched.
 ///
 /// Only [`crate::technical::csv::CodecError::NewlineInField`] is REACHABLE from
 /// this call site — the two columns of one row are rendered by
@@ -875,21 +778,13 @@ use crate::domain::transaction::Transaction;
 #[cfg(test)]
 use crate::technical::view;
 
-/// The SCRATCH PARENT of this module, MODULE-PRIVATE like every other store and
-/// transport module's, so no test's cleanup can delete another module's scratch
-/// tree. NOTE (recorded as a finding for the hygiene gate): the root-level gate
-/// `find . -maxdepth 1 -name 'test-scratch*'` cannot see this directory, which
-/// lives below `core/`; the deeper `find . -name 'test-scratch*'` is what
-/// checks a core-package unit-test scratch tree.
+/// The SCRATCH PARENT of this module, MODULE-PRIVATE like every other store and transport module's, so no test's cleanup can delete another module's scratch tree.
+/// NOTE (recorded as a finding for the hygiene gate): the root-level gate `find . -maxdepth 1 -name 'test-scratch*'` cannot see this directory, which lives below `core/`; the deeper `find . -name 'test-scratch*'` is what checks a core-package unit-test scratch tree.
 #[cfg(test)]
 const SCRATCH_PARENT: &str = "test-scratch-refine-work";
 
-/// The scratch ROOT of one test PROCESS: `test-scratch-refine-work/p<process
-/// id>`. The module-private parent alone is NOT collision-proof: two
-/// concurrent `cargo test` runs of this workspace (GitHub issue #11) share
-/// even the parent, so the per-process segment below it — the pattern of
-/// `fs_atomic.rs` — is what keeps two runs from colliding on one test's
-/// directory.
+/// The scratch ROOT of one test PROCESS: `test-scratch-refine-work/p<process id>`.
+/// The module-private parent alone is NOT collision-proof: two concurrent `cargo test` runs of this workspace (GitHub issue #11) share even the parent, so the per-process segment below it — the pattern of `fs_atomic.rs` — is what keeps two runs from colliding on one test's directory.
 #[cfg(test)]
 fn scratch_root() -> std::path::PathBuf {
     return std::path::PathBuf::from(SCRATCH_PARENT).join(format!("p{}", std::process::id()));
@@ -902,14 +797,9 @@ fn scratch_root() -> std::path::PathBuf {
 /// the cycle-2 review reproduced under genuinely concurrent
 /// `cargo test --workspace` runs of GitHub issue #11.
 
-/// How many times [`create_scratch_dir`] tries to build its directory, and
-/// how many milliseconds it waits between two attempts. The retry SHAPE is
-/// the one `transport_cfg.rs`'s `scratch_dir` proved against the
-/// parent-level race of the review of plan item 3.6b; the VERIFICATION of
-/// the leaf after every attempt and the fail-loud at the end are what the
-/// cycle-2 review of GitHub issue #11 added. FIVE attempts BOUND the loop
-/// so a genuine failure cannot spin, and the sleep sits ONLY between two
-/// attempts.
+/// How many times [`create_scratch_dir`] tries to build its directory, and how many milliseconds it waits between two attempts.
+/// The retry SHAPE is the one `transport_cfg.rs`'s `scratch_dir` proved against the parent-level race of the review of plan item 3.6b; the VERIFICATION of the leaf after every attempt and the fail-loud at the end are what the cycle-2 review of GitHub issue #11 added.
+/// FIVE attempts BOUND the loop so a genuine failure cannot spin, and the sleep sits ONLY between two attempts.
 #[cfg(test)]
 const SCRATCH_CREATE_ATTEMPTS: u64 = 5;
 
@@ -917,18 +807,11 @@ const SCRATCH_CREATE_ATTEMPTS: u64 = 5;
 #[cfg(test)]
 const SCRATCH_CREATE_SLEEP_MS: u64 = 20;
 
-/// Sweep this module's scratch PARENT down to the `p<pid>` segments of
-/// processes that are GONE (GitHub issue #11, cycle-2 review). A run that
-/// crashed or was killed never runs its own cleanup, so its whole segment
-/// stays below the parent forever and the hygiene gate (`find . -name
-/// 'test-scratch*'` reads EMPTY) remains broken until someone deletes the
-/// residue by hand. The sweep therefore runs at the entry of EVERY creation
-/// of this module. It removes NOTHING but an entry whose WHOLE name is
-/// `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before
-/// the removal, so the segment of a LIVE process (another concurrent
-/// `cargo test` run of this workspace, or this very process's own segment)
-/// is never reachable. If `/proc` cannot be read at all, liveness cannot be
-/// told and the sweep does NOTHING rather than guess.
+/// Sweep this module's scratch PARENT down to the `p<pid>` segments of processes that are GONE (GitHub issue #11, cycle-2 review).
+/// A run that crashed or was killed never runs its own cleanup, so its whole segment stays below the parent forever and the hygiene gate (`find . -name 'test-scratch*'` reads EMPTY) remains broken until someone deletes the residue by hand.
+/// The sweep therefore runs at the entry of EVERY creation of this module.
+/// It removes NOTHING but an entry whose WHOLE name is `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before the removal, so the segment of a LIVE process (another concurrent `cargo test` run of this workspace, or this very process's own segment) is never reachable.
+/// If `/proc` cannot be read at all, liveness cannot be told and the sweep does NOTHING rather than guess.
 #[cfg(test)]
 fn sweep_dead_scratch_segments() {
     match std::fs::metadata("/proc") {
@@ -971,14 +854,8 @@ fn sweep_dead_scratch_segments() {
         if pid == std::process::id() {
             continue;
         }
-        // `/proc/<pid>` read again IMMEDIATELY before the removal: only a
-        // pid with NO entry ANY MORE counts as dead. The window in
-        // which the kernel hands that exact pid NUMBER to a new process
-        // between this check and the removal cannot be closed from user
-        // space and is inherited by any pid-based sweep on Linux — which
-        // is exactly why this sweep is a HYGIENE mechanism (reclaiming
-        // crash residue) and NEVER something a test's correctness
-        // depends on.
+        // `/proc/<pid>` read again IMMEDIATELY before the removal: only a pid with NO entry ANY MORE counts as dead.
+        // The window in which the kernel hands that exact pid NUMBER to a new process between this check and the removal cannot be closed from user space and is inherited by any pid-based sweep on Linux — which is exactly why this sweep is a HYGIENE mechanism (reclaiming crash residue) and NEVER something a test's correctness depends on.
         match std::fs::metadata(format!("/proc/{pid}")) {
             Ok(_) => continue,
             Err(_) => {}
@@ -1110,11 +987,8 @@ fn exists(path: &std::path::PathBuf) -> bool {
 #[cfg(test)]
 const FIXTURE_CATEGORIES_TEXT: &str = "# refine-work categories\n;general\ngeneral;dining\n";
 
-/// The three `SUPERMARKET NORTHS` rows sharing the 2-token prefix
-/// `SUPERMARKET NORTHS` (so `learn` proposes `SUPERMARKET NORTHS`, which covers
-/// all three) plus one unrelated row. Built through
-/// [`store_transactions::append`] of `from_stored` values, exactly the way the
-/// import path builds the store.
+/// The three `SUPERMARKET NORTHS` rows sharing the 2-token prefix `SUPERMARKET NORTHS` (so `learn` proposes `SUPERMARKET NORTHS`, which covers all three) plus one unrelated row.
+/// Built through [`store_transactions::append`] of `from_stored` values, exactly the way the import path builds the store.
 #[cfg(test)]
 fn fixture_transactions_text() -> String {
     let mut text = String::new();
@@ -1173,8 +1047,7 @@ fn fixture_transactions_text() -> String {
     return text;
 }
 
-/// The fixture data directory: `categories.csv`, `transactions.csv`, and NO
-/// `overrides.csv` and NO `rules/` directory — the store a fresh daemon leaves.
+/// The fixture data directory: `categories.csv`, `transactions.csv`, and NO `overrides.csv` and NO `rules/` directory — the store a fresh daemon leaves.
 /// The rows of `transactions.csv` are read back through the store's own reader.
 #[cfg(test)]
 fn fixture_store(name: String) -> (std::path::PathBuf, Vec<Transaction>) {
@@ -1492,9 +1365,8 @@ fn override_beats_learned_rule() {
 
 #[test]
 fn refused_learning_still_stores_the_override() {
-    // A unique description gives `learn` nothing to generalize. The correction
-    // still worked, so the answer is a `result` with `affected` 0 and the
-    // override on file — and no rule file appears at all.
+    // A unique description gives `learn` nothing to generalize.
+    // The correction still worked, so the answer is a `result` with `affected` 0 and the override on file — and no rule file appears at all.
     let (store, rows) = fixture_store("refused_learning_still_stores_the_override".to_string());
     let unrelated = rows[3].id.to_string();
     let events = drive(
@@ -1614,16 +1486,9 @@ fn unknown_category_is_reported_and_nothing_is_written() {
 
 #[test]
 fn line_break_in_the_reason_refuses_and_writes_nothing() {
-    // Cycle-2 review decision I2: the one reachable typed refusal of
-    // `store_sidefiles::append_override` is a MALFORMED PARAMETER (`reason` with
-    // a line break, which the wire can hand and the CLI never sends), reported as
-    // `other("invalid-parameter")` and NOT as `io` — and the whole data directory
-    // keeps its bytes, because the append fails in memory before any write. The
-    // reviewer reproduced it through the real pipe binary with a `reason` of
-    // "a-CR-b" (and the same with a line feed), which used to answer the `io`
-    // code. `reason` is the only free-form parameter of the verb: `id` matched a
-    // row of `transactions.csv` and `category` a node of the tree, and neither
-    // store format expresses a line break.
+    // Cycle-2 review decision I2: the one reachable typed refusal of `store_sidefiles::append_override` is a MALFORMED PARAMETER (`reason` with a line break, which the wire can hand and the CLI never sends), reported as `other("invalid-parameter")` and NOT as `io` — and the whole data directory keeps its bytes, because the append fails in memory before any write.
+    // The reviewer reproduced it through the real pipe binary with a `reason` of "a-CR-b" (and the same with a line feed), which used to answer the `io` code.
+    // `reason` is the only free-form parameter of the verb: `id` matched a row of `transactions.csv` and `category` a node of the tree, and neither store format expresses a line break.
     let (store, rows) =
         fixture_store("line_break_in_the_reason_refuses_and_writes_nothing".to_string());
     let seed = rows[0].id.to_string();
@@ -1738,8 +1603,7 @@ fn a_store_without_categories_or_transactions_refuses_the_id_first() {
 #[test]
 fn every_other_verb_falls_through_to_the_untouched_chain() {
     // Decision D5: the wrapper changes NOTHING about the verbs it does not own.
-    // `list-pending` is still refused by `interpret::WiredNowhere` with the
-    // `io` code naming plan item 6.3 (the refusal table D7 pins).
+    // `list-pending` is still refused by `interpret::WiredNowhere` with the `io` code naming plan item 6.3 (the refusal table D7 pins).
     let (store, _) =
         fixture_store("every_other_verb_falls_through_to_the_untouched_chain".to_string());
     let mut work = RefineWork::new(store.to_path_buf(), AnalysisWork::new(store.to_path_buf()));
@@ -1890,12 +1754,8 @@ fn add_category_of_an_exact_row_twice_warns_and_still_succeeds() {
 
 #[test]
 fn add_category_refusals_name_what_is_wrong_and_write_nothing() {
-    // Every refusal of the `add-category` row and its documented code: an
-    // `unknown-category` for a parent the tree does not name (with the
-    // candidates of the domain's own validation), an `invalid-parameter` for a
-    // name no column or path can hold (empty, `;`, `:`, the reserved `unknown`)
-    // or for a name the tree already holds ANYWHERE. Every one leaves the whole
-    // data directory byte for byte as it was — the review focus of the task.
+    // Every refusal of the `add-category` row and its documented code: an `unknown-category` for a parent the tree does not name (with the candidates of the domain's own validation), an `invalid-parameter` for a name no column or path can hold (empty, `;`, `:`, the reserved `unknown`) or for a name the tree already holds ANYWHERE.
+    // Every one leaves the whole data directory byte for byte as it was — the review focus of the task.
     let cases: Vec<(String, Option<String>, String, Vec<String>)> = vec![
         (
             "cinema".to_string(),
@@ -1966,11 +1826,8 @@ fn add_category_refusals_name_what_is_wrong_and_write_nothing() {
 
 #[test]
 fn add_category_of_a_store_without_categories_appends_the_first_row() {
-    // The store a fresh daemon never leaves (T2 seeds the starter tree, so this
-    // is the seeding-failure path): with no `categories.csv` at all and no
-    // parent asked for, the new root is the one row of the file — and no
-    // complaint is a failure. A PARENT, on the other hand, is refused: the
-    // empty tree names no node.
+    // The store a fresh daemon never leaves (T2 seeds the starter tree, so this is the seeding-failure path): with no `categories.csv` at all and no parent asked for, the new root is the one row of the file — and no complaint is a failure.
+    // A PARENT, on the other hand, is refused: the empty tree names no node.
     let store = scratch("add_category_without_categories_store".to_string());
     let events = drive_add_category(&store, "errands".to_string(), None);
     // The empty tree the missing file leaves is ONE `log` warning (the treatment

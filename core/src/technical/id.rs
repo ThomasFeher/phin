@@ -1,30 +1,12 @@
 //! The content-hash transaction id of `transactions.csv` (plan item 2.2).
 //!
-//! The id scheme is pinned by the fixtures: `testdata/generate.py:84-86`
-//! hashes the payload `date|amount|currency|description|counterparty|source`
-//! with SHA-256 and keeps the first 10 hex characters of the lowercase digest
-//! (`hashlib.sha256(...).hexdigest()[:10]`). The generator hardcodes `EUR` in
-//! that slot; here the slot is the `currency` field of the record, which is
-//! `EUR` for every fixture row and for every transaction phin accepts under
-//! the "Single currency" decision (`doc/architecture/data-files.md`, `currency`
-//! column) — so the fixture ids reproduce byte for byte, while a USD record
-//! cannot collide with its EUR twin. The `source` slot holds the **basename**
-//! of the source file: the fixtures store bare file names, and source identity
-//! is path-independent, so the same statement record reached through a
-//! different path hashes to the same id.
+//! The id scheme is pinned by the fixtures: `testdata/generate.py:84-86` hashes the payload `date|amount|currency|description|counterparty|source` with SHA-256 and keeps the first 10 hex characters of the lowercase digest (`hashlib.sha256(...).hexdigest()[:10]`).
+//! The generator hardcodes `EUR` in that slot; here the slot is the `currency` field of the record, which is `EUR` for every fixture row and for every transaction phin accepts under the "Single currency" decision (`doc/architecture/data-files.md`, `currency` column) — so the fixture ids reproduce byte for byte, while a USD record cannot collide with its EUR twin.
+//! The `source` slot holds the **basename** of the source file: the fixtures store bare file names, and source identity is path-independent, so the same statement record reached through a different path hashes to the same id.
 //!
-//! Repeated identical content — two source records that normalize to the same
-//! payload — share that base id; the store appends an occurrence suffix `#2`,
-//! `#3`, … to the emitted line (`testdata/generate.py:377-389`, visible in
-//! `testdata/transactions.csv` at line 16/17 as `80c63211a8` /
-//! `80c63211a8#2`). The suffix is NOT part of the hash: [`base_id`] of a
-//! duplicated row recomputes the bare 10 hex chars, and [`occurrence_id`]
-//! decides the suffix from the ids already known to the store. This is what
-//! makes the idempotence rule of `doc/architecture/data-files.md` ("before
-//! appending, the core skips candidates whose id is already known") work: the
-//! store reader of plan item 2.3 recomputes [`base_id`] from a parsed record
-//! and compares it against the stored ids with [`occurrence_id`] /
-//! [`base_id_of_id`].
+//! Repeated identical content — two source records that normalize to the same payload — share that base id; the store appends an occurrence suffix `#2`, `#3`, … to the emitted line (`testdata/generate.py:377-389`, visible in `testdata/transactions.csv` at line 16/17 as `80c63211a8` / `80c63211a8#2`).
+//! The suffix is NOT part of the hash: [`base_id`] of a duplicated row recomputes the bare 10 hex chars, and [`occurrence_id`] decides the suffix from the ids already known to the store.
+//! This is what makes the idempotence rule of `doc/architecture/data-files.md` ("before appending, the core skips candidates whose id is already known") work: the store reader of plan item 2.3 recomputes [`base_id`] from a parsed record and compares it against the stored ids with [`occurrence_id`] / [`base_id_of_id`].
 //!
 //! Hashing lives on this side because it is a storage concern; the domain
 //! [`crate::domain::transaction::Transaction`] only carries the finished `id`
@@ -35,20 +17,12 @@ use sha2::Digest;
 use sha2::Sha256;
 
 /// Number of lowercase hex characters the id keeps from the SHA-256 digest.
-/// Pinned by `testdata/generate.py:86` (`hexdigest()[:10]`) and by every id of
-/// `testdata/transactions.csv`.
+/// Pinned by `testdata/generate.py:86` (`hexdigest()[:10]`) and by every id of `testdata/transactions.csv`.
 const ID_HEX_CHARS: usize = 10;
 
-/// The `source` column identifies a statement by its file name alone, never by
-/// the path it was read through: the fixtures store bare names such as
-/// `bank_b2.pdf`, so `/srv/statements/bank_b2.pdf` and `bank_b2.pdf` hash
-/// identically. Both `/` and `\` end a path component, so a Windows-style
-/// provenance string hashes to the same basename as the POSIX one (a POSIX
-/// file name that itself contains a backslash is outside that precondition —
-/// the importers of plan item 4.x never produce one). Trailing separators are
-/// dropped before cutting, so `dir/` yields `dir` as GNU `basename` does
-/// rather than the empty string, which would collide with a record that has
-/// no source at all.
+/// The `source` column identifies a statement by its file name alone, never by the path it was read through: the fixtures store bare names such as `bank_b2.pdf`, so `/srv/statements/bank_b2.pdf` and `bank_b2.pdf` hash identically.
+/// Both `/` and `\` end a path component, so a Windows-style provenance string hashes to the same basename as the POSIX one (a POSIX file name that itself contains a backslash is outside that precondition — the importers of plan item 4.x never produce one).
+/// Trailing separators are dropped before cutting, so `dir/` yields `dir` as GNU `basename` does rather than the empty string, which would collide with a record that has no source at all.
 pub fn source_basename(source: &str) -> String {
     let mut head: &str = source;
     while head.len() > 0 && (head.ends_with("/") || head.ends_with("\\")) {
@@ -79,10 +53,8 @@ pub fn source_basename(source: &str) -> String {
 /// (no re-scaling), `date` the canonical `YYYY-MM-DD` storage form passed
 /// through.
 ///
-/// Takes the stored field values, not display-form text: hashing the
-/// normalized values is what makes a re-import of the same statement record
-/// land on the same id. The `#N` occurrence suffix is NOT part of this hash
-/// (see [`occurrence_id`]).
+/// Takes the stored field values, not display-form text: hashing the normalized values is what makes a re-import of the same statement record land on the same id.
+/// The `#N` occurrence suffix is NOT part of this hash (see [`occurrence_id`]).
 pub fn base_id(
     date: &str,
     amount: i64,
@@ -107,8 +79,7 @@ pub fn base_id(
     return first_chars(&sha256_hex(&payload), ID_HEX_CHARS);
 }
 
-/// The base id of an already-built [`Transaction`], straight from its stored
-/// fields — the wrapper the store modules of plan item 2.3 use when appending.
+/// The base id of an already-built [`Transaction`], straight from its stored fields — the wrapper the store modules of plan item 2.3 use when appending.
 /// Delegates to [`base_id`], passing the record's own `currency`.
 pub fn transaction_base_id(tx: &Transaction) -> String {
     return base_id(
@@ -127,11 +98,8 @@ pub fn transaction_base_id(tx: &Transaction) -> String {
 ///
 /// The next suffix is one past the HIGHEST occurrence number already stored
 /// for that base, not a count of matching ids: a store holding `base` and
-/// `base#5` continues at `base#6`, and a hand-edited file that carries a stray
-/// `base#1` never re-emits a suffix that is already on file. An id "matches"
-/// the base when it equals it or carries an all-digit `#N` occurrence suffix
-/// (see [`occurrence_number`]), so the highest occurrence number survives
-/// reading the suffixed ids back out of `transactions.csv`.
+/// `base#5` continues at `base#6`, and a hand-edited file that carries a stray `base#1` never re-emits a suffix that is already on file.
+/// An id "matches" the base when it equals it or carries an all-digit `#N` occurrence suffix (see [`occurrence_number`]), so the highest occurrence number survives reading the suffixed ids back out of `transactions.csv`.
 pub fn occurrence_id(base: &str, known_ids: &Vec<String>) -> String {
     let mut highest = 0;
     for index in 0..known_ids.len() {
@@ -150,10 +118,8 @@ pub fn occurrence_id(base: &str, known_ids: &Vec<String>) -> String {
     return emitted;
 }
 
-/// The occurrence number `id` carries for the base `base`: the bare base is
-/// occurrence 1, `base#N` is occurrence `N` (`N` a non-empty run of ASCII
-/// digits, saturating at the `usize` limit). Returns 0 when `id` does not
-/// belong to `base` at all, so callers test the result with `> 0`.
+/// The occurrence number `id` carries for the base `base`: the bare base is occurrence 1, `base#N` is occurrence `N` (`N` a non-empty run of ASCII digits, saturating at the `usize` limit).
+/// Returns 0 when `id` does not belong to `base` at all, so callers test the result with `> 0`.
 pub fn occurrence_number(id: &str, base: &str) -> usize {
     if id == base {
         return 1;
@@ -177,18 +143,14 @@ pub fn occurrence_number(id: &str, base: &str) -> usize {
     return number;
 }
 
-/// True when `id` is the base id itself or one of its occurrence-suffixed
-/// forms `base#N` (`N` a non-empty run of digits). A base id that is merely a
-/// textual prefix of a stored id does not match: `80c63211` does not own the
-/// stored id `80c63211a8`.
+/// True when `id` is the base id itself or one of its occurrence-suffixed forms `base#N` (`N` a non-empty run of digits).
+/// A base id that is merely a textual prefix of a stored id does not match: `80c63211` does not own the stored id `80c63211a8`.
 pub fn matches_base(id: &str, base: &str) -> bool {
     return occurrence_number(id, base) > 0;
 }
 
-/// The base part of a possibly suffixed stored id (`80c63211a8#2` ->
-/// `80c63211a8`); an id without an occurrence suffix is returned unchanged.
-/// The store reader of plan item 2.3 needs this to compare a stored id with a
-/// recomputed base id.
+/// The base part of a possibly suffixed stored id (`80c63211a8#2` -> `80c63211a8`); an id without an occurrence suffix is returned unchanged.
+/// The store reader of plan item 2.3 needs this to compare a stored id with a recomputed base id.
 pub fn base_id_of_id(id: &str) -> String {
     match id.rfind("#") {
         Some(index) => {

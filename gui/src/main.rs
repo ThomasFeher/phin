@@ -1,43 +1,15 @@
 //! phin graphical UI — plan item 6.5, the thin toolkit entry of the process
 //! (`architecture.md`, the recorded decision "GUI toolkit: egui").
 //!
-//! The window shows [`gui::model`] and nothing else; the ONE session
-//! [`cli::session::Client`] of the process reuses T2's connection handling
-//! exactly as the TUI's `Daemon` does: open on demand (a failed startup open
-//! lands in the status label, the window still opens), dropped on
-//! [`cli::session::Outcome::Lost`] and re-OPENED before the next submit
-//! (`architecture.md`, "Risks and Technical Debts": "the interface restarts
-//! a daemon transparently").
-//! Closing the window does NOT send `shutdown` (D9) — the idle timeout of
-//! `architecture.md` ("Daemon transport and discovery") ends the daemon,
-//! nothing here does.
+//! The window shows [`gui::model`] and nothing else; the ONE session [`cli::session::Client`] of the process reuses T2's connection handling exactly as the TUI's `Daemon` does: open on demand (a failed startup open lands in the status label, the window still opens), dropped on [`cli::session::Outcome::Lost`] and re-OPENED before the next submit (`architecture.md`, "Risks and Technical Debts": "the interface restarts a daemon transparently").
+//! Closing the window does NOT send `shutdown` (D9) — the idle timeout of `architecture.md` ("Daemon transport and discovery") ends the daemon, nothing here does.
 //!
-//! T5 (issue #21, D5-A) moves the session OFF the draw thread: the
-//! [`cli::session::Client`] is NOT `Send` (it holds transport's `Rc` clock),
-//! so it can NEVER cross a thread boundary — instead ONE persistent worker
-//! thread OPENS, owns and drops the client ON ITSELF, fed by a
-//! `std::sync::mpsc` command channel and reporting back on an event/outcome
-//! channel of OWNED [`proto`] frames (the T4 shape, mirrored not copied).
-//! [`eframe::App::ui`] forwards what this frame dispatches and DRAINS the
-//! report channel without ever blocking: the model owns the live
-//! `working:`/progress status and the busy flag
-//! ([`gui::model::UiModel::apply_event`],
-//! [`gui::model::UiModel::apply_outcome`]), and while busy the frame asks to
-//! repaint again in 250 ms so the line moves even between sparse events. The
-//! startup open and the ONE analysis fetch (the pinned blocking round-trip)
-//! still happen on the MAIN thread BEFORE the window exists; that startup
-//! connection is CLOSED before the worker is born, because the daemon serves
-//! one connection at a time (`transport::serve_daemon` — accept, serve, then
-//! accept again) and an idle second connection would park the worker's
-//! session.
+//! T5 (issue #21, D5-A) moves the session OFF the draw thread: the [`cli::session::Client`] is NOT `Send` (it holds transport's `Rc` clock), so it can NEVER cross a thread boundary — instead ONE persistent worker thread OPENS, owns and drops the client ON ITSELF, fed by a `std::sync::mpsc` command channel and reporting back on an event/outcome channel of OWNED [`proto`] frames (the T4 shape, mirrored not copied).
+//! [`eframe::App::ui`] forwards what this frame dispatches and DRAINS the report channel without ever blocking: the model owns the live `working:`/progress status and the busy flag ([`gui::model::UiModel::apply_event`], [`gui::model::UiModel::apply_outcome`]), and while busy the frame asks to repaint again in 250 ms so the line moves even between sparse events.
+//! The startup open and the ONE analysis fetch (the pinned blocking round-trip) still happen on the MAIN thread BEFORE the window exists; that startup connection is CLOSED before the worker is born, because the daemon serves one connection at a time (`transport::serve_daemon` — accept, serve, then accept again) and an idle second connection would park the worker's session.
 //!
-//! The startup command line holds ONLY the two global flags of D2 —
-//! `--data-dir=PATH` and `--core-executable=PATH`, hand-rolled here and
-//! nowhere else (D11), with the same defaults `cli::args::parse_invocation`
-//! documents: the data directory falls back to the current directory, the
-//! daemon executable to the sibling `phin-core` of this program, else the bare
-//! `phin-core` from PATH. Anything else on the startup line is a usage error: the
-//! whole table on stderr, exit code 2 (the 2 of D3).
+//! The startup command line holds ONLY the two global flags of D2 — `--data-dir=PATH` and `--core-executable=PATH`, hand-rolled here and nowhere else (D11), with the same defaults `cli::args::parse_invocation` documents: the data directory falls back to the current directory, the daemon executable to the sibling `phin-core` of this program, else the bare `phin-core` from PATH.
+//! Anything else on the startup line is a usage error: the whole table on stderr, exit code 2 (the 2 of D3).
 
 use std::path::PathBuf;
 use std::sync::mpsc;
@@ -92,9 +64,8 @@ struct Gui {
     inputs: Inputs,
 }
 
-/// One piece of the worker's report: an event it read, or the end of a
-/// command. (The client itself is NEVER reported — it stays on the worker
-/// thread, `Send`-free by construction.)
+/// One piece of the worker's report: an event it read, or the end of a command.
+/// (The client itself is NEVER reported — it stays on the worker thread, `Send`-free by construction.)
 enum WorkerMessage {
     /// One event of the session, copied out of the client's read loop by
     /// [`owned_event`] (the frames are not `Clone` and the read loop hands
@@ -130,11 +101,8 @@ impl Gui {
         self.run_startup_command(Command::ListAnalyses);
     }
 
-    /// Run ONE command of the STARTUP phase over the startup client, folding
-    /// every event into the model as it arrives — the pinned blocking
-    /// round-trip, BEFORE the window exists, the ONLY use of the main-thread
-    /// client. (While the window lives, commands run on the worker thread;
-    /// see [`Gui::forward_commands`].)
+    /// Run ONE command of the STARTUP phase over the startup client, folding every event into the model as it arrives — the pinned blocking round-trip, BEFORE the window exists, the ONLY use of the main-thread client.
+    /// (While the window lives, commands run on the worker thread; see [`Gui::forward_commands`].)
     fn run_startup_command(&mut self, command: Command) {
         if self.client.is_none() {
             self.open_at_startup();
@@ -185,12 +153,8 @@ impl Gui {
         self.worker = Some(std::thread::spawn(move || {
             let mut client = Option::<session::Client>::None;
             while let Ok(command) = commands.recv() {
-                // The transparent re-open, ON THE WORKER: `Client::open`
-                // follows the whole D2 discovery rule (connect through a
-                // readable lock, else spawn), and its failure text already
-                // names the configured address. A failed open leaves no
-                // client behind, so the NEXT command tries again — the
-                // window never dies on one unreachable daemon.
+                // The transparent re-open, ON THE WORKER: `Client::open` follows the whole D2 discovery rule (connect through a readable lock, else spawn), and its failure text already names the configured address.
+                // A failed open leaves no client behind, so the NEXT command tries again — the window never dies on one unreachable daemon.
                 let mut held = match client.take() {
                     Some(old) => old,
                     None => match session::Client::open(&data_dir, core_executable.as_str()) {
@@ -224,11 +188,8 @@ impl Gui {
         }));
     }
 
-    /// Forward this frame's dispatched commands to the worker, opening the
-    /// live state at once (the pinned start: `busy` and the `working:`
-    /// status line, set the frame the commands are forwarded on). The
-    /// working line NAMES the first command of the batch; the live progress
-    /// lines of every command of it rewrite the status as they arrive.
+    /// Forward this frame's dispatched commands to the worker, opening the live state at once (the pinned start: `busy` and the `working:` status line, set the frame the commands are forwarded on).
+    /// The working line NAMES the first command of the batch; the live progress lines of every command of it rewrite the status as they arrive.
     fn forward_commands(&mut self, commands: Vec<Command>) {
         if commands.len() == 0 {
             return;
@@ -268,15 +229,8 @@ impl Gui {
         self.model.status = format!("working: {verb}…");
     }
 
-    /// Drain the worker's report channel WITHOUT blocking (the frame never
-    /// waits on the socket): every event folds through the model (the live
-    /// status rules of [`gui::model::UiModel::apply_event`]), and every
-    /// outcome ENDS a forwarded command — but only the LAST outcome of a
-    /// forwarded batch ends the live state (`apply_outcome` clears `busy`
-    /// and sets the status); a mid-batch outcome only shrinks the batch,
-    /// the live line standing on. A DISCONNECTED channel (the worker's own
-    /// panic is the only way) answers as the typed `Lost`: NO path leaves
-    /// `busy` standing.
+    /// Drain the worker's report channel WITHOUT blocking (the frame never waits on the socket): every event folds through the model (the live status rules of [`gui::model::UiModel::apply_event`]), and every outcome ENDS a forwarded command — but only the LAST outcome of a forwarded batch ends the live state (`apply_outcome` clears `busy` and sets the status); a mid-batch outcome only shrinks the batch, the live line standing on.
+    /// A DISCONNECTED channel (the worker's own panic is the only way) answers as the typed `Lost`: NO path leaves `busy` standing.
     fn drain_events(&mut self) {
         let receiver = match self.receiver.take() {
             None => return,
@@ -314,13 +268,9 @@ impl Gui {
 
 impl eframe::App for Gui {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        // The thin draw first: it fills `inputs` with this frame's fields and
-        // clicked buttons. Then the NON-blocking drain of everything the
-        // worker reported since the last frame (T5: the outcomes of finished
-        // commands land HERE, clearing `busy` before this frame's buttons
-        // are read). Then the model's one reading of the inputs — while busy
-        // it asks for NOTHING (the pinned ignore) — and what it does ask for
-        // goes to the worker's channel, never onto this thread.
+        // The thin draw first: it fills `inputs` with this frame's fields and clicked buttons.
+        // Then the NON-blocking drain of everything the worker reported since the last frame (T5: the outcomes of finished commands land HERE, clearing `busy` before this frame's buttons are read).
+        // Then the model's one reading of the inputs — while busy it asks for NOTHING (the pinned ignore) — and what it does ask for goes to the worker's channel, never onto this thread.
         view::draw(
             ui,
             &self.model,
@@ -470,15 +420,9 @@ const DATA_DIR_FLAG: &str = "--data-dir";
 /// `--core-executable=PATH`.
 const CORE_EXECUTABLE_FLAG: &str = "--core-executable";
 
-/// The two global startup flags (D2, hand-rolled for D11): their values, with
-/// last-occurrence-wins, the `--flag=VALUE` spelling only, the empty value
-/// refused, and the same defaults `cli::args::parse_invocation` documents
-/// (current directory; the sibling `phin-core` of this program, else PATH
-/// `phin-core`).
-/// `Err(())` is anything the startup line is not: an unknown word or flag, or
-/// an empty value — the caller shows the usage table and exits 2.
-/// Copied from the TUI's `startup` verbatim but for the doc above (D11 pins
-/// that each interface hand-rolls exactly these two).
+/// The two global startup flags (D2, hand-rolled for D11): their values, with last-occurrence-wins, the `--flag=VALUE` spelling only, the empty value refused, and the same defaults `cli::args::parse_invocation` documents (current directory; the sibling `phin-core` of this program, else PATH `phin-core`).
+/// `Err(())` is anything the startup line is not: an unknown word or flag, or an empty value — the caller shows the usage table and exits 2.
+/// Copied from the TUI's `startup` verbatim but for the doc above (D11 pins that each interface hand-rolls exactly these two).
 fn startup(argv: &[String]) -> Result<(PathBuf, String), ()> {
     let mut data_dir: Option<String> = None;
     let mut core_executable: Option<String> = None;
@@ -549,10 +493,8 @@ fn own_default_core_executable() -> String {
 
 #[cfg(test)]
 mod tests {
-    /// The compile-level test of the BIN target: reaching this test at all
-    /// means `main` (the eframe entry, the eframe API it speaks) compiled.
-    /// The 6.5 acceptance itself is the headless suite `tests/model_headless.rs`
-    /// — this package spawns no window process.
+    /// The compile-level test of the BIN target: reaching this test at all means `main` (the eframe entry, the eframe API it speaks) compiled.
+    /// The 6.5 acceptance itself is the headless suite `tests/model_headless.rs` — this package spawns no window process.
     #[test]
     fn gui_package_compiles() {}
 }

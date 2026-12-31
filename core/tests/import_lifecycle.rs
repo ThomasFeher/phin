@@ -1,22 +1,11 @@
 // ============================================================================
 // Plan item 4.8 — the `import` command THROUGH THE DAEMON.
 //
-// `core/src/protocol/import_work.rs` wires the verb: the phase drives its own
-// event stream (`progress`/`log`/`result`), the built-in importers plus the
-// plugins of `phin.toml` run through `technical::importer_host`, the store
-// append is idempotent by occurrence id (decision 24), and the mbox markers
-// decide the skip (`state::decide`). What THIS file pins is the same command
-// across a PROCESS boundary: a real daemon child (`CARGO_BIN_EXE_phin-core`, the
-// spawn seam's executable AS DATA), a real TCP session behind a real
-// handshake, and real store files under a scratch data directory.
+// `core/src/protocol/import_work.rs` wires the verb: the phase drives its own event stream (`progress`/`log`/`result`), the built-in importers plus the plugins of `phin.toml` run through `technical::importer_host`, the store append is idempotent by occurrence id (decision 24), and the mbox markers decide the skip (`state::decide`).
+// What THIS file pins is the same command across a PROCESS boundary: a real daemon child (`CARGO_BIN_EXE_phin-core`, the spawn seam's executable AS DATA), a real TCP session behind a real handshake, and real store files under a scratch data directory.
 //
-// WHY the fixture directory is the import SOURCE and the scratch dir is the
-// data directory: user decision G2 lets `import` take a DIRECTORY, which the
-// plan's own T9 test name ("import on the `testdata/` directory") needs; and
-// `plan.md:20-21` plus the fixtures' own `README.md` make `testdata/`
-// READ-ONLY, so nothing of a run may land in it. The store therefore lands in
-// the scratch data dir the daemon was started with (`--data-dir=`, the flag
-// `transport::daemon_settings` parses), and the fixture directory is ONLY read.
+// WHY the fixture directory is the import SOURCE and the scratch dir is the data directory: user decision G2 lets `import` take a DIRECTORY, which the plan's own T9 test name ("import on the `testdata/` directory") needs; and `plan.md:20-21` plus the fixtures' own `README.md` make `testdata/` READ-ONLY, so nothing of a run may land in it.
+// The store therefore lands in the scratch data dir the daemon was started with (`--data-dir=`, the flag `transport::daemon_settings` parses), and the fixture directory is ONLY read.
 //
 // WHAT THE CANCEL TEST PINS (`cancel_leaves_files_valid`), stated honestly:
 // amendment A6 — the daemon reads one line, runs the WHOLE command, then reads
@@ -30,16 +19,8 @@
 // (finish the current file, nothing half written) is pinned at the UNIT level
 // in `import_work.rs`, which is the only place it is reachable at all.
 //
-// Scratch dirs live under the MODULE-PRIVATE parent
-// `test-scratch-import-lifecycle` (the pattern of `technical/view.rs`: no
-// shared parent, so no test's cleanup can delete another module's tree), AND
-// below the PER-PROCESS segment `p<pid>` under that parent (GitHub issue #11,
-// the pattern of `core/src/technical/fs_atomic.rs`): two concurrent
-// `cargo test --workspace` runs share even the module-private parent, so the
-// process id is what no other run can name or remove. EVERY
-// wait is BOUNDED — a socket deadline on every read, a budgeted `try_wait`
-// poll on every child — and `teardown` runs on EVERY path, so no daemon child
-// outlives its test and no scratch dir is left behind.
+// Scratch dirs live under the MODULE-PRIVATE parent `test-scratch-import-lifecycle` (the pattern of `technical/view.rs`: no shared parent, so no test's cleanup can delete another module's tree), AND below the PER-PROCESS segment `p<pid>` under that parent (GitHub issue #11, the pattern of `core/src/technical/fs_atomic.rs`): two concurrent `cargo test --workspace` runs share even the module-private parent, so the process id is what no other run can name or remove.
+// EVERY wait is BOUNDED — a socket deadline on every read, a budgeted `try_wait` poll on every child — and `teardown` runs on EVERY path, so no daemon child outlives its test and no scratch dir is left behind.
 // ============================================================================
 
 use std::io::BufRead;
@@ -61,9 +42,7 @@ use proto::event::Event;
 use proto::event::event_kind;
 
 /// The event frames of one session, read as far as the session has answered.
-/// Every frame is DECODED with `proto` (`decode_line`), never compared as
-/// bytes: `serde_json` writes the keys of a line in lexicographic order, so a
-/// byte comparison against a doc example would be wrong on both sides.
+/// Every frame is DECODED with `proto` (`decode_line`), never compared as bytes: `serde_json` writes the keys of a line in lexicographic order, so a byte comparison against a doc example would be wrong on both sides.
 #[cfg(test)]
 struct Session {
     /// The read side, with a deadline set at connect time so no read can wait
@@ -95,14 +74,9 @@ fn scratch_root() -> PathBuf {
 /// the cycle-2 review reproduced under genuinely concurrent
 /// `cargo test --workspace` runs of GitHub issue #11.
 
-/// How many times [`create_scratch_dir`] tries to build its directory, and
-/// how many milliseconds it waits between two attempts. The retry SHAPE is
-/// the one `transport_cfg.rs`'s `scratch_dir` proved against the
-/// parent-level race of the review of plan item 3.6b; the VERIFICATION of
-/// the leaf after every attempt and the fail-loud at the end are what the
-/// cycle-2 review of GitHub issue #11 added. FIVE attempts BOUND the loop
-/// so a genuine failure cannot spin, and the sleep sits ONLY between two
-/// attempts.
+/// How many times [`create_scratch_dir`] tries to build its directory, and how many milliseconds it waits between two attempts.
+/// The retry SHAPE is the one `transport_cfg.rs`'s `scratch_dir` proved against the parent-level race of the review of plan item 3.6b; the VERIFICATION of the leaf after every attempt and the fail-loud at the end are what the cycle-2 review of GitHub issue #11 added.
+/// FIVE attempts BOUND the loop so a genuine failure cannot spin, and the sleep sits ONLY between two attempts.
 #[cfg(test)]
 const SCRATCH_CREATE_ATTEMPTS: u64 = 5;
 
@@ -110,18 +84,11 @@ const SCRATCH_CREATE_ATTEMPTS: u64 = 5;
 #[cfg(test)]
 const SCRATCH_CREATE_SLEEP_MS: u64 = 20;
 
-/// Sweep this module's scratch PARENT down to the `p<pid>` segments of
-/// processes that are GONE (GitHub issue #11, cycle-2 review). A run that
-/// crashed or was killed never runs its own cleanup, so its whole segment
-/// stays below the parent forever and the hygiene gate (`find . -name
-/// 'test-scratch*'` reads EMPTY) remains broken until someone deletes the
-/// residue by hand. The sweep therefore runs at the entry of EVERY creation
-/// of this module. It removes NOTHING but an entry whose WHOLE name is
-/// `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before
-/// the removal, so the segment of a LIVE process (another concurrent
-/// `cargo test` run of this workspace, or this very process's own segment)
-/// is never reachable. If `/proc` cannot be read at all, liveness cannot be
-/// told and the sweep does NOTHING rather than guess.
+/// Sweep this module's scratch PARENT down to the `p<pid>` segments of processes that are GONE (GitHub issue #11, cycle-2 review).
+/// A run that crashed or was killed never runs its own cleanup, so its whole segment stays below the parent forever and the hygiene gate (`find . -name 'test-scratch*'` reads EMPTY) remains broken until someone deletes the residue by hand.
+/// The sweep therefore runs at the entry of EVERY creation of this module.
+/// It removes NOTHING but an entry whose WHOLE name is `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before the removal, so the segment of a LIVE process (another concurrent `cargo test` run of this workspace, or this very process's own segment) is never reachable.
+/// If `/proc` cannot be read at all, liveness cannot be told and the sweep does NOTHING rather than guess.
 #[cfg(test)]
 fn sweep_dead_scratch_segments() {
     match std::fs::metadata("/proc") {
@@ -163,14 +130,8 @@ fn sweep_dead_scratch_segments() {
         if pid == std::process::id() {
             continue;
         }
-        // `/proc/<pid>` read again IMMEDIATELY before the removal: only a
-        // pid with NO entry ANY MORE counts as dead. The window in
-        // which the kernel hands that exact pid NUMBER to a new process
-        // between this check and the removal cannot be closed from user
-        // space and is inherited by any pid-based sweep on Linux — which
-        // is exactly why this sweep is a HYGIENE mechanism (reclaiming
-        // crash residue) and NEVER something a test's correctness
-        // depends on.
+        // `/proc/<pid>` read again IMMEDIATELY before the removal: only a pid with NO entry ANY MORE counts as dead.
+        // The window in which the kernel hands that exact pid NUMBER to a new process between this check and the removal cannot be closed from user space and is inherited by any pid-based sweep on Linux — which is exactly why this sweep is a HYGIENE mechanism (reclaiming crash residue) and NEVER something a test's correctness depends on.
         match std::fs::metadata(format!("/proc/{pid}")) {
             Ok(_) => continue,
             Err(_) => {}
@@ -304,9 +265,8 @@ fn free_port() -> i64 {
 
 #[cfg(test)]
 fn executable_path() -> String {
-    // `CARGO_BIN_EXE_phin-core`: the executable of the spawn seam AS DATA (this
-    // toolchain has no `std::process::self_exe_path`). A MISSING variable is an
-    // empty string here, and every caller asserts on the child IT produces.
+    // `CARGO_BIN_EXE_phin-core`: the executable of the spawn seam AS DATA (this toolchain has no `std::process::self_exe_path`).
+    // A MISSING variable is an empty string here, and every caller asserts on the child IT produces.
     match std::env::var("CARGO_BIN_EXE_phin-core") {
         Err(_) => {
             return String::new();
@@ -325,14 +285,8 @@ struct DaemonChild {
     pub nonce: String,
 }
 
-/// Start a REAL daemon child for one scratch data directory: the `phin.toml`
-/// points at the host and the FREE port given, the argv is the one
-/// [`transport::spawn_arguments`] itself builds (so this file pins that
-/// `main.rs`'s `daemon_settings` AGREES on every flag — a drift on either side
-/// leaves the child unreadable and the lock wait below unanswered), and the
-/// readiness signal is the daemon's OWN `state/core.lock`, polled through the
-/// transport's OWN `read_lock`. The poll is BOUNDED: a child that never came up
-/// hands back an empty nonce, and every caller asserts on it.
+/// Start a REAL daemon child for one scratch data directory: the `phin.toml` points at the host and the FREE port given, the argv is the one [`transport::spawn_arguments`] itself builds (so this file pins that `main.rs`'s `daemon_settings` AGREES on every flag — a drift on either side leaves the child unreadable and the lock wait below unanswered), and the readiness signal is the daemon's OWN `state/core.lock`, polled through the transport's OWN `read_lock`.
+/// The poll is BOUNDED: a child that never came up hands back an empty nonce, and every caller asserts on it.
 #[cfg(test)]
 fn start_daemon(dir: &PathBuf, host: String, port: i64, idle_seconds: i64) -> DaemonChild {
     match std::fs::write(
@@ -402,11 +356,8 @@ fn start_daemon(dir: &PathBuf, host: String, port: i64, idle_seconds: i64) -> Da
     }
 }
 
-/// A BOUNDED wait for a daemon child to exit on its own (no test may HANG):
-/// `Child::try_wait` polled with a wall-clock budget. `sent_shutdown` says
-/// whether the scenario already asked the child to leave; a child that stays
-/// past that ask is a bug the poll DETECTS and reports, never one this file
-/// hides by killing first.
+/// A BOUNDED wait for a daemon child to exit on its own (no test may HANG): `Child::try_wait` polled with a wall-clock budget.
+/// `sent_shutdown` says whether the scenario already asked the child to leave; a child that stays past that ask is a bug the poll DETECTS and reports, never one this file hides by killing first.
 #[cfg(test)]
 fn daemon_exited(child: &mut std::process::Child) -> bool {
     let mut tries: i64 = 0;
@@ -427,12 +378,8 @@ fn daemon_exited(child: &mut std::process::Child) -> bool {
     return false;
 }
 
-/// The ONE teardown every test runs on every path: the child is gone (exited
-/// politely after a `shutdown`, or KILLED as the failure path), the wait for it
-/// stayed bounded, `state/core.lock` is gone when the scenario asked for the
-/// documented exit, and the scratch dir is removed. `complaint` is the scenario
-///'s own failure text, or `None` when the scenario had none — the teardown
-/// never LOSES it, which is what makes a failing assertion still clean up.
+/// The ONE teardown every test runs on every path: the child is gone (exited politely after a `shutdown`, or KILLED as the failure path), the wait for it stayed bounded, `state/core.lock` is gone when the scenario asked for the documented exit, and the scratch dir is removed.
+/// `complaint` is the scenario 's own failure text, or `None` when the scenario had none — the teardown never LOSES it, which is what makes a failing assertion still clean up.
 #[cfg(test)]
 fn teardown(
     daemon: &mut DaemonChild,
@@ -489,11 +436,8 @@ fn teardown(
     return kept;
 }
 
-/// The `testdata/` directory as an ABSOLUTE path: the daemon child reads the
-/// import path through its OWN process, so a relative path would resolve
-/// against the child's working directory. The walk up the current directory
-/// matches the pattern of the store and importer tests, which look for
-/// `testdata` next to the package root.
+/// The `testdata/` directory as an ABSOLUTE path: the daemon child reads the import path through its OWN process, so a relative path would resolve against the child's working directory.
+/// The walk up the current directory matches the pattern of the store and importer tests, which look for `testdata` next to the package root.
 #[cfg(test)]
 fn fixture_dir() -> PathBuf {
     let start = match std::env::current_dir() {
@@ -608,10 +552,8 @@ fn connect_session(host: &String, port: i64) -> Option<Session> {
     });
 }
 
-/// Connect a session and HANDSHAKE it with the daemon's own lock nonce: the
-/// `version` line of `core-protocol.md` ("Handshake"), answered by the `hello`
-/// line this test decodes and checks. `None` when the handshake did not answer
-/// with the nonce echoed, which every caller asserts on.
+/// Connect a session and HANDSHAKE it with the daemon's own lock nonce: the `version` line of `core-protocol.md` ("Handshake"), answered by the `hello` line this test decodes and checks.
+/// `None` when the handshake did not answer with the nonce echoed, which every caller asserts on.
 #[cfg(test)]
 fn handshaked_session(host: &String, port: i64, nonce: &String) -> Option<Session> {
     let mut session = match connect_session(host, port) {
@@ -685,9 +627,8 @@ fn read_line(reader: &mut BufReader<TcpStream>) -> Option<String> {
     return Some(cut.to_string());
 }
 
-/// Read events into the session until the ONE terminal event of a command
-/// (`result`/`error`/`cancelled`) lands. `false` when the stream broke first
-/// (a deadline, an EOF, or a frame `proto` cannot read).
+/// Read events into the session until the ONE terminal event of a command (`result`/`error`/`cancelled`) lands.
+/// `false` when the stream broke first (a deadline, an EOF, or a frame `proto` cannot read).
 #[cfg(test)]
 fn read_until_terminal(session: &mut Session) -> bool {
     loop {
@@ -712,9 +653,8 @@ fn read_until_terminal(session: &mut Session) -> bool {
     }
 }
 
-/// Move the events read so far out of the session and into the scenario's own
-/// list. `proto::event::Event` carries no `Clone`, so a scenario accumulates
-/// what it reads instead of copying it.
+/// Move the events read so far out of the session and into the scenario's own list.
+/// `proto::event::Event` carries no `Clone`, so a scenario accumulates what it reads instead of copying it.
 #[cfg(test)]
 fn drain(session: &mut Session, into: &mut Vec<Event>) {
     into.append(&mut session.events);
@@ -778,10 +718,8 @@ fn terminal_cmd(events: &Vec<Event>) -> String {
     return String::new();
 }
 
-/// The store files of one data directory, read back through the STORE's own
-/// readers: the transactions, their read failures, the annotations, their read
-/// failures, the markers and their warnings. A scratch file that is not there
-/// reads as the empty text (an unwritten store file is an empty store).
+/// The store files of one data directory, read back through the STORE's own readers: the transactions, their read failures, the annotations, their read failures, the markers and their warnings.
+/// A scratch file that is not there reads as the empty text (an unwritten store file is an empty store).
 #[cfg(test)]
 struct Store {
     pub transactions: Vec<core::domain::transaction::Transaction>,
@@ -820,13 +758,8 @@ fn ids_of(rows: &Vec<core::domain::transaction::Transaction>) -> Vec<String> {
     return ids;
 }
 
-/// The 29 ids amendment A3, task T14 and task T16 pin (decision I2's EMPTY counterparty,
-/// never the hand-curated counterparties of `testdata/transactions.csv`): the
-/// six of bank A, the four of bank B1, the four of bank B2 including the
-/// occurrence-suffixed pair, the eleven of the GLS Kontokorrent fixture
-/// (task T14), and the four of the letter-spaced GLS fixture (task T16). The
-/// `#2` suffix of the bank B2 pair is assigned by the store (decision 24),
-/// never by a parser.
+/// The 29 ids amendment A3, task T14 and task T16 pin (decision I2's EMPTY counterparty, never the hand-curated counterparties of `testdata/transactions.csv`): the six of bank A, the four of bank B1, the four of bank B2 including the occurrence-suffixed pair, the eleven of the GLS Kontokorrent fixture (task T14), and the four of the letter-spaced GLS fixture (task T16).
+/// The `#2` suffix of the bank B2 pair is assigned by the store (decision 24), never by a parser.
 #[cfg(test)]
 fn expected_ids() -> Vec<String> {
     let mut ids = Vec::<String>::new();
@@ -1196,9 +1129,8 @@ fn scenario_cancel_leaves_files_valid(dir: &PathBuf, daemon: &mut DaemonChild) -
     let transactions_after_import = read_text(&dir.join("transactions.csv"));
     let markers_after_import = read_text(&dir.join("state").join("markers.csv"));
 
-    // The `cancel` line, AFTER the command ended: `interpret::cancel_last`
-    // answers the ONE `cancelled` event of the command this connection most
-    // recently sent. Nothing of the store is touched by it.
+    // The `cancel` line, AFTER the command ended: `interpret::cancel_last` answers the ONE `cancelled` event of the command this connection most recently sent.
+    // Nothing of the store is touched by it.
     if !write_frame(&mut session.writer, &cancel_command()) {
         return Some("the cancel line could not be written".to_string());
     }
@@ -1262,24 +1194,11 @@ fn scenario_cancel_leaves_files_valid(dir: &PathBuf, daemon: &mut DaemonChild) -
 
 /// Scenario 4: the handshake gate, BOTH sides of it.
 ///
-/// `transport::open_session` is the interface's own entry point: it writes the
-/// `version` line FIRST, reads exactly ONE answer, and hands out a session pair
-/// ONLY when `proto::handshake::check_handshake_answer` says the listener is
-/// our daemon (decisions 29/30: the transport guarantees the ORDER, the
-/// interpreter answers the VERB). So the peer that never handshakes is the peer
-/// no interface can send an `import` line to — `core-protocol.md`'s discovery
-/// rule "the interface never sends commands to an unknown process" — and no
-/// session pair means no command line, therefore no `import` and no store file.
+/// `transport::open_session` is the interface's own entry point: it writes the `version` line FIRST, reads exactly ONE answer, and hands out a session pair ONLY when `proto::handshake::check_handshake_answer` says the listener is our daemon (decisions 29/30: the transport guarantees the ORDER, the interpreter answers the VERB).
+/// So the peer that never handshakes is the peer no interface can send an `import` line to — `core-protocol.md`'s discovery rule "the interface never sends commands to an unknown process" — and no session pair means no command line, therefore no `import` and no store file.
 ///
-/// The OTHER half of the fact is the daemon's side of the gate, the fix of
-/// GitHub issue #1 (user decision, option 1): `transport::serve_one_connection`
-/// reads the FIRST line of every connection it serves and refuses anything that
-/// is not a well-formed `version` handshake with ONE `error` event whose code is
-/// `handshake-required`, then closes the socket. Before that gate the daemon
-/// served what an interface would never have sent — the same `import` line on a
-/// raw socket appended every fixture transaction (29 since tasks T14 and T16) — and this
-/// test is where that difference
-/// shows up: the name of the test finally matches what the daemon does.
+/// The OTHER half of the fact is the daemon's side of the gate, the fix of GitHub issue #1 (user decision, option 1): `transport::serve_one_connection` reads the FIRST line of every connection it serves and refuses anything that is not a well-formed `version` handshake with ONE `error` event whose code is `handshake-required`, then closes the socket.
+/// Before that gate the daemon served what an interface would never have sent — the same `import` line on a raw socket appended every fixture transaction (29 since tasks T14 and T16) — and this test is where that difference shows up: the name of the test finally matches what the daemon does.
 #[cfg(test)]
 fn scenario_un_handshaked_peer(dir: &PathBuf, daemon: &mut DaemonChild) -> Option<String> {
     let fixtures = fixture_dir();
@@ -1294,10 +1213,8 @@ fn scenario_un_handshaked_peer(dir: &PathBuf, daemon: &mut DaemonChild) -> Optio
     }
 
     // 1. An interface that cannot handshake cannot import: the transport hands
-    // out NO session pair for a listener that does not answer a handshake, so
-    // it never even writes a command line. A bare listener on a port of its own
-    // — one that accepts nothing but the TCP handshake — is that foreign
-    // listener.
+    // out NO session pair for a listener that does not answer a handshake, so it never even writes a command line.
+    // A bare listener on a port of its own — one that accepts nothing but the TCP handshake — is that foreign listener.
     let foreign = match std::net::TcpListener::bind(loopback_any_address()) {
         Err(_) => {
             return Some("the foreign listener of the gate test could not be bound".to_string());
@@ -1350,7 +1267,8 @@ fn scenario_un_handshaked_peer(dir: &PathBuf, daemon: &mut DaemonChild) -> Optio
         Err(_) => {}
     }
 
-    // 2. The raw-socket half of that fact: THE DAEMON GATES IT NOW. The very
+    // 2. The raw-socket half of that fact: THE DAEMON GATES IT NOW.
+    //    The very
     // SAME line written on a raw socket is refused — one `error` event whose
     // code is `handshake-required`, then the socket closes — and the data
     // directory never gains a store file.
@@ -1592,10 +1510,8 @@ PayPal\n";
 fn a_lossy_extensionless_mailbox_imports() {
     // The real-world Thunderbird case end to end: a profile stores its folders
     // as extension-less files, and a real profile held lone Latin-1 umlaut
-    // bytes inside a mostly UTF-8 mailbox. The import must claim the
-    // extension-less file (the separator probe), read it LOSSILY (the strict
-    // read failed the whole file), and annotate the one PayPal receipt — the
-    // corrupt byte becoming the replacement character in the stored text.
+    // bytes inside a mostly UTF-8 mailbox.
+    // The import must claim the extension-less file (the separator probe), read it LOSSILY (the strict read failed the whole file), and annotate the one PayPal receipt — the corrupt byte becoming the replacement character in the stored text.
     let dir = scratch("a_lossy_extensionless_mailbox_imports".to_string());
     let port = free_port();
     let mut daemon = start_daemon(&dir, "127.0.0.1".to_string(), port, 30);
@@ -1631,12 +1547,8 @@ fn cancel_leaves_files_valid() {
 
 #[test]
 fn un_handshaked_peer_cannot_import() {
-    // The gate BOTH sides of the socket now run: `open_session` hands out NO
-    // session pair to a listener that does not answer the handshake, and the
-    // daemon refuses a connection whose FIRST line is not a well-formed
-    // `version` handshake (GitHub issue #1). The data directory therefore stays
-    // without a store file on BOTH routes — the interface that cannot shake
-    // hands, and the raw socket that would have driven `import` blindly.
+    // The gate BOTH sides of the socket now run: `open_session` hands out NO session pair to a listener that does not answer the handshake, and the daemon refuses a connection whose FIRST line is not a well-formed `version` handshake (GitHub issue #1).
+    // The data directory therefore stays without a store file on BOTH routes — the interface that cannot shake hands, and the raw socket that would have driven `import` blindly.
     let dir = scratch("un_handshaked_peer_cannot_import".to_string());
     let port = free_port();
     let mut daemon = start_daemon(&dir, "127.0.0.1".to_string(), port, 30);
@@ -1654,11 +1566,8 @@ fn un_handshaked_peer_cannot_import() {
 // Scenario 5 — plan item 7.6 (task T4): the annotation event of a PLUGIN
 // importer lands as a PENDING annotation through the daemon.
 //
-// WHY A SHEBANG WRAPPER: `phin.toml`'s `plugins` entry is ONE argv element
-// (`importer_host::exec_importer_for`), so a plugin needing arguments is the
-// documented shell wrapper — and that is exactly what this scenario writes, a
-// `#!/bin/sh` exec-ing the test-only fake importer in its `annotation` mode. It
-// therefore pins the one-argv-element rule on the way past.
+// WHY A SHEBANG WRAPPER: `phin.toml`'s `plugins` entry is ONE argv element (`importer_host::exec_importer_for`), so a plugin needing arguments is the documented shell wrapper — and that is exactly what this scenario writes, a `#!/bin/sh` exec-ing the test-only fake importer in its `annotation` mode.
+// It therefore pins the one-argv-element rule on the way past.
 //
 // WHY THE STORE IS SEEDED FROM `testdata/`: `confirm-annotation --id` refuses a
 // target that is not a stored transaction (`unknown-transaction`), and a plugin
@@ -1727,10 +1636,8 @@ fn write_plugin_wrapper(dir: &PathBuf) -> Option<PathBuf> {
     return Some(wrapper);
 }
 
-/// Extend the `phin.toml` the daemon start wrote with the `plugins` key. The
-/// daemon reads `phin.toml` when an `import` RUNS, not at startup, so adding the
-/// key after the child came up is how this scenario keeps the start-time config
-/// of the shared harness untouched.
+/// Extend the `phin.toml` the daemon start wrote with the `plugins` key.
+/// The daemon reads `phin.toml` when an `import` RUNS, not at startup, so adding the key after the child came up is how this scenario keeps the start-time config of the shared harness untouched.
 #[cfg(test)]
 fn add_plugins_key(dir: &PathBuf, wrapper: &PathBuf) -> Option<String> {
     let path = dir.join("phin.toml");
@@ -1884,9 +1791,8 @@ fn scenario_plugin_annotation_lands(dir: &PathBuf, daemon: &mut DaemonChild) -> 
         Some(held) => held,
     };
 
-    // (1) The import of the plugin-annotated file: the annotation counter rises
-    // and R002 keeps `added` at zero — an annotation-emitting plugin adds NO
-    // transaction. And NO link happens on this path, so `linked` stays 0 too.
+    // (1) The import of the plugin-annotated file: the annotation counter rises and R002 keeps `added` at zero — an annotation-emitting plugin adds NO transaction.
+    // And NO link happens on this path, so `linked` stays 0 too.
     if !write_frame(&mut session.writer, &import_dir_command(&source_dir)) {
         cleanup(&source_dir);
         return Some("the import line could not be written".to_string());

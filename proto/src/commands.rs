@@ -1,60 +1,22 @@
 //! The command vocabulary of the core protocol as one data-driven table.
 //!
-//! `doc/architecture/core-protocol.md` ("Versioning") says the vocabulary is
-//! data driven: "command names and their parameters are described in a table that
-//! both sides read, so adding a command does not require changes in the
-//! interface layer", and the "All known commands" table of that doc IS that
-//! table — the interface doc is the source of truth, and this module is the
-//! code-side copy of it. One row per documented command: the `cmd` name, its
-//! parameters as the JSON fields of the line (name, wire type, required or
-//! optional), and the pair of parameters of which exactly one may be present
-//! (`confirm-annotation`'s `id` | `reject`, which the doc writes as
-//! alternatives, so neither may be silently dropped).
+//! `doc/architecture/core-protocol.md` ("Versioning") says the vocabulary is data driven: "command names and their parameters are described in a table that both sides read, so adding a command does not require changes in the interface layer", and the "All known commands" table of that doc IS that table — the interface doc is the source of truth, and this module is the code-side copy of it.
+//! One row per documented command: the `cmd` name, its parameters as the JSON fields of the line (name, wire type, required or optional), and the pair of parameters of which exactly one may be present (`confirm-annotation`'s `id` | `reject`, which the doc writes as alternatives, so neither may be silently dropped).
 //!
-//! [`command_rows`] is the table, seeded with exactly the thirteen commands the
-//! doc lists and nothing else; [`command_names`] and [`parameter_names`] hand
-//! out what a row holds, which is what the tests of plan item 3.2 compare
-//! against the doc. [`check_parameters`] is the vocabulary check of one command
-//! line, and it runs on the way in: the line an interface sends on its way in
-//! (through [`crate::codec::decode_line`], which reaches it via
-//! [`crate::command::command_from_fields`]). The way out is held to the same
-//! table without calling this function -- no production emit path does yet:
-//! [`crate::command::command_fields`] can only write the names a row holds, so
-//! it cannot invent a command the interface cannot pronounce (plan items
-//! 3.3-3.6 are the consumers that will check parameters on their way out). A parameter the row does not name is ignored, which is what lets
-//! an older core read a line written by a newer interface; a required parameter
-//! that is missing is [`crate::codec::CodecError::MissingField`] naming that
-//! parameter, one of the wrong JSON type is
-//! [`crate::codec::CodecError::WrongType`], a command name the table does not
-//! contain is [`crate::codec::CodecError::UnknownCommand`], and the two
-//! alternatives of a row are never both present
-//! ([`crate::codec::CodecError::ConflictingFields`]).
+//! [`command_rows`] is the table, seeded with exactly the thirteen commands the doc lists and nothing else; [`command_names`] and [`parameter_names`] hand out what a row holds, which is what the tests of plan item 3.2 compare against the doc.
+//! [`check_parameters`] is the vocabulary check of one command line, and it runs on the way in: the line an interface sends on its way in (through [`crate::codec::decode_line`], which reaches it via [`crate::command::command_from_fields`]).
+//! The way out is held to the same table without calling this function -- no production emit path does yet: [`crate::command::command_fields`] can only write the names a row holds, so it cannot invent a command the interface cannot pronounce (plan items 3.3-3.6 are the consumers that will check parameters on their way out).
+//! A parameter the row does not name is ignored, which is what lets an older core read a line written by a newer interface; a required parameter that is missing is [`crate::codec::CodecError::MissingField`] naming that parameter, one of the wrong JSON type is [`crate::codec::CodecError::WrongType`], a command name the table does not contain is [`crate::codec::CodecError::UnknownCommand`], and the two alternatives of a row are never both present ([`crate::codec::CodecError::ConflictingFields`]).
 //!
 //! [`take_fields`] reads the parameters of a row out of an object addressed by
 //! command name, [`text_value`], [`optional_int_value`] and [`take_alternative`]
 //! read a value of that row back as the value the row's [`ValueKind`] declares
 //! for it, and [`put_fields`] writes values back out under the names of that
-//! row; all of them find the row by its own name, so a row appended to the table
-//! validates, takes and puts with no change anywhere else in `proto` or in the
-//! core — the property the tests of this module check.
-//! [`crate::command::Command`] is a second, typed view of the same vocabulary,
-//! which is why [`row_name`] and [`position_of`] relate a typed command to a row
-//! by position in the table, why neither the command names nor the parameter
-//! names of the vocabulary are written anywhere but in this module, and why
-//! `every_typed_command_writes_the_parameters_of_the_row_it_names` checks
-//! every row of the table against the typed view it stands for, in both
-//! directions — a position of one view drifting onto another row would write a
-//! command name its values do not belong to, and read back as another command.
+//! row; all of them find the row by its own name, so a row appended to the table validates, takes and puts with no change anywhere else in `proto` or in the core — the property the tests of this module check.
+//! [`crate::command::Command`] is a second, typed view of the same vocabulary, which is why [`row_name`] and [`position_of`] relate a typed command to a row by position in the table, why neither the command names nor the parameter names of the vocabulary are written anywhere but in this module, and why `every_typed_command_writes_the_parameters_of_the_row_it_names` checks every row of the table against the typed view it stands for, in both directions — a position of one view drifting onto another row would write a command name its values do not belong to, and read back as another command.
 //!
-//! [`PROTOCOL_VERSION`] lives here, with the vocabulary it belongs to
-//! ("Versioning": every line carries the version it was written with, which is
-//! the version this build speaks); `codec` re-exports the name as
-//! [`crate::codec::PROTOCOL_VERSION`] so the version field of a line and the
-//! vocabulary it carries cannot disagree. [`reserved_field`] names the fields
-//! the framing of a line writes for itself (`v`, and the discriminators `event`
-//! and `cmd`), which no parameter of the table and no payload key of a `result`
-//! event may use, because one frame is one JSON object and carries each of
-//! them exactly once.
+//! [`PROTOCOL_VERSION`] lives here, with the vocabulary it belongs to ("Versioning": every line carries the version it was written with, which is the version this build speaks); `codec` re-exports the name as [`crate::codec::PROTOCOL_VERSION`] so the version field of a line and the vocabulary it carries cannot disagree.
+//! [`reserved_field`] names the fields the framing of a line writes for itself (`v`, and the discriminators `event` and `cmd`), which no parameter of the table and no payload key of a `result` event may use, because one frame is one JSON object and carries each of them exactly once.
 //!
 //! There is no I/O here: the table matches values against names, and moving
 //! bytes to and from a stream is the transport of plan item 3.6 in the core.
@@ -76,13 +38,8 @@ use crate::codec::read_core_protocol_doc;
 /// build supports is rejected, an absent `v` means this version, and the
 /// handshake compares versions before any command is sent).
 ///
-/// This is the constant plan item 3.5 expects here as the protocol version of
-/// `proto`; `codec` keeps the name [`crate::codec::PROTOCOL_VERSION`] as a
-/// re-export of this value, so the version field of a line and the vocabulary
-/// it carries cannot disagree. It is also the value the `hello` answer of the
-/// handshake carries under [`HELLO_VERSION_FIELD`], and the value the interpreter
-/// of plan item 3.5 compares the `v` of the `version` line against, so the version
-/// this build speaks is stated in exactly one place for both sides of the stream.
+/// This is the constant plan item 3.5 expects here as the protocol version of `proto`; `codec` keeps the name [`crate::codec::PROTOCOL_VERSION`] as a re-export of this value, so the version field of a line and the vocabulary it carries cannot disagree.
+/// It is also the value the `hello` answer of the handshake carries under [`HELLO_VERSION_FIELD`], and the value the interpreter of plan item 3.5 compares the `v` of the `version` line against, so the version this build speaks is stated in exactly one place for both sides of the stream.
 pub const PROTOCOL_VERSION: i64 = 1;
 
 /// The field every line of the stream carries: the protocol version.
@@ -114,13 +71,8 @@ pub const HELLO_SESSION_FIELD: &str = "session";
 /// The field of the `hello` handshake answer that carries the protocol version of
 /// the daemon writing it.
 ///
-/// It is a separate name from [`PROTOCOL_FIELD`] because it is a payload field of
-/// one event rather than the framing every line carries — and the doc's example
-/// writes the same number under both. Plan item 3.5 answers the `version` command
-/// with [`PROTOCOL_VERSION`] under THIS name while the framing of the line writes
-/// that same constant under [`PROTOCOL_FIELD`], so the version the daemon tells the
-/// interface it speaks and the version of the line it tells it on are one value
-/// written from one constant, which the test of this module checks.
+/// It is a separate name from [`PROTOCOL_FIELD`] because it is a payload field of one event rather than the framing every line carries — and the doc's example writes the same number under both.
+/// Plan item 3.5 answers the `version` command with [`PROTOCOL_VERSION`] under THIS name while the framing of the line writes that same constant under [`PROTOCOL_FIELD`], so the version the daemon tells the interface it speaks and the version of the line it tells it on are one value written from one constant, which the test of this module checks.
 pub const HELLO_VERSION_FIELD: &str = "version";
 
 /// The field of the `hello` handshake answer that carries the daemon's STORE
@@ -156,9 +108,8 @@ pub struct Parameter {
     pub name: String,
     /// Type the value must have.
     pub kind: ValueKind,
-    /// Whether the parameter must be present. The members of the `either` pair
-    /// of a row are optional here, because the pair decides together which one
-    /// of the two must be present (see [`CommandSpec::either`]).
+    /// Whether the parameter must be present.
+    /// The members of the `either` pair of a row are optional here, because the pair decides together which one of the two must be present (see [`CommandSpec::either`]).
     pub required: bool,
 }
 
@@ -171,12 +122,8 @@ pub struct CommandSpec {
     /// The parameters of the command in the order of the doc's table; empty for
     /// the commands the doc writes with `–`, which take no parameter.
     pub parameters: Vec<Parameter>,
-    /// The two parameters of which exactly one must be present, as the doc
-    /// writes them: `confirm-annotation` takes `id` | `reject`, so a line
-    /// carrying both is [`crate::codec::CodecError::ConflictingFields`] (one of
-    /// them would silently win) and a line carrying neither is
-    /// [`crate::codec::CodecError::MissingField`] naming the parameter the doc
-    /// lists first. [`None`] when the command has no alternative.
+    /// The two parameters of which exactly one must be present, as the doc writes them: `confirm-annotation` takes `id` | `reject`, so a line carrying both is [`crate::codec::CodecError::ConflictingFields`] (one of them would silently win) and a line carrying neither is [`crate::codec::CodecError::MissingField`] naming the parameter the doc lists first.
+    /// [`None`] when the command has no alternative.
     pub either: Option<(String, String)>,
 }
 
@@ -344,24 +291,13 @@ pub fn row_name(rows: &Vec<CommandSpec>, position: usize) -> String {
 
 /// Check the parameter fields of one command line against the row `row`.
 ///
-/// A parameter the line carries must have the wire type the row declares, a
-/// required parameter the line does not carry is an error naming that parameter,
-/// and the `either` pair of the row must be present exactly once: both present
-/// is [`crate::codec::CodecError::ConflictingFields`] and neither present is
-/// [`crate::codec::CodecError::MissingField`] naming the parameter the doc lists
-/// first. Fields the row does not name are ignored, so a line written by a
-/// newer interface is still readable.
+/// A parameter the line carries must have the wire type the row declares, a required parameter the line does not carry is an error naming that parameter, and the `either` pair of the row must be present exactly once: both present is [`crate::codec::CodecError::ConflictingFields`] and neither present is [`crate::codec::CodecError::MissingField`] naming the parameter the doc lists first.
+/// Fields the row does not name are ignored, so a line written by a newer interface is still readable.
 ///
-/// What is guaranteed today is the way in: the parameters of a line an
-/// interface sends are validated against the row. The way out is covered too,
-/// but NOT by a call to this function — no production emit path calls it yet:
-/// [`put_fields`] writes parameters under the names of the row and nothing else,
-/// so a writer cannot invent a name outside the table, and the tests of
-/// [`put_fields`] pin that. This function stays public because plan items
-/// 3.3-3.6 (the event writer and the interpreter) are its other consumers and
-/// will call it for parameters on their way out. Takes `fields` by reference,
-/// so a caller can read the values out of the same object afterwards (see
-/// [`take_fields`]).
+/// What is guaranteed today is the way in: the parameters of a line an interface sends are validated against the row.
+/// The way out is covered too, but NOT by a call to this function — no production emit path calls it yet: [`put_fields`] writes parameters under the names of the row and nothing else, so a writer cannot invent a name outside the table, and the tests of [`put_fields`] pin that.
+/// This function stays public because plan items 3.3-3.6 (the event writer and the interpreter) are its other consumers and will call it for parameters on their way out.
+/// Takes `fields` by reference, so a caller can read the values out of the same object afterwards (see [`take_fields`]).
 pub fn check_parameters(row: &CommandSpec, fields: &Map<String, Value>) -> Result<(), CodecError> {
     for parameter in &row.parameters {
         match fields.get(&parameter.name) {
@@ -394,16 +330,9 @@ pub fn check_parameters(row: &CommandSpec, fields: &Map<String, Value>) -> Resul
 /// The parameters of the row of the command table named `name`, taken out of
 /// `fields` in the order of that row, as one value per parameter.
 ///
-/// [`check_parameters`] runs first, so every value taken has already been
-/// checked against the row, and every field the row does not name is left in
-/// `fields` (unknown fields are ignored, not read). A parameter the line does
-/// not carry is read as `Value::Null`, the absent marker [`put_fields`] also
-/// skips: the doc's vocabulary has no parameter whose value may be JSON `null`
-/// (see [`ValueKind`]), so `null` among the values read can only ever mean
-/// "this line does not carry this parameter", which is what lets the typed
-/// read of [`crate::command`] tell an absent optional parameter from a value
-/// without inventing a type of its own. A `name` the table does not contain is
-/// [`crate::codec::CodecError::UnknownCommand`].
+/// [`check_parameters`] runs first, so every value taken has already been checked against the row, and every field the row does not name is left in `fields` (unknown fields are ignored, not read).
+/// A parameter the line does not carry is read as `Value::Null`, the absent marker [`put_fields`] also skips: the doc's vocabulary has no parameter whose value may be JSON `null` (see [`ValueKind`]), so `null` among the values read can only ever mean "this line does not carry this parameter", which is what lets the typed read of [`crate::command`] tell an absent optional parameter from a value without inventing a type of its own.
+/// A `name` the table does not contain is [`crate::codec::CodecError::UnknownCommand`].
 pub fn take_fields(
     rows: &Vec<CommandSpec>,
     fields: &mut Map<String, Value>,
@@ -426,15 +355,8 @@ pub fn take_fields(
     return Ok(taken);
 }
 
-/// Write the parameter values `values` of the command named `name` into
-/// `fields`, under the parameter names of that row of the command table: `values[i]`
-/// belongs to `parameters[i]`, both in the order of the row, and a value of
-/// `Value::Null` leaves the parameter out of the line, which is how an optional
-/// parameter without a value and an alternative that was not taken are written
-/// — a `report` frame without a year has no `year` field at all, and a rejected
-/// annotation has no `id` field. Values for a `name` the table does not contain
-/// are not written at all: the table names the fields of a frame, so writing a
-/// frame invents no field of its own.
+/// Write the parameter values `values` of the command named `name` into `fields`, under the parameter names of that row of the command table: `values[i]` belongs to `parameters[i]`, both in the order of the row, and a value of `Value::Null` leaves the parameter out of the line, which is how an optional parameter without a value and an alternative that was not taken are written — a `report` frame without a year has no `year` field at all, and a rejected annotation has no `id` field.
+/// Values for a `name` the table does not contain are not written at all: the table names the fields of a frame, so writing a frame invents no field of its own.
 pub fn put_fields(
     fields: &mut Map<String, Value>,
     rows: &Vec<CommandSpec>,
@@ -452,11 +374,8 @@ pub fn put_fields(
     }
 }
 
-/// The wire value of an optional parameter of a command: the JSON value it
-/// holds, or [`Value::Null`], the absent marker [`put_fields`] leaves out of the
-/// frame. `serde_json`'s `Number::from` is total for an `i64` (decision 14 of
-/// the plan item), so writing a number cannot fail and nothing here can fail
-/// either.
+/// The wire value of an optional parameter of a command: the JSON value it holds, or [`Value::Null`], the absent marker [`put_fields`] leaves out of the frame.
+/// `serde_json`'s `Number::from` is total for an `i64` (decision 14 of the plan item), so writing a number cannot fail and nothing here can fail either.
 pub fn optional_number(value: Option<i64>) -> Value {
     match value {
         Some(given) => {
@@ -539,10 +458,8 @@ fn parameter_name(rows: &Vec<CommandSpec>, name: String, index: usize) -> String
 /// string is [`crate::codec::CodecError::WrongType`], each naming the parameter
 /// the row holds at that position through [`parameter_name`].
 ///
-/// [`check_parameters`] has already refused such a line, so these two errors
-/// mean a row of the table and the typed view of [`crate::command`] disagree;
-/// a peer cannot provoke them. This is the read side of the table, which is
-/// why the typed read of [`crate::command`] holds no field extractor of its own.
+/// [`check_parameters`] has already refused such a line, so these two errors mean a row of the table and the typed view of [`crate::command`] disagree; a peer cannot provoke them.
+/// This is the read side of the table, which is why the typed read of [`crate::command`] holds no field extractor of its own.
 pub fn text_value(
     rows: &Vec<CommandSpec>,
     name: String,
@@ -586,15 +503,8 @@ pub fn optional_int_value(
     return Ok(None);
 }
 
-/// The text value of the OPTIONAL parameter at `index` of the command named
-/// `name` among the values [`take_fields`] took — the [`ValueKind::Text`]
-/// parameter `parent` of `add-category`: [`None`] when the line does not carry
-/// it, the JSON string the row declares for it when it does, and a value that
-/// is not a string is [`crate::codec::CodecError::WrongType`] naming the
-/// parameter the row holds at that position. This is the [`ValueKind::Text`]
-/// mate of [`optional_int_value`], added for the optional `parent` of
-/// `add-category` so that the read side of the table stays the only place a
-/// parameter is converted.
+/// The text value of the OPTIONAL parameter at `index` of the command named `name` among the values [`take_fields`] took — the [`ValueKind::Text`] parameter `parent` of `add-category`: [`None`] when the line does not carry it, the JSON string the row declares for it when it does, and a value that is not a string is [`crate::codec::CodecError::WrongType`] naming the parameter the row holds at that position.
+/// This is the [`ValueKind::Text`] mate of [`optional_int_value`], added for the optional `parent` of `add-category` so that the read side of the table stays the only place a parameter is converted.
 pub fn optional_text_value(
     rows: &Vec<CommandSpec>,
     name: String,
@@ -619,15 +529,8 @@ pub fn optional_text_value(
 /// discriminators [`EVENT_FIELD`] and [`COMMAND_FIELD`]), [`None`] when `fields`
 /// uses none of them.
 ///
-/// A frame is one JSON object, so it can carry each of these names once: a
-/// parameter of the command table or a payload key of a `result` event named
-/// like one of them would either be read back as framing instead of as data or
-/// be overwritten by the framing of the frame — and since the payload of a
-/// `result` event is written as the remaining fields of the line, a `cmd` key
-/// among them would overwrite the name of the command the result belongs to.
-/// `codec`'s encoder refuses such a message with
-/// [`crate::codec::CodecError::ReservedField`] instead of writing a frame that
-/// cannot be read back, so nothing is silently dropped.
+/// A frame is one JSON object, so it can carry each of these names once: a parameter of the command table or a payload key of a `result` event named like one of them would either be read back as framing instead of as data or be overwritten by the framing of the frame — and since the payload of a `result` event is written as the remaining fields of the line, a `cmd` key among them would overwrite the name of the command the result belongs to.
+/// `codec`'s encoder refuses such a message with [`crate::codec::CodecError::ReservedField`] instead of writing a frame that cannot be read back, so nothing is silently dropped.
 pub fn reserved_field(fields: &Map<String, Value>) -> Option<String> {
     for name in [PROTOCOL_FIELD, EVENT_FIELD, COMMAND_FIELD].to_vec() {
         if fields.contains_key(name) {
@@ -637,9 +540,8 @@ pub fn reserved_field(fields: &Map<String, Value>) -> Option<String> {
     return None;
 }
 
-/// The row of the command table named `name`, [`None`] when the table holds no
-/// such row. The one lookup of the table by name; every other function of this
-/// module goes through it.
+/// The row of the command table named `name`, [`None`] when the table holds no such row.
+/// The one lookup of the table by name; every other function of this module goes through it.
 fn row_named(rows: &Vec<CommandSpec>, name: String) -> Option<CommandSpec> {
     return rows
         .iter()
@@ -669,10 +571,8 @@ fn value_matches(kind: ValueKind, held: &Value) -> bool {
 // Tests
 // ============================================================================
 
-/// The cells of one row of a markdown table, split on the ` | ` that separates
-/// them. The command table of the doc escapes the bar of an alternative as
-/// `\|`, which is NOT ` | `, so `confirm-annotation`'s "`id` \| `reject`" stays
-/// ONE cell and reaches the parser as the text of that cell.
+/// The cells of one row of a markdown table, split on the ` | ` that separates them.
+/// The command table of the doc escapes the bar of an alternative as `\|`, which is NOT ` | `, so `confirm-annotation`'s "`id` \| `reject`" stays ONE cell and reaches the parser as the text of that cell.
 #[cfg(test)]
 fn table_cells(line: &String) -> Vec<String> {
     return line
@@ -797,15 +697,8 @@ fn doc_command_table(text: &str) -> Vec<DocCommandRow> {
 
 #[test]
 fn command_table_holds_exactly_the_commands_of_the_documented_table() {
-    // Plan item 3.2's table is seeded with "exactly the documented commands": the
-    // doc's own table is the source of truth, so this test reads it AT TEST TIME
-    // and compares every row of it with the row of [`command_rows`] at the same
-    // position -- the `cmd` name, the parameter names in the order the doc lists
-    // them, the optional parameters (the [`Parameter::required`] flags of the
-    // row, read back through [`optional_parameter_names`], a helper of this
-    // test), and the alternative pair of [`CommandSpec::either`]. A command
-    // added to, renamed in, retyped or added to, renamed in, retyped or
-    // dropped from either side fails here, naming the row that disagrees.
+    // Plan item 3.2's table is seeded with "exactly the documented commands": the doc's own table is the source of truth, so this test reads it AT TEST TIME and compares every row of it with the row of [`command_rows`] at the same position -- the `cmd` name, the parameter names in the order the doc lists them, the optional parameters (the [`Parameter::required`] flags of the row, read back through [`optional_parameter_names`], a helper of this test), and the alternative pair of [`CommandSpec::either`].
+    // A command added to, renamed in, retyped or added to, renamed in, retyped or dropped from either side fails here, naming the row that disagrees.
     let text = read_core_protocol_doc();
     let documented = doc_command_table(&text);
     let rows = command_rows();
@@ -881,25 +774,10 @@ fn command_table_holds_exactly_the_commands_of_the_documented_table() {
 
 #[test]
 fn the_documented_command_rows_are_thirteen_now() {
-    // The count the tests of plan item 3.2 pinned at eight grew to NINE with
-    // plan item 5.8a (decision D-A of the Phase-5 plan): the `analyze` command
-    // of `doc/architecture/core-protocol.md` is the ninth row of the table,
-    // inserted immediately after `report` (decision 9: analysis and documents
-    // are grouped in the doc, and the order of the rows IS the order of the
-    // table the code mirrors). The position of the new verb is pinned too,
-    // because the typed view of `proto/src/command.rs` relates a variant to a
-    // row BY POSITION: `analyze` stands at 3 and what followed it shifted by
-    // one, so a drift in that numbering would pair a typed command with the
-    // wrong row (see `every_typed_command_writes_the_parameters_of_the_row_it_names`).
-    // The count grew to TEN with `list-analyses` (decision 6 of the
-    // GUI-analyses plan): the row is APPENDED LAST, after `shutdown`, because
-    // inserting it anywhere else would shift the position of every row behind
-    // it and re-wire the existing verbs on the wire.
-    // The count grew to THIRTEEN with the three category verbs of the
-    // GUI-missing-categories plan (decision D32): `list-categories`,
-    // `list-unclassified` and `add-category` at positions 10, 11 and 12, in
-    // that order, again APPENDED LAST and never grouped with the list verbs
-    // they resemble — position is wire contract.
+    // The count the tests of plan item 3.2 pinned at eight grew to NINE with plan item 5.8a (decision D-A of the Phase-5 plan): the `analyze` command of `doc/architecture/core-protocol.md` is the ninth row of the table, inserted immediately after `report` (decision 9: analysis and documents are grouped in the doc, and the order of the rows IS the order of the table the code mirrors).
+    // The position of the new verb is pinned too, because the typed view of `proto/src/command.rs` relates a variant to a row BY POSITION: `analyze` stands at 3 and what followed it shifted by one, so a drift in that numbering would pair a typed command with the wrong row (see `every_typed_command_writes_the_parameters_of_the_row_it_names`).
+    // The count grew to TEN with `list-analyses` (decision 6 of the GUI-analyses plan): the row is APPENDED LAST, after `shutdown`, because inserting it anywhere else would shift the position of every row behind it and re-wire the existing verbs on the wire.
+    // The count grew to THIRTEEN with the three category verbs of the GUI-missing-categories plan (decision D32): `list-categories`, `list-unclassified` and `add-category` at positions 10, 11 and 12, in that order, again APPENDED LAST and never grouped with the list verbs they resemble — position is wire contract.
     let rows = command_rows();
     assert!(rows.len() == 13);
     let names = command_names(&rows);
@@ -966,10 +844,8 @@ fn optional_parameter_names(row: &CommandSpec) -> Vec<String> {
     return names;
 }
 
-/// The row of a command the documented vocabulary does not have: `archive`,
-/// taking the `path` of the file to archive. Written with the same private
-/// constructors [`row`] and [`text`] that seed [`command_rows`], so the test of
-/// the append property adds DATA and nothing else.
+/// The row of a command the documented vocabulary does not have: `archive`, taking the `path` of the file to archive.
+/// Written with the same private constructors [`row`] and [`text`] that seed [`command_rows`], so the test of the append property adds DATA and nothing else.
 #[cfg(test)]
 fn extra_row() -> CommandSpec {
     return row(
@@ -981,21 +857,9 @@ fn extra_row() -> CommandSpec {
 
 #[test]
 fn appending_a_row_to_the_command_table_validates_the_new_command_with_no_other_change() {
-    // Plan item 3.2's success check: "test appends a new command to the table and
-    // it validates with no other code change". What makes this check HONEST rather
-    // than a tautology: the table is DATA ([`command_rows`] returns a
-    // `Vec::<CommandSpec>`), every function that reads or writes the parameters
-    // of a command takes its rows as a parameter, and the test hands those
-    // functions the documented table PLUS one row it appends itself -- so a
-    // command the production table does not know is validated, read and written
-    // by the SAME production code path, with not one line of production code
-    // changed, added or specialized for it. The appended command is NOT in
-    // [`command_rows`], which the test asserts, so the row really is the only
-    // thing that was added; and the test never touches the typed
-    // [`crate::command::Command`] view, because a row of the table alone does
-    // NOT reach that view (see the note on [`command_rows`] and in
-    // `proto/src/command.rs`: the typed view is a second description of the
-    // same vocabulary, and a new documented command still needs one there).
+    // Plan item 3.2's success check: "test appends a new command to the table and it validates with no other code change".
+    // What makes this check HONEST rather than a tautology: the table is DATA ([`command_rows`] returns a `Vec::<CommandSpec>`), every function that reads or writes the parameters of a command takes its rows as a parameter, and the test hands those functions the documented table PLUS one row it appends itself -- so a command the production table does not know is validated, read and written by the SAME production code path, with not one line of production code changed, added or specialized for it.
+    // The appended command is NOT in [`command_rows`], which the test asserts, so the row really is the only thing that was added; and the test never touches the typed [`crate::command::Command`] view, because a row of the table alone does NOT reach that view (see the note on [`command_rows`] and in `proto/src/command.rs`: the typed view is a second description of the same vocabulary, and a new documented command still needs one there).
     let extra = extra_row();
     let documented_rows = command_rows();
     let mut rows = command_rows().to_vec();
@@ -1286,19 +1150,9 @@ fn typed_view() -> Vec<crate::command::Command> {
 
 #[test]
 fn every_typed_command_writes_the_parameters_of_the_row_it_names() {
-    // [`crate::command`] relates a typed command to its row by POSITION, so
-    // nothing but this test keeps the two views of the vocabulary keyed the
-    // same way: for every typed command, the `cmd` name
-    // [`crate::command::command_name`] takes out of the table, the fields
-    // [`crate::command::command_fields`] writes, and the frame
-    // [`crate::codec::encode_frame`] writes and [`crate::codec::decode_line`]
-    // reads back must all belong to ONE row. A position of the typed view
-    // drifting onto another row — the hazard a position-keyed typed view has
-    // and a name-keyed one does not — is caught twice here: the fields written
-    // would not be parameters of the row the command is named under, and the
-    // frame would read back as another command. Cross-checking the table
-    // against the doc (see the test above) cannot see that, because it leaves
-    // the table itself unchanged.
+    // [`crate::command`] relates a typed command to its row by POSITION, so nothing but this test keeps the two views of the vocabulary keyed the same way: for every typed command, the `cmd` name [`crate::command::command_name`] takes out of the table, the fields [`crate::command::command_fields`] writes, and the frame [`crate::codec::encode_frame`] writes and [`crate::codec::decode_line`] reads back must all belong to ONE row.
+    // A position of the typed view drifting onto another row — the hazard a position-keyed typed view has and a name-keyed one does not — is caught twice here: the fields written would not be parameters of the row the command is named under, and the frame would read back as another command.
+    // Cross-checking the table against the doc (see the test above) cannot see that, because it leaves the table itself unchanged.
     let rows = command_rows();
     let typed = typed_view();
     let mut names = Vec::<String>::new();
@@ -1349,13 +1203,8 @@ fn every_typed_command_writes_the_parameters_of_the_row_it_names() {
             );
         }
     }
-    // Every row of the table is named by at least one typed command, and no
-    // typed command is written under a name outside the table: the distinct
-    // names the typed view writes are exactly the names of the rows, as
-    // [`command_names`] reads them out of the table. `confirm-annotation`
-    // appears twice in [`typed_view`] because its row has two alternatives and
-    // both must be checked against that one row, so the names are reduced to
-    // the distinct ones before they are compared.
+    // Every row of the table is named by at least one typed command, and no typed command is written under a name outside the table: the distinct names the typed view writes are exactly the names of the rows, as [`command_names`] reads them out of the table.
+    // `confirm-annotation` appears twice in [`typed_view`] because its row has two alternatives and both must be checked against that one row, so the names are reduced to the distinct ones before they are compared.
     let mut distinct = Vec::<String>::new();
     for held in names {
         if distinct.contains(&held.to_string()) {
@@ -1373,10 +1222,8 @@ fn every_typed_command_writes_the_parameters_of_the_row_it_names() {
     }
 }
 
-/// The keys of the JSON object of one line of the doc, as the fields that line
-/// carries. The framing fields `v`, `event` and `cmd` are left out: `proto/src/codec.rs`
-/// reads them before the parameters of a message, and [`reserved_field`] reports
-/// them when a caller tries to use one of them as a payload field.
+/// The keys of the JSON object of one line of the doc, as the fields that line carries.
+/// The framing fields `v`, `event` and `cmd` are left out: `proto/src/codec.rs` reads them before the parameters of a message, and [`reserved_field`] reports them when a caller tries to use one of them as a payload field.
 #[cfg(test)]
 fn object_fields(line: &str) -> Vec<String> {
     let parsed = serde_json::from_str::<Value>(&line);
@@ -1463,16 +1310,9 @@ fn doc_test_examples(text: &str) -> (Vec<String>, Vec<String>) {
 
 #[test]
 fn every_documented_command_example_carries_the_parameters_of_its_table_row() {
-    // The second half of the cross-check of this module: the doc shows the
-    // commands of its vocabulary as `test-example` lines, and each of those
-    // lines must carry the parameters the row of the table declares for its
-    // command -- no field that the row does not declare, and no required
-    // parameter of the row left out. If the doc renamed a parameter of a
-    // command line without renaming it in the table, or the table renamed one
-    // without the doc, this test names the command and the field that
-    // disagree. The command is decoded with the codec, and its name is read
-    // back through the typed view of `proto/src/command.rs`, so the claim
-    // covers the wire form a caller actually sends, not a paraphrase of it.
+    // The second half of the cross-check of this module: the doc shows the commands of its vocabulary as `test-example` lines, and each of those lines must carry the parameters the row of the table declares for its command -- no field that the row does not declare, and no required parameter of the row left out.
+    // If the doc renamed a parameter of a command line without renaming it in the table, or the table renamed one without the doc, this test names the command and the field that disagree.
+    // The command is decoded with the codec, and its name is read back through the typed view of `proto/src/command.rs`, so the claim covers the wire form a caller actually sends, not a paraphrase of it.
     let text = read_core_protocol_doc();
     let rows = command_rows();
     let (ids, examples) = doc_test_examples(&text);
@@ -1567,15 +1407,11 @@ fn the_protocol_version_is_one_constant_read_by_the_codec_and_the_vocabulary() {
     // Plan item 3.2 moves the version constant into this module, next to the
     // vocabulary whose lines carry it, and `proto/src/codec.rs` re-exports it
     // as `crate::codec::PROTOCOL_VERSION`: the version the codec writes as
-    // [`PROTOCOL_FIELD`] of every frame and the version a line must carry are
-    // therefore ONE number that cannot drift, and plan item 3.5 exposes this
-    // constant as the protocol version of `proto`. Decision 14 of
-    // `02_impl.md`: an integer, so the comparison `codec` makes needs no cast.
+    // [`PROTOCOL_FIELD`] of every frame and the version a line must carry are therefore ONE number that cannot drift, and plan item 3.5 exposes this constant as the protocol version of `proto`.
+    // Decision 14 of `02_impl.md`: an integer, so the comparison `codec` makes needs no cast.
     assert!(crate::codec::PROTOCOL_VERSION == PROTOCOL_VERSION);
-    // The doc, "Versioning": a line without `v` means version 1, which is the
-    // value the codec fills in for a missing one and the value this module
-    // holds. A line of a version this module does not hold is the typed error
-    // naming the version it carries.
+    // The doc, "Versioning": a line without `v` means version 1, which is the value the codec fills in for a missing one and the value this module holds.
+    // A line of a version this module does not hold is the typed error naming the version it carries.
     assert!(PROTOCOL_VERSION == 1);
     let refused = crate::codec::error_text(&CodecError::UnsupportedVersion(PROTOCOL_VERSION + 1));
     assert!(refused == "unsupported protocol version: 2");
@@ -1604,14 +1440,8 @@ fn the_protocol_version_is_one_constant_read_by_the_codec_and_the_vocabulary() {
 
 #[test]
 fn a_payload_field_the_framing_uses_is_the_typed_error_naming_it() {
-    // Plan item 3.1 review obligation: the names the framing uses -- the
-    // version field [`PROTOCOL_FIELD`], the discriminator [`EVENT_FIELD`] of an
-    // outbound message and the discriminator [`COMMAND_FIELD`] of an inbound
-    // one -- must NOT be silently dropped when a caller uses one of them to
-    // carry a payload. The table owns those names, so it answers which one a
-    // set of fields carries; `proto/src/codec.rs` turns the answer into
-    // [`CodecError::ReservedField`] instead of writing a frame whose payload
-    // key would be overwritten on the way out (see the test of `codec`).
+    // Plan item 3.1 review obligation: the names the framing uses -- the version field [`PROTOCOL_FIELD`], the discriminator [`EVENT_FIELD`] of an outbound message and the discriminator [`COMMAND_FIELD`] of an inbound one -- must NOT be silently dropped when a caller uses one of them to carry a payload.
+    // The table owns those names, so it answers which one a set of fields carries; `proto/src/codec.rs` turns the answer into [`CodecError::ReservedField`] instead of writing a frame whose payload key would be overwritten on the way out (see the test of `codec`).
     let mut carrying = Map::<String, Value>::new();
     carrying.insert("state".to_string(), Value::String("pending".to_string()));
     assert!(reserved_field(&carrying) == None);
@@ -1644,18 +1474,9 @@ fn a_payload_field_the_framing_uses_is_the_typed_error_naming_it() {
 
 #[test]
 fn the_handshake_answer_carries_the_version_this_build_speaks_under_the_names_of_the_vocabulary() {
-    // Plan item 3.5 answers the `version` command of the command table with the
-    // `hello` event, and the two `test-example` lines of the "Handshake" section
-    // of `doc/architecture/core-protocol.md` are exactly that pair of lines. The
-    // names of the payload of that answer are owned by this module —
-    // [`HELLO_NONCE_FIELD`], [`HELLO_SESSION_FIELD`] and [`HELLO_VERSION_FIELD`] —
-    // so the claim that they are the names the doc writes into its example is
-    // checked HERE against the doc, and so is the claim that the version the daemon
-    // tells the interface it speaks under [`HELLO_VERSION_FIELD`] is ONE number with
-    // the version of the line it is told it on ([`PROTOCOL_FIELD`]) and with the
-    // version the doc's example carries. The modules [`proto::codec`] and
-    // [`proto::event`] are not the files of plan item 3.5 to touch, so this is where
-    // the claim that the two version names cannot drift is pinned rather than assumed.
+    // Plan item 3.5 answers the `version` command of the command table with the `hello` event, and the two `test-example` lines of the "Handshake" section of `doc/architecture/core-protocol.md` are exactly that pair of lines.
+    // The names of the payload of that answer are owned by this module — [`HELLO_NONCE_FIELD`], [`HELLO_SESSION_FIELD`] and [`HELLO_VERSION_FIELD`] — so the claim that they are the names the doc writes into its example is checked HERE against the doc, and so is the claim that the version the daemon tells the interface it speaks under [`HELLO_VERSION_FIELD`] is ONE number with the version of the line it is told it on ([`PROTOCOL_FIELD`]) and with the version the doc's example carries.
+    // The modules [`proto::codec`] and [`proto::event`] are not the files of plan item 3.5 to touch, so this is where the claim that the two version names cannot drift is pinned rather than assumed.
     let text = read_core_protocol_doc();
     let (ids, examples) = doc_test_examples(&text);
     let mut request = String::new();
@@ -1778,13 +1599,8 @@ fn the_handshake_answer_carries_the_version_this_build_speaks_under_the_names_of
             "the handshake answer of the doc carries no text under [{HELLO_SESSION_FIELD}], so the session field plan item 3.5 has to answer with has nothing to be cross-checked with"
         );
     }
-    // The frame this build writes for that answer — the nonce of the request
-    // echoed back, the `session` of the doc's example, and THIS build's protocol
-    // version under the name of the vocabulary — is the doc's example line read as
-    // one JSON object. Key order is not compared: serde_json writes the keys of a
-    // frame lexicographically without the `preserve_order` feature, as
-    // `proto/src/codec.rs` documents for every frame, and re-parsing both sides
-    // sorts both of them the same way.
+    // The frame this build writes for that answer — the nonce of the request echoed back, the `session` of the doc's example, and THIS build's protocol version under the name of the vocabulary — is the doc's example line read as one JSON object.
+    // Key order is not compared: serde_json writes the keys of a frame lexicographically without the `preserve_order` feature, as `proto/src/codec.rs` documents for every frame, and re-parsing both sides sorts both of them the same way.
     let named = crate::event::event_kind(&crate::event::Event::Hello(
         nonce.to_string(),
         session.to_string(),

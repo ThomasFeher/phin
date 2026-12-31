@@ -5,32 +5,16 @@
 //! name, verbatim and in kebab-case, and nothing is aliased on top of it. The
 //! required/optional/either rules of each verb are the rules of its row of that
 //! table (`proto/src/commands.rs`), so the parser cannot hand the daemon a line
-//! the daemon would refuse, and it never invents a verb the protocol does not
-//! carry. [`parse_verb`] therefore answers with a typed
-//! [`proto::command::Command`] — the wire frame is built by `proto`, never here.
+//! the daemon would refuse, and it never invents a verb the protocol does not carry.
+//! [`parse_verb`] therefore answers with a typed [`proto::command::Command`] — the wire frame is built by `proto`, never here.
 //!
-//! Every interface (the CLI, the TUI, the GUI) accepts exactly two global flags
-//! ahead of the verb, and only those two (planning decision D2, and D11 for the
-//! TUI and the GUI, which hand-roll the same two flags): `--data-dir=PATH` and
-//! `--core-executable=PATH`. Flags are `--flag=value` — the convention the
-//! daemon's own flags follow too (`core/src/technical/transport.rs`'s
-//! `ADDRESS_FLAG`, `PORT_FLAG`, `DATA_DIR_FLAG`: the spelling carries the `=`),
-//! and a repeated flag is LAST VALUE WINS, the recorded edge of
-//! `daemon_settings`. The two defaults are pinned by D2: the data directory
-//! defaults to THE CURRENT DIRECTORY (`doc/architecture/data-files.md` knows no
-//! XDG convention, and `daemon_settings` defaults it the same way), and the
-//! daemon executable defaults to the sibling `phin-core` next to the
-//! interface's own executable, with that same name searched bare (hence PATH) as
-//! the fallback when that sibling is not there.
+//! Every interface (the CLI, the TUI, the GUI) accepts exactly two global flags ahead of the verb, and only those two (planning decision D2, and D11 for the TUI and the GUI, which hand-roll the same two flags): `--data-dir=PATH` and `--core-executable=PATH`.
+//! Flags are `--flag=value` — the convention the daemon's own flags follow too (`core/src/technical/transport.rs`'s `ADDRESS_FLAG`, `PORT_FLAG`, `DATA_DIR_FLAG`: the spelling carries the `=`), and a repeated flag is LAST VALUE WINS, the recorded edge of `daemon_settings`.
+//! The two defaults are pinned by D2: the data directory defaults to THE CURRENT DIRECTORY (`doc/architecture/data-files.md` knows no XDG convention, and `daemon_settings` defaults it the same way), and the daemon executable defaults to the sibling `phin-core` next to the interface's own executable, with that same name searched bare (hence PATH) as the fallback when that sibling is not there.
 //!
-//! Nothing here runs, reads or connects: an [`Invocation`] is a value, which is
-//! what makes the whole table testable without a daemon and what T2 (the CLI
-//! `main`), T5 (the TUI) and T6 (the GUI) build on. A bad command line is the
-//! typed [`UsageError`], never a panic and never a silent default: an unknown
-//! verb, a missing required argument, an unknown flag and a broken either are
-//! each named by what the user got wrong, mirroring the "missing required
-//! parameter → error naming the parameter" rule of plan item 3.2. The exit code
-//! a usage error maps to belongs to 6.1b (D3).
+//! Nothing here runs, reads or connects: an [`Invocation`] is a value, which is what makes the whole table testable without a daemon and what T2 (the CLI `main`), T5 (the TUI) and T6 (the GUI) build on.
+//! A bad command line is the typed [`UsageError`], never a panic and never a silent default: an unknown verb, a missing required argument, an unknown flag and a broken either are each named by what the user got wrong, mirroring the "missing required parameter → error naming the parameter" rule of plan item 3.2.
+//! The exit code a usage error maps to belongs to 6.1b (D3).
 
 use std::path::PathBuf;
 
@@ -55,24 +39,16 @@ const ID_FLAG: &str = "--id";
 /// carrying NO value (the wire form is `"reject":true`).
 const REJECT_FLAG: &str = "--reject";
 
-/// The fallback daemon executable name when the sibling `phin-core` of the
-/// interface's own executable is not there (D2): a bare name, so the OS finds it
-/// on PATH. A binary literally called `core` on PATH is a collision waiting to
-/// happen, hence the qualified name (T21).
+/// The fallback daemon executable name when the sibling `phin-core` of the interface's own executable is not there (D2): a bare name, so the OS finds it on PATH.
+/// A binary literally called `core` on PATH is a collision waiting to happen, hence the qualified name (T21).
 pub const FALLBACK_CORE_EXECUTABLE: &str = "phin-core";
 
-/// The CLI verb of the D20 interactive prompt: `assign-categories`. It is NOT
-/// a protocol command — the prompt is a client-side loop over the listing and
-/// correction commands (issue #16, D20) — so [`parse_verb`] never answers a
-/// frame for it and [`parse_invocation`] hands the marker of [`Verb::
-/// AssignCategories`] to `main`, which special-cases it.
+/// The CLI verb of the D20 interactive prompt: `assign-categories`.
+/// It is NOT a protocol command — the prompt is a client-side loop over the listing and correction commands (issue #16, D20) — so [`parse_verb`] never answers a frame for it and [`parse_invocation`] hands the marker of [`Verb:: AssignCategories`] to `main`, which special-cases it.
 const ASSIGN_CATEGORIES_VERB: &str = "assign-categories";
 
-/// The `reason` of every `set-category` the interfaces send (D12): the user
-/// corrected the classification, which is what the worked example of
-/// `doc/architecture/architecture.md` shows and what the override row records.
-/// The CLI does not let the user supply one, because the reason is what the core
-/// learns from, not text the user chooses.
+/// The `reason` of every `set-category` the interfaces send (D12): the user corrected the classification, which is what the worked example of `doc/architecture/architecture.md` shows and what the override row records.
+/// The CLI does not let the user supply one, because the reason is what the core learns from, not text the user chooses.
 const SET_CATEGORY_REASON: &str = "user";
 
 /// What the verb word selects: either one protocol command to send, or one of
@@ -108,8 +84,8 @@ pub struct Invocation {
     pub verb: Verb,
 }
 
-/// Why a command line is not a command. Every case maps to exit code 2 (D3);
-/// the text shown to the user is [`usage_text`] plus what the variant names.
+/// Why a command line is not a command.
+/// Every case maps to exit code 2 (D3); the text shown to the user is [`usage_text`] plus what the variant names.
 #[derive(Debug, Eq, PartialEq)]
 pub enum UsageError {
     /// The verb is not in the command table: the word the user wrote.
@@ -169,16 +145,8 @@ struct Parsed {
 /// Parse the words of ONE command line, global flags excluded, into the command
 /// they name (D1: the verb is the protocol command name).
 ///
-/// `words` is the verb followed by its arguments — the global flags are NOT part
-/// of this function, which is why T5 and T6 can reuse it with their own
-/// hand-rolled reading of the two global flags (D11). The rules of each verb
-/// are those of its row of the command table: `import` needs its `path`,
-/// `analyze` and `report` take the optional `--year`, `set-category` takes `id`
-/// and `category` and fixes the `reason` to [`SET_CATEGORY_REASON`],
-/// `confirm-annotation` needs EXACTLY ONE of `--id=TXID` and `--reject`,
-/// `list-unclassified` takes the optional `--year` and no positional, and
-/// `add-category` takes the required `name` plus the optional parent PATH as its
-/// second positional.
+/// `words` is the verb followed by its arguments — the global flags are NOT part of this function, which is why T5 and T6 can reuse it with their own hand-rolled reading of the two global flags (D11).
+/// The rules of each verb are those of its row of the command table: `import` needs its `path`, `analyze` and `report` take the optional `--year`, `set-category` takes `id` and `category` and fixes the `reason` to [`SET_CATEGORY_REASON`], `confirm-annotation` needs EXACTLY ONE of `--id=TXID` and `--reject`, `list-unclassified` takes the optional `--year` and no positional, and `add-category` takes the required `name` plus the optional parent PATH as its second positional.
 pub fn parse_verb(words: &[String]) -> Result<Command, UsageError> {
     if words.is_empty() {
         return Err(UsageError::Usage);
@@ -259,22 +227,11 @@ pub fn parse_verb(words: &[String]) -> Result<Command, UsageError> {
 /// Parse a whole interface command line: the two global flags of D2 ahead of the
 /// verb, then the verb itself via [`parse_verb`].
 ///
-/// `argv` is the WORDS OF THE COMMAND LINE, the program name excluded (T2, T5
-/// and T6 pass `std::env::args().skip(1)`); the verb can never be a flag, and a
-/// program name left in the slice would be read as the verb. The executable of
-/// the interface is therefore read from the process itself, which is what D2's
-/// "the sibling of the interface's own executable" means — see
-/// [`own_core_executable`].
+/// `argv` is the WORDS OF THE COMMAND LINE, the program name excluded (T2, T5 and T6 pass `std::env::args().skip(1)`); the verb can never be a flag, and a program name left in the slice would be read as the verb.
+/// The executable of the interface is therefore read from the process itself, which is what D2's "the sibling of the interface's own executable" means — see [`own_core_executable`].
 ///
-/// Global flags are read until the first word that is not one of them, which is
-/// the verb; a repeated flag is last-value-wins, and an option-like word that is
-/// not one of the two global flags is [`UsageError::UnknownFlag`] naming it (a
-/// `--data-dir` with no `=value` is therefore a bad flag, because this build
-/// knows only the `--flag=value` form), and the EMPTY value of one of the two
-/// global flags is [`UsageError::Usage`]: an interface never receives
-/// `PathBuf::from("")` or an empty executable name. A global flag AFTER the
-/// verb is no global flag: the verb's own rules refuse it as an unknown flag of
-/// that verb.
+/// Global flags are read until the first word that is not one of them, which is the verb; a repeated flag is last-value-wins, and an option-like word that is not one of the two global flags is [`UsageError::UnknownFlag`] naming it (a `--data-dir` with no `=value` is therefore a bad flag, because this build knows only the `--flag=value` form), and the EMPTY value of one of the two global flags is [`UsageError::Usage`]: an interface never receives `PathBuf::from("")` or an empty executable name.
+/// A global flag AFTER the verb is no global flag: the verb's own rules refuse it as an unknown flag of that verb.
 pub fn parse_invocation(argv: &[String]) -> Result<Invocation, UsageError> {
     let mut data_dir: Option<String> = None;
     let mut core_executable: Option<String> = None;
@@ -298,9 +255,8 @@ pub fn parse_invocation(argv: &[String]) -> Result<Invocation, UsageError> {
             None => {}
         }
         if word.starts_with("--") {
-            // An option that is not one of the two global flags. The verb can
-            // never be a flag, so this is no misplaced verb but an unknown
-            // option, and the name the user wrote is the useful complaint.
+            // An option that is not one of the two global flags.
+            // The verb can never be a flag, so this is no misplaced verb but an unknown option, and the name the user wrote is the useful complaint.
             return Err(UsageError::UnknownFlag(flag_name(word)));
         }
         break;
@@ -394,9 +350,8 @@ pub fn usage_text() -> String {
     return text;
 }
 
-/// The value of one of the two global flags when `word` carries it, [`None`]
-/// when it does not. A bare `--flag` (no `=`) is NOT the flag: it answers
-/// `None`, and the caller reports it as an unknown flag.
+/// The value of one of the two global flags when `word` carries it, [`None`] when it does not.
+/// A bare `--flag` (no `=`) is NOT the flag: it answers `None`, and the caller reports it as an unknown flag.
 fn global_flag(word: &str, name: &str) -> Option<String> {
     let with_equals = format!("{name}=");
     match word.strip_prefix(with_equals.as_str()) {
@@ -482,10 +437,8 @@ impl Parsed {
         return Ok(found);
     }
 
-    /// True when the valueless flag `name` was given at all. A valueless flag
-    /// that carries a value anyway is [`UsageError::Usage`]: the word the
-    /// either-rule of `confirm-annotation` checks is `--reject`, never
-    /// `--reject=anything`.
+    /// True when the valueless flag `name` was given at all.
+    /// A valueless flag that carries a value anyway is [`UsageError::Usage`]: the word the either-rule of `confirm-annotation` checks is `--reject`, never `--reject=anything`.
     fn marker_given(&self, name: &str) -> Result<bool, UsageError> {
         let mut given = false;
         for (flag, value) in self.flags.iter() {
@@ -546,10 +499,8 @@ fn two_positionals(
     }
 }
 
-/// The one REQUIRED positional plus the OPTIONAL positional that may follow it:
-/// `add-category` names the node (`name`) and may name the parent path. The
-/// optional positional is not named by this helper because no case of this shape
-/// can diagnose a missing optional parameter — its absence is the ordinary case.
+/// The one REQUIRED positional plus the OPTIONAL positional that may follow it: `add-category` names the node (`name`) and may name the parent path.
+/// The optional positional is not named by this helper because no case of this shape can diagnose a missing optional parameter — its absence is the ordinary case.
 fn one_or_two_positionals(
     parsed: &Parsed,
     required: &str,
@@ -581,9 +532,8 @@ fn no_positionals(parsed: &Parsed) -> Result<(), UsageError> {
     return Ok(());
 }
 
-/// The optional `--year` of `analyze` and `report`. A year that is not an
-/// integer is [`UsageError::Usage`]: the wire type is an integer, so nothing
-/// here can hand the core a text to find out with.
+/// The optional `--year` of `analyze` and `report`.
+/// A year that is not an integer is [`UsageError::Usage`]: the wire type is an integer, so nothing here can hand the core a text to find out with.
 fn optional_year(parsed: &Parsed) -> Result<Option<i64>, UsageError> {
     match parsed.value_of(YEAR_FLAG)? {
         None => {
@@ -600,11 +550,8 @@ fn optional_year(parsed: &Parsed) -> Result<Option<i64>, UsageError> {
     }
 }
 
-/// The either-rule of `confirm-annotation`: EXACTLY ONE of `--id=TXID` and
-/// `--reject`. Both together are [`UsageError::ConflictingArguments`], neither
-/// is [`UsageError::MissingArgument`] naming the parameter the command table
-/// lists first — the same reading the wire codec of `proto` gives the same
-/// shape.
+/// The either-rule of `confirm-annotation`: EXACTLY ONE of `--id=TXID` and `--reject`.
+/// Both together are [`UsageError::ConflictingArguments`], neither is [`UsageError::MissingArgument`] naming the parameter the command table lists first — the same reading the wire codec of `proto` gives the same shape.
 fn confirm_target(parsed: &Parsed) -> Result<ConfirmTarget, UsageError> {
     let id = parsed.value_of(ID_FLAG)?;
     let reject = parsed.marker_given(REJECT_FLAG)?;
@@ -679,17 +626,12 @@ fn default_core_executable(argv0: &str) -> String {
 mod tests {
     use super::*;
 
-    /// The SCRATCH PARENT of this module: MODULE-PRIVATE, like every store and
-    /// transport module's, so no test's cleanup can delete another module's
-    /// scratch tree. Never the shared `test-scratch` parent.
+    /// The SCRATCH PARENT of this module: MODULE-PRIVATE, like every store and transport module's, so no test's cleanup can delete another module's scratch tree.
+    /// Never the shared `test-scratch` parent.
     const SCRATCH_PARENT: &str = "test-scratch-cli-args";
 
     /// The scratch ROOT of one test PROCESS: `test-scratch-cli-args/p<pid>`.
-    /// The module-private parent alone is NOT collision-proof: two concurrent
-    /// `cargo test` runs of this workspace (GitHub issue #11) share even the
-    /// parent, so the per-process segment below it — the pattern of
-    /// `core/src/technical/fs_atomic.rs` — is what keeps two runs from
-    /// colliding on one test's directory.
+    /// The module-private parent alone is NOT collision-proof: two concurrent `cargo test` runs of this workspace (GitHub issue #11) share even the parent, so the per-process segment below it — the pattern of `core/src/technical/fs_atomic.rs` — is what keeps two runs from colliding on one test's directory.
     fn scratch_root() -> PathBuf {
         return PathBuf::from(SCRATCH_PARENT).join(format!("p{}", std::process::id()));
     }
@@ -701,31 +643,19 @@ mod tests {
     /// the cycle-2 review reproduced under genuinely concurrent
     /// `cargo test --workspace` runs of GitHub issue #11.
 
-    /// How many times [`create_scratch_dir`] tries to build its directory, and
-    /// how many milliseconds it waits between two attempts. The retry SHAPE is
-    /// the one `transport_cfg.rs`'s `scratch_dir` proved against the
-    /// parent-level race of the review of plan item 3.6b; the VERIFICATION of
-    /// the leaf after every attempt and the fail-loud at the end are what the
-    /// cycle-2 review of GitHub issue #11 added. FIVE attempts BOUND the loop
-    /// so a genuine failure cannot spin, and the sleep sits ONLY between two
-    /// attempts.
+    /// How many times [`create_scratch_dir`] tries to build its directory, and how many milliseconds it waits between two attempts.
+    /// The retry SHAPE is the one `transport_cfg.rs`'s `scratch_dir` proved against the parent-level race of the review of plan item 3.6b; the VERIFICATION of the leaf after every attempt and the fail-loud at the end are what the cycle-2 review of GitHub issue #11 added.
+    /// FIVE attempts BOUND the loop so a genuine failure cannot spin, and the sleep sits ONLY between two attempts.
     const SCRATCH_CREATE_ATTEMPTS: u64 = 5;
 
     /// Milliseconds [`create_scratch_dir`] waits before it retries.
     const SCRATCH_CREATE_SLEEP_MS: u64 = 20;
 
-    /// Sweep this module's scratch PARENT down to the `p<pid>` segments of
-    /// processes that are GONE (GitHub issue #11, cycle-2 review). A run that
-    /// crashed or was killed never runs its own cleanup, so its whole segment
-    /// stays below the parent forever and the hygiene gate (`find . -name
-    /// 'test-scratch*'` reads EMPTY) remains broken until someone deletes the
-    /// residue by hand. The sweep therefore runs at the entry of EVERY creation
-    /// of this module. It removes NOTHING but an entry whose WHOLE name is
-    /// `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before
-    /// the removal, so the segment of a LIVE process (another concurrent
-    /// `cargo test` run of this workspace, or this very process's own segment)
-    /// is never reachable. If `/proc` cannot be read at all, liveness cannot be
-    /// told and the sweep does NOTHING rather than guess.
+    /// Sweep this module's scratch PARENT down to the `p<pid>` segments of processes that are GONE (GitHub issue #11, cycle-2 review).
+    /// A run that crashed or was killed never runs its own cleanup, so its whole segment stays below the parent forever and the hygiene gate (`find . -name 'test-scratch*'` reads EMPTY) remains broken until someone deletes the residue by hand.
+    /// The sweep therefore runs at the entry of EVERY creation of this module.
+    /// It removes NOTHING but an entry whose WHOLE name is `p<digits>` whose `/proc/<pid>` entry is gone — read IMMEDIATELY before the removal, so the segment of a LIVE process (another concurrent `cargo test` run of this workspace, or this very process's own segment) is never reachable.
+    /// If `/proc` cannot be read at all, liveness cannot be told and the sweep does NOTHING rather than guess.
     fn sweep_dead_scratch_segments() {
         match std::fs::metadata("/proc") {
             Err(_) => return,
@@ -767,14 +697,8 @@ mod tests {
             if pid == std::process::id() {
                 continue;
             }
-            // `/proc/<pid>` read again IMMEDIATELY before the removal: only a
-            // pid with NO entry ANY MORE counts as dead. The window in
-            // which the kernel hands that exact pid NUMBER to a new process
-            // between this check and the removal cannot be closed from user
-            // space and is inherited by any pid-based sweep on Linux — which
-            // is exactly why this sweep is a HYGIENE mechanism (reclaiming
-            // crash residue) and NEVER something a test's correctness
-            // depends on.
+            // `/proc/<pid>` read again IMMEDIATELY before the removal: only a pid with NO entry ANY MORE counts as dead.
+            // The window in which the kernel hands that exact pid NUMBER to a new process between this check and the removal cannot be closed from user space and is inherited by any pid-based sweep on Linux — which is exactly why this sweep is a HYGIENE mechanism (reclaiming crash residue) and NEVER something a test's correctness depends on.
             match std::fs::metadata(format!("/proc/{pid}")) {
                 Ok(_) => continue,
                 Err(_) => {}
@@ -939,10 +863,8 @@ mod tests {
 
     #[test]
     fn t1_argtable_verb_vocabulary_is_exactly_ten_verbs() {
-        // D1: the verbs of the CLI are exactly the ten protocol commands an
-        // interface sends on its own. `version` is the handshake, not a user
-        // command, and `cancel` has no CLI verb in this phase (6.1 sends ONE
-        // command per run, so there is nothing to cancel).
+        // D1: the verbs of the CLI are exactly the ten protocol commands an interface sends on its own.
+        // `version` is the handshake, not a user command, and `cancel` has no CLI verb in this phase (6.1 sends ONE command per run, so there is nothing to cancel).
         for verb in [
             "import x",
             "analyze a",
@@ -1372,11 +1294,8 @@ mod tests {
 
     #[test]
     fn t1_invocation_without_the_flag_uses_the_program_default() {
-        // The command line carries no program name (T2 passes the words after
-        // it), so the executable default comes from the running process. The
-        // test binary's directory holds no `phin-core` sibling, so this run reads
-        // the documented fallback; the sibling branch is pinned by the test
-        // above, which injects the sibling.
+        // The command line carries no program name (T2 passes the words after it), so the executable default comes from the running process.
+        // The test binary's directory holds no `phin-core` sibling, so this run reads the documented fallback; the sibling branch is pinned by the test above, which injects the sibling.
         let argv = words("shutdown");
         match parse_invocation(&argv) {
             Err(reason) => {
@@ -1422,10 +1341,8 @@ mod tests {
 
     #[test]
     fn t8_assign_categories_is_an_invocation_verb_and_never_a_wire_command() {
-        // D20: `assign-categories` is the CLI's own verb. `parse_invocation`
-        // names the marker; `parse_verb` — the table the TUI's REPL reuses —
-        // NEVER answers a frame for it, so no interface can put the prompt on
-        // the wire.
+        // D20: `assign-categories` is the CLI's own verb.
+        // `parse_invocation` names the marker; `parse_verb` — the table the TUI's REPL reuses — NEVER answers a frame for it, so no interface can put the prompt on the wire.
         match parse_invocation(&words("assign-categories")) {
             Err(reason) => {
                 panic!("the bare verb must parse: {reason:?}");

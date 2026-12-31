@@ -1,18 +1,11 @@
 //! A transaction: one normalized movement of money, as recorded in
 //! `transactions.csv`.
 //!
-//! The struct mirrors the contract columns exactly: `id;date;amount;currency;
-//! description;counterparty;source`. The category is NOT a field here — it is
-//! derived from the rules and annotations, not stored here.
-//! There are two ways to build one, one per caller: [`from_parts`] takes the
-//! raw display-form text a bank parser produced and runs the `date` and
-//! `amount` fields through [`crate::domain::date`] and [`crate::domain::money`];
-//! [`from_stored`] takes the values exactly as `transactions.csv` stores them
-//! — an already-canonical `YYYY-MM-DD` date and an `i64` minor-unit count —
-//! and delegates the shared validation. Either way a stored transaction always
-//! holds a canonical `YYYY-MM-DD` date and an `i64` amount in minor units.
-//! Reading the CSV lines themselves, and hashing the `id`, belong to the
-//! technical layer.
+//! The struct mirrors the contract columns exactly: `id;date;amount;currency; description;counterparty;source`.
+//! The category is NOT a field here — it is derived from the rules and annotations, not stored here.
+//! There are two ways to build one, one per caller: [`from_parts`] takes the raw display-form text a bank parser produced and runs the `date` and `amount` fields through [`crate::domain::date`] and [`crate::domain::money`]; [`from_stored`] takes the values exactly as `transactions.csv` stores them — an already-canonical `YYYY-MM-DD` date and an `i64` minor-unit count — and delegates the shared validation.
+//! Either way a stored transaction always holds a canonical `YYYY-MM-DD` date and an `i64` amount in minor units.
+//! Reading the CSV lines themselves, and hashing the `id`, belong to the technical layer.
 
 use super::date::ParseError as DateParseError;
 use super::date::parse as date_parse;
@@ -42,10 +35,8 @@ pub enum BuildError {
 /// neutral: neither income nor expense.
 #[derive(Debug, Eq, PartialEq)]
 pub struct Transaction {
-    /// Opaque short content hash of the source record, plus an optional `#N`
-    /// occurrence suffix for duplicates (e.g. `80c63211a8#2`). It is assigned
-    /// by the technical layer (see `doc/implementation/plan.md` item 2.2)
-    /// and only carried here.
+    /// Opaque short content hash of the source record, plus an optional `#N` occurrence suffix for duplicates (e.g. `80c63211a8#2`).
+    /// It is assigned by the technical layer (see `doc/implementation/plan.md` item 2.2) and only carried here.
     pub id: String,
     /// When the movement happened, in canonical `YYYY-MM-DD` storage form.
     pub date: String,
@@ -57,16 +48,9 @@ pub struct Transaction {
     /// validation (gate decision D6): any 3-ASCII-upper-case code is accepted
     /// end-to-end. The importers check the FORMAT only — `currency_is_valid`
     /// in `plugins/importer-rust/src/main.rs` and
-    /// `plugins/importer-python/importer.py` accepts any three upper-case
-    /// letters — and the store copies the code verbatim (`append` in
-    /// `core/src/technical/store_transactions.rs`); a foreign code is carried,
-    /// never converted or rejected. The built-in parsers emit `EUR` because
-    /// that is the currency the source statement prints — a `CURRENCY` source
-    /// constant in `parse_bank_a.rs`, `parse_bank_b.rs` and
-    /// `parse_bank_gls.rs` — not because anything enforces EUR. The per-record
-    /// code exists so that multi-currency stays a data and domain change, not
-    /// a refactor (the provisional "Single currency" decision,
-    /// `doc/architecture/architecture.md`).
+    /// `plugins/importer-python/importer.py` accepts any three upper-case letters — and the store copies the code verbatim (`append` in `core/src/technical/store_transactions.rs`); a foreign code is carried, never converted or rejected.
+    /// The built-in parsers emit `EUR` because that is the currency the source statement prints — a `CURRENCY` source constant in `parse_bank_a.rs`, `parse_bank_b.rs` and `parse_bank_gls.rs` — not because anything enforces EUR.
+    /// The per-record code exists so that multi-currency stays a data and domain change, not a refactor (the provisional "Single currency" decision, `doc/architecture/architecture.md`).
     pub money: Money,
     /// Merchant text as printed in the source document.
     pub description: String,
@@ -77,28 +61,16 @@ pub struct Transaction {
     pub source: String,
 }
 
-/// Build a transaction from the raw display-form text of one parsed source
-/// record — this is the constructor the importers of plan item 4.x must use.
-/// Parameter order is the contract column order
-/// `id;date;amount;currency;description;counterparty;source`
-/// (doc/interfaces/data-files.md); the `description` and `counterparty` slots
-/// are NOT interchangeable, so a caller that transposes them builds a
-/// different transaction.
+/// Build a transaction from the raw display-form text of one parsed source record — this is the constructor the importers of plan item 4.x must use.
+/// Parameter order is the contract column order `id;date;amount;currency;description;counterparty;source` (doc/interfaces/data-files.md); the `description` and `counterparty` slots are NOT interchangeable, so a caller that transposes them builds a different transaction.
 ///
-/// The `date` and `amount` texts are validated and normalized by the `date`
-/// and `money` modules, so `"03.01.2024"` becomes `"2024-01-03"` and `"-39,99
-/// €"` becomes the minor-unit count `-3999`. The remaining fields are carried
-/// through as given: the `id` is already hashed by the technical layer and the
-/// text fields are already decoded from the source line. After normalizing the
-/// text fields this delegates to [`from_stored`]. A rejected date or amount is
-/// a typed [`BuildError`], never a panic.
+/// The `date` and `amount` texts are validated and normalized by the `date` and `money` modules, so `"03.01.2024"` becomes `"2024-01-03"` and `"-39,99 €"` becomes the minor-unit count `-3999`.
+/// The remaining fields are carried through as given: the `id` is already hashed by the technical layer and the text fields are already decoded from the source line.
+/// After normalizing the text fields this delegates to [`from_stored`].
+/// A rejected date or amount is a typed [`BuildError`], never a panic.
 ///
-/// INVARIANT: `from_parts` accepts statement-printed text only; a stored
-/// minor-unit count (e.g. the CSV field `-3999`) must NEVER be passed to it,
-/// since `money::parse("-3999")` would yield `-399900`. The store reader of
-/// plan item 2.3 (`core/src/technical/store_transactions.rs`, "reader into
-/// `Transaction` values") reads `transactions.csv` lines and must build rows
-/// with [`from_stored`] instead, which takes the stored i64 count as-is.
+/// INVARIANT: `from_parts` accepts statement-printed text only; a stored minor-unit count (e.g. the CSV field `-3999`) must NEVER be passed to it, since `money::parse("-3999")` would yield `-399900`.
+/// The store reader of plan item 2.3 (`core/src/technical/store_transactions.rs`, "reader into `Transaction` values") reads `transactions.csv` lines and must build rows with [`from_stored`] instead, which takes the stored i64 count as-is.
 pub fn from_parts(
     id: &str,
     date: &str,
@@ -131,24 +103,16 @@ pub fn from_parts(
     );
 }
 
-/// Build a transaction from the values exactly as `transactions.csv` stores
-/// them — this is the constructor the store reader of plan item 2.3
-/// (`core/src/technical/store_transactions.rs`, "reader into `Transaction` values")
-/// must use, since the storage contract writes `amount` as an `i64` minor-unit
-/// count and a canonical `YYYY-MM-DD` date, not display-form text.
-/// Parameter order is the contract column order
-/// `id;date;amount;currency;description;counterparty;source`
-/// (doc/interfaces/data-files.md); the `description` and `counterparty` slots
-/// are NOT interchangeable, so a caller that transposes them builds a
-/// different transaction.
+/// Build a transaction from the values exactly as `transactions.csv` stores them — this is the constructor the store reader of plan item 2.3 (`core/src/technical/store_transactions.rs`, "reader into `Transaction` values") must use, since the storage contract writes `amount` as an `i64` minor-unit count and a canonical `YYYY-MM-DD` date, not display-form text.
+/// Parameter order is the contract column order `id;date;amount;currency;description;counterparty;source` (doc/interfaces/data-files.md); the `description` and `counterparty` slots are NOT interchangeable, so a caller that transposes them builds a different transaction.
 ///
 /// The `amount` is taken as the stored minor-unit count as-is; no textual
 /// parsing happens, so the CSV field `-3999` stays `-3999`. The `date` must
 /// already be canonical `YYYY-MM-DD`: it is round-tripped through
 /// [`crate::domain::date::parse`] and rejected with [`BuildError::NonCanonicalDate`]
 /// if the round trip changes it (e.g. `03.01.2024`), and with the parser's own
-/// reason if it does not parse at all. A rejected date is a typed [`BuildError`],
-/// never a panic.
+/// reason if it does not parse at all.
+/// A rejected date is a typed [`BuildError`], never a panic.
 pub fn from_stored(
     id: &str,
     date: &str,

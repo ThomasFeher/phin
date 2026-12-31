@@ -144,11 +144,8 @@ def main():
                 send({"v": 1, "event": "probe", "supported": True,
                       "kind": "annotating", "name": "fake-importer"})
             elif request.get("cmd") == "extract":
-                # The annotation variant of `plugin-protocol.md`: an importer of
-                # a NON-`mbox` file emits annotation objects instead of (or
-                # alongside) transactions. The core accepts the event and stores
-                # the row pending — confidence forced to `0.4`, the id
-                # recomputed with the mail formula (Phase-7 decision D8).
+                # The annotation variant of `plugin-protocol.md`: an importer of a NON-`mbox` file emits annotation objects instead of (or alongside) transactions.
+                # The core accepts the event and stores the row pending — confidence forced to `0.4`, the id recomputed with the mail formula (Phase-7 decision D8).
                 send({"v": 1, "event": "annotation",
                       "text": "PayPal payment to a fake counterparty",
                       "items": ["1x book, 1x ebook"],
@@ -186,10 +183,8 @@ def main():
             if request.get("cmd") == "probe":
                 send({"v": 1, "event": "probe", "supported": True,
                       "kind": "leaky", "name": "fake-importer"})
-                # The leak: a grandchild inherits OUR stdout, so the pipe stays
-                # open past our own death and the core's reader thread never
-                # reads EOF. Its own stdin/stderr go nowhere, so it never keeps
-                # the request or error pipe open either.
+                # The leak: a grandchild inherits OUR stdout, so the pipe stays open past our own death and the core's reader thread never reads EOF.
+                # Its own stdin/stderr go nowhere, so it never keeps the request or error pipe open either.
                 subprocess.Popen(
                     [sys.executable, "-c", "import time; time.sleep(5)"],
                     stdin=subprocess.DEVNULL,
@@ -263,10 +258,8 @@ def main():
         return 0
 
     if mode == "never-reads-stdin":
-        # The writer-thread scenario: a request line bigger than the OS pipe
-        # buffer arrives and NOTHING here consumes it. Sleep, then leave — the
-        # core's write fails with the child's death instead of blocking a
-        # thread of the run forever.
+        # The writer-thread scenario: a request line bigger than the OS pipe buffer arrives and NOTHING here consumes it.
+        # Sleep, then leave — the core's write fails with the child's death instead of blocking a thread of the run forever.
         time.sleep(2)
         return 0
 
