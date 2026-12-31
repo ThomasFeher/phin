@@ -447,27 +447,54 @@ fn draw_tables(ui: &mut Ui, model: &UiModel, inputs: &mut Inputs) {
             match tables {
                 serde_json::Value::Array(tables) => {
                     for (index, table) in tables.iter().enumerate() {
-                        ui.horizontal(|ui| {
+                        // `horizontal_top`, NOT `horizontal` (AGENTS.md):
+                        // the plain band allocates its child band only
+                        // `spacing().interact_size.y` (~20 px) tall, which
+                        // would collapse the rows' ScrollArea to its floor
+                        // no matter how tall the window is; `horizontal_top`
+                        // gives both columns the FULL available height (the
+                        // assign-window precedent). Only the band's height
+                        // allocation changes — the RIGHT column keeps its
+                        // exact content.
+                        ui.horizontal_top(|ui| {
                             ui.vertical(|ui| {
                                 ui.label(text_of(table.get("name")));
-                                ui.label(join_cells(table.get("columns")));
-                                // The table's column types, read ONCE per
-                                // table (T5): the DATA rows render through
-                                // the typed joiner — money-typed columns get
-                                // the canonical money text, everything else
-                                // renders exactly as before. The HEADER row
-                                // stays on the untyped path (header cells
-                                // are strings — the output is identical
-                                // either way).
-                                let column_types = graph::column_types_of(table);
-                                match table.get("rows") {
-                                    Some(serde_json::Value::Array(rows)) => {
-                                        for row in rows.iter() {
-                                            ui.label(graph::join_cells_typed(row, &column_types));
+                                // The header + rows are height-capped and
+                                // SCROLLABLE (issue #34): the cap is a
+                                // fraction of the height available at the
+                                // block's position (D1 — `graph::tables_cap`),
+                                // so a long table scrolls INSIDE its block
+                                // instead of filling the viewport and pushing
+                                // every other control out of reach. The
+                                // table's name stays OUTSIDE the scroll area;
+                                // the block shrinks to the content when the
+                                // table is short (the egui `auto_shrink`
+                                // default) and caps + scrolls when long.
+                                let cap = graph::tables_cap(ui.available_height());
+                                egui::ScrollArea::vertical().max_height(cap).show(ui, |ui| {
+                                    ui.label(join_cells(table.get("columns")));
+                                    // The table's column types, read ONCE
+                                    // per table (T5): the DATA rows render
+                                    // through the typed joiner —
+                                    // money-typed columns get the
+                                    // canonical money text, everything
+                                    // else renders exactly as before. The
+                                    // HEADER row stays on the untyped path
+                                    // (header cells are strings — the
+                                    // output is identical either way).
+                                    let column_types = graph::column_types_of(table);
+                                    match table.get("rows") {
+                                        Some(serde_json::Value::Array(rows)) => {
+                                            for row in rows.iter() {
+                                                ui.label(graph::join_cells_typed(
+                                                    row,
+                                                    &column_types,
+                                                ));
+                                            }
                                         }
+                                        _other => {}
                                     }
-                                    _other => {}
-                                }
+                                });
                             });
                             ui.vertical(|ui| {
                                 // The graph block of known tables only (the

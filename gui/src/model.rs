@@ -411,7 +411,7 @@ impl UiModel {
             self.events.push(line);
         }
         match event {
-            Event::Result(_cmd, payload) => {
+            Event::Result(cmd, payload) => {
                 // `affected` of a `set-category` result (the doc example
                 // `core-event-result-affected`): an integer, or nothing.
                 match payload.get("affected") {
@@ -447,13 +447,20 @@ impl UiModel {
                     }
                     None => {}
                 }
-                // The `tables` of an `analyze` result, kept verbatim for the
-                // view's plain rows.
-                match payload.get("tables") {
-                    Some(tables) => {
-                        self.last_tables = Some(tables.clone());
+                // The `tables` of an `analyze` result ONLY, kept verbatim
+                // for the view's plain rows: the tables block IS the analyze
+                // result's block (D2), so a `list-unclassified` refresh must
+                // NOT overwrite it — the assign window's refresh feeds
+                // `assign.entries` through the separate fold below, and
+                // automatic re-analysis after a mutating action is a possible
+                // future extension, out of scope.
+                if cmd == "analyze" {
+                    match payload.get("tables") {
+                        Some(tables) => {
+                            self.last_tables = Some(tables.clone());
+                        }
+                        None => {}
                     }
-                    None => {}
                 }
                 // The `analyses` of a `list-analyses` result (the doc
                 // example `core-event-result-list-analyses`): an entry's
