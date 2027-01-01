@@ -496,6 +496,9 @@ Money on axes and tooltips is formatted by core's canonical money formatter (`co
 Tables from unknown analyses stay plain rows.
 Graphs are display-only: no protocol or wire change, no persistence or export.
 
+The assign-categories window has a fzf-style fuzzy filter over its entries, using the `nucleo` crate (MPL-2.0; added to the GUI's dependency set).
+The filter is client-side UI state held by the GUI's model, session-only — no protocol or wire change, no daemon-side filtering.
+
 ## Plugin implementation language
 
 **Status:** convention, not a constraint.
