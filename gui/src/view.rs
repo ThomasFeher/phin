@@ -84,8 +84,22 @@ pub fn draw(ui: &mut Ui, model: &UiModel, inputs: &mut Inputs, data_dir: &str) {
                 inputs.assign_open = true;
             }
         });
+        // The focus-on-open transition (D3): the view keeps no state between
+        // frames, so the PREVIOUS frame's open state rides in the context
+        // data, keyed by the window's stable id.
+        // The CALL SITE — not the window body — is where the closed->open
+        // edge is observable: the body only draws while the window is open,
+        // so it never sees the closed frames.
+        // [`assign_window`] spends the one-shot flag on the filter field's
+        // `request_focus`; requesting every frame would fight the user
+        // clicking elsewhere.
+        let just_opened = ui.ctx().data_mut(|data| {
+            let was_open = data.get_temp::<bool>(assign_window_id()).unwrap_or(false);
+            data.insert_temp(assign_window_id(), model.assign.open);
+            model.assign.open && !was_open
+        });
         if model.assign.open {
-            assign_window(ui, model, inputs);
+            assign_window(ui, model, inputs, just_opened);
         }
         ui.horizontal(|ui| {
             ui.label("set-category");
@@ -244,6 +258,14 @@ fn browse_popup(ui: &mut Ui, field: &mut String, browse: &mut BrowseState) {
 /// picked-entry detail pane.
 const ENTRY_LABEL_MAX_DESCRIPTION_CHARS: usize = 40;
 
+/// The stable [`egui::Id`] of the `assign categories` window: the window's
+/// own id AND the key under which the context data stores the previous
+/// frame's open state for the focus-on-open transition (D3) — one source
+/// keeps the two in step.
+fn assign_window_id() -> egui::Id {
+    egui::Id::unique("phin-assign-window")
+}
+
 /// The `assign categories` window (D20): the unclassified entries as a clickable left column, the selected entry's fields on the right, the existing categories as clickable buttons (their `parent:name` display path), and one text field plus an `add category` button for a NEW name (empty name keeps the button disabled — the model refuses an empty field outright, and the view keeps the rule visible).
 /// Clicking an entry row marks `assign_pick`, clicking a category `assign_choose`, clicking the button marks `assign_new_submit`; the model's dispatch turns the markers into commands and consumes them (one state transition per click, never a per-frame decision — the immediate-mode rule of 6.5).
 ///
@@ -252,10 +274,14 @@ const ENTRY_LABEL_MAX_DESCRIPTION_CHARS: usize = 40;
 /// here the frame-side marker `assign_close` is the one bridge the strict
 /// split allows, since only the model writes `assign.open` (close keeps the
 /// listed data, exactly the edge case's rule).
-fn assign_window(ui: &mut Ui, model: &UiModel, inputs: &mut Inputs) {
+///
+/// `just_opened` is true on the single frame the window flips from closed to
+/// open (the transition the call site detects through the context data): the
+/// filter field takes keyboard focus on that frame only (D3).
+fn assign_window(ui: &mut Ui, model: &UiModel, inputs: &mut Inputs, just_opened: bool) {
     let mut open = model.assign.open;
     egui::Window::new("assign categories")
-        .id(egui::Id::unique("phin-assign-window"))
+        .id(assign_window_id())
         // The entries list holds up to hundreds of rows (T3): the window opens TALL enough to show many of them at once.
         // The size is the OUTER one (title bar and frame included) and stays inside the 860x640 viewport; the window stays resizable (the egui default).
         .default_size([800.0, 580.0])
@@ -266,11 +292,44 @@ fn assign_window(ui: &mut Ui, model: &UiModel, inputs: &mut Inputs) {
                 ui.vertical(|ui| {
                     ui.set_max_width(400.0);
                     ui.label("unclassified entries");
-                    if model.assign.entries.len() == 0 {
+                    // ESC clears the filter (D2): the check is
+                    // focus-independent and read-only (the same shape as the
+                    // egui popup and drag-value ESC handlers), and it runs
+                    // BEFORE the field is drawn so the cleared text shows
+                    // THIS frame.
+                    // The field's `event_filter(escape: true)` below stops
+                    // egui's default ESC focus-surrender on the same
+                    // keypress, so the user can type a new query straight
+                    // away.
+                    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                        inputs.assign_filter.clear();
+                    }
+                    // A STABLE id (`id_source`), not the position-based
+                    // auto-id: with two text fields in the window, auto-ids
+                    // renumber whenever the layout shifts.
+                    let filter_response = ui.add(
+                        egui::TextEdit::singleline(&mut inputs.assign_filter)
+                            .hint_text("filter")
+                            .id_source("assign-filter")
+                            .event_filter(egui::EventFilter {
+                                escape: true,
+                                ..Default::default()
+                            }),
+                    );
+                    // T1's filter returns FULL-VEC indices (D6): the rows
+                    // below iterate them directly, and the click marker
+                    // passes them through untouched.
+                    let filtered = model.assign_filtered_indices(&inputs.assign_filter);
+                    if model.assign.entries.is_empty() {
                         // The header-only listing (the year that holds
                         // none, or the list after every entry got its
                         // category): one line, no rows.
                         ui.label("nothing unclassified");
+                    } else if filtered.is_empty() {
+                        // D4: a query that matches NOTHING is a different
+                        // state from an empty store — the message quotes the
+                        // query so the bare list explains itself.
+                        ui.label(format!("no matches for \"{}\"", inputs.assign_filter));
                     } else {
                         // NO height cap (T3): the list uses the window's
                         // available vertical space — it shrinks to the
@@ -278,7 +337,8 @@ fn assign_window(ui: &mut Ui, model: &UiModel, inputs: &mut Inputs) {
                         // `auto_shrink` default) and fills + scrolls when
                         // the list is long.
                         egui::ScrollArea::vertical().show(ui, |ui| {
-                            for (at, entry) in model.assign.entries.iter().enumerate() {
+                            for &full_idx in &filtered {
+                                let entry = &model.assign.entries[full_idx];
                                 // The DESCRIPTION leads the label (T3): the old label led with the content-hash id, which a human cannot read — the id stays in the model (the picked-entry re-anchoring needs it) and in the detail pane, never in the label.
                                 // The context keeps the old order: date, amount + currency, counterparty.
                                 let label = format!(
@@ -292,10 +352,23 @@ fn assign_window(ui: &mut Ui, model: &UiModel, inputs: &mut Inputs) {
                                     entry.counterparty
                                 );
                                 if ui.button(label).clicked() {
-                                    inputs.assign_pick = Some(at);
+                                    // D6: `full_idx` indexes the FULL
+                                    // `entries` vec — never a
+                                    // filtered-local position — so the pick
+                                    // lands on the entry the user clicked.
+                                    inputs.assign_pick = Some(full_idx);
                                 }
                             }
                         });
+                    }
+                    // D3: the filter field takes keyboard focus on the
+                    // closed->open transition ONLY (`just_opened` is true on
+                    // that single frame): requesting every frame would fight
+                    // the user clicking elsewhere, and a reopen has nothing
+                    // else that re-grants focus — the transition is the one
+                    // moment to ask.
+                    if just_opened {
+                        filter_response.request_focus();
                     }
                 });
                 ui.vertical(|ui| {

@@ -1062,6 +1062,184 @@ fn assign_window_closes_without_clearing_the_data() {
     );
 }
 
+// ----------------------------------------------------------------------------
+// The assign-window fuzzy filter (plan 2026-12-31_gui-category-filter T1):
+// the headless matching logic behind `Inputs.assign_filter` — D1 (ONE
+// concatenated haystack scored by ONE `Pattern::score`), D6 (FULL-vec
+// indices), D8 (the daemon's order is kept), D2 (the filter persists across
+// refreshes and is cleared on reopen). The rows are fed through the SAME
+// `unclassified_result` + `decode_event` fixture as the assign suite above.
+// ----------------------------------------------------------------------------
+
+/// The standard three-row fixture of the filter suite, in the daemon's order
+/// (date, then id) — one row per field flavour, with the amounts chosen so
+/// the DISPLAYED money text is what the amount tests pin (not the raw minor
+/// units): row 0 "groceries" / -45,50 € / MEGA MART, row 1 "salary" /
+/// 2.500,00 € / ACME CORP, row 2 "rent" / -1.000,00 € / HOUSE RENT.
+fn filter_fixture() -> String {
+    return "[[\"u1\",\"2024-01-15\",-4550,\"EUR\",\"groceries\",\"MEGA MART\"],\
+            [\"u2\",\"2024-02-20\",250000,\"EUR\",\"salary\",\"ACME CORP\"],\
+            [\"u3\",\"2024-03-25\",-100000,\"EUR\",\"rent\",\"HOUSE RENT\"]]"
+        .to_string();
+}
+
+/// A fresh model with the filter fixture already folded into `assign.entries`.
+fn filter_fixture_model() -> UiModel {
+    let mut model = UiModel::new();
+    model.apply_event(&decode_event(
+        unclassified_result(&filter_fixture()).as_str(),
+    ));
+    return model;
+}
+
+#[test]
+fn filter_empty_query_returns_all_indices() {
+    // An empty (or whitespace-only) filter shows EVERY entry — it never
+    // collapses to an empty result (the matcher's empty-pattern `Some(0)`).
+    let model = filter_fixture_model();
+    assert_eq!(model.assign.entries.len(), 3);
+    assert_eq!(model.assign_filtered_indices(""), vec![0usize, 1, 2]);
+    assert_eq!(model.assign_filtered_indices("   "), vec![0usize, 1, 2]);
+}
+
+#[test]
+fn filter_matches_description_substring() {
+    // A plain query fuzzy-matches a description substring.
+    let model = filter_fixture_model();
+    assert_eq!(model.assign_filtered_indices("groc"), vec![0usize]);
+}
+
+#[test]
+fn filter_matches_each_field() {
+    // The haystack spans ALL fields, so a query can match on the date, the
+    // formatted amount, or the counterparty alone — each returns exactly the
+    // one row that holds it.
+    let model = filter_fixture_model();
+    // Only the date: row 1's date; no other row's haystack embeds it.
+    assert_eq!(model.assign_filtered_indices("2024-02-20"), vec![1usize]);
+    // Only the amount, in its DISPLAYED form ("2.500,00 €") — the raw minor
+    // units (250000) would NOT match, which is the point of D1's haystack.
+    assert_eq!(model.assign_filtered_indices("2.500,00"), vec![1usize]);
+    // Only the counterparty: an all-caps pattern is case-SENSITIVE, so no
+    // other row's haystack holds an uppercase "HOUSE".
+    assert_eq!(model.assign_filtered_indices("HOUSE"), vec![2usize]);
+}
+
+#[test]
+fn filter_fuzzy_non_contiguous() {
+    // fzf-style fuzzy: the query's characters appear IN ORDER but not
+    // contiguously — "grcs" still matches the description "groceries".
+    let model = filter_fixture_model();
+    assert_eq!(model.assign_filtered_indices("grcs"), vec![0usize]);
+}
+
+#[test]
+fn filter_negation_excludes() {
+    // `!salary` is a NEGATED substring (nucleo has no negated fuzzy): every
+    // entry holding "salary" in ANY field is excluded, the rest kept.
+    let model = filter_fixture_model();
+    assert_eq!(model.assign_filtered_indices("!salary"), vec![0usize, 2]);
+}
+
+#[test]
+fn filter_exact_and_anchors() {
+    // The anchor syntax, per nucleo: `'`→substring, `^`→prefix, `$`→postfix.
+    let model = filter_fixture_model();
+    // `'salary` — a contiguous substring; only row 1 holds it.
+    assert_eq!(model.assign_filtered_indices("'salary"), vec![1usize]);
+    // `^groceries` — the haystack must START with it; only row 0 does.
+    assert_eq!(model.assign_filtered_indices("^groceries"), vec![0usize]);
+    // `rent$` — the haystack must END with it; only row 2 does (its
+    // counterparty "HOUSE RENT").
+    assert_eq!(model.assign_filtered_indices("rent$"), vec![2usize]);
+}
+
+#[test]
+fn filter_whitespace_and() {
+    // Whitespace splits the query into AND-ed atoms: BOTH must match. Every
+    // row holds "2024" (the dates), so an OR would return all three — only
+    // row 0 also holds "groceries".
+    let model = filter_fixture_model();
+    assert_eq!(
+        model.assign_filtered_indices("groceries 2024"),
+        vec![0usize]
+    );
+}
+
+#[test]
+fn filter_indices_are_full_vec_indices() {
+    // D6: the returned indices are positions in the FULL `entries` vec, not
+    // in the filtered view — row 0 is filtered out, so the matches are
+    // [1, 2] (a filtered-LOCAL mapping would wrongly say [0, 1]).
+    let mut model = UiModel::new();
+    let rows = "[[\"v1\",\"2024-01-01\",-100,\"EUR\",\"zebra\",\"ZZZ\"],\
+                [\"v2\",\"2024-02-01\",50000,\"EUR\",\"alpha bonus\",\"ACME\"],\
+                [\"v3\",\"2024-03-01\",60000,\"EUR\",\"charlie pay\",\"ACME\"]]";
+    model.apply_event(&decode_event(unclassified_result(rows).as_str()));
+    // "ACME" (case-sensitive) matches the two ACME rows, not the ZZZ row.
+    assert_eq!(model.assign_filtered_indices("ACME"), vec![1usize, 2]);
+}
+
+#[test]
+fn filter_persists_across_refresh() {
+    // D2: a list refresh folds through `apply_event` and never touches
+    // `Inputs`, so the filter text survives — and the picked entry still
+    // re-anchors by id when the refresh reorders the list.
+    let mut model = UiModel::new();
+    let mut inputs = Inputs {
+        assign_open: true,
+        ..Inputs::default()
+    };
+    model.dispatch_requests(&mut inputs);
+    let first = "[[\"a1\",\"2024-01-01\",-4550,\"EUR\",\"groceries\",\"MEGA MART\"],\
+                 [\"a2\",\"2024-02-01\",250000,\"EUR\",\"salary\",\"ACME CORP\"],\
+                 [\"a3\",\"2024-03-01\",-100000,\"EUR\",\"rent\",\"HOUSE RENT\"]]";
+    model.apply_event(&decode_event(unclassified_result(first).as_str()));
+    // The user types a filter and picks the salary row (index 1, id a2).
+    inputs.assign_filter = "salary".to_string();
+    inputs.assign_pick = Some(1);
+    model.dispatch_requests(&mut inputs);
+    assert_eq!(model.assign.picked, Some(1));
+    // A refresh re-lists with the picked entry still present but moved to
+    // the front.
+    let second = "[[\"a2\",\"2024-02-01\",250000,\"EUR\",\"salary\",\"ACME CORP\"],\
+                  [\"a1\",\"2024-01-01\",-4550,\"EUR\",\"groceries\",\"MEGA MART\"],\
+                  [\"a3\",\"2024-03-01\",-100000,\"EUR\",\"rent\",\"HOUSE RENT\"]]";
+    model.apply_event(&decode_event(unclassified_result(second).as_str()));
+    // The filter text is UNCHANGED by the refresh.
+    assert_eq!(inputs.assign_filter, "salary");
+    // The picked entry re-anchored by id: a2 moved from index 1 to index 0.
+    assert_eq!(model.assign.picked, Some(0));
+    // The filter still works on the refreshed list.
+    assert_eq!(model.assign_filtered_indices("salary"), vec![0usize]);
+}
+
+#[test]
+fn filter_cleared_on_reopen() {
+    // D2: the filter is cleared when the window is REOPENED (the model-side
+    // reset on the closed->open transition) — NOT while it stays open, and
+    // NOT by a list refresh; the ESC half is the view's (T2).
+    let mut model = UiModel::new();
+    let mut inputs = Inputs {
+        assign_open: true,
+        ..Inputs::default()
+    };
+    model.dispatch_requests(&mut inputs);
+    assert!(model.assign.open);
+    // The user types a filter.
+    inputs.assign_filter = "groceries".to_string();
+    // The user closes the window (X): the filter text SURVIVES the close.
+    inputs.assign_close = true;
+    model.dispatch_requests(&mut inputs);
+    assert!(!model.assign.open);
+    assert_eq!(inputs.assign_filter, "groceries");
+    // The user reopens the window: the reopen CLEARS the filter.
+    inputs.assign_open = true;
+    model.dispatch_requests(&mut inputs);
+    assert!(model.assign.open);
+    assert_eq!(inputs.assign_filter, String::new());
+}
+
 #[test]
 fn model_module_does_not_import_eframe() {
     // The headless gate of plan.md:300: the model module reaches for NO window toolkit and NO I/O — the whole point of the model/view split is that this module is testable (and compilable) without either.

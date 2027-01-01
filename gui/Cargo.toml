@@ -24,3 +24,8 @@ egui = "0.38.0"
 # 0.39.0 is the egui-0.38-line companion — 0.38.0 requires egui ^0.37.0 and
 # is incompatible with the pinned egui 0.38.0.
 egui_plot = "0.39.0"
+# The fuzzy matcher of the assign-categories window's filter (issue #35,
+# plan 2026-12-31_gui-category-filter T1): the low-level `Pattern`/`Matcher`
+# scoring API only — the high-level `Nucleo` worker (which spawns a rayon
+# thread pool) is NOT used, the matcher API is pure and single-threaded.
+nucleo = "0.5.0"

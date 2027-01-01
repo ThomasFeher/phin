@@ -32,6 +32,11 @@
 //!   [`proto::event::Event`] and [`proto::command::Command`] values and the
 //!   shared `cli` renderer, exactly like the `tui` model.
 
+use nucleo::Matcher;
+use nucleo::Utf32Str;
+use nucleo::pattern::CaseMatching;
+use nucleo::pattern::Normalization;
+use nucleo::pattern::Pattern;
 use proto::command::Command;
 use proto::command::ConfirmTarget;
 use proto::event::Event;
@@ -543,6 +548,60 @@ impl UiModel {
             None => None,
         }
     }
+
+    /// The indices, into the FULL `entries` vec (the daemon's order: date,
+    /// then id), of the entries whose fields match `query`.
+    ///
+    /// D6: the model exposes FULL-VEC indices and the view maps row clicks
+    /// through them, so a filtered-LOCAL index can never pick the wrong
+    /// entry — the returned `usize` is always a valid position in
+    /// `self.assign.entries`, never a position in the filtered view.
+    ///
+    /// D1: ALL fields are matched through ONE concatenated haystack scored
+    /// by ONE `Pattern::score` — "type a text and if it fits anywhere it
+    /// works". The single haystack is what keeps negation correct: `!foo`
+    /// excludes an entry whose ANY field holds `foo`, which per-field
+    /// patterns could never express (and `MultiPattern` would AND across
+    /// columns — the wrong semantics).
+    ///
+    /// An empty or whitespace-only query matches every entry (the matcher's
+    /// empty-pattern `Some(0)` behavior). The result keeps the daemon's
+    /// order (D8): filtering only removes rows, it never reorders them.
+    pub fn assign_filtered_indices(&self, query: &str) -> Vec<usize> {
+        if query.trim().len() == 0 {
+            return (0..self.assign.entries.len()).collect();
+        }
+        // Smart case + smart normalization are the matcher's defaults (the
+        // Helix precedent); parsing is infallible, so a lone `'`, `!`, `$`
+        // or `^` parses as a literal/empty atom instead of panicking.
+        let pattern = Pattern::parse(query, CaseMatching::Smart, Normalization::Smart);
+        let mut matcher = Matcher::default();
+        // The codepoint buffer is reused across entries; `Utf32Str::new`
+        // clears and refills it per haystack, so one buffer serves the loop.
+        let mut buf: Vec<char> = Vec::new();
+        let mut indices = Vec::<usize>::new();
+        for (index, entry) in self.assign.entries.iter().enumerate() {
+            // The haystack carries the FULL untruncated fields — the display
+            // label truncates the description, but the filter must see what
+            // the row actually holds — with the amount in its DISPLAYED form
+            // (`money_text_with_currency`), so typing the amount the user
+            // reads matches, not the raw minor units.
+            let haystack = format!(
+                "{} | {} | {} | {}",
+                entry.description,
+                entry.date,
+                crate::graph::money_text_with_currency(entry.amount, &entry.currency),
+                entry.counterparty
+            );
+            if pattern
+                .score(Utf32Str::new(&haystack, &mut buf), &mut matcher)
+                .is_some()
+            {
+                indices.push(index);
+            }
+        }
+        return indices;
+    }
 }
 
 /// One frame of raw widget state: what the text fields hold and which buttons were clicked THIS frame.
@@ -598,6 +657,10 @@ pub struct Inputs {
     /// The window's X closed its header this frame: the marker closes `assign.open` WITHOUT clearing the listed data.
     /// The view owns the toolkit-side close (the popup mechanism keeps its open flag in the frame state, and the model is the only writer of `assign.open`), so this marker is the one bridge from the X to the model.
     pub assign_close: bool,
+    /// The fuzzy-filter text of the assign-categories window; persists
+    /// between frames and list refreshes, cleared when the window is
+    /// reopened or on ESC (D2).
+    pub assign_filter: String,
 }
 
 // The dispatch of this frame's inputs is a method of `UiModel`: the
@@ -665,6 +728,13 @@ impl UiModel {
         // The open button: the window opens and its two lists refresh, the daemon's answers folding through `apply_event`.
         // The marker is consumed the frame it was clicked (the toggle-cleared rule).
         if inputs.assign_open {
+            // D2: the filter starts EMPTY on every reopen — the reset fires
+            // ONLY on the closed->open transition, so a list refresh (which
+            // folds through `apply_event` and never touches `Inputs`) leaves
+            // the filter standing.
+            if !self.assign.open {
+                inputs.assign_filter.clear();
+            }
             self.assign.open = true;
             inputs.assign_open = false;
             commands.push(Command::ListUnclassified(None));
